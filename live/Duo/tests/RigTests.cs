@@ -60,7 +60,7 @@ internal static class RigTests
             Check(GameObject.All.All(o => o.Dead), "dispose");
 
             // Isolate the filter and motor from transport. Inject the same local bus events
-            // used after a grant, then measure only the effective projected output.
+            // for a remote stroke, then measure only the effective projected output.
             var player = new { RawEncoded = driver };
             var owner = new FusionPlayer
             {
@@ -90,6 +90,10 @@ internal static class RigTests
             rig.Sample(session, owner, 1100);
             Check(rig.Motor == Direction.Neutral && rig.Length == 2.9f, "stop");
             bus.Emit(new DriveWinch(truck, attached.Cable, 8, Direction.Out, 1550));
+            rig.Sample(session, owner, 1125);
+            Check(rig.Motor == Direction.Neutral && rig.Length == 2.9f, "a late pulse cannot reverse a stopped motor");
+            bus.Emit(new Control(truck, attached.Cable, 9, rider));
+            bus.Emit(new DriveWinch(truck, attached.Cable, 9, Direction.Out, 1550));
             rig.Sample(session, owner, 1150);
             Check(rig.Motor == Direction.Out && rig.TryRead(truck, out var reel) && reel.LengthM == 3, "pay");
             bus.Emit(new CrewState(driver, Mode.Walking, truck, default, -1, origin));

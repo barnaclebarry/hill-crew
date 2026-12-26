@@ -144,6 +144,9 @@ public sealed class GameSession : IDisposable
     private void Dispatch(Input input)
     {
         if (host == null) return;
+        // Opening Tools can change the input map halfway through the same sample.
+        // Preserve key-up events so a held lever always returns to neutral.
+        if (input.Held && hooks?.PortableUiActive == true) return;
         if (input.Held && input.Kind == ActionKind.Plant &&
             host.Bus.GetService(typeof(IPortablePort)) == null)
         {
