@@ -34,7 +34,7 @@ public partial class PlayerWindow : Window
         Viewport.Child = course;
         accent = BrushFor(player == 1 ? "#66DFCC" : "#FFC060");
         Mark.Background = Summit.Fill = Bar.Foreground = accent;
-        Title = $"Hill Crew   ·   Player {player}   /   Local practice";
+        Title = $"Hill Crew   ·   Player {player}   /   Simulated yard";
         No.Text = "0" + player;
         Role.Text = "Player " + player;
         Icon = new DrawingImage(new GeometryDrawing(accent, null, Summit.Data));
@@ -50,7 +50,7 @@ public partial class PlayerWindow : Window
             "Drag / wheel   Orbit / zoom       F8         Center view\n" +
             "F5             Reset both         F9 / Esc   Close help\n\n" +
             "Letter actions also work with Ctrl, as in the mod.";
-        Footer.Text = "Hill Crew   /   Two-player practice";
+        Footer.Text = "Test yard   /   Simulated trucks and cable";
         SetFocus();
         Activated += (_, _) => SetFocus();
         Deactivated += (_, _) => { Clear(); SetFocus(); };
@@ -176,7 +176,7 @@ public partial class PlayerWindow : Window
     internal void Loading(string stage, double elapsed)
     {
         Stage.Text = stage;
-        Time.Text = $"Local game pair   /   {Math.Floor(elapsed)} s elapsed";
+        Time.Text = $"Custom test yard   /   {Math.Floor(elapsed)} s elapsed";
         Bar.Value = Math.Min(96, 100 * (1 - Math.Exp(-elapsed / 33)));
         Headline.Text = player == 2 ? "Try riding together" : "Take the wheel";
         Hint.Text = player == 2
@@ -210,7 +210,7 @@ public partial class PlayerWindow : Window
             Reset.IsEnabled = true;
             Reset.Opacity = 1;
             Footer.Text = "WASD   Move        Drag   Orbit        Wheel   Zoom        F8   Center";
-            Session.Text = "LOCAL PRACTICE   /   2 PLAYERS";
+            Session.Text = "TEST YARD   /   SIMULATED TRUCKS";
         }
         if (seen?.Round != now.Round)
         {

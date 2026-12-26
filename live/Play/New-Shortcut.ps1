@@ -57,7 +57,7 @@ if (Test-Path -LiteralPath $icon) {
 $link.TargetPath=$shell
 $link.Arguments=$arguments
 $link.WorkingDirectory=$root
-$link.Description='Two local Hill Crew practice windows. Tab switches players. F5 resets both.'
+$link.Description='Simulated Hill Crew test yard. Tab switches players. F5 resets both.'
 $link.IconLocation="$icon,0"
 $link.Save()
 $check=$ws.CreateShortcut($file)

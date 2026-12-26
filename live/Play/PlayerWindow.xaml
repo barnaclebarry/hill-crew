@@ -86,7 +86,7 @@
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,34">
                     <Path x:Name="Summit" HorizontalAlignment="Center" Fill="#FFBA58"
                           Data="M 0 31 L 19 4 27 15 38 0 61 31 52 31 38 12 31 21 38 31 29 31 19 16 9 31 Z"/>
-                    <TextBlock Text="HILL CREW" HorizontalAlignment="Center" FontSize="33" FontFamily="Segoe UI Black" Margin="0,5,0,0"/>
+                    <TextBlock Text="HILL CREW TEST YARD" HorizontalAlignment="Center" FontSize="30" FontFamily="Segoe UI Black" Margin="0,5,0,0"/>
                     <TextBlock x:Name="Stage" HorizontalAlignment="Center" FontSize="17" FontWeight="SemiBold" Margin="0,12,0,0"/>
                     <ProgressBar x:Name="Bar" Margin="0,18,0,14" Width="300" Height="4" BorderThickness="0" Background="#345C5E" Foreground="#FFBA58"/>
                     <TextBlock x:Name="Time" HorizontalAlignment="Center" Foreground="#C5DAD7" FontSize="13"/>
