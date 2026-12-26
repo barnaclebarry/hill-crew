@@ -3,6 +3,7 @@
 # fixed Unity key. No game object is placed, rotated or moved by the observer.
 . "$PSScriptRoot/Load.ps1"
 . "$PSScriptRoot/Placement.ps1"
+. "$PSScriptRoot/Ride.ps1"
 function Test-RescuePoint($Point) {
     if (!$Point) { return $false }
     foreach ($axis in 'x','y','z') {
@@ -158,6 +159,7 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
         $start=Get-FieldPair $Dir
         $plan=New-RescuePlan $start $Driver $survey -Portable:($Until -eq 'Portable')
         $walker=$plan.walker
+        $plan.home=$start[$walker].current
         [IO.File]::WriteAllText("$Dir/plan.json",($plan | ConvertTo-Json -Depth 6 -Compress))
         if (!(Test-RescuePair $start $plan)) { throw 'No matching crew and stock readback at the cabin.' }
         Save-RescueCheckpoint $Dir 'parked' $start
@@ -204,6 +206,10 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
         if ($Until -eq 'Clip') { return $summary }
         $stage='loaded winch'
         $summary.loadedWinch=Invoke-LoadedWinch $Dir $plan
+        if ($Until -eq 'Drive') {
+            $stage='board, drive and return'
+            $summary.passengerDrive=Invoke-RescueDrive $Dir $plan
+        }
         return $summary
     } catch {
         $failure=@{stage=$stage; failure=$_.Exception.Message; pair=(Get-FieldPair $Dir $walker)}

@@ -295,6 +295,30 @@ try {
         }
         Assert-Route ((Measure-LoadedStroke $rows $plan Extending .01).toM -gt 6) 'stock payout into slack'
         $json=$pair|ConvertTo-Json -Depth 9 -Compress
+        $ride=$json|ConvertFrom-Json -Depth 9 -AsHashtable
+        $plan.home=$ride[$walker].current
+        foreach ($v in $ride.Values) {
+            foreach ($vehicle in $v.cars) {
+                $vehicle.stock.right=@{x=1;y=0;z=0}
+                $vehicle.stock.facing=@{x=0;y=0;z=1}
+                $vehicle.cable.id=0
+                $vehicle.stock.cable.attached=$false
+            }
+            $rider=Get-FieldPerson $v $plan.people[$walker]
+            $rider.x=(Get-RescueCar $v $plan).x+1.55
+        }
+        Assert-Route (Test-BoardApproach $ride $plan) "$driver passenger door reached"
+        $rider.x+=2
+        Assert-Route (!(Test-BoardApproach $ride $plan)) 'reject distant door in one view'
+        foreach ($v in $ride.Values) {
+            $rider=Get-FieldPerson $v $plan.people[$walker]
+            $rider.x=(Get-RescueCar $v $plan).x+.85
+            $rider.seated=$true
+        }
+        $ride[$walker].mode='Riding'
+        Assert-Route (!(Test-RescueRide $ride $plan)) 'rider in wrong truck'
+        $ride[$walker].current=$plan.truck
+        Assert-Route (Test-RescueRide $ride $plan) "$driver retains the wheel"
         foreach ($change in @({$v.run='another'},{$v.pid++},{$v.me++},{$car.id++},{$car.cable.generation++},
             {$v.rig.prompt=$false},{$car.cable.id++},{$car.stock.cable.end.x+=.3},
             {$car.stock.cable.socketLocal.y+=.3},{$car.stock.cable.fixedPoint=$false},{$car.stock.cable.attached=$false},
