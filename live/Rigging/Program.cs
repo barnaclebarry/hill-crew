@@ -97,6 +97,7 @@ internal static class Program
         public void Start(int op = 1)
         {
             Attach();
+            if (op == 1) Bus.Emit(new Input(ActionKind.ReelIn,true));
             Bus.Emit(new Control(Rig,7,11,op));
             Bus.Emit(new DriveWinch(Rig,7,11,Direction.In,1410));
         }
@@ -214,15 +215,21 @@ internal static class Program
         using (var f = new Fixture())
         {
             f.Reel();
-            f.Bus.Emit(new DriveWinch(Rig,7,11,Direction.Out,1540));
+            f.Bus.Emit(new Input(ActionKind.ReelIn,false));
+            f.Bus.Emit(new DriveWinch(Rig,7,11,Direction.Neutral,1540));
+            f.Bus.Emit(new Control(Rig,7,0,0));
+            f.Decide(new Intent(ActionKind.Stop,Rig,Ref:11,Cable:7));
+            f.Bus.Emit(new Input(ActionKind.PayOut,true));
+            f.Bus.Emit(new Control(Rig,7,12,1));
+            f.Bus.Emit(new DriveWinch(Rig,7,12,Direction.Out,1540));
             f.Samples++;
             f.Cable = f.Cable with { LengthM = 9.75f };
             f.At(1270);
             Check(f.Results["rig-pay-out"],"observed extend");
             f.Bus.Emit(new Input(ActionKind.PayOut,false));
-            f.Bus.Emit(new DriveWinch(Rig,7,11,Direction.Neutral,1670));
+            f.Bus.Emit(new DriveWinch(Rig,7,12,Direction.Neutral,1670));
             f.Bus.Emit(new Control(Rig,7,0,0));
-            f.Decide(new Intent(ActionKind.Stop,Rig,Ref:11,Cable:7));
+            f.Decide(new Intent(ActionKind.Stop,Rig,Ref:12,Cable:7));
             f.At(1520);
             Check(!f.Results.ContainsKey("rig-stop"),"no new driver sample");
             f.Samples++;
