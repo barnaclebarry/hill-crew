@@ -208,9 +208,11 @@ public sealed class NativeWinchPort : IWinchPort
 
     public bool TryDetach(Truck truck, uint cable)
     {
+        // Reserve this exact cable for one outgoing ReleaseWinch edge. A
+        // direct DetachOwnWinch on a guest only changed its predicted copy.
         if (cable == 0 || !active.TryGetValue(truck, out var old) || old.Id != cable ||
-            !Sample(truck, out var winch, out var current) || current.Cable != cable ||
-            old.ReleasingUntil > Now || !Issue(winch, "DetachOwnWinch")) return false;
+            !Sample(truck, out _, out var current) || current.Cable != cable ||
+            old.ReleasingUntil > Now) return false;
         active[truck] = old with { ReleasingUntil = Now + IssueTimeoutMs };
         return true;
     }
