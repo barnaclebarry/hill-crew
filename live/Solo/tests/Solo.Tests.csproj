@@ -7,9 +7,10 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);HILLCREW_SOLO_FIXTURE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs;../SoloTest.cs;../Departure.cs;../UnityKey.cs;../../Probe/NativePermit.cs;../../Contract/*.cs;../../Checks/People.cs;../../Checks/Rigging.cs" />
+    <Compile Include="Program.cs;../SoloTest.cs;../Departure.cs;../UnityKey.cs;../../Probe/NativePermit.cs" />
     <Reference Include="Runtime.Tests" HintPath="$(RuntimePath)" />
   </ItemGroup>
 </Project>

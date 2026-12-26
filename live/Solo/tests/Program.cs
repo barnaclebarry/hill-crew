@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -59,14 +60,47 @@ internal static class Program
         count++;
     }
 
+    private static void Stamp(string path,string token,DateTime issued)
+    {
+        File.WriteAllText(path,token);
+        File.SetLastWriteTimeUtc(path,issued);
+    }
+
+    // Automatic file timestamps can lag the high-resolution UTC read used by
+    // Departure and SoloTest. Wait for a representable instant after readiness,
+    // before the next synthetic frame. Never change the production clock or gate.
+    private static void RequestAfterReady(string folder,string marker)
+    {
+        var path=Path.Combine(folder,marker);
+        var ready=DateTime.UtcNow;
+        File.WriteAllText(path,Id);
+        var budget=Stopwatch.StartNew();
+        do
+        {
+            File.SetLastWriteTimeUtc(path,DateTime.UtcNow);
+            var stored=File.GetLastWriteTimeUtc(path);
+            if (stored>=ready)
+            {
+                while (DateTime.UtcNow<stored && budget.ElapsedMilliseconds<3000) Thread.Sleep(5);
+                if (stored<=DateTime.UtcNow) return;
+            }
+            Thread.Sleep(5);
+        } while (budget.ElapsedMilliseconds<3000);
+        throw new InvalidOperationException("Synthetic request timestamp outside readiness window");
+    }
+
     private static SoloPermit New(string dir,out string folder)
     {
         string root=Path.Combine(dir,"HillCrew","Lab","native");
         folder=Path.Combine(root,Id);
         Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(root,"active.txt"),Id);
-        File.WriteAllText(Path.Combine(folder,"armed.txt"),Id);
-        return new SoloPermit(NativePermit.Find(dir,null));
+        // Both supervisor markers predate the session, as they do on a real launch.
+        var issued=DateTime.UtcNow.AddSeconds(-10);
+        Stamp(Path.Combine(root,"active.txt"),Id,issued);
+        Stamp(Path.Combine(folder,"armed.txt"),Id,issued);
+        var native=NativePermit.Find(dir,null);
+        Test(native!=null,"synthetic native permit unavailable");
+        return new SoloPermit(native);
     }
 
     private sealed class Ground : IFootGround
@@ -98,9 +132,11 @@ internal static class Program
         Test(!Departure.Loaded("Player5"),"wrong in-memory profile");
         OverlandSaver.CurrentProfileSave=new { Header=new {Name="Player5"} };
         Keyboard.current.anyKey.isPressed=true;
-        try { new UnityKey(Keyboard.current); Test(false,"key held"); }
-        catch (InvalidOperationException) { Test(true,"held key refused"); }
+        bool heldRejected=false;
+        try { new UnityKey(Keyboard.current); }
+        catch (InvalidOperationException) { heldRejected=true; }
         finally { Keyboard.current.anyKey.isPressed=false; }
+        Test(heldRejected,"held key refused");
         try { new UnityKey.Chord(ActionKind.ReelIn); Test(false,"motor chord"); }
         catch (ArgumentOutOfRangeException) { Test(true,"motor key refused"); }
         var partial=new UnityKey.Chord(ActionKind.Exit);
@@ -109,23 +145,28 @@ internal static class Program
         partial.Release();
         Test(!Keyboard.current.eKey.isPressed && !Keyboard.current.leftCtrlKey.isPressed,"interrupted chord released");
         var path=Path.Combine(folder,"solo.txt");
-        var ready=DateTime.UtcNow.AddSeconds(-1);
+        var issued=DateTime.UtcNow.AddSeconds(-3);
+        var ready=issued.AddSeconds(-3);
         Test(!gate.Exists && !gate.Claim(ready),"default inert");
         foreach (string bad in new[]{Id.ToUpperInvariant(),Id+"\n",Id[..31],new string('0',32)})
         {
-            File.WriteAllText(path,bad);
+            Stamp(path,bad,issued);
             Test(!gate.Claim(ready),"exact one-use token");
         }
-        File.WriteAllText(path,Id);
-        File.SetLastWriteTimeUtc(path,ready.AddSeconds(-1));
+        Stamp(path,Id,ready.AddSeconds(-3));
         Test(!gate.Claim(ready),"prearmed");
+        Stamp(path,Id,issued);
+        var coarse=File.GetLastWriteTimeUtc(path);
+        Test(!gate.Claim(coarse.AddMilliseconds(16)),"one coarse clock tick before ready refused");
+        File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddMinutes(1));
+        Test(!gate.Claim(ready),"future request refused");
         File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddSeconds(-60));
         Test(!gate.Claim(ready.AddMinutes(-5)),"expired");
         for (int i=0;i<100;i++) gate.Signal(i%2==0 ? Guard.Session : Guard.Ready);
         string[] transitions=File.ReadAllLines(Path.Combine(folder,"solo-state.txt"));
         Test(transitions.Length==64 && transitions.All(t=>t=="session" || t=="ready"),"bounded fixed diagnostics");
-        File.WriteAllText(path,Id);
-        Test(gate.Claim(ready) && gate.Valid(),"fresh explicit arm");
+        Stamp(path,Id,issued);
+        Test(gate.Claim(File.GetLastWriteTimeUtc(path)) && gate.Valid(),"fresh explicit arm at readiness boundary");
         var second=new SoloPermit(NativePermit.Find(dir,null));
         Test(!second.Claim(ready),"one claim across instances");
         File.WriteAllText(path,"off");
@@ -245,7 +286,7 @@ internal static class Program
         int keys=InputControlExtensions.Presses;
         Frame(); Frame();
         Test(Status()=="lobby" && !depart.Requested && InputControlExtensions.Presses==keys,"depart is opt in");
-        File.WriteAllText(Path.Combine(folder,"depart.txt"),Id);
+        RequestAfterReady(folder,"depart.txt");
         Frame();
         Test(Keyboard.current.enterKey.isPressed && InputControlExtensions.Presses==keys+1,"one focused enter");
         Application.isFocused=false;
@@ -260,19 +301,22 @@ internal static class Program
         Test(Status()=="ready" && actions.Count==0,"reacquire after transitions");
         var walker=session.Host.Module<WalkerModule>();
         object original=Live.Get(walker,"input");
-        File.WriteAllText(Path.Combine(folder,"solo.txt"),Id);
+        RequestAfterReady(folder,"solo.txt");
         string result=Path.Combine(folder,"solo-result.txt");
         bool lease=false;
         for(int i=0;i<500 && !File.Exists(result);i++)
         {
+            // Advance both the physics replay and the recipe by the same 40 ms.
+            // Real file creation time remains independent of simulated motion.
+            arm.FrameMillis=i*40L;
             Frame();
+            if (i==0) Test(arm.Claimed,"fresh solo marker must be claimed on the next frame");
             if (ReferenceEquals(Live.Get(walker,"input"),trial))
             {
                 lease=true;
                 Test(Live.Get(session,"self") is CrewState { Mode:Mode.Walking },"lease is on-foot only");
                 if (interrupt) { File.WriteAllText(Path.Combine(folder,"solo.txt"),"off"); Frame(); break; }
             }
-            Thread.Sleep(18);
         }
         Test(File.Exists(result),"terminal result");
         string outcome=File.ReadAllText(result).Trim();
@@ -300,7 +344,10 @@ internal static class Program
 
     public static void Main(string[] args)
     {
-        var dir=args.Single();
+        var dir=Path.GetFullPath(args.Single());
+        Test(typeof(ILiveCheck).Assembly==typeof(GameSession).Assembly &&
+            typeof(PeopleCheck).Assembly==typeof(GameSession).Assembly &&
+            typeof(Rigging).Assembly==typeof(GameSession).Assembly,"use the runtime assembly's live checks");
         Policy(Path.Combine(dir,"policy"));
         Trial(Path.Combine(dir,"complete"),false);
         Trial(Path.Combine(dir,"interrupt"),true);

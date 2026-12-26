@@ -25,7 +25,14 @@ internal sealed class SoloPermit
     private readonly string marker, progress, result;
     private DateTime issued;
     private readonly Stopwatch elapsed = new();
+#if HILLCREW_SOLO_FIXTURE
+    // Only the offline runner has a synthetic frame clock. Marker freshness,
+    // absolute expiry and revocation still use the real filesystem and UTC.
+    internal long? FrameMillis { get; set; }
+    internal long Millis => FrameMillis ?? elapsed.ElapsedMilliseconds;
+#else
     internal long Millis => elapsed.ElapsedMilliseconds;
+#endif
     internal bool Claimed { get; private set; }
     internal SoloPermit(NativePermit native, bool departure=false)
     {
