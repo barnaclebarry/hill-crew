@@ -30,7 +30,6 @@ public sealed class GameSession : IDisposable
     private string status = "Waiting for a session";
     private string notice = "";
     private CrewState? self;
-    private Truck lastRig;
     private CrewHost host;
     private SeatModule seats;
     private WalkerModule walker;
@@ -114,7 +113,6 @@ public sealed class GameSession : IDisposable
             if (left.Player == world.Me) self = null;
             cables.Remove(left.Home);
             control.Remove(left.Home);
-            if (lastRig == left.Home) lastRig = default;
         });
         bus.On<WinchReadback>(w => cables[w.Truck] = w);
         bus.On<Control>(c =>
@@ -126,7 +124,6 @@ public sealed class GameSession : IDisposable
         {
             if (d.Request.Sender != world.Me) return;
             if (!d.Accepted) { Inform(d.Reason); return; }
-            if (d.Request.Intent.Kind == ActionKind.Clip) lastRig = d.Request.Intent.Truck;
         });
         host.Start();
         if (!host.Complete) throw new InvalidOperationException("Incomplete crew modules");
@@ -318,9 +315,7 @@ public sealed class GameSession : IDisposable
             string door = seats.CanExit is false ? "Stop and check door clearance" : $"{Key(ActionKind.Exit)} get out";
             lines.Add(actor.Mode == Mode.Riding ? $"{door}     {Key(ActionKind.ReturnHome)} recover" : door);
         }
-        var rig = actor.Current;
-        if (actor.Mode == Mode.Walking && cables.TryGetValue(lastRig, out var prior) && prior.Attached) rig = lastRig;
-        foreach (var item in control.Values) if (item.Operator == world.Me) { rig = item.Truck; break; }
+        var rig = winch.SelectedTruck;
         if (cables.TryGetValue(rig, out var w) && w.Attached)
         {
             string flags = w.Stalled ? "   STALLED" : w.Slipping ? "   SLIPPING" : "";
@@ -376,7 +371,6 @@ public sealed class GameSession : IDisposable
             hooks = null;
             self = null;
             notice = "";
-            lastRig = default;
             world = default;
             control.Clear();
             cables.Clear();
