@@ -324,7 +324,6 @@ namespace HillCrew.Tests.Winch
             bus.Emit(new ExitCheck(T1,0,true,new Vec(1,0,0)));
             bus.Emit(new Intent(ActionKind.Exit,T1));
             Check(current.Mode == Mode.Walking, "solo on foot");
-            bus.Emit(new Input(ActionKind.RequestControl,true));
             bus.Emit(new Input(ActionKind.ReelIn,true));
             Check(d.MergeInput(T1,7,default,1001) == pull, "solo operation");
             bus.Emit(new Intent(ActionKind.ReturnHome,T1));

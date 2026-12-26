@@ -95,20 +95,18 @@ internal static partial class Program
         d.Cable = 77;
         p.Tap(ActionKind.Exit);
         trip.Advance(8);
-        trip.Board(false);
-        trip.Access();
+        trip.Board();
         p.Key(ActionKind.ReelIn, true);
         trip.Advance(6);
         var first = d.Drives.Last(x => x.Direction == Direction.In);
         p.Mute = true;
         p.Key(ActionKind.ReelIn, false);
         trip.Assert(d.Buttons(first.ExpiresLocalMs - 1).AttachAndPullWinch &&
-            d.Buttons(first.ExpiresLocalMs) == default && d.Cable == 77, "lost Stop expires at exactly 400 ms and leaves cable attached");
+            d.Buttons(first.ExpiresLocalMs) == default && d.Buttons(first.ExpiresLocalMs + 1) == default && d.Cable == 77, "lost Stop expires at exactly 400 ms and leaves cable attached");
         d.Bus.Emit(first with { ExpiresLocalMs = first.ExpiresLocalMs + 400 });
         trip.Assert(d.Buttons(first.ExpiresLocalMs + 1) == default, "late pulse cannot revive the expired grant");
         p.Mute = false;
         trip.Advance(24);
-        trip.Access();
         p.Key(ActionKind.PayOut, true);
         trip.Advance();
         d.Winch.Suspend();
@@ -117,14 +115,12 @@ internal static partial class Program
         p.Key(ActionKind.PayOut, false);
         d.Winch.Resume();
         trip.Advance();
-        trip.Access();
         p.Key(ActionKind.ReelIn, true);
         trip.Advance();
         var stock = new WinchButtons(false, false, true);
         trip.Assert(d.Buttons(d.Bus.Current.NowMs, stock) == stock, "stock driver release always wins");
         p.Key(ActionKind.ReelIn, false);
         trip.Advance();
-        trip.Access();
         p.Key(ActionKind.PayOut, true);
         trip.Advance();
         p.Linked = d.Linked = false;

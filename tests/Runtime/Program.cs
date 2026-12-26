@@ -186,7 +186,8 @@ internal static partial class Program
         Tap(K.cKey);
         Assert(winch.Clips == 1 && winch.WinchIsAttached && Session.Host.Module<HookModule>().Preview == null,
             "sole driver commits a real adapter clip to a simulated stock endpoint");
-        Tap(K.rKey);
+        Assert(Session.Lines().Any(x => x.Contains("reel") && x.Contains("pay out")) &&
+            !Session.Lines().Any(x => x.Contains("request winch")), "direct winch actions appear on connection");
         K.leftBracketKey.isPressed = true;
         Frame();
         Assert(Sample(Local).Buttons.Mask == 10, "held pull writes only its network bit");
@@ -197,7 +198,7 @@ internal static partial class Program
         Frame();
         Assert(Sample(Local).Buttons.Mask == 2, "no restart when focus returns with key held");
         K.leftBracketKey.isPressed = false;
-        Frame(); Tap(K.rKey);
+        Frame();
         K.rightBracketKey.isPressed = true;
         Frame();
         Assert(Sample(Local).Buttons.Mask == 34, "pay out preserves stock lights");

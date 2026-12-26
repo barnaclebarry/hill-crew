@@ -60,36 +60,17 @@ internal static partial class Program
             Check(true, $"P{Driver.Me} driving | {what}");
         }
 
-        public void Board(bool deny)
+        public void Board()
         {
             Rider.Duplicate = true;
             Rider.Tap(ActionKind.Board);
             Advance();
-            Assert(Driver.Seats.Prompt?.Request.Intent.Kind == ActionKind.Board, "one driver prompt, duplicated packets");
-            Driver.Tap(deny ? ActionKind.Deny : ActionKind.Approve);
-            Advance();
             Rider.Duplicate = false;
-            if (deny)
-            {
-                Assert(Rider.Self.Mode == Mode.Walking && Rider.Body && Driver.Seats.Prompt == null, "denial keeps the walker outside");
-                return;
-            }
             Assert(Rider.Self.Mode == Mode.Riding && Rider.Self.Current == Driver.Home && Rider.Self.Seat == 1 &&
                 Driver.People[Rider.Me] == Rider.Self, "passenger reservation agrees");
             Assert(Rider.Parked && !Driver.Parked && Rider.Following == Driver.Home && !Rider.Body &&
                 Rider.Seats.SuppressDriving && !Driver.Seats.SuppressDriving, "only the passenger home is parked, driving and camera separated");
             Assert(Driver.Humans[Rider.Me].Seated && Rider.Humans[Rider.Me].Seated, "seat pose on both clients");
-        }
-
-        public void Access()
-        {
-            Rider.Tap(ActionKind.RequestControl);
-            Advance();
-            Assert(Driver.Seats.Prompt?.Request.Intent.Kind == ActionKind.RequestControl, "driver must approve winch control");
-            Driver.Tap(ActionKind.Approve);
-            Advance();
-            Assert(Rider.Grants[Driver.Home].Operator == Rider.Me && Driver.Grants[Driver.Home] == Rider.Grants[Driver.Home],
-                "matching grant and cable at both endpoints");
         }
 
         public void Dispose() { One.Dispose(); Two.Dispose(); }
@@ -107,8 +88,14 @@ internal static partial class Program
         trip.Advance(8);
         trip.Assert(passenger.Self.Mode == Mode.Walking && passenger.Body && passenger.LookingAtWalker &&
             passenger.Humans[rider].Pieces.Length >= 10 && !vehicle.Humans[rider].Seated, "articulated walker visible locally and remotely");
-        trip.Board(true);
-        trip.Board(false);
+        trip.Speed = 2;
+        trip.Advance();
+        passenger.Tap(ActionKind.Board);
+        trip.Advance();
+        trip.Assert(passenger.Self.Mode == Mode.Walking && passenger.Body, "moving truck refuses boarding");
+        trip.Speed = 0;
+        trip.Advance();
+        trip.Board();
         trip.Speed = 2;
         trip.Advance();
         passenger.Tap(ActionKind.Exit);
@@ -137,10 +124,10 @@ internal static partial class Program
             vehicle.Cable != 0 && passenger.Lines.Count == 0 && vehicle.Lines.Count == 0, "one clip on driver, reliable cable readback retires both previews");
         passenger.Key(ActionKind.ReelIn, true);
         trip.Advance();
-        trip.Assert(vehicle.Buttons(vehicle.Bus.Current.NowMs) == default, "cannot operate before consent");
-        passenger.Key(ActionKind.ReelIn, false);
-        trip.Access();
-        passenger.Key(ActionKind.ReelIn, true);
+        trip.Assert(passenger.Grants.TryGetValue(vehicle.Home, out var stroke) && stroke.Operator == passenger.Me &&
+            vehicle.Grants[vehicle.Home] == stroke && stroke.Cable == vehicle.Cable &&
+            vehicle.Buttons(vehicle.Bus.Current.NowMs).AttachAndPullWinch,
+            "a single press operates the matching cable on both clients without driver input");
         trip.Advance(30);
         trip.Assert(vehicle.Buttons(vehicle.Bus.Current.NowMs) == new WinchButtons(true, false, false) &&
             vehicle.Drives.Count(d => d.Direction == Direction.In) >= 4, "hold sends repeated pull while driver has steering");
@@ -159,7 +146,7 @@ internal static partial class Program
         trip.Assert(vehicle.Detaches == 1 && vehicle.Cable == 0 && !passenger.Readings[vehicle.Home].Attached, "one explicit detach");
         trip.Walk(0, -1, 102);
         trip.Walk(-1, 0, 10);
-        trip.Board(false);
+        trip.Board();
         foreach (float distance in new float[] { 50, 250, 1000 })
         {
             trip.Position = new Vec(0, 0, distance);
