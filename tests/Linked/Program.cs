@@ -136,7 +136,7 @@ internal static partial class Program
             Check(d.Read("clip") == "0" && p.Read("preview") == "clip", "no automatic clip on a replacement");
         }
         Tap(p, "c"); Advance(6);
-        Check(d.Read("clip") == "1" && p.Read("clip") == "0" && p.Read("hud").Contains("Cable"), "only input owner commits clip and reports cable");
+        Check(d.Read("clip") == "1" && p.Read("clip") == "0" && p.Read("hud").Contains($"P{driver} cable"), "only input owner commits clip and reports cable");
         p.Key("companion", true); Advance(2);
         Check(p.Read("hud").Contains("paused"), "native foreground vetoes stale Unity focus at startup");
         p.Key("focus", false); Advance(2);

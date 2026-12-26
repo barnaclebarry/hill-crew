@@ -114,7 +114,13 @@ namespace UnityEngine
             if ((uint)index >= positionCount) throw new ArgumentOutOfRangeException();
         }
     }
-    public class Rigidbody { public Vector3 linearVelocity { get; set; } }
+    public class Rigidbody
+    {
+        public Vector3 linearVelocity { get; set; }
+        public Vector3 position;
+        public bool isKinematic;
+        public int GetInstanceID() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+    }
 }
 
 namespace UnityEngine.InputSystem
@@ -306,7 +312,13 @@ namespace Il2Cpp
     public sealed class VehicleWinchSystem
     {
         public int GetInstanceID() => 73;
-        public bool IsStaticAnchor => true;
+        public bool IsStaticAnchor => !WorldAnchorPoints[0].IsRigidbody;
+        public string WinchState => !WinchIsAttached ? "Disabled" :
+            IsStaticAnchor ? "AttachedToStaticObject" : "AttachedToMovableObject";
+        public object WinchedMovableObjectRigidbody => IsStaticAnchor ? null : new {
+            Object = WorldAnchorPoints[0].Collider.Parent, Rigidbody = WorldAnchorPoints[0].Collider.attachedRigidbody };
+        public static Vector3 ToWorld(Rigidbody rb, Vector3 p) =>
+            new(rb.position.x+p.x, rb.position.y+p.y, rb.position.z+p.z);
         public Rigidbody carRigidbody = new();
         public static Vector3 ToLocal(Rigidbody rb, Vector3 world) => world; // Identity body in this projection
         public FusionPlayer fusionPlayer { get; set; }
@@ -316,6 +328,7 @@ namespace Il2Cpp
         public sealed class AnchorCollider : Collider
         {
             public NetworkObject Parent;
+            public Rigidbody attachedRigidbody;
             public object GetComponentInParent(Type t) => t == typeof(NetworkObject) ? Parent : null;
         }
         public sealed class Anchor
@@ -329,7 +342,7 @@ namespace Il2Cpp
         public bool WinchIsAttached, IsStalled, IsSlipping;
         public float MaxRopeLength = 24, MaxWinchRange = 22, RopeLength = 1.5f, NormalizedTension = .21f;
         public Vector3 WinchAttachPointInCar => CarWinchPoints[0].position;
-        public Vector3 WinchAnchorPoint => WorldAnchorPoints[0].Position;
+        public Vector3 WinchAnchorPoint => IsStaticAnchor ? WorldAnchorPoints[0].Position : new Vector3(0,.9433594f,0);
         public int Clips, Releases;
         public bool IsAnchorInRange(Anchor point, Vector3 pos) => point == WorldAnchorPoints[0];
         public int UpdatePotentialAnchorPoints(Transform socket, bool filterByCameraForwardDirection, Vector3 cameraForward)

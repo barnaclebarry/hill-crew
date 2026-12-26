@@ -69,7 +69,7 @@ internal static partial class Program
             p.Key("wKey", true); Next(52); p.Key("wKey", false); Next(14);
             Check(p.Read("preview") == "clip", "reach");
             Tap(p, "c"); Next(17);
-            Check(d.Read("clip") == cycle.ToString() && p.Read("clip") == "0" && p.Read("hud").Contains("Cable"), "one owner clip");
+            Check(d.Read("clip") == cycle.ToString() && p.Read("clip") == "0" && p.Read("hud").Contains($"P{driver} cable"), "one owner clip");
             p.Key("leftBracketKey", true); Next(15);
             for (int t = 0; t < 240; t++) { Next(); Check(d.Read("bits") == "10", "unexpected loss of reel"); }
             if ((cycle % 3) == 0)

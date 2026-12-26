@@ -91,7 +91,11 @@ public static class Client
         {
             var portable = new NetworkObject { Id = new { Raw = 202u } };
             MapNetworkManager.Instance.PlayerRefToPortableWinchAnchorNetworkObject.Add(new PlayerRef(driver), portable);
-            Truck(driver).vehicleBase.winch.WorldAnchorPoints[0].Collider.Parent = portable;
+            var anchor = Truck(driver).vehicleBase.winch.WorldAnchorPoints[0];
+            anchor.IsRigidbody = true;
+            anchor.Collider.Parent = portable;
+            anchor.Collider.attachedRigidbody = new Rigidbody {
+                isKinematic = true, position = new Vector3(anchor.Position.x, anchor.Position.y-.943f, anchor.Position.z) };
         }
         JoofOTHFramework.HillNet.Route = route;
         Mod.TimeSource = () => clock;
@@ -107,7 +111,11 @@ public static class Client
         {
             var portable = new NetworkObject { Id = new { Raw = 203u } };
             MapNetworkManager.Instance.PlayerRefToPortableWinchAnchorNetworkObject[new PlayerRef(driver)] = portable;
-            Truck(driver).vehicleBase.winch.WorldAnchorPoints[0].Collider.Parent = portable;
+            var anchor = Truck(driver).vehicleBase.winch.WorldAnchorPoints[0];
+            anchor.IsRigidbody = true;
+            anchor.Collider.Parent = portable;
+            anchor.Collider.attachedRigidbody = new Rigidbody {
+                isKinematic = true, position = new Vector3(anchor.Position.x, anchor.Position.y-.943f, anchor.Position.z) };
             return;
         }
         if (name == "driverLeft")
