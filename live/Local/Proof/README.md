@@ -38,6 +38,15 @@ Each run folder under `%LOCALAPPDATA%/HillCrew/Field/27598189/runs` is private. 
 
 `RECORDED` means the stored observations passed the offline comparisons. The command never changes a verdict or starts a game. The first mismatch stops the comparison. A failed paired exercise also records the failing stage and pair in `divergence.json`.
 
-The cabin profile starts with one usable and one equipped portable anchor. Cancel must preserve both counts and create no object. Confirm must use the same item once, create one registered object at the candidate and leave the equipped count at one. A disabled repeat with zero available is the exhausted inventory case. Replacement and a rejected terrain point remain separate tests.
+The cabin profile starts with one usable and one equipped portable anchor. Cancel must preserve both counts and create no object. Confirm must use the same item once, create one registered object at the candidate and leave the equipped count at one. A disabled repeat with zero available is the exhausted inventory case. It leaves replacement untested.
 
 The tree endpoint is a fixed world point. For portable pulls the stock system stores a local point on a registered rigidbody. The checks require that body to remain kinematic and still, and its world projection to match the selected target. The server must move the dynamic truck toward the endpoint under tension, with zero throttle and no slip. The tests distinguish an isolated stall during a pull from sustained failure to move or return to neutral. Loopback evidence cannot establish online behavior.
+
+## Optional invalid ground exercise
+
+```powershell
+./live/Local/Start.ps1 -Stock -InvalidGround
+./live/Local/Start.ps1 -Rescue -Driver Host -Until Portable -InvalidGround
+```
+
+These are separate refusal runs. The observer follows the same Unity pointer and submit bindings in both games. Keep the keyboard and mouse free. The stock checks must reject the same in-view hit on at least three recent frames before the exercise can press Submit. A refusal requires one stock confirmation, the placement preview still open and no charges or objects before and after Cancel. Both runs cancel and report `UNRUN` if no invalid hit can be confirmed. No game validator is invoked by the observer.

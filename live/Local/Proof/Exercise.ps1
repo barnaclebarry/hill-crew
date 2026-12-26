@@ -138,14 +138,19 @@ function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Ti
 function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
         [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return',
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
-            'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools')][string]$Action) {
+            'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
-    $tools=$Action -cin 'choose-anchor','confirm-anchor','cancel-tools'
+    $tools=$Action -cin 'choose-anchor','confirm-anchor','cancel-tools','probe-ground'
+    if (($Action -ceq 'probe-ground' -and $mode -cne 'RescueGround') -or
+        ($mode -ceq 'RescueGround' -and $Action -cnotin 'exit','plant','choose-anchor','probe-ground','cancel-tools')) {
+        throw 'No such control in this exercise.'
+    }
     $snapshot=if ($tools) { Get-FieldPair $Dir $Role } else { Get-FieldPair $Dir }
-    if ($tools -and (!$snapshot -or $mode -cne 'Rescue' -or $snapshot[$Role].mode -cne 'Walking' -or !$snapshot[$Role].tools.active)) {
+    if ($tools -and (!$snapshot -or $mode -cnotin 'Rescue','RescueGround' -or
+        $snapshot[$Role].mode -cne 'Walking' -or !$snapshot[$Role].tools.active)) {
         throw 'No active stock tool screen for the walking operator.'
     }
-    $permitted=$mode -cin 'Exercise','Rescue' -or
+    $permitted=$mode -cin 'Exercise','Rescue','RescueGround' -or
         ($mode -ceq 'FocusedRescue' -and (Test-FieldFocus $snapshot $Role)) -or
         ($mode -ceq 'Verify' -and $Action -cin 'exit','return' -and
         (Test-FieldFocus $snapshot $Role))

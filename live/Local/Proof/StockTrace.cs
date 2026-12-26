@@ -34,7 +34,9 @@ internal sealed class StockTrace : IDisposable
     internal int ChargedPlayer { get; private set; }
     internal Point PlacedAt { get; private set; }
 
-    internal StockTrace(string run, string path, HarmonyLib.Harmony harmony)
+    internal GroundTrial Ground { get; }
+
+    internal StockTrace(string run, string path, HarmonyLib.Harmony harmony, bool invalidGround = false)
     {
         this.run = run;
         writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read));
@@ -64,6 +66,15 @@ internal sealed class StockTrace : IDisposable
         Watch(anchor, "PerformObjectPlacement", nameof(Place));
         Watch(typeof(CarInventory), "AskForItemConsumption", nameof(Consume), new[] { typeof(uint) });
         Watch(terrain, "Close", nameof(Close));
+        if (invalidGround)
+        {
+            Ground = new GroundTrial(this);
+            Watch(terrain, "IsPlacementHeightValid", nameof(Height), after: true);
+            Watch(terrain, "IsPlacementDistanceValid", nameof(Distance), after: true);
+            Watch(terrain, "HasObstacleClearance", nameof(Obstacles), after: true);
+            Watch(anchor, "HasRockClearance", nameof(Rocks), after: true);
+            Watch(anchor, "IsAnchorReachable", nameof(Reach), after: true);
+        }
 
         void Watch(Type type, string name, string handler, Type[] signature = null, bool after = false)
         {
@@ -211,8 +222,28 @@ internal sealed class StockTrace : IDisposable
         Observe("OpenPlacement", () => new { item = __instance.consumableItemId });
     private static void Validate(StatePortableWinchAnchorPositioning __instance) =>
         Observe("CalculatePlacementValidity", () => Cursor(__instance), true);
+    private static void Height(StateTerrainObjectPlacement __instance, Vector3 __0, bool __result) =>
+        CheckGround(__instance, __0, __result, "IsPlacementHeightValid");
+    private static void Distance(StateTerrainObjectPlacement __instance, Vector3 __0, bool __result) =>
+        CheckGround(__instance, __0, __result, "IsPlacementDistanceValid");
+    private static void Obstacles(StateTerrainObjectPlacement __instance, Vector3 __0, bool __result) =>
+        CheckGround(__instance, __0, __result, "HasObstacleClearance");
+    private static void Rocks(StatePortableWinchAnchorPositioning __instance, Vector3 __0, bool __result) =>
+        CheckGround(__instance, __0, __result, "HasRockClearance");
+    private static void Reach(StatePortableWinchAnchorPositioning __instance, Vector3 __0, bool __result) =>
+        CheckGround(__instance, __0, __result, "IsAnchorReachable");
+    private static void CheckGround(StateTerrainObjectPlacement state, Vector3 point, bool ok, string method) =>
+        Observe(method, () =>
+        {
+            current.Ground.Check(state, point, method, ok);
+            return new { ok, point = At(point) };
+        });
     private static void Confirm(StateTerrainObjectPlacement __instance) =>
-        Observe("PlaceObjectIfValidPoint", () => Cursor(__instance));
+        Observe("PlaceObjectIfValidPoint", () =>
+        {
+            current.Ground?.Confirm(__instance);
+            return Cursor(__instance);
+        });
     private static void Place(StatePortableWinchAnchorPositioning __instance, Vector3 __0) =>
         Observe("PerformObjectPlacement", () =>
         {
@@ -235,6 +266,7 @@ internal sealed class StockTrace : IDisposable
     public void Dispose()
     {
         if (current == this) current = null;
+        Ground?.Dispose();
         writer.Dispose();
     }
 }

@@ -60,7 +60,14 @@ function Set-AnchorPlan($Plan,$Survey,$Pair) {
     $Plan.approach=@{x=$Plan.end.x;y=$Plan.end.y;z=$Plan.end.z+.78}
 }
 
-function Invoke-PortableTrial([string]$Dir,$Plan,$Survey) {
+function Test-GroundRefusal($Report,$Plan) {
+    return ($Report.outcome -ceq 'REFUSED' -and $Report.item -eq $Plan.item -and $Report.aimed -and $Report.submitted -and
+        $Report.seen -ge 3 -and $Report.controls -eq 1 -and (Test-RescuePoint $Report.point) -and
+        $Report.reason -cin 'HasObstacleClearance','HasRockClearance','IsAnchorReachable',
+            'IsPlacementHeightValid','IsPlacementDistanceValid')
+}
+
+function Invoke-PortableTrial([string]$Dir,$Plan,$Survey,[switch]$InvalidGround) {
     $walker=$Plan.walker
     $Plan.home=$Survey[$walker].truck
     $Plan.item=$Survey[$walker].inventory.anchorItem
@@ -99,6 +106,16 @@ function Invoke-PortableTrial([string]$Dir,$Plan,$Survey) {
         } -ToolUser $walker
         Save-RescueCheckpoint $Dir "preview-$attempt" $preview
         if ($attempt -eq 'cancel') {
+            if ($InvalidGround) {
+                Send-FieldAction $Dir $walker probe-ground
+                $done=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                $preview=Wait-FieldFact $Dir 'preview after stock ground check without a cost' { param($s)
+                    $v=$s[$walker]
+                    $v.atMs -gt $done+300 -and $v.state -ceq 'StatePortableWinchAnchorPositioning' -and
+                        $v.tools.active -and $v.tools.item -eq $Plan.item -and (Test-PlacementStock $s $Plan $false)
+                } -ToolUser $walker
+                Save-RescueCheckpoint $Dir 'ground' $preview
+            }
             Send-FieldAction $Dir $walker cancel-tools
             $cancel=Wait-FieldFact $Dir 'cancellation with no cost and no registered anchor' { param($s)
                 $s[$walker].atMs -gt $preview[$walker].atMs+1000 -and (Test-PlacementMap $s[$walker]) -and
@@ -106,6 +123,17 @@ function Invoke-PortableTrial([string]$Dir,$Plan,$Survey) {
             }
             Save-RescueCheckpoint $Dir 'cancelled' $cancel
             $summary.cancel='PASS'
+            if ($InvalidGround) {
+                $report=$preview[$walker].tools.ground
+                if (Test-GroundRefusal $report $Plan) {
+                    $summary.rejectedTerrain='PASS'
+                    $summary.reason=$report.reason
+                }
+                elseif ($report.outcome -cne 'UNRUN' -or $report.controls -ne 0 -or $report.submitted) {
+                    throw 'Incomplete evidence for a stock refusal.'
+                }
+                return $summary
+            }
             continue
         }
         $Plan.cursor=$preview[$walker].tools.cursor

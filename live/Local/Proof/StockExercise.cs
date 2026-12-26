@@ -149,7 +149,7 @@ internal sealed class StockExercise : IDisposable
         {
             run, pid = Environment.ProcessId, atMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             mode = "Single", gameplayDisabled = true, area = "R1A1_Valley", firstTick, tick = runner?.Tick.Raw,
-            truck, owner, issue, recovery, equipment, completeTrace = trace.Complete
+            truck, owner, issue, recovery, equipment, completeTrace = trace.Complete, ground = trace.Ground?.Report
         }));
         log("Stock observation ended " + (issue == "" ? "normally" : issue));
     }
@@ -456,7 +456,7 @@ internal sealed class StockExercise : IDisposable
         });
         var before = StockItems("before");
         Items cancelled = default, first = default;
-        if (toolsOnly) recovery = "UNRUN";
+        if (toolsOnly || trace.Ground != null) recovery = "UNRUN";
         else if (winch.WinchIsAttached || winch.WinchPointsDisabled || trees.Count == 0)
             recovery = "BLOCKED at cabin";
         else
@@ -490,7 +490,15 @@ internal sealed class StockExercise : IDisposable
             button.OnSubmit(new BaseEventData(EventSystem.current));
             yield return Until("portable preview", () => Top<StatePortableWinchAnchorPositioning>() != null);
             yield return Delay("preview", 900);
-            if (attempt > 0)
+            if (trace.Ground != null)
+            {
+                if (before.Inventory?.available != 1 || before.Inventory?.equipped != 1 || before.Portable?.id != 0 ||
+                    before.Inventory?.anchorItem != Top<StatePortableWinchAnchorPositioning>()?.consumableItemId)
+                    throw new InvalidOperationException();
+                trace.Ground.Begin();
+                yield return Until("stock terrain checks", trace.Ground.Tick, 5500);
+            }
+            else if (attempt > 0)
             {
                 foreach (var wait in Press(Keys.m_UI_Submit, "confirm placement", 125)) yield return wait;
                 yield return Delay("placement result", 950);
@@ -502,6 +510,15 @@ internal sealed class StockExercise : IDisposable
                 foreach (var wait in Press(Keys.m_UI_Cancel, "close tools", 125)) yield return wait;
             yield return Until("driving after tools", () => Top<StateGame>() != null);
             var result = StockItems(attempt == 0 ? "cancel" : attempt == 1 ? "first attempt" : "repeat");
+            if (trace.Ground != null)
+            {
+                if (trace.Charges != 0 || trace.Placements != 0 || result.Portable?.id != 0 ||
+                    result.Inventory?.anchorItem != before.Inventory?.anchorItem ||
+                    result.Inventory?.available != 1 || result.Inventory?.equipped != 1)
+                    throw new InvalidOperationException();
+                equipment = trace.Ground.Outcome;
+                yield break;
+            }
             if (attempt == 0) cancelled = result;
             else if (attempt == 1) first = result;
         }

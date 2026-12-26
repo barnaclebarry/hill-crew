@@ -19,10 +19,13 @@ internal sealed class FieldCheck : IDisposable
     private string action;
     private bool held, releasing;
 
-    public FieldCheck(string file, Action<string> log, bool exercise, bool rescue)
+    private readonly GroundTrial ground;
+
+    public FieldCheck(string file, Action<string> log, bool exercise, bool rescue, GroundTrial ground)
     {
         this.exercise = exercise;
         this.rescue = rescue;
+        this.ground = ground;
         this.log = log;
         command = file;
     }
@@ -48,6 +51,12 @@ internal sealed class FieldCheck : IDisposable
         var now = Environment.TickCount64;
         try
         {
+            if (ground?.Active == true)
+            {
+                if (!allowed) throw new InvalidOperationException();
+                if (ground.Tick()) log("check probe-ground released");
+                return;
+            }
             if (key != null)
             {
                 if (!allowed) { Finish("focus or gameplay changed"); return; }
@@ -87,6 +96,12 @@ internal sealed class FieldCheck : IDisposable
             var age = DateTime.UtcNow - stamp;
             if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
             if (!exercise && request is not ("exit" or "return")) { log("check rejected: focus test"); return; }
+            if (ground != null && request == "probe-ground")
+            {
+                action = request;
+                ground.Begin();
+                return;
+            }
             if (request == "choose-anchor" && rescue && StockExercise.Top<StateSelectTool>() != null)
             {
                 var obj = OverlandNetworkRunner.Instance?.LocalPlayerNetworkObject;
@@ -113,7 +128,7 @@ internal sealed class FieldCheck : IDisposable
                 "cancel" => "bKey",
                 "clip" => "cKey",
                 "plant" => "pKey",
-                "confirm-anchor" when rescue && StockExercise.Top<StatePortableWinchAnchorPositioning>() != null =>
+                "confirm-anchor" when rescue && ground == null && StockExercise.Top<StatePortableWinchAnchorPositioning>() != null =>
                     StockExercise.Binding(GameInput.PlayerInputActions.m_UI_Submit),
                 "cancel-tools" when rescue && (StockExercise.Top<StatePortableWinchAnchorPositioning>() != null ||
                     StockExercise.Top<StateSelectTool>() != null) => StockExercise.Binding(GameInput.PlayerInputActions.m_UI_Cancel),
@@ -135,7 +150,11 @@ internal sealed class FieldCheck : IDisposable
             until = now + 100;
             log("check start " + action);
         }
-        catch (Exception e) { Finish("cancelled " + e.GetBaseException().GetType().Name); }
+        catch (Exception e)
+        {
+            ground?.Dispose();
+            Finish("cancelled " + e.GetBaseException().GetType().Name);
+        }
     }
 
     private void Finish(string reason)

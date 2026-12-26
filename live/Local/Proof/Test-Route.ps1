@@ -105,6 +105,14 @@ try {
     try { Send-FieldAction $dir Guest exit }
     catch { if ($_.Exception.Message -ne 'Game pair unavailable for automated input.') {throw}; $denied=$true }
     Assert-Route ($denied -and !(Test-Path -LiteralPath "$dir/Guest.request")) 'manual session rejects inputs'
+    foreach ($mode in 'Rescue','RescueGround') {
+        [IO.File]::WriteAllText("$dir/mode.txt",$mode)
+        $action=if ($mode -eq 'Rescue') { 'probe-ground' } else { 'confirm-anchor' }
+        $denied=$false
+        try { Send-FieldAction $dir Guest $action } catch { $denied=$_.Exception.Message -ceq 'No such control in this exercise.' }
+        Assert-Route ($denied -and !(Test-Path -LiteralPath "$dir/Guest.request")) "isolate $mode from $action"
+    }
+    [IO.File]::WriteAllText("$dir/mode.txt",'Live')
     $p.Guest.focus=$true; $p.Guest.paused=$false; $p.Guest.inputMap='Driving'
     $p.Host.focus=$false; $p.Host.paused=$true; $p.Host.inputMap='No focus'
     $p.Host.underlyingMap='Driving'; $p.Host.peerWindow=$true; $p.Host.toolsActive=$false
@@ -240,6 +248,15 @@ try {
         }
         Assert-Route (Test-PlacementMap $pair[$walker]) "$walker active walking input"
         Assert-Route (Test-PlacementStock $pair $plant $false) 'no charge or registered anchor after cancel'
+        $observed=@{outcome='REFUSED';item=77;aimed=$true;submitted=$true;seen=3;controls=1
+            point=@{x=1;y=0;z=0};reason='HasObstacleClearance'}
+        Assert-Route (Test-GroundRefusal $observed $plant) 'fresh native refusal at measured point'
+        foreach ($change in @({$row.item++},{$row.seen=2},{$row.controls=0},{$row.controls++},
+            {$row.aimed=$false},{$row.submitted=$false},{$row.point=$null},{$row.reason='other'},{$row.outcome='UNRUN'})) {
+            $row=$observed.Clone()
+            & $change
+            Assert-Route (!(Test-GroundRefusal $row $plant)) "reject missing refusal after $change"
+        }
         $pair[$walker].tools=@{active=$false;charges=1;placements=1;chargedOwner=$pair[$walker].me
             chargedItem=77;placedItem=77;placedAt=@{x=2;y=1;z=2}}
         $pair[$walker].inventory.available=0

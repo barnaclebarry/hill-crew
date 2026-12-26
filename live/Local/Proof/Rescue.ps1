@@ -163,7 +163,7 @@ function New-RescuePlan($Pair,$Driver,$Survey,[switch]$Portable) {
     }
 }
 
-function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]$FocusedWalker) {
+function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]$FocusedWalker,[switch]$InvalidGround) {
     $stage='survey'
     try {
         $survey=Invoke-FieldSurvey $Dir
@@ -190,7 +190,7 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         }
         if ($useTool) {
             $stage='portable placement'
-            $portable=Invoke-PortableTrial $Dir $plan $survey
+            $portable=Invoke-PortableTrial $Dir $plan $survey -InvalidGround:$InvalidGround
             if ($Until -eq 'Portable') {
                 return [ordered]@{driver=$Driver; operator=$walker; portable=$portable; tree='UNRUN'; online='UNRUN'}
             }

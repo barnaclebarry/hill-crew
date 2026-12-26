@@ -410,7 +410,8 @@ internal sealed class FieldProof : IDisposable
             active = Live.Get(hooks, "PortableUiActive") is true, screen = Live.Get(preview, "Screen")?.ToString(),
             item = Live.Get(preview, "ItemId"), cursor = Live.Get(preview, "Cursor") is Vec cursor ? Where(cursor) : null,
             charges = trace.Charges, placements = trace.Placements, chargedOwner = trace.ChargedPlayer,
-            chargedItem = trace.ChargedItem, placedItem = trace.PlacedItem, placedAt = trace.PlacedAt
+            chargedItem = trace.ChargedItem, placedItem = trace.PlacedItem, placedAt = trace.PlacedAt,
+            ground = trace.Ground?.Report
         };
         var pickup = hooks.Pickup;
         var line = hooks.Preview;

@@ -84,25 +84,25 @@ public sealed class FieldMod : MelonMod
             FieldSaves.Install(HarmonyInstance);
             Note("Read-only save guard installed for disposable slot 5.");
             var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
-            bool single = mode is "Stock" or "StockTools";
-            bool rescue = mode is "Rescue" or "FocusedRescue";
+            bool single = mode is "Stock" or "StockTools" or "StockGround";
+            bool rescue = mode is "Rescue" or "FocusedRescue" or "RescueGround";
             // FocusedRescue uses the real foreground guard and input map. The
             // pair exercises the same fixed walker keys without patching Active.
-            exercise = mode is "Rescue" or "Exercise";
+            exercise = mode is "Rescue" or "Exercise" or "RescueGround";
             supervised = File.Exists(Path.Combine(run, "watch"));
             panes = new FieldPanes(host, Note, exercise || single);
-            if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance);
+            if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance, mode == "RescueGround");
             proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace);
             map = new FieldMap(host, "R1A1_Valley", Note, single);
             survey = rescue || mode == "Survey";
             running = survey || mode is "Live" or "Verify" or "Exercise";
             if (exercise || rescue || mode == "Verify")
-                check = new FieldCheck(FileFor(".request"), Note, exercise || rescue, rescue);
+                check = new FieldCheck(FileFor(".request"), Note, exercise || rescue, rescue, trace?.Ground);
             if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
             if (single)
             {
                 if (!host || !supervised) throw new InvalidOperationException("Stock exercise requires one supervised game.");
-                trace = new StockTrace(id, FileFor(".stock.ndjson"), HarmonyInstance);
+                trace = new StockTrace(id, FileFor(".stock.ndjson"), HarmonyInstance, mode == "StockGround");
                 stock = new StockExercise(id, trace, row => Write(".stock.json", row), Note, mode == "StockTools");
             }
             if (running)
