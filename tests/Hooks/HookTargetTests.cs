@@ -126,6 +126,12 @@ internal static partial class Program
         }
     }
 
+    private sealed class PlacedBody
+    {
+        public bool isKinematic => true;
+        public int GetInstanceID() => 54;
+    }
+
     // Paired placement on build 27598189. A registered stock candidate at
     // 0.943 m above its replicated base reported IsRigidbody=true. Coordinates
     // are relative to the rear socket. No attach outcome is simulated here.
@@ -137,7 +143,7 @@ internal static partial class Program
             ExpectedSlot = 1, MaxWinchRange = 10, MaxRopeLength = 0,
             CarWinchPoints = new Transform?[] { null, origin }
         };
-        var collider = new Collider { attachedRigidbody = new object() };
+        var collider = new Collider { attachedRigidbody = new PlacedBody() };
         var anchor = new AnchorPoint
         {
             Position = new(5.4141f,.32346f,-7.97054f), Collider = collider,
@@ -160,7 +166,7 @@ internal static partial class Program
         Check(!Issue(), "registered candidate lost its rigidbody");
         collider.attachedRigidbody = new { Pointer = IntPtr.Zero };
         Check(!Issue(), "destroyed body is unavailable");
-        collider.attachedRigidbody = new object();
+        collider.attachedRigidbody = new PlacedBody();
         anchor.Collider = null;
         Check(!Issue(), "registered candidate lost its collider");
         anchor.Collider = collider;

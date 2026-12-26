@@ -45,7 +45,11 @@ namespace HillCrew.Tests.Winch
         }
 
         private sealed record Transform(Vector3 position);
-        private sealed record Body(Vector3 position);
+        private sealed record Body(Vector3 position, int Instance = 38, bool isKinematic = true)
+        {
+            public int GetInstanceID() => Instance;
+        }
+        private sealed record AnchorBody(Body Rigidbody, object Object);
         private readonly record struct Compressed(float X, float Y, float Z);
         private sealed record Anchor(Vector3 Position, bool IsRigidbody = false)
         {
@@ -62,11 +66,16 @@ namespace HillCrew.Tests.Winch
             public Flag IsStalled = new(false), IsSlipping = new(true);
             public Compressed WinchAttachPointInCar = new(0,1,0), WinchAnchorPoint = new(0,1,8);
             public bool IsStaticAnchor = true;
+            public string WinchState = "AttachedToStaticObject";
+            public AnchorBody? WinchedMovableObjectRigidbody;
             public int MountId = 19;
             public int GetInstanceID() => MountId;
             public Body? carRigidbody = new(new(0,0,0));
             public static Vector3 ToLocal(Body body, Vector3 at) =>
                 new(at.x - body.position.x, at.y - body.position.y, at.z - body.position.z);
+            public static Vector3 ToWorld(Body body, Vector3 local) =>
+                new(body.position.x + local.x, body.position.y + local.y, body.position.z + local.z);
+            public int ExpectedSlot;
             public Transform[] CarWinchPoints = { new(new(0,1,0)), new(new(0,1,-2)) };
             public List<Anchor> WorldAnchorPoints = new() { new(new(0,1,8)) };
             public bool InRange = true;
@@ -77,10 +86,10 @@ namespace HillCrew.Tests.Winch
                 return 0;
             }
             public bool IsAnchorInRange(Anchor anchor, Vector3 origin) =>
-                InRange && WorldAnchorPoints.Contains(anchor) && origin == CarWinchPoints[0].position;
+                InRange && WorldAnchorPoints.Contains(anchor) && origin == CarWinchPoints[ExpectedSlot].position;
             public void AttachToAnchorPoint(Anchor anchor, Vector3 local)
             {
-                Check(carRigidbody != null && local == ToLocal(carRigidbody,CarWinchPoints[0].position),
+                Check(carRigidbody != null && local == ToLocal(carRigidbody,CarWinchPoints[ExpectedSlot].position),
                     "one-based stock slot in the car rigidbody's local space");
                 Check(ReferenceEquals(anchor,WorldAnchorPoints[0]), "owner's exact native candidate");
                 Committed++;
@@ -288,25 +297,79 @@ namespace HillCrew.Tests.Winch
             Observe(r => r.WinchAnchorPoint = new(0,1,8.3f), false, "wrong stock anchor");
             Observe(r => r.IsStaticAnchor = false, false, "moving stock attachment does not confirm a tree");
             Observe(r => r.MountId++, false, "changed stock component before attachment");
+            PortableReadback();
+        }
 
+        // Stock build 27598189. The collider sits at the hook. The cable
+        // references the network root at ground level, 0.943 m lower.
+        // Coordinates translated to put the rear socket at the origin.
+        private static void PortableReadback()
+        {
             var registry = Il2Cpp.MapNetworkManager.Instance.PlayerRefToPortableWinchAnchorNetworkObject;
-            var portable = tree with { Kind = TargetKind.Portable, ObjectId = 92 };
-            foreach (bool replaced in new[] { false, true })
+            var target = new Target(2, TargetKind.Portable, new Vec(-8.7686f,.37609f,-2.03356f), 92);
+            var hook = new Body(new(target.World.X,target.World.Y,target.World.Z), 46);
+            var body = new Body(new(-8.7686f,-.56691f,-2.03356f), 47);
+            static object Registered(uint id) => new { IsValid = true, Id = new { Raw = id } };
+            void Observe(Action<SystemProjection,AnchorBody> change, bool expected, string label, bool swapBody = false)
             {
-                var rig = new SystemProjection();
-                registry[2] = new { IsValid = true, Id = new { Raw = 92u } };
+                var mount = new AnchorBody(body, Registered(target.ObjectId));
+                registry[2] = mount.Object;
+                var rig = new SystemProjection { ExpectedSlot = 1, carRigidbody = new(new(0,-.486f,1.87f)) };
+                rig.CarWinchPoints[1] = new(default);
+                rig.WorldAnchorPoints[0] = new Anchor(hook.position, true)
+                    { Collider = new { attachedRigidbody = hook } };
                 var port = new NativeWinchPort(_ => rig, _ => 92);
-                Check(port.TryClip(T1,portable), "matching stock portable selected");
-                if (replaced) registry[2] = new { IsValid = true, Id = new { Raw = 93u } };
+                Check(port.TryClip(T1,target) && rig.Committed == 1, "registered stock portable issued once");
                 rig.WorldAnchorPoints.Clear();
                 rig.WinchIsAttached = true;
-                Check(port.TryRead(T1,out var attached) && Matches(port,attached.Cable) != replaced,
-                    "registry identity after the game's menu list has cleared");
+                rig.IsStaticAnchor = false;
+                rig.WinchState = "AttachedToMovableObject";
+                rig.WinchedMovableObjectRigidbody = mount;
+                rig.WinchAttachPointInCar = new(0,.48632812f,-1.8701172f);
+                rig.WinchAnchorPoint = new(0,.9433594f,0);
+                rig.RopeLength = 9.009129f;
+                change(rig,mount);
+                bool read = port.TryRead(T1,out var attached);
+                Check(read && attached.Attached && attached.Cable != 0 &&
+                    (Live.Call(port,"MatchesClip",T1,attached.Cable) is true) == expected,label);
+                if (expected)
+                {
+                    Check(attached.LengthM == rig.RopeLength && port.TryRead(T1,out var again) &&
+                        again.Cable == attached.Cable, "portable stays matched after the menu cache clears");
+                    if (swapBody)
+                        rig.WinchedMovableObjectRigidbody = mount with { Rigidbody = body with { Instance = 48 } };
+                    else registry.Clear();
+                    Check(port.TryRead(T1,out var changed) && changed.Cable != attached.Cable &&
+                        Live.Call(port,"MatchesClip",T1,changed.Cable) is false,
+                        "losing registration or replacing the root invalidates the active cable");
+                }
                 registry.Clear();
-                if (!replaced)
-                    Check(!port.TryDetach(T1,attached.Cable) && rig.Detached == 0,
-                        "losing the registered portable retires the cable before a stale detach");
             }
+            Observe((_,_) => {}, true, "distinct registered root resolves the body-local endpoint to the hook");
+            Observe((r,m) => r.WinchedMovableObjectRigidbody = m with { Rigidbody = body with {} }, true,
+                "a fresh managed wrapper for the same live body retains identity", swapBody: true);
+            Observe((_,_) => registry.Clear(), false, "unregistered portable");
+            Observe((r,m) => r.WinchedMovableObjectRigidbody = m with { Object = Registered(92) }, false,
+                "matching ID on a different network object");
+            Observe((r,m) =>
+            {
+                registry[2] = Registered(93);
+                r.WinchedMovableObjectRigidbody = m with { Object = registry[2] };
+            }, false, "same spot occupied by a new registered anchor");
+            Observe((r,m) => r.WinchedMovableObjectRigidbody = m with { Rigidbody = hook },
+                false, "using the child collider body instead of the ground root projects to the wrong point");
+            Observe((r,m) => r.WinchedMovableObjectRigidbody = m with { Rigidbody = body with { isKinematic = false } },
+                false, "loose body");
+            Observe((r,_) => r.WinchState = "AttachedToPlayerCar", false, "wrong stock attachment kind");
+            Observe((r,_) => r.WinchAnchorPoint = new(0,.543f,0), false, "anchor offset mismatch after ToWorld");
+            Observe((r,_) => r.WinchAnchorPoint = new(target.World.X,target.World.Y,target.World.Z), false,
+                "a body-local anchor cannot use the world endpoint verbatim");
+            Observe((r,_) =>
+            {
+                r.IsStaticAnchor = true;
+                r.WinchState = "AttachedToStaticObject";
+                r.WinchAnchorPoint = new(target.World.X,target.World.Y,target.World.Z);
+            }, false, "an unrelated static cable cannot confirm a portable");
         }
 
         private static void SoloReturn()
