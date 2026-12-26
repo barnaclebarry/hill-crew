@@ -1,0 +1,34 @@
+# Generated tools and output
+**/obj/
+**/bin/
+**/.vs/
+**/.idea/
+**/.vscode/
+**/artifacts/
+**/TestResults/
+**/.dotnet/
+**/packages/
+*.user
+*.suo
+*.log
+*.dll
+*.exe
+*.pdb
+*.zip
+*.nupkg
+# Game, loader and personal configuration
+**/MelonLoader/
+**/Il2CppAssemblies/
+**/Library/
+**/Temp/
+**/Mods/
+**/UserData/
+**/UserLibs/
+**/local.settings.*
+.env
+.env.*
+*.key
+*.pfx
+*.pem
+*.token
+*.secrets.json
