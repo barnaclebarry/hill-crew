@@ -1,14 +1,29 @@
 #Requires -Version 7.2
 # Offline predicates over the actual synchronized field views. Keep the server
 # chassis, owner motor and both views of the selected cable independently bound.
+function Test-StockAttachment($Stock,$Plan) {
+    if ($Stock.attached -ne $true -or $Stock.length -le 0 -or
+        (Get-RescueDistance $Stock.socketLocal $Plan.local) -gt .2) { return $false }
+    if (!$Plan.anchor) {
+        return ($Stock.fixedPoint -eq $true -and $Stock.state -ceq 'AttachedToStaticObject' -and
+            (Get-RescueDistance $Stock.end $Plan.end) -le .2)
+    }
+    # Stock portable winches store a body-local point, not the world point
+    # used for a tree. Require the original network body and both projections.
+    $body=$Stock.mount
+    return ($Stock.fixedPoint -eq $false -and $Stock.state -ceq 'AttachedToMovableObject' -and
+        $body.id -eq $Plan.anchor -and $body.kinematic -eq $true -and $body.linear -eq 0 -and $body.angular -eq 0 -and
+        (Test-RescuePoint $Stock.end) -and (!$Plan.anchorLocal -or (Get-RescueDistance $Stock.end $Plan.anchorLocal) -le .01) -and
+        (Get-RescueDistance $body.position $Plan.basePoint) -le .2 -and
+        (Get-RescueDistance $body.world $Plan.end) -le .2)
+}
+
 function Test-CableReading($Car,$Plan) {
     $line=$Car.cable
     $stock=$Car.stock.cable
     return ($Car.id -eq $Plan.truck -and $Car.owner -eq $Plan.owner -and
         $line.attached -eq $true -and $line.generation -eq $Plan.generation -and $line.id -eq $Plan.cable -and
-        $stock.attached -eq $true -and $stock.fixedPoint -eq $true -and $stock.state -ceq 'AttachedToStaticObject' -and
-        $stock.length -gt 0 -and (Get-RescueDistance $stock.end $Plan.end) -le .2 -and
-        (Get-RescueDistance $stock.socketLocal $Plan.local) -le .2)
+        (Test-StockAttachment $stock $Plan))
 }
 
 function Test-CableHold($Pair,$Plan) {
@@ -27,15 +42,25 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After) {
     $first=$Before[$Role].atMs
     $last=$After[$Role].atMs
     $previous=$null
+    $retired=$null
     $path="$Dir/$Role.rescue.ndjson"
     if ((Get-Item -LiteralPath $path).Length -gt 64MB) { throw 'Unexpectedly long field trace.' }
     # The game is still writing to this stream. Use a shared reader and stop
     # at the last fully flushed sample referenced by the atomic snapshot.
     foreach ($line in (Get-Content -LiteralPath $path -ReadCount 0)) {
-        if (!$line.Contains('"action":"field"') -or $line -notmatch '"atMs":(\d+)') { continue }
-        if ([long]$Matches[1] -lt $first) { continue }
+        if (!$line.Contains('"action":"field"') -and !$line.Contains('"action":"control"')) { continue }
+        # Only prefilter an outer timestamp. A nested field can have its own
+        # timestamp and object member order is not guaranteed.
+        if ($line -match '^\{[^{}]*"atMs":(\d+)' -and [long]$Matches[1] -lt $first) { continue }
         $entry=$line | ConvertFrom-Json -AsHashtable -Depth 11
+        if ($entry.atMs -lt $first) { continue }
         $s=$entry.data
+        if ($entry.action -ceq 'control') {
+            if ($s.Truck.NetworkId -eq $Plan.truck -and $s.Truck.Generation -eq $Plan.generation -and
+                $s.Cable -eq $Plan.cable -and $s.Grant -eq 0 -and $s.Operator -eq 0 -and
+                $entry.pid -eq $Plan.pids[$Role] -and $entry.run -ceq $Plan.run) { $retired=$entry }
+            continue
+        }
         if ($s.atMs -lt $first) { continue }
         $car=Get-RescueCar $s $Plan
         if ($Plan.focusedWalker -and !(Test-RescueFocusSample $s $Plan $Role $previous)) {
@@ -56,6 +81,10 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After) {
             throw "Cable, operator, or engine changed on $Role."
         }
         $previous=$s
+        $car.atMs=$s.atMs
+        $car.tick=$s.tick
+        $car.stopMs=$retired.atMs
+        $car.stopTick=$retired.tick
         $car
         if ($s.atMs -eq $last) { return }
     }
@@ -84,39 +113,61 @@ function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift) {
     $stalled=0
     $resumeBelow=$null
     $operation=0
+    $hold=$null
+    $released=$false
     foreach ($row in $Rows) {
         $c=$row.stock.cable
         if (!(Test-CableReading $row $Plan) -or $row.throttle -ne 0 -or $row.kinematic -ne $false -or
             $c.motion -cnotin 'Still',$Direction -or $c.stalled -isnot [bool] -or $c.slipping -ne $false) {
             throw 'Conflicting server input, body, endpoint, or motor state.'
         }
+        if ($operation -and $row.operation.id -eq 0) {
+            $released=$true
+            if (!$row.stopMs -or $row.stopMs -gt $row.atMs -or !$row.stopTick -or $row.stopTick -gt $row.tick -or
+                $row.stock.pull -ne $false -or $row.stock.extend -ne $false -or $row.stock.release -ne $false) {
+                throw 'Missing retirement or continuing driver input.'
+            }
+            if ($hold) {
+                if ($c.motion -cne 'Still' -or $c.stalled -or [math]::Abs($c.length-$hold.stock.cable.length) -gt .02) {
+                    throw 'Motion resumed after neutral.'
+                }
+            } elseif ($row.atMs-$row.stopMs -gt 400 -or $row.tick-$row.stopTick -gt 25) {
+                # 400 ms motor deadline at 50 Hz, plus one sampled trace frame for the callback tick.
+                throw 'Motor did not settle within the release deadline.'
+            } elseif ($c.motion -ceq 'Still' -and !$c.stalled) { $hold=$row }
+        }
         if ($row.operation.id -gt 0) {
+            if ($released -or $row.stopMs) { throw 'Retired operation restarted.' }
             if (($operation -and $operation -ne $row.operation.id) -or $row.operation.cable -ne $Plan.cable -or
                 $row.operation.player -ne $Plan.people[$Plan.walker]) { throw 'Wrong operator or multiple operations.' }
             $operation=$row.operation.id
         }
-        # The stock motor may briefly stall under load. Count no work while
-        # stalled. Require a later taut, shorter sample in that same stroke.
+        # A stock stall may outlast the release by a few frames. Exclude it
+        # from productive samples and require renewed load at a shorter length.
         if ($c.stalled) {
-            if (!$inward -or $c.motion -cne 'Pulling' -or $row.operation.id -le 0) {
+            if (!$inward -or $c.motion -cne 'Pulling' -or !$operation) {
                 throw 'Stall outside an active pull.'
             }
             $stalled++
-            $resumeBelow=$c.length
+            if ($null -eq $resumeBelow -or $c.length -lt $resumeBelow) { $resumeBelow=$c.length }
             continue
         }
-        if ($c.motion -ceq $Direction -and $row.operation.id -gt 0 -and
-            (!$inward -or ($c.taut -eq $true -and $c.tension -gt 0 -and $c.normalized -gt 0))) {
-            if ($null -ne $resumeBelow -and $c.length -lt $resumeBelow) { $resumeBelow=$null }
+        $taut=$c.taut -eq $true -and $c.tension -gt 0 -and $c.normalized -gt 0
+        if ($null -ne $resumeBelow -and $taut -and $c.length -lt $resumeBelow) { $resumeBelow=$null }
+        if ($c.motion -ceq $Direction -and $row.operation.id -gt 0 -and (!$inward -or $taut)) {
             $loaded++
             $peak=[math]::Max($peak,[double]$c.tension)
         }
+    }
+    if (!$hold -or $finish.atMs-$hold.atMs -lt 250 -or $finish.tick -le $hold.tick) {
+        throw 'No stable neutral interval after release.'
     }
     if (!$operation -or $null -ne $resumeBelow -or $loaded -lt 2 -or $start.operation.id -ne 0 -or $finish.operation.id -ne 0 -or
         $start.stock.cable.motion -cne 'Still' -or $finish.stock.cable.motion -cne 'Still' -or
         ($inward -and ($lengthChange -lt .02 -or $distance -lt [math]::Max(.1,$Drift+.05))) -or
         (!$inward -and $lengthChange -gt -.02)) { throw "Missing $Direction motion, load, release or displacement." }
     return [ordered]@{direction=$Direction; operation=$operation; activeSamples=$loaded; peakTension=$peak; stalledSamples=$stalled
+        settleMs=$hold.atMs-$hold.stopMs; settleTicks=$hold.tick-$hold.stopTick; heldMs=$finish.atMs-$hold.atMs
         fromM=$start.stock.cable.length; toM=$finish.stock.cable.length; towardAnchorM=[math]::Round($distance,4)}
 }
 

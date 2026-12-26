@@ -242,6 +242,22 @@ try {
         $world.sockets=@($slot,$rear)
         Set-AnchorPlan $plant $survey $pair
         Assert-Route ($plant.socket -eq 2 -and $plant.end.z -eq 2) 'unique rear socket and actual portable position'
+        # Ordinary portable selection stores a local point about .943 m up a
+        # kinematic body. The visible point and registry use world coordinates.
+        $mountPlan=$plant.Clone()
+        $mountPlan.end=@{x=2;y=1.943;z=2}
+        $mountPlan.anchorLocal=@{x=0;y=.943;z=0}
+        $mounted=@{attached=$true;state='AttachedToMovableObject';fixedPoint=$false;socketLocal=$plant.local
+            end=$mountPlan.anchorLocal;length=8.75;mount=@{id=189;kinematic=$true;linear=0;angular=0
+                world=$mountPlan.end;position=$plant.basePoint}}
+        Assert-Route (Test-StockAttachment $mounted $mountPlan) 'stock body-local portable projection'
+        foreach ($change in @({$copy.mount.id++},{$copy.mount.position.x++},{$copy.mount.world.x++},
+            {$copy.mount.kinematic=$false},{$copy.mount.angular=1},{$copy.end.z++},{$copy.fixedPoint=$true},
+            {$copy.state='AttachedToOtherPlayer'},{$copy.end=$copy.mount.world})) {
+            $copy=$mounted|ConvertTo-Json -Depth 6|ConvertFrom-Json -AsHashtable
+            & $change
+            Assert-Route (!(Test-StockAttachment $copy $mountPlan)) "reject portable cable $change"
+        }
         $pair[$walker].hook=@{carrying=$true;ready=$true;truck=$plan.truck;generation=$plan.generation;socket=2
             kind='Portable';objectId=189;end=@{x=2;y=1.6;z=2};hand=@{x=2;y=2;z=3}}
         Assert-Route (Test-TargetInReach $pair[$walker] $plant) 'portable hook at correct registered object'
@@ -275,15 +291,18 @@ try {
         $w.paused=$false; $w.inputMap='No focus'
         Assert-Route (!(Test-PlacementMap $w)) 'no shortcut outside the gameplay input map'
         $server=Get-RescueCar $pair.Host $plan
-        $rows=foreach ($i in 0..6) {
+        $rows=foreach ($i in 0..11) {
             $row=$server|ConvertTo-Json -Depth 8 -Compress|ConvertFrom-Json -AsHashtable
-            $row.x=.04*$i
+            $row.atMs=1000+90*$i
+            $row.tick=100+4*$i
+            if ($i -ge 6) { $row.stopMs=1500; $row.stopTick=122 }
+            $row.x=.04*[math]::Min($i,6)
             $row.throttle=0
-            $row.stock.release=$false
+            $row.stock.release=$false; $row.stock.pull=$false; $row.stock.extend=$false
             $row.operation=@{id=0}
             $c=$row.stock.cable
             $c.motion='Still'; $c.slipping=$false; $c.stalled=$false; $c.taut=$true; $c.tension=500; $c.normalized=.4
-            $c.length=6-.04*$i
+            $c.length=6-$row.x
             if ($i -gt 0 -and $i -lt 6) {
                 $row.operation=@{id=1;cable=15;player=$pair[$walker].me}
                 $c.motion='Pulling'
@@ -298,6 +317,15 @@ try {
         $recovered=Measure-LoadedStroke $rows $plan Pulling .01
         Assert-Route ($recovered.activeSamples -eq 4 -and $recovered.stalledSamples -eq 1) 'resumed loaded pull after stall'
         $rows[3].stock.cable.stalled=$false
+        $rows[6].stock.cable.motion='Pulling'
+        $rows[6].stock.cable.stalled=$true
+        $rows[6].stock.cable.length=5.8
+        $transit=Measure-LoadedStroke $rows $plan Pulling .01
+        Assert-Route ($transit.activeSamples -eq 5 -and $transit.stalledSamples -eq 1 -and
+            $transit.heldMs -ge 250) 'ignored delayed stall, then confirmed shorter loaded hold'
+        $rows[6].stock.cable.motion='Still'
+        $rows[6].stock.cable.stalled=$false
+        $rows[6].stock.cable.length=5.76
         $file=[IO.File]::Open("$dir/Host.rescue.ndjson",'Create','Write','Read')
         $writer=[IO.StreamWriter]::new($file)
         try {
@@ -318,7 +346,11 @@ try {
         } finally { $writer.Dispose(); $file.Dispose() }
         $good=$rows|ConvertTo-Json -Depth 8 -Compress
         foreach ($change in @({$rows[3].throttle=.1},{$rows[3].kinematic=$true},{$rows[3].stock.cable.slipping=$true},
-            {$rows[5].stock.cable.stalled=$true},{$rows[3].stock.cable.stalled=$true; $rows[3].stock.cable.length=1},
+            {$rows[5].stock.cable.stalled=$true; $rows[5].stock.cable.length=5.76},
+            {$rows[3].stock.cable.stalled=$true; $rows[3].stock.cable.length=1},
+            {$rows[6].stopMs=1000},{$rows[6].stopTick=90},{$rows[6].stock.pull=$true},
+            {$rows[8].stock.cable.motion='Pulling'},{$rows[8].stock.cable.stalled=$true},
+            {$rows[8].operation.id=1},{$rows[-1].atMs=$rows[6].atMs+200},
             {$rows | ForEach-Object {$_.stock.cable.stalled=$true}},
             {$rows[3].operation.id++},{$rows[2].operation.cable++},{$rows[1].operation.player=12},
             {$rows[3].stock.cable.motion='Extending'},{$rows[-1].stock.cable.length=6},{$rows[-1].x=0},

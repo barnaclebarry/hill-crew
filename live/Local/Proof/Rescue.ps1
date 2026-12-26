@@ -112,9 +112,7 @@ function Test-RescueClip($Pair,$Plan) {
         if ($Plan.anchor -and !(Test-AnchorRegistry $view $Plan)) { return $false }
         if (!$line.attached -or $line.id -le 0 -or $line.generation -ne $Plan.generation -or
             ($id -and $line.id -ne $id) -or ($Plan.cable -and $line.id -ne $Plan.cable) -or
-            !$stock.attached -or !$stock.fixedPoint -or $stock.state -cne 'AttachedToStaticObject' -or
-            $stock.length -le 0 -or (Get-RescueDistance $stock.end $Plan.end) -gt .2 -or
-            (Get-RescueDistance $stock.socketLocal $Plan.local) -gt .2) { return $false }
+            !(Test-StockAttachment $stock $Plan)) { return $false }
         $id=$line.id
     }
     $marker=if ($Plan.anchor) { 'rig-clip-portable' } else { 'rig-clip-tree' }
@@ -224,6 +222,10 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         Send-FieldAction $Dir $walker clip
         $attached=Wait-FieldFact $Dir 'one matching cable and both physical endpoints' { param($s) Test-RescueClip $s $plan }
         $plan.cable=(Get-RescueCar $attached.Host $plan).cable.id
+        if ($useTool) {
+            $plan.anchorLocal=(Get-RescueCar $attached.Host $plan).stock.cable.end
+            if (!(Test-RescueClip $attached $plan)) { throw 'Portable body-local endpoint differed between vehicles.' }
+        }
         [IO.File]::WriteAllText("$Dir/cable-plan.json",($plan | ConvertTo-Json -Depth 6 -Compress))
         Save-RescueCheckpoint $Dir 'attached' $attached
         $summary=[ordered]@{ driver=$Driver; operator=$walker; truck=$plan.truck; cable=$plan.cable; socket=$plan.socket
