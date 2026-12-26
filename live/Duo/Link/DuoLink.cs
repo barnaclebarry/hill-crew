@@ -205,6 +205,41 @@ internal sealed class DuoLink : INetworkTransport, IDisposable
         catch { Dispose(); throw; }
     }
 
+    // A separate barrier is used only by manual play. Replicate the owned cab and
+    // observed spool here. Grants, seat requests and human motion still use the mod.
+    internal CabUpdate Cars(CabUpdate local, int targets)
+    {
+        if (!Ready || step <= lastCab || size != Header || !local.Valid(targets))
+            throw new InvalidOperationException("Unexpected manual cab state");
+        try
+        {
+            const int bytes = 32;
+            var span = outgoing.AsSpan(Header, bytes);
+            BinaryPrimitives.WriteSingleLittleEndian(span, local.Cab.X);
+            BinaryPrimitives.WriteSingleLittleEndian(span[4..], local.Cab.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(span[8..], local.Cab.Yaw);
+            BinaryPrimitives.WriteSingleLittleEndian(span[12..], local.Cab.Speed);
+            BinaryPrimitives.WriteInt32LittleEndian(span[16..], local.Anchor);
+            BinaryPrimitives.WriteSingleLittleEndian(span[20..], local.Length);
+            BinaryPrimitives.WriteInt32LittleEndian(span[24..], local.Motor);
+            BinaryPrimitives.WriteInt32LittleEndian(span[28..], local.Reset ? 1 : 0);
+            int end = Transfer(-step, Header + bytes).GetAwaiter().GetResult();
+            if (end != Header + bytes) throw new InvalidDataException("Truncated manual cab update");
+            span = incoming.AsSpan(Header, bytes);
+            int reset = BinaryPrimitives.ReadInt32LittleEndian(span[28..]);
+            var cab = new CabPose(BinaryPrimitives.ReadSingleLittleEndian(span),
+                BinaryPrimitives.ReadSingleLittleEndian(span[4..]), BinaryPrimitives.ReadSingleLittleEndian(span[8..]),
+                BinaryPrimitives.ReadSingleLittleEndian(span[12..]));
+            var result = new CabUpdate(cab, BinaryPrimitives.ReadInt32LittleEndian(span[16..]),
+                BinaryPrimitives.ReadSingleLittleEndian(span[20..]), BinaryPrimitives.ReadInt32LittleEndian(span[24..]),
+                reset == 1);
+            if (reset is not (0 or 1) || !result.Valid(targets)) throw new InvalidDataException("Invalid manual cab update");
+            lastCab = step;
+            return result;
+        }
+        catch { Dispose(); throw; }
+    }
+
     // Opposite ordering prevents full buffers on both sides. One deadline covers the
     // entire frame, including fragmented reads. Never resume on Unity's main thread.
     private async Task<int> Transfer(int tick,int length)
@@ -247,4 +282,10 @@ internal sealed class DuoLink : INetworkTransport, IDisposable
         commands.Clear();
         poses.Clear();
     }
+}
+
+internal readonly record struct CabUpdate(CabPose Cab, int Anchor, float Length, int Motor, bool Reset)
+{
+    internal bool Valid(int targets) => Cab.Valid && Anchor >= 0 && Anchor <= targets && Motor is >= 0 and <= 2 &&
+        (Anchor == 0 ? Length == 0 && Motor == 0 : Length is >= .09f and <= 30);
 }

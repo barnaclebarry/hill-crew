@@ -12,7 +12,7 @@
     <PathMap>$(MSBuildThisFileDirectory)../..=/_/</PathMap>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="*.cs;Link/*.cs;Rig/*.cs;World/*.cs;../Probe/Milestones.cs;../Probe/NativePermit.cs;../Solo/UnityKey.cs" />
+    <Compile Include="*.cs;Link/*.cs;Manual/*.cs;../Play/Shared.cs;Rig/*.cs;World/*.cs;../Probe/Milestones.cs;../Probe/NativePermit.cs;../Solo/UnityKey.cs" />
     <Reference Include="HillCrew" HintPath="$(PluginPath)" Private="false" />
     <Reference Include="MelonLoader" HintPath="$(LoaderDir)/MelonLoader.dll" Private="false" />
   </ItemGroup>

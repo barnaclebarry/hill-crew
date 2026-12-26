@@ -202,6 +202,8 @@ static class Program
         RigTests.Run();
         UnityEngine.Physics.GroundHeight = () => UnityEngine.BoxCollider.Top;
         WorldTests.Run();
+        DriveTests.Run();
+        PlayRigTests.Run();
         Pair(1,Guid.NewGuid().ToString("N"),true);
         Console.WriteLine("PASS Duo loopback subprocesses, launch orders, traffic, drops, digests and malformed frames");
     }
