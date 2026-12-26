@@ -291,6 +291,15 @@ try {
         $w.paused=$false; $w.inputMap='No focus'
         Assert-Route (!(Test-PlacementMap $w)) 'no shortcut outside the gameplay input map'
         $server=Get-RescueCar $pair.Host $plan
+        $detached=@{id=$plan.truck;owner=$plan.owner;operation=@{id=0};cable=@{generation=1;id=0;attached=$false}
+            stock=@{pull=$false;extend=$false;release=$false;cable=@{attached=$false;state='Disabled';motion='Still'}}}
+        Assert-Route (Test-ReleasedCar $detached $plan) 'both cable representations clear'
+        foreach ($change in @({$copy.cable.id=2},{$copy.stock.cable.attached=$true},{$copy.stock.cable.state='AttachedToStaticObject'},
+            {$copy.cable.generation++},{$copy.stock.release=$true},{$copy.operation.id=7},{$copy.stock.cable.motion='Pulling'})) {
+            $copy=$detached|ConvertTo-Json -Depth 5|ConvertFrom-Json -AsHashtable
+            & $change
+            Assert-Route (!(Test-ReleasedCar $copy $plan)) "reject transient release after $change"
+        }
         $rows=foreach ($i in 0..11) {
             $row=$server|ConvertTo-Json -Depth 8 -Compress|ConvertFrom-Json -AsHashtable
             $row.atMs=1000+90*$i
@@ -345,10 +354,24 @@ try {
             Assert-Route ($interval.Count -eq $rows.Count) 'read beside active game writer without reading partial tail'
         } finally { $writer.Dispose(); $file.Dispose() }
         $good=$rows|ConvertTo-Json -Depth 8 -Compress
+        # A client driver receives the release after the host. The earlier
+        # confirmed input can remain visible while Fusion settles.
+        $remote=$good|ConvertFrom-Json -Depth 8 -AsHashtable
+        foreach ($v in $remote) {
+            $v.atMs+=300
+            if ($v.stopMs) { $v.stopMs+=300 }
+        }
+        $remote[6].stock.pull=$true
+        $clientResult=Measure-LoadedStroke $rows $plan Pulling .01 $remote
+        Assert-Route ($clientResult.transitMs -eq 300 -and $clientResult.driverSettleMs -eq 130) 'bound each release clock'
+        $remote[9].stock.pull=$true
+        $failed=$false
+        try { $null=Measure-LoadedStroke $rows $plan Pulling .01 $remote } catch { $failed=$true }
+        Assert-Route $failed 'owner input revived after neutral'
         foreach ($change in @({$rows[3].throttle=.1},{$rows[3].kinematic=$true},{$rows[3].stock.cable.slipping=$true},
             {$rows[5].stock.cable.stalled=$true; $rows[5].stock.cable.length=5.76},
             {$rows[3].stock.cable.stalled=$true; $rows[3].stock.cable.length=1},
-            {$rows[6].stopMs=1000},{$rows[6].stopTick=90},{$rows[6].stock.pull=$true},
+            {$rows[6].stopMs=1000},{$rows[6].stopTick=90},{$rows[8].stock.pull=$true},{$rows[6].stock.extend=$true},
             {$rows[8].stock.cable.motion='Pulling'},{$rows[8].stock.cable.stalled=$true},
             {$rows[8].operation.id=1},{$rows[-1].atMs=$rows[6].atMs+200},
             {$rows | ForEach-Object {$_.stock.cable.stalled=$true}},

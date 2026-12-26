@@ -38,7 +38,25 @@ function Test-CableHold($Pair,$Plan) {
     return ((Get-RescueDistance $a $b) -le .2 -and [math]::Abs($a.stock.cable.length-$b.stock.cable.length) -le .05)
 }
 
-function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After) {
+function Test-ReleasedCar($Car,$Plan) {
+    return ($Car.id -eq $Plan.truck -and $Car.owner -eq $Plan.owner -and $Car.operation.id -eq 0 -and
+        $Car.cable.generation -eq $Plan.generation -and $Car.cable.id -eq 0 -and $Car.cable.attached -eq $false -and
+        $Car.stock.cable.attached -eq $false -and $Car.stock.cable.state -ceq 'Disabled' -and
+        $Car.stock.cable.motion -ceq 'Still' -and $Car.stock.pull -eq $false -and
+        $Car.stock.extend -eq $false -and $Car.stock.release -eq $false)
+}
+
+function Test-ReleasedPair($Pair,$Plan) {
+    if (!(Test-RescueWalker $Pair $Plan $false) -or !(Test-FieldParked $Pair) -or !$Pair[$Plan.driver].rig['rig-detach']) {
+        return $false
+    }
+    foreach ($v in $Pair.Host,$Pair.Guest) {
+        if (!(Test-ReleasedCar (Get-RescueCar $v $Plan) $Plan)) { return $false }
+    }
+    return $true
+}
+
+function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[switch]$Detached) {
     $first=$Before[$Role].atMs
     $last=$After[$Role].atMs
     $previous=$null
@@ -75,8 +93,9 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After) {
                 $s.atMs-$previous.atMs -gt 450)) -or (!$previous -and $s.atMs -ne $first)) {
             throw "Missing or mismatched $Role cable samples."
         }
-        if (!(Test-CableReading $car $Plan) -or ($Plan.anchor -and !(Test-AnchorRegistry $s $Plan)) -or
-            $car.throttle -ne 0 -or $car.stock.release -ne $false -or
+        $valid=if ($Detached) { Test-ReleasedCar $car $Plan } else { Test-CableReading $car $Plan }
+        if (!$valid -or ($Plan.anchor -and !(Test-AnchorRegistry $s $Plan)) -or
+            $car.throttle -ne 0 -or $car.stock.release -ne $false -or $car.stock.cable.slipping -ne $false -or
             ($car.operation.id -and ($car.operation.cable -ne $Plan.cable -or $car.operation.player -ne $Plan.people[$Plan.walker]))) {
             throw "Cable, operator, or engine changed on $Role."
         }
@@ -101,7 +120,40 @@ function Test-RescueFocusSample($View,$Plan,[string]$Role,$Previous) {
         (!$Previous -or $View.samples -gt $Previous.samples))
 }
 
-function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift) {
+function Measure-Release($Rows,[string]$Direction,[long]$TransitMs=0) {
+    $hold=$null
+    $retirement=$null
+    foreach ($row in $Rows) {
+        if (!$row.stopMs) {
+            if ($retirement) { throw 'Lost the control retirement.' }
+            continue
+        }
+        if (!$retirement) { $retirement=$row }
+        if ($row.stopMs -ne $retirement.stopMs -or $row.stopMs -gt $row.atMs -or !$row.stopTick -or
+            $row.stopTick -gt $row.tick -or $row.operation.id -ne 0 -or $row.stock.pull -isnot [bool] -or
+            $row.stock.extend -isnot [bool] -or $row.stock.release -ne $false -or
+            ($row.stock.pull -and $Direction -cne 'Pulling') -or ($row.stock.extend -and $Direction -cne 'Extending')) {
+            throw 'Changed retirement or contradictory driver input.'
+        }
+        $c=$row.stock.cable
+        $neutral=!$row.stock.pull -and !$row.stock.extend -and $c.motion -ceq 'Still' -and !$c.stalled
+        if ($hold) {
+            if (!$neutral -or [math]::Abs($c.length-$hold.stock.cable.length) -gt .02) {
+                throw 'Motion resumed after neutral.'
+            }
+        } elseif ($row.atMs-$row.stopMs -gt 400+$TransitMs -or
+            $row.tick-$row.stopTick -gt 25+[math]::Ceiling($TransitMs/20)) {
+            # 400 ms receiver deadline at 50 Hz plus one sampled callback tick window.
+            throw 'Motor did not settle within the release deadline.'
+        } elseif ($neutral) { $hold=$row }
+    }
+    if (!$hold -or $Rows[-1].atMs-$hold.atMs -lt 250 -or $Rows[-1].tick -le $hold.tick) {
+        throw 'No stable neutral interval after release.'
+    }
+    return $hold
+}
+
+function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift,$DriverRows=$null) {
     if ($Rows.Count -lt 5) { throw 'Too few observed cable samples.' }
     $start=$Rows[0]
     $finish=$Rows[-1]
@@ -113,7 +165,17 @@ function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift) {
     $stalled=0
     $resumeBelow=$null
     $operation=0
-    $hold=$null
+    $transit=0
+    if ($DriverRows) {
+        # When the client drives, the host operator and the driver receive
+        # neutral on different ticks. Bound receiver response from its own
+        # retirement and allow only the observed transit on the host.
+        $driverHold=Measure-Release $DriverRows $Direction
+        $serverStop=$Rows | Where-Object stopMs -gt 0 | Select-Object -First 1
+        $transit=$driverHold.stopMs-$serverStop.stopMs
+        if ($transit -lt 0 -or $transit -gt 800) { throw 'Release did not reach the driver within two motor deadlines.' }
+    }
+    $hold=Measure-Release $Rows $Direction $transit
     $released=$false
     foreach ($row in $Rows) {
         $c=$row.stock.cable
@@ -123,18 +185,7 @@ function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift) {
         }
         if ($operation -and $row.operation.id -eq 0) {
             $released=$true
-            if (!$row.stopMs -or $row.stopMs -gt $row.atMs -or !$row.stopTick -or $row.stopTick -gt $row.tick -or
-                $row.stock.pull -ne $false -or $row.stock.extend -ne $false -or $row.stock.release -ne $false) {
-                throw 'Missing retirement or continuing driver input.'
-            }
-            if ($hold) {
-                if ($c.motion -cne 'Still' -or $c.stalled -or [math]::Abs($c.length-$hold.stock.cable.length) -gt .02) {
-                    throw 'Motion resumed after neutral.'
-                }
-            } elseif ($row.atMs-$row.stopMs -gt 400 -or $row.tick-$row.stopTick -gt 25) {
-                # 400 ms motor deadline at 50 Hz, plus one sampled trace frame for the callback tick.
-                throw 'Motor did not settle within the release deadline.'
-            } elseif ($c.motion -ceq 'Still' -and !$c.stalled) { $hold=$row }
+            if (!$row.stopMs) { throw 'No matching operation retirement.' }
         }
         if ($row.operation.id -gt 0) {
             if ($released -or $row.stopMs) { throw 'Retired operation restarted.' }
@@ -159,14 +210,12 @@ function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift) {
             $peak=[math]::Max($peak,[double]$c.tension)
         }
     }
-    if (!$hold -or $finish.atMs-$hold.atMs -lt 250 -or $finish.tick -le $hold.tick) {
-        throw 'No stable neutral interval after release.'
-    }
     if (!$operation -or $null -ne $resumeBelow -or $loaded -lt 2 -or $start.operation.id -ne 0 -or $finish.operation.id -ne 0 -or
         $start.stock.cable.motion -cne 'Still' -or $finish.stock.cable.motion -cne 'Still' -or
         ($inward -and ($lengthChange -lt .02 -or $distance -lt [math]::Max(.1,$Drift+.05))) -or
         (!$inward -and $lengthChange -gt -.02)) { throw "Missing $Direction motion, load, release or displacement." }
     return [ordered]@{direction=$Direction; operation=$operation; activeSamples=$loaded; peakTension=$peak; stalledSamples=$stalled
+        transitMs=$transit; driverSettleMs=if ($DriverRows) { $driverHold.atMs-$driverHold.stopMs } else { $hold.atMs-$hold.stopMs }
         settleMs=$hold.atMs-$hold.stopMs; settleTicks=$hold.tick-$hold.stopTick; heldMs=$finish.atMs-$hold.atMs
         fromM=$start.stock.cable.length; toM=$finish.stock.cable.length; towardAnchorM=[math]::Round($distance,4)}
 }
@@ -205,21 +254,28 @@ function Invoke-LoadedWinch([string]$Dir,$Plan) {
         Save-RescueCheckpoint $Dir $step $after
         $server=@(Read-LoadInterval $Dir $Plan Host $before $after)
         $peer=@(Read-LoadInterval $Dir $Plan Guest $before $after)
-        $summary[$step]=Measure-LoadedStroke $server $Plan $direction $drift
+        $ownerSamples=if ($driver -eq 'Guest') { $peer }
+        $summary[$step]=Measure-LoadedStroke $server $Plan $direction $drift $ownerSamples
+        $peerIds=@($peer | Where-Object { $_.operation.id -gt 0 } | ForEach-Object { $_.operation.id } | Sort-Object -Unique)
+        if ($peerIds.Count -ne 1 -or $peerIds[0] -ne $summary[$step].operation) { throw 'Peer operation identity diverged.' }
         if ([math]::Abs($summary[$step].toM-$peer[-1].stock.cable.length) -gt .05 -or
             !(Test-FieldStill $before $after $Plan.people[$walker])) { throw 'Peer cable or parked vehicle diverged.' }
         $before=$after
     }
     if ($summary.reel.operation -eq $summary.payout.operation) { throw 'Cable operation reused.' }
     Send-FieldAction $Dir $walker detach
-    $detached=Wait-FieldFact $Dir 'released physical cable in both games' { param($s)
-        if (!(Test-RescueWalker $s $Plan $false) -or !(Test-FieldParked $s) -or !$s[$driver].rig['rig-detach']) { return $false }
-        foreach ($view in $s.Host,$s.Guest) {
-            $car=Get-RescueCar $view $Plan
-            if ($car.operation.id -ne 0 -or $car.cable.id -ne 0 -or $car.cable.attached -ne $false -or
-                $car.stock.cable.attached -ne $false -or $car.stock.cable.motion -cne 'Still') { return $false }
-        }
-        return $true
+    $firstClear=Wait-FieldFact $Dir 'released physical cable in both games' { param($s) Test-ReleasedPair $s $Plan }
+    # A client can predict release for a single tick while the authoritative
+    # vehicle stays attached. Inspect every sample through network settling.
+    $detached=Wait-FieldFact $Dir 'sustained physical release in both games' { param($s)
+        $s.Host.atMs-$firstClear.Host.atMs -ge 1000 -and $s.Guest.atMs-$firstClear.Guest.atMs -ge 1000 -and
+            (Test-ReleasedPair $s $Plan)
+    }
+    $summary.releaseSamples=[ordered]@{}
+    foreach ($role in 'Host','Guest') {
+        $clear=@(Read-LoadInterval $Dir $Plan $role $firstClear $detached -Detached)
+        if ($clear.Count -lt 5 -or $clear[-1].tick-$clear[0].tick -lt 25) { throw "Stale $role detach." }
+        $summary.releaseSamples[$role]=$clear.Count
     }
     Save-RescueCheckpoint $Dir 'detached' $detached
     $summary.detached=$true
