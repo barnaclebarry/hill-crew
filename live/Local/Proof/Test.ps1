@@ -2,6 +2,26 @@
 # Exercise the snapshot comparer with generated, non-player data and no game process.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. "$PSScriptRoot/../FieldFiles.ps1"
+# A client ephemeral socket reused the proposed host port after setup on
+# 2026-12-26. Occupy the first choice and verify the retry and release.
+& {
+    $first = Get-FreeFieldPort
+    if ($first -lt 20000 -or $first -ge 40000) { throw 'Field port in wrong range.' }
+    $busy = [Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback,$first))
+    try {
+        $choices = [Collections.Generic.Queue[int]]::new()
+        $choices.Enqueue($first)
+        function Get-Random([int]$Minimum,[int]$Maximum) {
+            if ($choices.Count) { return $choices.Dequeue() }
+            return Microsoft.PowerShell.Utility\Get-Random -Minimum $Minimum -Maximum $Maximum
+        }
+        $retry = Get-FreeFieldPort
+        if ($retry -eq $first -or $retry -lt 20000 -or $retry -ge 40000) { throw 'Invalid retry.' }
+        $released = [Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback,$retry))
+        $released.Dispose()
+    } finally { $busy.Dispose() }
+}
 $compare = Join-Path $PSScriptRoot 'Compare.ps1'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../artifacts/field-proof'))
 $dir = Join-Path $root ([guid]::NewGuid().ToString('N'))

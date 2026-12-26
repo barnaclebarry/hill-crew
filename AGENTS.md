@@ -4,7 +4,7 @@ Start each change from updated `origin/master` on its own branch or worktree. Do
 
 ## Preserve native behavior and regression evidence
 
-For mechanics the game already provides, start with the normal single-player action. Reuse the highest verified stock entry point and leave validation, inventory, object lifetime and physics with the game. Add interaction, permissions and observation around it. Trace uncertain behavior before assuming its result. Keep unsupported actions unavailable until the native path is established.
+For mechanics the game already provides, start with the normal single-player action. Reuse the highest verified stock entry point and leave validation, inventory, object lifetime and physics with the game. Add interaction and observation around it. Hill Crew is open co-op. Friends can directly board available passenger seats and use hooks, winches and anchors without accepting prompts or requesting permission. Keep identity, seating, safe movement, target lifetime and stale input checks. Trace uncertain behavior before assuming its result. Keep unsupported actions unavailable until the native path is established.
 
 Use the [live regression procedure](docs/LIVE-REGRESSION.md) to turn an observed failure into a small deterministic case, vary it and repeat the applicable live check. Record which expectations came from the game, which are Hill Crew rules, and what still needs live proof. Keep sanitized regression cases, the command and remaining gaps in Git.
 

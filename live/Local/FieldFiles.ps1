@@ -27,6 +27,23 @@ function Restore-FieldScreen([string]$Directory) {
     }
     return $restored
 }
+function Get-FreeFieldPort {
+    # The trip setup releases its reservation before Fusion starts. Keep the
+    # game port below Windows' default dynamic pool so a new client socket
+    # cannot immediately reuse it. Still verify the live bind and PID later.
+    for ($attempt=0; $attempt -lt 24; $attempt++) {
+        $port=Get-Random -Minimum 20000 -Maximum 40000
+        $socket=[Net.Sockets.UdpClient]::new([Net.Sockets.AddressFamily]::InterNetwork)
+        try {
+            $socket.ExclusiveAddressUse=$true
+            $socket.Client.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback,$port))
+            return $port
+        } catch [Net.Sockets.SocketException] {
+            if ($_.Exception.SocketErrorCode -notin 'AddressAlreadyInUse','AccessDenied') { throw }
+        } finally { $socket.Dispose() }
+    }
+    throw 'Could not reserve a private local game port. Retry when a port is available.'
+}
 function New-FieldTrip([string]$Base) {
     Assert-LabClosed
     if (!(Get-Process -Name 'steam' -ErrorAction SilentlyContinue)) { throw 'Open Steam with your game account, then retry.' }
@@ -45,9 +62,7 @@ function New-FieldTrip([string]$Base) {
     $screen=Get-FieldScreen
     if (!$screen.Count) { throw 'Unable to preserve the existing screen settings.' }
     $screen | ConvertTo-Json -Compress | Set-Content -LiteralPath "$run/screen.json"
-    $socket=[Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback,0))
-    try { $port=$socket.Client.LocalEndPoint.Port } finally { $socket.Dispose() }
-    $port | Set-Content -LiteralPath "$run/port.txt"
+    Get-FreeFieldPort | Set-Content -LiteralPath "$run/port.txt"
     $saved.run | Set-Content -LiteralPath "$run/live"
     return $run
 }
