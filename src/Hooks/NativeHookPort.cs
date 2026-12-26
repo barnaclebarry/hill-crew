@@ -19,7 +19,6 @@ internal sealed class NativeHookPort : IHookPort
     private readonly Dictionary<Truck, (int Socket, long At)> refreshed = new();
     private readonly HashSet<string> warnings = new();
     private readonly HookRenderer renderer = new();
-    private readonly Type physics = Live.TypeOf("UnityEngine.Physics");
 
     public static bool Available => Live.TypeOf("Il2Cpp.VehicleWinchSystem") != null &&
         Live.TypeOf("UnityEngine.Vector3") != null && Live.TypeOf("UnityEngine.Physics") != null;
@@ -36,7 +35,7 @@ internal sealed class NativeHookPort : IHookPort
         if (warnings.Add(problem)) bus.Report("Hooks", problem);
     }
 
-    private static int Size(object? source, int limit)
+    internal static int Size(object? source, int limit)
     {
         var n = source is ICollection c ? c.Count :
             Live.Get(source, "Count") ?? Live.Get(source, "Length");
@@ -45,18 +44,27 @@ internal sealed class NativeHookPort : IHookPort
         return 0;
     }
 
-    private static object? Item(object? source, int index) => source is IList list
+    internal static object? Item(object? source, int index) => source is IList list
         ? list[index] : Live.Call(source, "get_Item", index) ?? Live.Call(source, "get_Item", (long)index);
 
     private object? SystemFor(Truck truck) => Live.VehicleWinch(bus.FindTruck(truck));
 
     // Fusion's projected flags may expose a Value property or an implicit conversion.
-    private static bool? Flag(object? value)
+    internal static bool? Flag(object? value)
     {
         if (value == null) return null;
         if (value is bool flag) return flag;
         if (Live.Get(value, "Value") is bool member) return member;
         return Live.Call(value.GetType(), "op_Implicit", value) as bool?;
+    }
+
+    // Never rebuild the driver's active stock menu or interrupt its selection.
+    internal static bool SelectionIdle(object winch)
+    {
+        var state = Live.Get(winch, "ManualPointSelectionState");
+        return (state == null || state.ToString() == "None") &&
+            Flag(Live.Get(winch, "WinchPointsDisabled")) is not true &&
+            Live.Get(winch, "awaitingWinchAttachment") is not true;
     }
 
     public IReadOnlyList<HookSocket> Sockets(int player)
@@ -70,6 +78,7 @@ internal sealed class NativeHookPort : IHookPort
                 if (winch == null) continue;
                 var readback = Live.Get(winch, "WinchIsAttached") ?? Live.Call(winch, "WinchIsAttached");
                 if (Flag(readback) is not bool busy) { Warn("Cannot confirm a free winch."); continue; }
+                busy |= !SelectionIdle(winch);
                 float range = Live.FreeWinchRange(winch!);
                 if (range <= 0) { Warn("Missing stock winch range. Pickup disabled for this vehicle."); continue; }
                 var points = Live.Get(winch, "CarWinchPoints");
@@ -93,7 +102,7 @@ internal sealed class NativeHookPort : IHookPort
         try
         {
             var winch = SystemFor(socket.Truck);
-            if (winch == null) return anchors;
+            if (winch == null || !SelectionIdle(winch)) return anchors;
             var points = Live.Get(winch, "CarWinchPoints");
             if (socket.Index < 1 || socket.Index > Size(points, 128)) return anchors;
             var slot = Item(points, socket.Index - 1);
@@ -101,13 +110,13 @@ internal sealed class NativeHookPort : IHookPort
             if (!Live.Alive(slot) || !Live.TryPosition(location, out var from)) return anchors;
 
             long now = bus.Current.NowMs;
+            var aim = Live.CameraForward(from, hand.World);
             if (!refreshed.TryGetValue(socket.Truck, out var prev) ||
                 prev.Socket != socket.Index || now - prev.At >= 100)
             {
                 // Only refresh candidates. Never select a point or write winch input.
                 // Zero new entries can still leave a usable list. Revalidate each item below.
-                if (!Live.Invoke(winch, "UpdatePotentialAnchorPoints", out var result, slot, false,
-                        Live.CameraForward(from, hand.World)))
+                if (!Live.Invoke(winch, "UpdatePotentialAnchorPoints", out var result, slot, false, aim))
                 {
                     Warn("No matching candidate refresh method. Clip disabled.");
                     return anchors;
@@ -120,23 +129,11 @@ internal sealed class NativeHookPort : IHookPort
                 refreshed[socket.Truck] = (socket.Index, now);
             }
 
-            var source = Live.Get(winch, "WorldAnchorPoints");
-            int count = Size(source, 4096);
-            for (int i = 0; i < count; i++)
+            foreach (var point in Candidates(winch, location, aim))
             {
-                var candidate = Item(source, i);
-                if (candidate == null || Flag(Live.Get(candidate, "IsRigidbody")) is not false ||
-                    !Live.TryPosition(Live.Get(candidate, "Position"), out var world) ||
-                    HookPoints.Distance(hand.World, world) > HookPoints.HandReach + HookPoints.MatchTolerance) continue;
-
-                var collider = Live.Get(candidate, "Collider");
-                if (!Live.Alive(collider)) continue;
-                uint? identity = Live.StockAnchorId(candidate);
-                if (identity == 0) continue;
-                bool valid = Flag(Live.Call(winch, "IsAnchorInRange", candidate, location)) is true;
-                bool clear = valid && Clear(hand.World, world, collider);
-                anchors.Add(new HookAnchor(identity.HasValue ? TargetKind.Portable : TargetKind.Tree,
-                    world, identity ?? 0, Clear: clear, InNativeRange: valid));
+                if (HookPoints.Distance(hand.World, point.World) > HookPoints.HandReach + HookPoints.MatchTolerance) continue;
+                if (Inspect(winch, point, location, hand, Live.StockAnchorId, Warn) is HookAnchor anchor)
+                    anchors.Add(anchor);
             }
         }
         catch (Exception e)
@@ -147,17 +144,74 @@ internal sealed class NativeHookPort : IHookPort
         return anchors;
     }
 
-    private bool Clear(Vec hand, Vec target, object collider)
+    // Local to one scan. Never retain an IL2CPP candidate across frames or send it.
+    internal readonly record struct Point(object Native, Vec World, bool TerrainTree);
+
+    internal static IEnumerable<Point> Candidates(object winch, object origin, object aim)
     {
-        object?[] args = { Live.Vector(hand), Live.Vector(target), null };
+        object source = Live.Get(winch, "WorldAnchorPoints");
+        int count = Size(source, 4096);
+        for (int i = 0; i < count; i++)
+        {
+            var item = Item(source, i);
+            if (item != null && Live.Alive(Live.Get(item, "Collider")) &&
+                Live.TryPosition(Live.Get(item, "Position"), out var world))
+                yield return new(item, world, false);
+        }
+
+        // On Emerald Lake the stock menu cache can be empty. Terrain trees are
+        // colliderless AnchorPoints returned by the game's Winchable query. Use
+        // a separate native list, leaving the driver's selection cache intact.
+        var trees = Live.Get(Live.TypeOf("Il2Cpp.TerrainTreeManager"), "Instance");
+        var filter = Live.TypeOf("Il2Cpp.TerrainTreeManagerConfig+TreeProperties");
+        if (!Live.Alive(trees) || source == null || filter == null || !filter.IsEnum ||
+            !Enum.TryParse(filter, "Winchable", out var winchable) ||
+            Live.Get(winch, "MaxWinchRange") is not float radius || !float.IsFinite(radius) || radius <= 0 ||
+            Live.Get(winch, "verticalTolerance") is not float vertical || !float.IsFinite(vertical)) yield break;
+        // A walker can stand behind the driver's camera. As in the field survey,
+        // query the full circle and leave range and vertical checks to the game.
+        object?[] args = { Activator.CreateInstance(source.GetType()), origin, radius, vertical, winchable, -1f, aim };
+        if (!Live.Invoke(trees, "GetCloseTrees", out _, args)) yield break;
+        count = Size(args[0], 4096);
+        for (int i = 0; i < count; i++)
+        {
+            var item = Item(args[0], i);
+            if (item != null && Live.Get(item, "Collider") == null &&
+                Live.TryPosition(Live.Get(item, "Position"), out var world))
+                yield return new(item, world, true);
+        }
+    }
+
+    // The driver's commit runs the same stock eligibility and hand checks as the
+    // preview, on a freshly resolved candidate. A packet never supplies a collider.
+    internal static HookAnchor? Inspect(object winch, Point point, object origin, Hand? hand,
+        Func<object, uint?>? portableIdentity, Action<string>? warn = null)
+    {
+        var (candidate, world, terrainTree) = point;
+        if (Flag(Live.Get(candidate, "IsRigidbody")) is not false) return null;
+        var collider = Live.Get(candidate, "Collider");
+        if (!terrainTree && !Live.Alive(collider)) return null;
+        uint? identity = terrainTree ? null : portableIdentity?.Invoke(candidate);
+        if (identity == 0) return null;
+        bool valid = Flag(Live.Call(winch, "IsAnchorInRange", candidate, origin)) is true;
+        bool clear = valid && (!hand.HasValue || Live.TryPosition(origin, out var from) &&
+            Clear(from, world, collider, warn) && Clear(hand.Value.World, world, collider, warn));
+        return new HookAnchor(identity.HasValue ? TargetKind.Portable : TargetKind.Tree,
+            world, identity ?? 0, Clear: clear, InNativeRange: valid);
+    }
+
+    private static bool Clear(Vec from, Vec target, object? collider, Action<string>? warn)
+    {
+        object?[] args = { Live.Vector(from), Live.Vector(target), null };
+        var physics = Live.TypeOf("UnityEngine.Physics");
         if (!Live.Invoke(physics, "Linecast", out var hit, args) || hit is not bool blocked)
         {
-            Warn("No stock line-of-sight check. Clip disabled.");
+            warn?.Invoke("No stock line-of-sight check. Clip disabled.");
             return false;
         }
         if (!blocked) return true;
         var struck = Live.Get(args[2], "collider");
-        if (!Live.Alive(struck)) return false;
+        if (collider == null || !Live.Alive(struck)) return false;
         return ReferenceEquals(struck, collider) ||
             (Live.Call(struck, "GetInstanceID") is int id && Live.Call(collider, "GetInstanceID") is int expected && id == expected);
     }

@@ -52,6 +52,8 @@ public readonly record struct HookLine(Hand Hand, HookSocket Socket, Target Targ
 
 public static class HookPoints
 {
+    // Walking interaction distance and cross-peer matching tolerance, respectively.
+    // The game decides whether a selected stock point is in winching range.
     public const float HandReach = 1.5f;
     public const float MatchTolerance = 0.2f;
 
@@ -108,7 +110,7 @@ public static class HookPoints
     private static bool Identified(TargetKind kind, uint id) =>
         (kind == TargetKind.Tree && id == 0) || (kind == TargetKind.Portable && id != 0);
 
-    private static HookProblem Validate(Hand hand, HookSocket socket, HookAnchor anchor)
+    internal static HookProblem Validate(Hand hand, HookSocket socket, HookAnchor anchor)
     {
         if (!Usable(socket) || !Identified(anchor.Kind, anchor.ObjectId) ||
             !Valid(hand.World) || !Valid(anchor.World)) return HookProblem.InvalidPoint;
@@ -118,7 +120,7 @@ public static class HookPoints
         return Distance(hand.World, anchor.World) > HandReach ? HookProblem.OutOfReach : HookProblem.None;
     }
 
-    // Local preview chooses the nearest reachable target. The port limits candidates to the player's aim.
+    // Local preview chooses the nearest reachable stock target to the hand.
     public static HookLine Preview(Hand hand, HookSocket socket, IReadOnlyList<HookAnchor> anchors)
     {
         float nearest = float.PositiveInfinity;
@@ -161,12 +163,15 @@ public static class HookPoints
         for (int i = 0; i < anchors.Count; ++i)
         {
             var a = anchors[i];
-            if (a.Kind != target.Kind || a.ObjectId != target.ObjectId || !Valid(a.World) ||
+            // The stock fixed-end readback contains a position. An overlapping
+            // portable and tree cannot be distinguished by that readback either.
+            if (!Valid(a.World) ||
                 Distance(target.World, a.World) > MatchTolerance) continue;
             if (found >= 0) return HookProblem.Ambiguous;
             found = i;
         }
-        if (found < 0) return HookProblem.NoAnchor;
+        if (found < 0 || anchors[found].Kind != target.Kind || anchors[found].ObjectId != target.ObjectId)
+            return HookProblem.NoAnchor;
         var problem = Validate(hand, socket, anchors[found]);
         if (problem == HookProblem.None) index = found;
         return problem;
