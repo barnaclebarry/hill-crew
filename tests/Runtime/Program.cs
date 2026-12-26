@@ -95,6 +95,15 @@ internal static partial class Program
         Frame(); Frame(); Frame();
         Assert(Mod.HarmonyInstance.Patches == 1 && Session.Host?.Complete == true, "one loader entry binds five modules and one input callback");
         Assert(GUI.Text.Any(t => t.Contains("Driving")), "HUD sees the real session mode through the callback");
+        GUI.Text.Clear();
+        Event.current.type = EventType.Layout;
+        Mod.OnGUI();
+        Event.current.type = EventType.KeyDown;
+        Mod.OnGUI();
+        Assert(GUI.Text.Count == 0, "input and layout events do not draw the HUD");
+        Event.current.type = EventType.repaint;
+        Mod.OnGUI();
+        Assert(GUI.Text.Any(t => t.Contains("get out")), "lowercase Unity repaint alias draws the controls at 960x540");
         var sample = Sample(Local);
         Assert(sample.Steering == .73f && sample.Throttle == .4f && sample.Buttons.Mask == 2 && Session.MotorBound,
             "unmodified local input when driving");
@@ -102,6 +111,10 @@ internal static partial class Program
         Tap(K.f9Key);
         Assert(GUI.Text.Any(t => t.Contains("input samples")), "keyboard to diagnostics overlay");
         Assert(GUI.Text.Any(t => t.Contains(CrewMod.ReleaseVersion)), "expanded HUD identifies the exact multiplayer build");
+        var panel = GUI.Panel;
+        Assert(panel.width > 0 && panel.height > 0 && panel.x >= 0 && panel.y >= 0 &&
+            panel.x + panel.width <= Screen.width && panel.y + panel.height <= Screen.height,
+            "compact window keeps all help rows on screen");
         WaterBodyRegistry.Surface = 1.1f;
         Tap(K.eKey);
         Assert(WaterBodyRegistry.Probes > 0 && !Session.Host.Module<SeatModule>().SuppressDriving &&

@@ -77,7 +77,8 @@ namespace UnityEngine
     public static class GUI
     {
         public static readonly List<string> Text = new();
-        public static void Box(Rect rect, string s) { Text.Clear(); }
+        public static Rect Panel { get; private set; }
+        public static void Box(Rect rect, string s) { Panel = rect; Text.Clear(); }
         public static void Label(Rect rect, string s) => Text.Add(s);
     }
     public static partial class Physics
