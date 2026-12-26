@@ -106,8 +106,19 @@ function Get-HillHash([byte[]]$Data) {
     finally { $algo.Dispose() }
 }
 
+function Get-HillFileDigest([string]$Path) {
+    # Windows PowerShell may inherit a PowerShell 7 module search path from
+    # its launcher. Use the framework directly for every on-disk hash.
+    $algo = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return [BitConverter]::ToString($algo.ComputeHash($stream)).Replace('-','').ToLowerInvariant() }
+        finally { $stream.Dispose() }
+    } finally { $algo.Dispose() }
+}
+
 function Read-HillArchive([string]$Path,[string]$Hash,[string[]]$Names,[switch]$Loader) {
-    if ($Hash -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Hash) {
+    if ($Hash -notmatch '^[a-f0-9]{64}$' -or (Get-HillFileDigest $Path) -ne $Hash) {
         throw "Download checksum mismatch for $([IO.Path]::GetFileName($Path))."
     }
     $files = @{}
@@ -248,7 +259,7 @@ function Install-HillPlan([string]$Root,$Plan) {
         $backup = $null
         if ([IO.File]::Exists($target)) {
             if ($name -eq 'UserData/HillCrew.json') { Write-Host 'Keeping your current Hill Crew settings.'; continue }
-            $old = (Get-FileHash -LiteralPath $target).Hash
+            $old = Get-HillFileDigest $target
             if ($old -eq $hash) { continue }
             if ($name -cne 'Mods/HillCrew.dll') { throw "Existing file conflicts with $name. No files replaced." }
             [void](Get-HillAssembly $target 'HillCrew')
@@ -265,16 +276,16 @@ function Install-HillPlan([string]$Root,$Plan) {
             [void](Get-HillSafePath $Root $item.Name)
             New-HillParent $item.Target $folders
             Write-HillFile $part $Plan[$item.Name]
-            if ((Get-FileHash -LiteralPath $part).Hash -ne $item.Hash) { throw 'Staging integrity check failed.' }
+            if ((Get-HillFileDigest $part) -ne $item.Hash) { throw 'Staging integrity check failed.' }
             if ($item.Name -in @('version.dll','Mods/HillCrew.dll')) { Assert-HillClosed }
             if ($item.Name -ceq 'Mods/HillCrew.dll') { [void](Get-HillAssembly $part 'HillCrew') }
             if ($item.Backup) {
                 New-HillParent $item.Backup $folders
-                if ((Get-FileHash -LiteralPath $item.Target).Hash -ne $item.Old) { throw 'The installed plugin changed during the update.' }
+                if ((Get-HillFileDigest $item.Target) -ne $item.Old) { throw 'The installed plugin changed during the update.' }
                 [IO.File]::Replace($part,$item.Target,$item.Backup)
             } else { [IO.File]::Move($part,$item.Target) }
             $written.Push($item)
-            if ((Get-FileHash -LiteralPath $item.Target).Hash -ne $item.Hash) { throw "Failed to verify $($item.Name)." }
+            if ((Get-HillFileDigest $item.Target) -ne $item.Hash) { throw "Failed to verify $($item.Name)." }
             if ($item.Backup) { Write-Host "Your previous plugin is backed up at $($item.Backup)" }
         }
     } catch {
@@ -284,7 +295,7 @@ function Install-HillPlan([string]$Root,$Plan) {
             $item = $written.Pop()
             try {
                 [void](Get-HillSafePath $Root $item.Name)
-                if ((Get-FileHash -LiteralPath $item.Target).Hash -ne $item.Hash) { throw 'File changed concurrently.' }
+                if ((Get-HillFileDigest $item.Target) -ne $item.Hash) { throw 'File changed concurrently.' }
                 if ($item.Backup) { [IO.File]::Replace($item.Backup,$item.Target,$null) }
                 else { [IO.File]::Delete($item.Target) }
             } catch { Write-Warning "Check $($item.Target) manually. $($_.Exception.Message)" }

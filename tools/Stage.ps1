@@ -124,10 +124,21 @@ try {
         }
     } finally { $zip.Dispose() }
     & ./tools/Test-Release.ps1 -Path $pluginTemp -ExpectedRevision $rev | Out-Null
-    git archive --format=zip "--output=$sourceTemp" "--prefix=$label-source/" $rev
-    if ($LASTEXITCODE) { throw 'Git source export failed.' }
+    # Git encodes ZIP timestamps in the host's local zone. Normalize this one
+    # process invocation so a developer and the Windows runner produce the same ZIP.
+    $previousZone = [Environment]::GetEnvironmentVariable('TZ','Process')
+    try {
+        $env:TZ = 'UTC0'
+        git archive --format=zip "--output=$sourceTemp" "--prefix=$label-source/" $rev
+        if ($LASTEXITCODE) { throw 'Git source export failed.' }
+    } finally { [Environment]::SetEnvironmentVariable('TZ',$previousZone,'Process') }
     $bundle = [IO.Compression.ZipFile]::OpenRead($sourceTemp)
     try {
+        # ZIP records contain wall time at two-second resolution, without a zone.
+        $expectedStamp = $stamp.UtcDateTime.AddSeconds(-($stamp.Second % 2))
+        foreach ($item in $bundle.Entries) {
+            if ($item.LastWriteTime.DateTime -ne $expectedStamp) { throw 'Source timestamp must match the commit in UTC.' }
+        }
         if ($bundle.Entries.FullName -match '(?i)\.(dll|exe|zip|pdb|nupkg)$|/(\.git|artifacts|obj|bin|Mods|UserData|UserLibs)/') {
             throw 'Unexpected local files in source archive.'
         }
