@@ -23,6 +23,7 @@ function Get-CandidateRevision {
 
 $pin = $null
 $logs = $null
+$timer = [Diagnostics.Stopwatch]::StartNew()
 $phase = 'Use -RunLab only for a reviewed local Windows checkout'
 try {
     if (!$RunLab -or !$IsWindows -or $env:GITHUB_ACTIONS) { throw $phase }
@@ -84,8 +85,11 @@ try {
     if ((Get-CandidateRevision) -cne $revision) { throw $phase }
     $phase = 'Plugin mismatch or incomplete Boot and Engine checks'
     $result = Get-CrewCandidateResult $revision $build $lab $hash
+    $elapsed = [math]::Round($timer.Elapsed.TotalSeconds,1)
+    $result | Add-Member -NotePropertyName elapsedSeconds -NotePropertyValue $elapsed
+    $result | Add-Member -NotePropertyName matchesRecordedPlugin -NotePropertyValue $build.recorded.samePlugin
     if ($Json) { $result | ConvertTo-Json -Compress }
-    else { "PASS $($revision.Substring(0,10)) | CI $($result.offline) | same DLL | Boot 3 Engine 26 | signed-in and two-PC UNRUN" }
+    else { "PASS $($revision.Substring(0,10)) in ${elapsed}s | CI $($result.offline) | same DLL | Boot 3 Engine 26 | signed-in and two-PC UNRUN" }
 } catch {
     $failure = [ordered]@{status='FAIL'; reason=$phase; logs=$logs}
     if ($Json) { $failure | ConvertTo-Json -Compress }

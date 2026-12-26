@@ -28,6 +28,7 @@ $fixtures = [ordered]@{
     People   = 'live/People/Test.ps1'
     Rigging  = 'live/Rigging/Test.ps1'
     Parallel = 'tools/Parallel/Test.ps1'
+    Candidate = 'tools/Parallel/Test-Candidate.ps1'
     Evidence = 'live/Evidence/Test.ps1'
     Lab      = 'live/Lab/Test.ps1'
 }

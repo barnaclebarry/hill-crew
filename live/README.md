@@ -40,6 +40,16 @@ The first run builds a local image. Each trial verifies the cached inventory, bu
 
 The cache under `%LOCALAPPDATA%\HillCrew\Lab` is independent of the game's current Mods and UserData folders. Use `-Refresh` only to deliberately recapture the supported build while closed. Keep using the existing snapshot if MelonLoader or Wheel Tuning is removed. After a game update treat the old cache as evidence only for the old build. Use `-RebuildImage` after changing the image definition.
 
+### Repeat with one command
+
+Once the cache and local image are prepared, use a clean, reviewed commit and run the following.
+
+```powershell
+./tools/Test-Candidate.ps1 -RunLab
+```
+
+This runs the full CI suite and a fresh, isolated Unity trial concurrently. It compares the release DLL with the one actually staged in the lab and checks the Git revision before and after. It prints one summary line. Add `-Json` for a machine-readable result. It requires the existing private cache and stays out of signed-in Steam. The hosted fixture job tests the result checks using synthetic inputs only.
+
 | Command | Result |
 |---|---|
 | `./live/Lab/Run.ps1 -Suite Boot` | Check the probe, a Unity frame and the loaded plugin |

@@ -19,7 +19,7 @@ Adapt these example roles to the change. Assign every shared path to one person.
 
 For each ready lane, run `Verify -Lane`, review the actual diff, then cherry-pick the approved range in the integration worktree. Store the last consumed SHA per lane privately. On a follow-up, verify ancestry with `git merge-base --is-ancestor` and consume only the new commits. Reconcile any divergent branch before continuing. For integration checks that must overlap new edits, create a detached test worktree at the exact integrated SHA. Never move its HEAD while a test runs.
 
-Run focused checks at each handoff. Start full CI and the cached Unity lab for a stable combined candidate while independent review continues. Keep the user-facing summary to commit, verdict, duration, missing checks and any failing log location. Use the [live guide](../live/README.md) for the single-owner Steam step. Repeat a live test when its tested behavior, plugin binary or relevant environment changes. Finish with full-wave verification, a source review and the two hosted jobs on the proposed merge.
+Run focused checks at each handoff. Use `./tools/Test-Candidate.ps1 -RunLab` on a stable reviewed candidate to run full CI and the cached Unity lab concurrently. Continue independent review while it runs. Keep the user-facing summary to commit, verdict, duration, missing checks and any failing log location. Use the [live guide](../live/README.md) for the single-owner Steam step. Repeat a live test when its tested behavior, plugin binary or relevant environment changes. Finish with full-wave verification, a source review and the two hosted jobs on the proposed merge.
 
 ## Allocate from an updated base
 
