@@ -91,7 +91,11 @@ function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holdi
         $action=if ($near) {
             (Get-RescueStep $person $Plan.end $view.yaw).Replace('walk-','step-')
         } else { Get-RescueStep $person $Goal $view.yaw }
-        if ($Board -and $action -ne 'walk-forward') { $action=$action.Replace('walk-','step-') }
+        if ($Board) {
+            $truck=Get-RescueCar $view $Plan
+            if (Test-FrontTree $truck $Plan.end) { $action=Get-BoardStep $truck $person $Goal $view.yaw $stuck }
+            elseif ($action -ne 'walk-forward') { $action=$action.Replace('walk-','step-') }
+        }
         Send-FieldAction $Dir $role $action
         $release=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $pair=Wait-FieldFact $Dir 'walker after a movement key' { param($s)
@@ -100,7 +104,7 @@ function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holdi
         $next=Get-FieldPerson $pair[$role] $view.me
         if ($Board -and (Test-BoardApproach $pair $Plan)) { return $pair }
         if ((Get-FieldDistanceM $next $person) -lt .08) { $stuck++ } else { $stuck=0 }
-        if ($stuck -ge 2) { throw "Walking route blocked at $action." }
+        if ($stuck -ge 2 -and (!$Board -or $stuck -ge 3)) { throw "Walking route blocked at $action." }
     }
     throw 'Walking route did not converge.'
 }

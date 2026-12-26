@@ -431,6 +431,14 @@ try {
         Assert-Route (!(Test-FrontTree $truck (Get-RescueDoor $truck 6 2))) 'open front aisle'
         Assert-Route ($path.Count -eq 4 -and $path[0].x -lt $truck.x-1.8 -and
             $path[1].z -lt $truck.z-3 -and $path[2].x -gt $truck.x+1.8) 'clear trunk via rear'
+        $fender=Get-RescueDoor $truck -1.02 1.84
+        Assert-Route ((Get-BoardStep $truck $fender $path[1] 160 0) -ceq 'step-right') 'steer away before fender'
+        Assert-Route ((Get-BoardStep $truck $fender $path[1] 160 1) -ceq 'step-right') 'recover lateral clearance'
+        Assert-Route ((Get-BoardStep $truck $fender $path[1] 160 2) -ceq 'step-back') 'back away after missed correction'
+        Assert-Route ((Get-BoardStep $truck (Get-RescueDoor $truck -2.2 1.9) $path[1] 180 0) -ceq 'walk-forward') 'clear aisle'
+        Assert-Route ((Get-BoardStep $truck (Get-RescueDoor $truck -2.2 1.9) $path[1] 150 0) -ceq 'step-forward') 'short step at angle'
+        Assert-Route ((Get-BoardStep $truck (Get-RescueDoor $truck -.5 -2.4) $path[2] 90 0) -ceq 'step-right') 'clear rear'
+        Assert-Route ((Get-BoardStep $truck (Get-RescueDoor $truck 1.3 -2) $path[3] 0 0) -ceq 'step-right') 'clear passenger fender'
         $truck.stock.right=@{x=0;y=0;z=-1}
         $truck.stock.facing=@{x=1;y=0;z=0}
         $testPlan.end=Get-RescueDoor $truck 1.58 2.49

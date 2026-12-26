@@ -60,10 +60,10 @@ function Get-BoardPath($Pair,$Plan) {
     # The close tree and a second trunk beyond it can trap the helper at
     # the passenger-side fender. Walk around the other side of this truck.
     if (Test-FrontTree $truck $Plan.end) {
-        Get-RescueDoor $truck -1.95 3.3
-        Get-RescueDoor $truck -2.05 -3.15
-        Get-RescueDoor $truck 1.85 -3.15
-        Get-RescueDoor $truck 1.75 .1
+        Get-RescueDoor $truck -2.4 3.4
+        Get-RescueDoor $truck -2.35 -3.35
+        Get-RescueDoor $truck 2.2 -3.35
+        Get-RescueDoor $truck 2 .1
         return
     }
     $person=Get-FieldPerson $view $view.me
@@ -72,6 +72,39 @@ function Get-BoardPath($Pair,$Plan) {
     @{x=$person.x;z=$front}
     @{x=$goal.x;z=$front}
     $goal
+}
+
+function Get-BoardStep($Car,$Person,$Goal,[double]$Yaw,[int]$Stuck) {
+    # The walking camera follows turns. A long key after a short strafe can
+    # head back into a fender. Regain lateral clearance before continuing.
+    $at=Get-RideOffset $Car $Person
+    $to=Get-RideOffset $Car $Goal
+    $outward=$null
+    if ($to.right -lt -1.7 -and $at.right -gt -1.7) {
+        $outward=Get-RescueDoor $Car -2.65 $at.ahead
+    }
+    elseif ($to.right -gt 1.5 -and $to.ahead -lt -2 -and $at.ahead -gt -2.65) {
+        $outward=Get-RescueDoor $Car $at.right -3.6
+    }
+    elseif ($to.right -gt 1.5 -and $to.ahead -gt -2 -and $at.right -lt 1.7) {
+        $outward=Get-RescueDoor $Car 2.65 $at.ahead
+    }
+    if ($Stuck -gt 0 -and (!$outward -or $Stuck -gt 1)) {
+        # Back away from the obstruction once, then recompute from the new
+        # heading. Stop on repeated non-movement instead of forcing the route.
+        $outward=@{x=2*$Person.x-$Goal.x;z=2*$Person.z-$Goal.z}
+    }
+    if ($outward) { return (Get-RescueStep $Person $outward $Yaw).Replace('walk-','step-') }
+    $action=Get-RescueStep $Person $Goal $Yaw
+    if ($action -eq 'walk-forward') {
+        $angle=[math]::PI*$Yaw/180
+        $dx=$Goal.x-$Person.x
+        $dz=$Goal.z-$Person.z
+        $along=$dx*[math]::Sin($angle)+$dz*[math]::Cos($angle)
+        # Keep long strides for headings within about twenty degrees.
+        if ($along -ge .94*(Get-FieldDistanceM $Person $Goal)) { return $action }
+    }
+    return $action.Replace('walk-','step-')
 }
 
 function Invoke-RescueDrive([string]$Dir,$Plan,$Survey) {
