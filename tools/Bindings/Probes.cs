@@ -139,7 +139,10 @@ internal static class Probes
         Uses<int>(hit.collider.GetInstanceID());
         var local = VehicleWinchSystem.ToLocal(system.carRigidbody, socket.position);
         system.AttachToAnchorPoint(candidate, local);
-        system.DetachOwnWinch();
+        Uses<Vector3>(VehicleWinchSystem.ToWorld(system.carRigidbody, local));
+        Uses<NetworkObject>(system.WinchedMovableObjectRigidbody.Object);
+        Uses<Rigidbody>(system.WinchedMovableObjectRigidbody.Rigidbody);
+        Uses<bool>(system.WinchedMovableObjectRigidbody.Rigidbody.isKinematic);
     }
 
     private static void Anchors(PlayerRef player)

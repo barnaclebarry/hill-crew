@@ -31,6 +31,9 @@ namespace HarmonyLib
             var input = owner.vehicleBase.vehicleInput;
             input.Fusion_INetworkRunnerCallbacks_OnInput(OverlandNetworkRunner.Instance.NetworkRunner, outgoing);
             Callback.Invoke(null, new object[] { input, outgoing });
+            // Model stock consumption only after the outgoing sample was committed.
+            if (outgoing.Value.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ReleaseWinch))
+                owner.vehicleBase.winch.ApplyReleaseInput();
             return outgoing.Value;
         }
     }
@@ -358,6 +361,6 @@ namespace Il2Cpp
             WinchIsAttached = true;
             Clips++;
         }
-        public void DetachOwnWinch() { WinchIsAttached = false; Releases++; }
+        public void ApplyReleaseInput() { WinchIsAttached = false; Releases++; }
     }
 }

@@ -253,8 +253,9 @@ public sealed class GameSession : IDisposable
             !Live.Same(Live.Get(owner, "Object"), Live.Get(game.LocalPlayer, "Object"))) return false;
         Samples++;
         if (seats.SuppressDriving) InputCapture.SuppressAxes(sample);
-        bool delegated = relaying && control.TryGetValue(game.LocalTruck, out var operation) &&
-            operation.Operator != world.Me && PairedWindowFocused?.Invoke() == true;
+        bool delegated = relaying && PairedWindowFocused?.Invoke() == true &&
+            ((control.TryGetValue(game.LocalTruck, out var operation) && operation.Operator != world.Me) ||
+             winch.HasPendingPeerRelease(game.LocalTruck));
         if ((!paused || delegated) && MotorBound && now >= last && now - last < WinchMotor.TimeoutMs)
             winch.MergeNative(game.LocalTruck, sample, now);
         return true;

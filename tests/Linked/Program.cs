@@ -177,8 +177,11 @@ internal static partial class Program
         p.Key("rightBracketKey", true); Advance();
         Check(d.Read("bits") == "34", "operator extends from outside");
         p.Key("rightBracketKey", false); Advance();
+        d.Key("companion", true); d.Key("focus", false); Advance(2);
         Tap(p, "x");
-        Check(d.Read("release") == "1" && p.Read("release") == "0", "manual detach stays with driver");
+        Check(d.Read("release") == "1" && p.Read("release") == "0" && d.Read("bits") == "2",
+            "one manual detach reaches the background driver after the operator lets go");
+        d.Key("focus", true); d.Key("companion", false); Advance(2);
         Tap(p, "home");
         Check(p.Read("mode") == "drive" && p.Read("parked") == "AutoHandbrake", "return-home restores map and parking state");
         Tap(p, "e"); Tap(p, "j");

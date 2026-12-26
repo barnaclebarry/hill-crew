@@ -206,7 +206,10 @@ internal static partial class Program
         Frame();
         Assert(Sample(Local).Buttons.Mask == 2 && winch.WinchIsAttached, "release goes neutral without detaching");
         Tap(K.xKey);
-        Assert(winch.Releases == 1 && !winch.WinchIsAttached, "explicit release is issued once");
+        Assert(winch.Releases == 0 && winch.WinchIsAttached, "detach waits for the actual outgoing input");
+        Assert(Sample(Local).Buttons.Mask == 18 && Sample(Local).Buttons.Mask == 2 &&
+            winch.Releases == 1 && !winch.WinchIsAttached, "one release edge preserves the lights and does not replay");
+        Frame();
         Tap(K.fKey);
         Assert(Session.Host.Module<SeatModule>().SuppressDriving, "stock Feedback shortcut cannot board");
         Tap(K.jKey);
