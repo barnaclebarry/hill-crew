@@ -32,6 +32,8 @@ public sealed class NativePortablePort : IPortablePort
     public static IPortablePort? TryCreate(ICrew crew)
     {
         if (Live.TypeOf("Il2Cpp.RadialMenu") is not Type menu ||
+            menu.GetMethod("OpenRadialMenu", Type.EmptyTypes) == null ||
+            menu.GetMethod("CloseRadialMenu", new[] { typeof(bool) }) == null ||
             menu.GetMethod("PerformToolsMenuAction", Type.EmptyTypes) == null ||
             Live.TypeOf("UnityEngine.Resources") == null ||
             Live.TypeOf("Il2CppFunCore.Managers.GameStateManager") is not Type states ||
@@ -60,29 +62,50 @@ public sealed class NativePortablePort : IPortablePort
     private object? Top() => Live.Call(states, "Initialised") is true
         ? Live.Call(Live.Get(states, "Instance"), "PeekState") : null;
 
+    private static bool Bound(object? menu, object winch, object input) =>
+        Live.Alive(menu) && Live.Get(Live.Get(menu, "gameObject"), "activeInHierarchy") is true &&
+        Live.Get(menu, "firstTimeRegistered") is true &&
+        Live.Get(menu, "tutorialRestrictsMenuToWinch") is false &&
+        Live.Alive(Live.Get(menu, "toolsMenuItem")) &&
+        Live.Same(winch, Live.Get(menu, "localPlayerCarWinchSystem")) &&
+        Live.Same(input, Live.Get(menu, "localPlayerVehicleInput"));
+
     public bool OpenTools(Truck home)
     {
         var player = LocalPlayer(home);
         if (player == null || Live.Project(Top(), gameplay) == null) return false;
-        var owner = Live.Get(player, "Object");
+        var winch = Live.VehicleWinch(crew.FindTruck(home));
+        var input = Live.Get(winch, "vehicleInput");
+        if (!Live.Alive(winch) || !Live.Alive(input) ||
+            !Live.Same(Live.Get(player, "Object"), Live.Get(input, "Object"))) return false;
         var type = Live.Call(Live.TypeOf("Il2CppInterop.Runtime.Il2CppType"), "From", radial) ?? radial;
         var menus = Live.Call(Live.TypeOf("UnityEngine.Resources"), "FindObjectsOfTypeAll", type);
         object? current = null;
         foreach (var candidate in Live.Elements(menus, 128))
         {
             var menu = Live.Project(candidate, radial);
-            if (!Live.Alive(menu) || Live.Get(menu, "isActiveAndEnabled") is not true ||
-                !Live.Same(owner, Live.Get(Live.Get(menu, "localPlayerVehicleInput"), "Object"))) continue;
-            if (current != null) return false;
+            if (!Bound(menu, winch, input)) continue;
+            if (current != null || Live.Get(menu, "isOpen") is not false) return false;
             current = menu;
         }
 
-        if (current == null || Live.Get(current, "isOpen") is not false ||
-            Live.Get(current, "tutorialRestrictsMenuToWinch") is not false ||
-            !Live.Alive(Live.Get(current, "toolsMenuItem"))) return false;
-        // Invoke the same menu action as stock input. Leave selection, preview,
-        // confirm and cancel entirely to the native screens and their input maps.
-        return Live.Invoke(current, "PerformToolsMenuAction", out _);
+        if (current == null) return false;
+        // The registered radial behaviour is disabled while closed. Open it
+        // normally, then let the game own selection, preview, confirm and cancel.
+        try
+        {
+            if (!Live.Invoke(current, "OpenRadialMenu", out _) ||
+                Live.Get(current, "isOpen") is not true || Live.Get(current, "isActiveAndEnabled") is not true ||
+                !Live.Same(player, LocalPlayer(home)) || !Live.Same(winch, Live.VehicleWinch(crew.FindTruck(home))) ||
+                !Live.Same(input, Live.Get(winch, "vehicleInput")) || !Bound(current, winch, input)) return false;
+            return Live.Invoke(current, "PerformToolsMenuAction", out _);
+        }
+        finally
+        {
+            // Never submit a second radial action on dismissal.
+            if (Live.Alive(current) && Live.Get(current, "isOpen") is true)
+                Live.Invoke(current, "CloseRadialMenu", out _, false);
+        }
     }
 
     public PortableView Observe(Truck home)

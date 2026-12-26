@@ -166,10 +166,15 @@ internal static class Probes
         Uses<StateSelectTool>(top.TryCast<StateSelectTool>());
         Uses<StatePortableWinchAnchorPositioning>(top.TryCast<StatePortableWinchAnchorPositioning>());
         Uses<UnityEngine.Object>(Resources.FindObjectsOfTypeAll(Il2CppType.From(typeof(RadialMenu)))[0]);
+        Uses<bool>(radial.gameObject.activeInHierarchy && radial.firstTimeRegistered);
         Uses<bool>(radial.isActiveAndEnabled && !radial.isOpen && !radial.tutorialRestrictsMenuToWinch);
+        Uses<VehicleWinchSystem>(radial.localPlayerCarWinchSystem);
+        Uses<VehicleInput>(radial.localPlayerCarWinchSystem.vehicleInput);
         Uses<NetworkObject>(radial.localPlayerVehicleInput.Object);
         Uses<ContextUIRadialMenuItem>(radial.toolsMenuItem);
+        radial.OpenRadialMenu();
         radial.PerformToolsMenuAction();
+        if (radial.isOpen) radial.CloseRadialMenu(false);
 
         // Compile-only signatures for comparing the stock selection and
         // placement trace. The plugin leaves these callbacks to the game.

@@ -109,6 +109,36 @@ internal static partial class Program
         helper.Press();
         Check(helper.Opens == 10 && helper.Module.PortableUiActive, "fresh session permits a new key press");
 
+        // Replay the observed stock cancel and subsequent single-item placement
+        // with synthetic IDs. Other inventories and replacement rules can vary.
+        using var trial = new ToolField(2) { Stock = new PortableStock(2, 1, 1, 0, default) };
+        trial.Walk();
+        trial.Carry();
+        trial.Press();
+        trial.Show(PortableScreen.Tools);
+        trial.Show(PortableScreen.Anchor, 17, A1.World);
+        trial.Show(PortableScreen.Gameplay);
+        trial.Advance(200);
+        Check(trial.Reads >= 2 && trial.Log.Count == 0 && !trial.Module.PortableUiActive &&
+            trial.Stock == new PortableStock(2, 1, 1, 0, default),
+            "cancel leaves one available, one equipped and no registered anchor");
+        trial.Press();
+        trial.Show(PortableScreen.Tools);
+        trial.Show(PortableScreen.Anchor, 17, A1.World);
+        trial.Show(PortableScreen.Gameplay);
+        trial.Stock = new PortableStock(2, 1, 0, 82, A1.World);
+        trial.Advance(200);
+        Check(trial.Log.Count == 1 && trial.Log[0].Contains("0 of 1") && trial.Log[0].Contains("Registered anchor 82") &&
+            trial.Opens == 2 && trial.Sent.Count == 1 && trial.Sent[0].Kind == ActionKind.TakeHook,
+            "stock confirmation observed after close, without another crew action");
+        trial.Point = A1 with { Kind = TargetKind.Portable, ObjectId = 82 };
+        trial.Bus.Emit(NearTree);
+        trial.Bus.Emit(new Input(ActionKind.Clip, true));
+        trial.Bus.Emit(new Input(ActionKind.Clip, false));
+        Check(trial.Sent.Count == 2 && trial.Sent[1] == new Intent(ActionKind.Clip, T1, Target: trial.Point.At(1)) &&
+            trial.Opens == 2 && trial.Stock == new PortableStock(2, 1, 0, 82, A1.World),
+            "clip the carried friend's hook to the registered point without another tool action or charge");
+
         NativePlacement();
     }
 
@@ -119,6 +149,7 @@ internal static partial class Program
         internal readonly List<string> Log = new();
         internal readonly List<Intent> Sent = new();
         internal PortableStock Stock = new(2, 2, 2, 0, default);
+        internal HookAnchor Point = A1;
         internal int Opens, Reads;
         internal Truck LastHome;
         internal bool OpenFailure, ReadFailure;
@@ -162,7 +193,7 @@ internal static partial class Program
         }
 
         public IReadOnlyList<HookSocket> Sockets(int player) => new[] { S1 };
-        public IReadOnlyList<HookAnchor> Anchors(int player, HookSocket socket) => new[] { A1 };
+        public IReadOnlyList<HookAnchor> Anchors(int player, HookSocket socket) => new[] { Point };
         public void Show(HookLine line) { }
         public void Hide(int player) { }
         public bool OpenTools(Truck home)

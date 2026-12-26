@@ -19,8 +19,8 @@ internal static partial class Program
         var states = GameStateManager.Instance;
         var owner = new ToolNetworkObject(T2.NetworkId);
         var player = new ToolPlayer(owner);
-        var vehicle = new { CachedFusionPlayer = player };
-        var menu = new RadialMenu(player);
+        var vehicle = new ToolVehicle(player);
+        var menu = new RadialMenu(vehicle);
         crew.Track(T2, vehicle);
         Resources.Menus = new[] { menu };
         Check(!port.OpenTools(T1), "stale home rejected before tools");
@@ -33,11 +33,39 @@ internal static partial class Program
         menu.tutorialRestrictsMenuToWinch = true;
         Check(!port.OpenTools(T2), "tutorial restrictions preserved");
         menu.tutorialRestrictsMenuToWinch = false;
-        Resources.Menus = new[] { menu, new RadialMenu(player) };
+        Resources.Menus = new[] { menu, new RadialMenu(vehicle) };
         Check(!port.OpenTools(T2) && menu.Opens == 0, "ambiguous radial menu rejected");
-        Resources.Menus = new[] { new RadialMenu(new ToolPlayer(new ToolNetworkObject(999))), menu };
-        Check(port.OpenTools(T2) && menu.Opens == 1 && port.Observe(T2).Screen == PortableScreen.Tools,
-            "invoke the local radial action once");
+        Resources.Menus = new[] { new RadialMenu(vehicle) { firstTimeRegistered = false },
+            new RadialMenu(vehicle) { Active = false }, new RadialMenu(new ToolVehicle(player)),
+            new RadialMenu(vehicle) { localPlayerVehicleInput = new ToolPlayer(owner) } };
+        Check(!port.OpenTools(T2), "ignore inactive, unregistered, mismatched winch and mismatched input menus");
+        var busy = new RadialMenu(vehicle) { isOpen = true };
+        Resources.Menus = new[] { busy };
+        Check(!port.OpenTools(T2) && busy.isOpen && busy.Trace == "", "keep the player's open radial untouched");
+        var blocked = new RadialMenu(vehicle) { EnableOnOpen = false };
+        Resources.Menus = new[] { blocked };
+        Check(!port.OpenTools(T2) && blocked.Trace == "open close(false) ", "no Tools action without live menu");
+        var lost = new RadialMenu(vehicle) { OnOpen = () => owner.HasInputAuthority = false };
+        Resources.Menus = new[] { lost };
+        Check(!port.OpenTools(T2) && lost.Trace == "open close(false) ", "revalidate local authority after opening");
+        owner.HasInputAuthority = true;
+        var swapped = new RadialMenu(vehicle);
+        swapped.OnOpen = () => swapped.localPlayerVehicleInput = new ToolPlayer(owner);
+        Resources.Menus = new[] { swapped };
+        Check(!port.OpenTools(T2) && swapped.Trace == "open close(false) ", "revalidate input after opening");
+        var failed = new RadialMenu(vehicle) { FailTools = true };
+        Resources.Menus = new[] { failed };
+        try { port.OpenTools(T2); }
+        catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is InvalidOperationException) { }
+        Check(!failed.isOpen && failed.Trace == "open tools close(false) ", "failed action dismisses once without retry");
+        var automatic = new RadialMenu(vehicle) { AutoClose = true };
+        Resources.Menus = new[] { automatic };
+        Check(port.OpenTools(T2) && automatic.Trace == "open tools ", "native transition may close its own menu");
+        states.Top = new StateGame();
+        Resources.Menus = new[] { new RadialMenu(new ToolVehicle(new ToolPlayer(new ToolNetworkObject(999)))), menu };
+        Check(!menu.isActiveAndEnabled && port.OpenTools(T2) && menu.Trace == "open tools close(false) " &&
+            !menu.isOpen && port.Observe(T2).Screen == PortableScreen.Tools,
+            "registered disabled behaviour opens once and closes without performing another action");
         Check(!port.OpenTools(T2) && menu.Opens == 1, "active tools screen cannot be stacked");
         var state = new StatePortableWinchAnchorPositioning(player);
         states.Top = state;
@@ -110,17 +138,59 @@ namespace Il2Cpp
     public sealed class RadialMenu
     {
         public int Opens { get; private set; }
-        public bool isActiveAndEnabled => true;
-        public bool isOpen => false;
+        public string Trace { get; private set; } = "";
+        internal Action? OnOpen;
+        internal bool FailTools, AutoClose, Active = true, EnableOnOpen = true;
+        public object gameObject => new { activeInHierarchy = Active };
+        public bool firstTimeRegistered { get; set; } = true;
+        public bool isActiveAndEnabled => isOpen && EnableOnOpen;
+        public bool isOpen { get; set; }
         public bool tutorialRestrictsMenuToWinch { get; set; }
         public object toolsMenuItem { get; } = new();
-        public ToolPlayer localPlayerVehicleInput { get; }
-        public RadialMenu(ToolPlayer player) => localPlayerVehicleInput = player;
+        public ToolPlayer localPlayerVehicleInput { get; set; }
+        public ToolWinch localPlayerCarWinchSystem { get; }
+        public RadialMenu(ToolVehicle vehicle)
+        {
+            localPlayerVehicleInput = vehicle.CachedFusionPlayer;
+            localPlayerCarWinchSystem = vehicle.Winch;
+        }
+        public void OpenRadialMenu()
+        {
+            Trace += "open ";
+            isOpen = true;
+            OnOpen?.Invoke();
+        }
+        public void CloseRadialMenu(bool performSelectedAction)
+        {
+            Trace += performSelectedAction ? "close(true) " : "close(false) ";
+            isOpen = false;
+        }
         public void PerformToolsMenuAction()
         {
+            Trace += "tools ";
             ++Opens;
+            if (FailTools) throw new InvalidOperationException();
             GameStateManager.Instance.Top = new StateSelectTool();
+            if (AutoClose) isOpen = false;
         }
+    }
+
+    public sealed class ToolVehicle
+    {
+        public ToolPlayer CachedFusionPlayer { get; }
+        public ToolWinch Winch { get; }
+        public ToolVehicle(ToolPlayer player)
+        {
+            CachedFusionPlayer = player;
+            Winch = new ToolWinch(player);
+        }
+        public object? GetComponent(Type type) => type == typeof(VehicleWinchSystem) ? Winch : null;
+    }
+
+    // A projected component, scoped to this fixture's input and owner.
+    public sealed record ToolWinch(ToolPlayer vehicleInput)
+    {
+        public object? TryCast<T>() => typeof(T) == typeof(VehicleWinchSystem) ? this : null;
     }
 
     public sealed class ToolNetworkObject
