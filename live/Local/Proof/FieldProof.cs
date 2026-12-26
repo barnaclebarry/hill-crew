@@ -1,0 +1,191 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text.Json;
+using HillCrew.Host;
+using HillCrew.Net;
+using HillCrew.V1;
+using Il2Cpp;
+using Il2CppFunCore.Managers;
+using Il2CppFusion;
+using MelonLoader;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace HillCrew.Local;
+
+/// <summary>Passive main-thread sample. Observe the game even when Hill Crew is not connected yet.</summary>
+internal sealed class FieldProof
+{
+    private readonly bool host;
+    private readonly Action<string> log;
+    private readonly HashSet<string> reported = new();
+    private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+    private static readonly FieldInfo Session = typeof(CrewMod).GetField("session", Private);
+    private static readonly FieldInfo Self = typeof(GameSession).GetField("self", Private);
+    private static readonly MethodInfo Paired = typeof(NetworkModule).GetMethod("Paired", Private);
+    private readonly List<FusionPlayer> players = new();
+    private IntPtr runnerId;
+    private long rescanAt;
+
+    internal FieldProof(bool host, Action<string> log)
+    {
+        this.host = host;
+        this.log = log;
+    }
+
+    public bool InField { get; private set; }
+    public bool Both { get; private set; }
+
+    private sealed class Car
+    {
+        public int owner { get; init; }
+        public uint id { get; init; }
+        public bool local { get; init; }
+        public bool kinematic { get; init; }
+        public float x { get; init; }
+        public float y { get; init; }
+        public float z { get; init; }
+        public float speed { get; init; }
+        public float throttle { get; init; }
+        public float steering { get; init; }
+    }
+
+    private sealed class Snapshot
+    {
+        public int pid { get; } = Environment.ProcessId;
+        public long atMs { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        public bool host { get; init; }
+        public bool server { get; set; }
+        public bool running { get; set; }
+        public string gameMode { get; set; } = "";
+        public bool focus { get; set; }
+        public string area { get; set; } = "";
+        public string scene { get; set; } = "";
+        public string state { get; set; } = "";
+        public int tick { get; set; }
+        public int me { get; set; }
+        public bool spawned { get; set; }
+        public bool inField { get; set; }
+        public bool both { get; set; }
+        public bool crew { get; set; }
+        public string mode { get; set; } = "";
+        public uint current { get; set; }
+        public int samples { get; set; }
+        public bool motor { get; set; }
+        public List<Car> cars { get; } = new(2);
+    }
+
+    // Only game asset and state identifiers. Do not log scene paths, session metadata or player labels.
+    private static string Asset(string value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > 96) return "";
+        foreach (var c in value)
+            if (!char.IsLetterOrDigit(c) && c is not ('_' or '-' or ' ' or '.' or '(' or ')')) return "";
+        return value;
+    }
+
+    private void Report(string stage, Exception e)
+    {
+        var issue = $"{stage} {e.GetBaseException().GetType().Name}";
+        if (reported.Add(issue)) log?.Invoke("Field observation unavailable: " + issue);
+    }
+
+    public string Sample()
+    {
+        var s = new Snapshot { host = host };
+        try { Observe(s); }
+        catch (Exception e)
+        {
+            s.inField = s.both = s.crew = false;
+            players.Clear();
+            rescanAt = 0;
+            Report("game", e);
+        }
+        InField = s.inField;
+        Both = s.both;
+        return JsonSerializer.Serialize(s);
+    }
+
+    private void Observe(Snapshot s)
+    {
+        s.focus = Application.isFocused;
+        s.scene = Asset(SceneManager.GetActiveScene().name);
+        var top = HybridSingleton<GameStateManager>.Instance?.PeekState();
+        s.state = Asset(top?.GetIl2CppType()?.Name);
+        var world = OverlandNetworkRunner.Instance;
+        var runner = world?.NetworkRunner;
+        if (runner == null || !runner.IsRunning || runner.IsShutdown || world.IsMigratingHost)
+        {
+            players.Clear();
+            runnerId = IntPtr.Zero;
+            return;
+        }
+        s.running = true;
+        s.gameMode = runner.GameMode.ToString();
+        s.server = runner.IsServer;
+        s.tick = runner.Tick.Raw;
+        s.me = runner.LocalPlayer.RawEncoded;
+        s.area = Asset(world.GameSetupContext?.AreaInfo?.name);
+        s.spawned = OverlandNetworkRunner.IsLocalPlayerSpawned;
+        if (s.me <= 0 || !s.spawned || runner.IsSinglePlayer || runner.GameMode != (host ? GameMode.Host : GameMode.Client)
+            || s.server != host || StateLobbyMenu.IsInLobby || StateMapScreen.IsOpen) return;
+
+        // A client may have an incomplete SpawnedCharacters table. Discover the actual FusionPlayer components
+        // at most once a second. Revalidate the network object and authority on every read.
+        long now = Environment.TickCount64;
+        if (runnerId != runner.Pointer || now >= rescanAt)
+        {
+            runnerId = runner.Pointer;
+            rescanAt = now + 1000;
+            players.Clear();
+            foreach (var player in UnityEngine.Object.FindObjectsOfType<FusionPlayer>()) players.Add(player);
+        }
+        foreach (var player in players)
+        {
+            if (player == null || !player.isActiveAndEnabled || player.vehicleBase == null) continue;
+            var obj = player.Object;
+            if (obj == null || !obj.IsValid || obj.Runner?.Pointer != runnerId || obj.Id.Raw == 0) continue;
+            var authority = obj.InputAuthority;
+            if (!authority.IsRealPlayer || !runner.IsPlayerValid(authority)) continue;
+            int owner = authority.RawEncoded;
+            if (owner <= 0 || obj.HasInputAuthority != (owner == s.me)) continue;
+            var body = player.rigidbody ?? player.vehicleBase.cachedRigidbody;
+            if (body == null || !body.gameObject.activeInHierarchy) continue;
+            var p = body.position;
+            var v = body.linearVelocity.magnitude;
+            var input = player.lastConfirmedInput;
+            if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z) || !float.IsFinite(v)
+                || !float.IsFinite(input.Throttle) || !float.IsFinite(input.Steering)) continue;
+            s.cars.Add(new Car
+            {
+                owner = owner, id = obj.Id.Raw, local = obj.HasInputAuthority, kinematic = body.isKinematic,
+                x = p.x, y = p.y, z = p.z, speed = v, throttle = input.Throttle, steering = input.Steering
+            });
+        }
+
+        var mine = s.cars.Find(c => c.local);
+        var other = s.cars.Find(c => !c.local);
+        s.inField = mine != null && s.state == nameof(StateGame) && s.area.Length > 0 && s.scene.Length > 0;
+        s.both = s.inField && s.cars.Count == 2 && other != null && mine.id != other.id;
+        try { ObserveMod(s, runner, mine, other); }
+        catch (Exception e) { Report("mod", e); }
+    }
+
+    private static void ObserveMod(Snapshot s, NetworkRunner runner, Car mine, Car other)
+    {
+        var mod = Melon<CrewMod>.Instance;
+        if (mod == null || !mod.Registered || Session?.GetValue(mod) is not GameSession active
+            || active.Solo || !Live.Same(active.Runner, runner)) return;
+        s.samples = active.Samples;
+        s.motor = active.MotorBound;
+        var crew = active.Host;
+        if (crew?.Complete != true || crew.Bus.Current.Me != s.me || crew.Bus.Current.IsHost != s.server
+            || Self?.GetValue(active) is not CrewState state || state.Player != s.me || mine?.id != state.Home.NetworkId) return;
+        s.mode = state.Mode.ToString();
+        s.current = state.Current.NetworkId;
+        var network = crew.Module<NetworkModule>();
+        // HasHost alone is always true on a server. Check the exact other player's two-way handshake.
+        s.crew = s.both && network?.HasHost == true && Paired?.Invoke(network, new object[] { other.owner }) is true;
+    }
+}
