@@ -406,8 +406,21 @@ try {
             $rider.x=(Get-RescueCar $v $plan).x+1.55
         }
         Assert-Route (Test-BoardApproach $ride $plan) "$driver passenger door reached"
+        Assert-Route (@(Get-BoardPath $ride $plan).Count -eq 0) 'skip walking at passenger door'
         $rider.x+=2
         Assert-Route (!(Test-BoardApproach $ride $plan)) 'reject distant door in one view'
+        $testPlan=$plan.Clone()
+        $truck=Get-RescueCar $ride[$walker] $plan
+        $testPlan.end=Get-RescueDoor $truck 1.58 2.49
+        $path=@(Get-BoardPath $ride $testPlan)
+        Assert-Route ($path.Count -eq 4 -and $path[0].x -lt $truck.x-1.8 -and
+            $path[1].z -lt $truck.z-3 -and $path[2].x -gt $truck.x+1.8) 'clear trunk via rear'
+        $truck.stock.right=@{x=0;y=0;z=-1}
+        $truck.stock.facing=@{x=1;y=0;z=0}
+        $testPlan.end=Get-RescueDoor $truck 1.58 2.49
+        $path=@(Get-BoardPath $ride $testPlan)
+        Assert-Route ($path.Count -eq 4 -and $path[0].z -gt $truck.z+1.8 -and
+            $path[1].x -lt $truck.x-3 -and $path[2].z -lt $truck.z-1.8) 'approach rotates with truck'
         foreach ($v in $ride.Values) {
             $rider=Get-FieldPerson $v $plan.people[$walker]
             $rider.x=(Get-RescueCar $v $plan).x+.85

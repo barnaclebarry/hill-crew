@@ -75,13 +75,14 @@ function Test-TargetInReach($View,$Plan) {
     return ($h.kind -ceq 'Tree' -and $h.objectId -eq 0 -and (Get-RescueDistance $h.end $Plan.end) -le .2)
 }
 
-function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holding,[switch]$Aim) {
+function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holding,[switch]$Aim,[switch]$Board) {
     $role=$Plan.walker
     $stuck=0
     $pair=Wait-FieldFact $Dir 'matching walker' { param($s) Test-RescueWalker $s $Plan $Holding }
     for ($i=0; $i -lt 24; $i++) {
         $view=$pair[$role]
         $person=Get-FieldPerson $view $view.me
+        if ($Board -and (Test-BoardApproach $pair $Plan)) { return $pair }
         if ($Holding -and (Test-TargetInReach $view $Plan)) { return $pair }
         $near=(Get-FieldDistanceM $person $Goal) -le $Radius
         if ($near -and !$Aim) { return $pair }
@@ -90,12 +91,14 @@ function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holdi
         $action=if ($near) {
             (Get-RescueStep $person $Plan.end $view.yaw).Replace('walk-','step-')
         } else { Get-RescueStep $person $Goal $view.yaw }
+        if ($Board -and $action -ne 'walk-forward') { $action=$action.Replace('walk-','step-') }
         Send-FieldAction $Dir $role $action
         $release=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $pair=Wait-FieldFact $Dir 'walker after a movement key' { param($s)
             $s[$role].atMs -gt $release+250 -and (Test-RescueWalker $s $Plan $Holding)
         }
         $next=Get-FieldPerson $pair[$role] $view.me
+        if ($Board -and (Test-BoardApproach $pair $Plan)) { return $pair }
         if ((Get-FieldDistanceM $next $person) -lt .08) { $stuck++ } else { $stuck=0 }
         if ($stuck -ge 2) { throw "Walking route blocked at $action." }
     }

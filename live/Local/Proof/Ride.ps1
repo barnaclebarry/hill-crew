@@ -29,20 +29,41 @@ function Test-RescueRide($Pair,$Plan) {
     return Test-FieldActor @{Host=$Pair[$Plan.driver];Guest=$Pair[$Plan.walker]} Riding
 }
 
+function Get-BoardPath($Pair,$Plan) {
+    if (Test-BoardApproach $Pair $Plan) { return }
+    $view=$Pair[$Plan.walker]
+    $truck=Get-RescueCar $view $Plan
+    $dx=$Plan.end.x-$truck.x
+    $dz=$Plan.end.z-$truck.z
+    $right=$dx*$truck.stock.right.x+$dz*$truck.stock.right.z
+    $ahead=$dx*$truck.stock.facing.x+$dz*$truck.stock.facing.z
+    # The close tree and a second trunk beyond it can trap the helper at
+    # the passenger-side fender. Walk around the other side of this truck.
+    if ($right -gt 0 -and $right -lt 3 -and $ahead -gt 1 -and $ahead -lt 4) {
+        Get-RescueDoor $truck -1.95 3.3
+        Get-RescueDoor $truck -2.05 -3.15
+        Get-RescueDoor $truck 1.85 -3.15
+        Get-RescueDoor $truck 1.75 .1
+        return
+    }
+    $person=Get-FieldPerson $view $view.me
+    $goal=Get-RescueDoor $truck 1.55 .6
+    $front=($view.cars.z | Measure-Object -Maximum).Maximum+3.4
+    @{x=$person.x;z=$front}
+    @{x=$goal.x;z=$front}
+    $goal
+}
+
 function Invoke-RescueDrive([string]$Dir,$Plan) {
     $driver=$Plan.driver
     $walker=$Plan.walker
     $detached=Wait-FieldFact $Dir 'walking helper after detach' { param($s)
         (Test-RescueWalker $s $Plan $false) -and (Test-FieldParked $s)
     }
-    $view=$detached[$walker]
-    $person=Get-FieldPerson $view $view.me
-    $truck=Get-RescueCar $view $Plan
-    $goal=Get-RescueDoor $truck 1.55 .6
-    $front=($view.cars.z | Measure-Object -Maximum).Maximum+3.4
-    $null=Move-RescueWalker $Dir $Plan @{x=$person.x;z=$front} .5 $false
-    $null=Move-RescueWalker $Dir $Plan @{x=$goal.x;z=$front} .45 $false
-    $null=Move-RescueWalker $Dir $Plan $goal .55 $false
+    foreach ($point in Get-BoardPath $detached $Plan) {
+        $pair=Move-RescueWalker $Dir $Plan $point .45 $false -Board
+        if (Test-BoardApproach $pair $Plan) { break }
+    }
     $door=Wait-FieldFact $Dir 'empty passenger door on the recovered truck' { param($s) Test-BoardApproach $s $Plan }
     Save-RescueCheckpoint $Dir 'door' $door
     Send-FieldAction $Dir $walker board
