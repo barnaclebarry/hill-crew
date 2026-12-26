@@ -65,7 +65,7 @@ internal sealed class FieldCheck : IDisposable
                     held = true;
                     until = now + (action switch
                     {
-                        "drive" => 1550, "reel" => 1350, "payout" => 850,
+                        "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" => 850,
                         _ when action.StartsWith("walk-") => 700,
                         _ when action.StartsWith("step-") => 190,
                         _ => 140
@@ -101,6 +101,8 @@ internal sealed class FieldCheck : IDisposable
             string field = request switch
             {
                 "drive" or "walk-forward" or "step-forward" => "wKey",
+                "reverse" when rescue && StockExercise.Top<StateGame>() != null =>
+                    StockExercise.Binding(GameInput.PlayerInputActions.m_Driving_Brake),
                 "walk-back" or "step-back" => "sKey",
                 "walk-left" or "step-left" => "aKey",
                 "walk-right" or "step-right" => "dKey",

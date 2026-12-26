@@ -132,7 +132,7 @@ function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Ti
     throw "Live exercise did not confirm $Name."
 }
 function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
-        [ValidateSet('exit','walk-forward','board','drive','pickup','cancel','return',
+        [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return',
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
             'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
@@ -165,12 +165,13 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
     }
     throw "The $Role game did not complete and release $Action."
 }
-function Invoke-FieldDrive([string]$Dir,[ValidateSet('Host','Guest')][string]$Role) {
+function Invoke-FieldDrive([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,[switch]$Reverse) {
     $before=Wait-FieldFact $Dir 'two stationary vehicles' { param($s) Test-FieldParked $s }
     foreach ($side in 'Host','Guest') {
         $before[$side] | ConvertTo-Json -Compress -Depth 8 | Set-Content -LiteralPath "$Dir/$side-before-$Role.json"
     }
-    Send-FieldAction $Dir $Role drive
+    if ($Reverse) { Send-FieldAction $Dir $Role reverse }
+    else { Send-FieldAction $Dir $Role drive }
     $after=Wait-FieldFact $Dir "$Role drive and stop" {
         param($s)
         $s[$Role].atMs -gt ($before[$Role].atMs + 1750) -and (Test-FieldParked $s)

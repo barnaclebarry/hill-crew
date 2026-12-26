@@ -244,7 +244,7 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         if ($FocusedWalker) { $summary.focusedWalker=$walker }
         if ($Until -eq 'Drive') {
             $stage='board, drive and return'
-            $summary.passengerDrive=Invoke-RescueDrive $Dir $plan
+            $summary.passengerDrive=Invoke-RescueDrive $Dir $plan $survey
         }
         return $summary
     } catch {

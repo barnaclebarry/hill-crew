@@ -29,17 +29,37 @@ function Test-RescueRide($Pair,$Plan) {
     return Test-FieldActor @{Host=$Pair[$Plan.driver];Guest=$Pair[$Plan.walker]} Riding
 }
 
+function Get-RideOffset($Car,$Point) {
+    if (!(Test-RescuePoint $Point)) { throw 'Unknown object in the cabin survey.' }
+    $dx=$Point.x-$Car.x
+    $dz=$Point.z-$Car.z
+    return @{right=$dx*$Car.stock.right.x+$dz*$Car.stock.right.z
+        ahead=$dx*$Car.stock.facing.x+$dz*$Car.stock.facing.z}
+}
+
+function Test-FrontTree($Car,$End) {
+    $p=Get-RideOffset $Car $End
+    return ($p.right -gt 0 -and $p.right -lt 3 -and $p.ahead -gt 1 -and $p.ahead -lt 4)
+}
+
+function Test-BackRoute($Car,$Other,$Trees) {
+    if (!$Trees.Count) { return $false }
+    $parked=Get-RideOffset $Car $Other
+    if ([math]::Abs($parked.right) -lt 3 -and $parked.ahead -lt 2) { return $false }
+    foreach ($tree in $Trees) {
+        $p=Get-RideOffset $Car $tree
+        if ([math]::Abs($p.right) -lt 2 -and $p.ahead -lt 0 -and $p.ahead -gt -10) { return $false }
+    }
+    return $true
+}
+
 function Get-BoardPath($Pair,$Plan) {
     if (Test-BoardApproach $Pair $Plan) { return }
     $view=$Pair[$Plan.walker]
     $truck=Get-RescueCar $view $Plan
-    $dx=$Plan.end.x-$truck.x
-    $dz=$Plan.end.z-$truck.z
-    $right=$dx*$truck.stock.right.x+$dz*$truck.stock.right.z
-    $ahead=$dx*$truck.stock.facing.x+$dz*$truck.stock.facing.z
     # The close tree and a second trunk beyond it can trap the helper at
     # the passenger-side fender. Walk around the other side of this truck.
-    if ($right -gt 0 -and $right -lt 3 -and $ahead -gt 1 -and $ahead -lt 4) {
+    if (Test-FrontTree $truck $Plan.end) {
         Get-RescueDoor $truck -1.95 3.3
         Get-RescueDoor $truck -2.05 -3.15
         Get-RescueDoor $truck 1.85 -3.15
@@ -54,7 +74,7 @@ function Get-BoardPath($Pair,$Plan) {
     $goal
 }
 
-function Invoke-RescueDrive([string]$Dir,$Plan) {
+function Invoke-RescueDrive([string]$Dir,$Plan,$Survey) {
     $driver=$Plan.driver
     $walker=$Plan.walker
     $detached=Wait-FieldFact $Dir 'walking helper after detach' { param($s)
@@ -69,7 +89,13 @@ function Invoke-RescueDrive([string]$Dir,$Plan) {
     Send-FieldAction $Dir $walker board
     $seated=Wait-FieldFact $Dir 'direct boarding of the recovered vehicle' { param($s) Test-RescueRide $s $Plan }
     Save-RescueCheckpoint $Dir 'passenger' $seated
-    $drive=Invoke-FieldDrive $Dir $driver
+    $truck=Get-RescueCar $seated.Host $Plan
+    $reverse=Test-FrontTree $truck $Plan.end
+    $other=$seated.Host.cars | Where-Object id -eq $Plan.home
+    if ($reverse -and !(Test-BackRoute $truck $other $Survey[$driver].nearest)) {
+        throw 'No clear rear corridor in the surveyed cabin start.'
+    }
+    $drive=Invoke-FieldDrive $Dir $driver -Reverse:$reverse
     $after=Wait-FieldFact $Dir 'same passenger after driving' { param($s)
         (Test-FieldParked $s) -and (Test-RescueRide $s $Plan)
     }
@@ -78,6 +104,9 @@ function Invoke-RescueDrive([string]$Dir,$Plan) {
         $from=Get-FieldPerson $seated[$role] $id
         $to=Get-FieldPerson $after[$role] $id
         if ((Get-FieldDistanceM $from $to) -lt 2) { throw 'Passenger did not travel with the recovered truck.' }
+        if ($reverse -and (Get-RideOffset (Get-RescueCar $seated[$role] $Plan) (Get-RescueCar $after[$role] $Plan)).ahead -ge 0) {
+            throw 'No reverse motion in both views.'
+        }
     }
     Save-RescueCheckpoint $Dir 'driven' $after
     Send-FieldAction $Dir $walker exit
@@ -87,5 +116,5 @@ function Invoke-RescueDrive([string]$Dir,$Plan) {
         (Test-RescuePair $s $Plan) -and (Test-FieldActor $s Driving) -and $s[$walker].current -eq $Plan.home
     }
     Save-RescueCheckpoint $Dir 'returned' $back
-    return [ordered]@{rideM=$drive.metres; maxGapM=$drive.maxGapM; returned=$true}
+    return [ordered]@{rideM=$drive.metres; maxGapM=$drive.maxGapM; returned=$true; reverse=$reverse}
 }

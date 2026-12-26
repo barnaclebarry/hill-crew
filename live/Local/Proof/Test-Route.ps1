@@ -415,6 +415,11 @@ try {
         $truck=Get-RescueCar $ride[$walker] $plan
         $testPlan.end=Get-RescueDoor $truck 1.58 2.49
         $path=@(Get-BoardPath $ride $testPlan)
+        $parked=Get-RescueDoor $truck -5 0
+        Assert-Route (Test-BackRoute $truck $parked @($testPlan.end)) 'back away from close tree'
+        Assert-Route (!(Test-BackRoute $truck $parked @($testPlan.end,(Get-RescueDoor $truck 1 -4)))) 'tree blocks reverse'
+        Assert-Route (!(Test-BackRoute $truck (Get-RescueDoor $truck 0 -5) @($testPlan.end))) 'parked truck blocks reverse'
+        Assert-Route (!(Test-FrontTree $truck (Get-RescueDoor $truck 6 2))) 'open front aisle'
         Assert-Route ($path.Count -eq 4 -and $path[0].x -lt $truck.x-1.8 -and
             $path[1].z -lt $truck.z-3 -and $path[2].x -gt $truck.x+1.8) 'clear trunk via rear'
         $truck.stock.right=@{x=0;y=0;z=-1}
