@@ -160,7 +160,7 @@ internal static partial class Spec
             between.Bus.Emit(Ride with { Player = 3, Home = new Truck(103, 1) });
             between.Press(ActionKind.Board);
             Check(between.Out.Count == 0, "A moving or occupied door cannot redirect a walker into the other truck");
-            between.Bus.Emit(Walk with { Position = new(2f, 0, .25f) });
+            between.Bus.Emit(new LocalPose(new Pose(2, new(2f, 0, .25f), 0, 0, false)));
             between.Press(ActionKind.Board);
             Check(between.Out.Single() == new Intent(ActionKind.Board, T2, 0), "Step to the other door and board it directly");
         }
