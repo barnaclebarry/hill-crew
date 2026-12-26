@@ -1,6 +1,8 @@
-# Hill Crew 0.2.0 alpha
+# Hill Crew 0.2.1 alpha
 
 **Both players should use the same build.** Press F9 to compare versions. Earlier 0.1.0 copies use a different message format. Your existing 0.1.0 settings still work.
+
+Version 0.2.1 keeps the hook visible to both players when movement updates are lost. If you saved the original installer from build 3.1, download it again for the Windows checksum fix.
 
 A driver can keep steering while a second player rides, gets out, carries a hook to a tree and operates the winch. Each player keeps their own truck. This build provides one passenger seat.
 
