@@ -70,7 +70,7 @@ namespace HillCrew.Tests.Winch
             public Transform[] CarWinchPoints = { new(new(0,1,0)), new(new(0,1,-2)) };
             public List<Anchor> WorldAnchorPoints = new() { new(new(0,1,8)) };
             public bool InRange = true;
-            public int Refreshes, Selected, Committed, Detached;
+            public int Refreshes, Committed, Detached;
             public int UpdatePotentialAnchorPoints(Transform socket, bool stock, Vector3 forward)
             {
                 if (socket == CarWinchPoints[0] && !stock && forward == new Vector3(0,0,1)) Refreshes++;
@@ -78,15 +78,11 @@ namespace HillCrew.Tests.Winch
             }
             public bool IsAnchorInRange(Anchor anchor, Vector3 origin) =>
                 InRange && WorldAnchorPoints.Contains(anchor) && origin == CarWinchPoints[0].position;
-            public void SelectCarWinchPoint(Transform socket)
+            public void AttachToAnchorPoint(Anchor anchor, Vector3 local)
             {
-                Check(socket == CarWinchPoints[0], "one-based stock slot");
-                Selected++;
-            }
-            public void SelectWorldWinchPoint(Anchor anchor, Transform socket)
-            {
-                Check(Selected == Committed + 1 && socket == CarWinchPoints[0] &&
-                    ReferenceEquals(anchor,WorldAnchorPoints[0]), "owner-local transform and exact native candidate");
+                Check(carRigidbody != null && local == ToLocal(carRigidbody,CarWinchPoints[0].position),
+                    "one-based stock slot in the car rigidbody's local space");
+                Check(ReferenceEquals(anchor,WorldAnchorPoints[0]), "owner's exact native candidate");
                 Committed++;
             }
             public void DetachOwnWinch() => Detached++;
@@ -168,9 +164,14 @@ namespace HillCrew.Tests.Winch
             Check(!port.TryClip(T1,ground), "unknown portable identity");
             var other = new NativeWinchPort(_ => system, _ => 16);
             Check(!other.TryClip(T1,ground) && !other.TryClip(T1,tree), "portable cannot impersonate tree or another anchor");
-            Check(system.Selected == 0 && system.Committed == 0, "rejections made no selections");
+            system.carRigidbody = null;
+            Check(!port.TryClip(T1,tree), "missing body cannot produce a local socket");
+            system.carRigidbody = new Body(new(float.NaN,0,0));
+            Check(!port.TryClip(T1,tree), "invalid local socket cannot reach the game");
+            system.carRigidbody = new Body(new(0,0,0));
+            Check(system.Committed == 0, "rejections issued no stock attach");
             system.MaxRopeLength = 0;
-            Check(port.TryClip(T1,tree) && system.Refreshes > 0 && system.Committed == 1, "ordered selection with unit fallback and zero new entries");
+            Check(port.TryClip(T1,tree) && system.Refreshes > 0 && system.Committed == 1, "stock attach with unit fallback and zero new entries");
             Check(!port.TryClip(T1,tree) && system.Committed == 1, "repeat while stock attachment is outstanding");
             system.MaxRopeLength = 20;
             Check(port.TryRead(T1,out var stillFree) && stillFree == free, "no invented confirmation");

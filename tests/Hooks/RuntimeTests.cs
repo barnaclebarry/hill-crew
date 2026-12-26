@@ -119,8 +119,8 @@ namespace Il2Cpp
         public int GetInstanceID() => 73;
         public static Vector3 ToLocal(Transform body, Vector3 world) => new(
             world.x-body.position.x, world.y-body.position.y, world.z-body.position.z);
-        internal int ExpectedSlot = 1, Selected, Committed;
-        internal AnchorPoint? SelectedPoint;
+        internal int ExpectedSlot = 1, Committed;
+        internal AnchorPoint? IssuedAnchor;
         public Transform?[] CarWinchPoints { get; set; } = Array.Empty<Transform?>();
         public List<AnchorPoint> WorldAnchorPoints { get; } = new();
         internal int Updates;
@@ -135,15 +135,13 @@ namespace Il2Cpp
             ++Updates;
             return CanRefresh ? 0 : -1;
         }
-        public void SelectCarWinchPoint(Transform point)
+        // In the paired field trial the manual selection callbacks fired but
+        // had no UI listener. The stock attach takes a rigidbody-local socket.
+        public void AttachToAnchorPoint(AnchorPoint point, Vector3 local)
         {
-            if (point != CarWinchPoints[ExpectedSlot]) throw new InvalidOperationException();
-            Selected++;
-        }
-        public void SelectWorldWinchPoint(AnchorPoint point, Transform socket)
-        {
-            if (Selected != Committed+1 || socket != CarWinchPoints[ExpectedSlot]) throw new InvalidOperationException();
-            SelectedPoint = point;
+            if (local != ToLocal(carRigidbody,CarWinchPoints[ExpectedSlot]!.position))
+                throw new InvalidOperationException("Wrong stock winch socket");
+            IssuedAnchor = point;
             Committed++;
         }
     }

@@ -55,8 +55,8 @@ internal static partial class Program
                 Check(hooks.Preview?.CanClip == true && hooks.Preview?.Target == target,
                     "empty stock cache still shows the surveyed colliderless tree");
                 view.Emit(new Input(ActionKind.Clip,true));
-                Check(requests.Count == 2 && requests[1] == clip && system.Selected == 0,
-                    "walker requests the stock tree without selecting on a proxy");
+                Check(requests.Count == 2 && requests[1] == clip && system.Committed == 0,
+                    "walker requests the stock tree without attaching on a proxy");
                 view.Emit(new Input(ActionKind.CancelHook,true));
                 Check(hooks.Preview == null && GameObject.All.Count == 0, "cancel removes carried line and marker");
             }
@@ -109,9 +109,9 @@ internal static partial class Program
             forest.Trees.Add(duplicate);
             Check(!Issue(request), "two stock trees at the requested point");
             forest.Trees.Remove(duplicate);
-            Check(system.Selected == 0 && system.Committed == 0, "no partial selections on rejection");
-            Check(Issue(request) && ReferenceEquals(system.SelectedPoint,tree) && !Issue(request) &&
-                system.Selected == 1 && system.Committed == 1, "one owner selection with the actual stock candidate");
+            Check(system.Committed == 0, "no stock attach on rejection");
+            Check(Issue(request) && ReferenceEquals(system.IssuedAnchor,tree) && !Issue(request) &&
+                system.Committed == 1, "one owner attachment command with the actual stock candidate");
             Check(port.TryRead(T1,out var free) && !free.Attached, "command return cannot attach");
             system.WinchIsAttached = true;
             system.WinchAttachPointInCar = new(0,.436f,2.13f);
@@ -184,15 +184,15 @@ internal static partial class Program
             {
                 bus.Emit(turned);
                 bus.Emit(new Decision(first,true,""));
-                Check(!issued && winch.Selected == 0, "driver rechecks a turned hand before committing a delayed request");
+                Check(!issued && winch.Committed == 0, "driver rechecks a turned hand before committing a delayed request");
             }
             bus.Emit(approach);
-            Check(winch.Selected == 0, "returning to reach does not auto-clip");
+            Check(winch.Committed == 0, "returning to reach does not auto-clip");
             if (walker == 1) Tap(ActionKind.Clip);
             var retry = first with { Sequence = 3 };
             bus.Emit(new Decision(retry,true,""));
             bool Retained() => Live.Call(hooks,"TryClipHand",retry,null) is true;
-            Check(issued && Retained() && winch.Committed == 1 && winch.SelectedPoint == tree,
+            Check(issued && Retained() && winch.Committed == 1 && winch.IssuedAnchor == tree,
                 "fresh press retains the actual hand through driver dispatch");
             // The stock solo trace quantized both socket and end by under 1 mm.
             winch.WinchIsAttached = true;
