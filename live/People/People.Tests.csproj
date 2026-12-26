@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>10</LangVersion>
+    <Nullable>enable</Nullable>
+    <UseAppHost>false</UseAppHost>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Checks/People.cs" />
+    <Compile Include="$(PeopleContract)" />
+    <Reference Include="HillCrew.Core" HintPath="$(PeopleRoot)/core/bin/HillCrew.Core.dll" />
+  </ItemGroup>
+</Project>

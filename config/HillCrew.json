@@ -6,7 +6,7 @@
   "Help": "F9",
   "Keys": {
     "Exit": "Ctrl+E",
-    "Board": "Ctrl+F",
+    "Board": "Ctrl+J",
     "ReturnHome": "Ctrl+Home",
     "Approve": "Ctrl+Y",
     "Deny": "Ctrl+N",

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- One MSBuild graph schedules the shared HillCrew.csproj dependency once.
+       The driver does not link the test assemblies or package any dependencies. -->
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../tests/*/*.csproj;../Plugin/HillCrew.Plugin.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+</Project>

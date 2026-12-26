@@ -1,0 +1,18 @@
+#Requires -Version 7.2
+[CmdletBinding()]
+param([string]$PluginPath,[string]$OutDir)
+$ErrorActionPreference='Stop'
+& (Join-Path $PSScriptRoot '../Probe/Build-Environment.ps1') {
+    if (!$OutDir) { $OutDir=Join-Path $root 'artifacts/live/engine' }
+    $obj=Join-Path $OutDir 'obj'
+    $options=@('-c','Release','--nologo','--configfile',(Join-Path $root 'NuGet.Config'),'-p:UseSharedCompilation=false',"-p:LoaderDir=$loader")
+    if (!$PluginPath) {
+        $PluginPath=Join-Path $OutDir 'plugin/HillCrew.dll'
+        & $sdk build "$root/tools/Plugin/HillCrew.Plugin.csproj" @options "-p:BaseIntermediateOutputPath=$obj/plugin/" -o "$OutDir/plugin"
+        if ($LASTEXITCODE) { throw 'Production plugin compile failed.' }
+    }
+    $plugin=(Resolve-Path -LiteralPath $PluginPath).Path
+    $project=Join-Path $root 'live/Engine/HillCrew.EngineTests.csproj'
+    & $sdk build $project @options "-p:BaseIntermediateOutputPath=$obj/cases/" "-p:PluginPath=$plugin" -o $OutDir
+    if ($LASTEXITCODE -or ![IO.File]::Exists((Join-Path $OutDir 'HillCrew.EngineTests.dll'))) { throw 'Engine fixture compile failed.' }
+}

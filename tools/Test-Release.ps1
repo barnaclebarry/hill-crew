@@ -19,6 +19,13 @@ try {
     if ($files.Count -ne $allowed.Count) { throw 'Incomplete archive.' }
     $build = [Text.Encoding]::UTF8.GetString($files['BUILD.json']) | ConvertFrom-Json
     if ($ExpectedRevision -and $ExpectedRevision -cne $build.sourceRevision) { throw 'Wrong source revision.' }
+    $record = $build.recorded
+    if ($build.liveGame -cne 'UNRUN' -or $build.twoPCs -cne 'UNRUN' -or
+        $record.kind -cne 'RECORDED' -or $record.engineChecks -ne 26 -or $record.soloChecks -ne 11 -or
+        $record.pluginSHA256 -cnotmatch '\A[0-9a-f]{64}\z' -or $record.samePlugin -isnot [bool] -or
+        $record.samePlugin -ne ($build.pluginSHA256 -ceq $record.pluginSHA256)) {
+        throw 'Invalid recorded evidence or unearned live result.'
+    }
     $settings = [Text.Encoding]::UTF8.GetString($files['UserData/HillCrew.json']) | ConvertFrom-Json
     if (!$settings.Help -or !$settings.Keys.ReelIn -or !$settings.Keys.PayOut) { throw 'Missing controls.' }
     $sums = [Text.Encoding]::UTF8.GetString($files['SHA256SUMS.txt']).Trim() -split '\r?\n'

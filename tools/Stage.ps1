@@ -8,6 +8,9 @@ All outputs stay under this checkout's artifacts directory. No deployment or gam
 param([ValidatePattern('^[0-9]+-[A-F0-9]{64}$')][string]$SnapshotKey)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'Parallel/Runner.ps1')
+. (Join-Path $PSScriptRoot 'Parallel/Guards.ps1')
+. (Join-Path $root 'live/Evidence/Recordings.ps1')
 $release = Join-Path $root 'artifacts/release'
 $reports = Join-Path $root 'artifacts/reports'
 foreach ($folder in $release,$reports) { [void][IO.Directory]::CreateDirectory($folder) }
@@ -42,6 +45,7 @@ function Get-CrewRevision {
 Push-Location -LiteralPath $root
 try {
     $rev = Get-CrewRevision
+    Assert-CrewSourceIndex $root
     $short = $rev.Substring(0,10)
     $stamp = [DateTimeOffset]::FromUnixTimeSeconds([long](git log -1 --format=%ct $rev))
     $log = Join-Path $reports "validation-$short.log"
@@ -50,17 +54,7 @@ try {
     if ($details -match '(?im)\b[1-9][0-9]* (?:Warning|Error)\(s\)|: (?:warning|error) [A-Z]+[0-9]+') {
         throw "Compiler diagnostics must be checked in $log"
     }
-    $tests = [ordered]@{
-        Callbacks = '(?m)^PASS (\d+) managed Harmony checks'
-        Foot = '(?m)^PASS (\d+) offline Foot assertions'
-        Hooks = '(?m)^PASS (\d+) offline hook checks'
-        Host = '(?m)^PASS (\d+) offline checks\. Modules present:'
-        Linked = '(?m)^PASS (\d+) linked plugin checks'
-        Net = '(?m)^PASS (\d+) offline network assertions'
-        Runtime = '(?m)^PASS (\d+) projected loader checks'
-        Seats = '(?m)^Seats offline PASS \((\d+) checks\)'
-        Winch = '(?m)^PASS: (\d+) winch assertions'
-    }
+    $tests = Get-CrewSuitePatterns
     $results = [ordered]@{}
     foreach ($check in $tests.GetEnumerator()) {
         $hits = [regex]::Matches($details,$check.Value)
@@ -95,7 +89,8 @@ try {
         moduleCount = $metadata.Modules
         wireVersion = $wireVersion
         pluginSHA256 = $metadata.SHA256
-        verification = 'Offline only. Managed stand-ins for game, network and loader, plus real Harmony on synthetic callbacks.'
+        verification = 'Offline build. Managed game and network simulation, Harmony callbacks and recorded trip replay. Live runs are separate.'
+        recorded = Test-PublishedAnchors (Join-Path $root 'live/Evidence/recorded') -PluginSha256 $metadata.SHA256
         bindingCheck = $bindings
         offlineAssertions = [int]$total
         suites = $results
@@ -103,7 +98,7 @@ try {
         twoPCs = 'UNRUN'
         portableAnchorPlacement = 'Disabled in game'
         existingPortableAnchor = 'Implemented. Simulated persistence and rejection of stale IDs.'
-        wheelTuning = 'Optional, compatibility UNRUN'
+        wheelTuning = 'Optional. See sprint/VERIFICATION.md for the separately tested configuration.'
     }
     $files = [ordered]@{
         'Mods/HillCrew.dll' = [IO.File]::ReadAllBytes($dll)

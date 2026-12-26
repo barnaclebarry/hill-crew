@@ -1,8 +1,24 @@
 #Requires -Version 7.2
+<#
+.SYNOPSIS
+Build offline or run one or all regression suites.
+.DESCRIPTION
+The default runs Host. Select one test folder with -Suite, or build the plugin
+and run all nine suites with -Mode All. The worker limit is -Jobs, then
+HILLCREW_JOBS, then the processor count capped at eight. Use 1 for serial work.
+Each run has its own directory under artifacts/parallel with Build.log and
+one log per suite. Suite output is replayed in a stable order for Stage.ps1.
+.EXAMPLE
+./Build.ps1 -Suite Net
+.EXAMPLE
+./Build.ps1 -Mode All -Jobs 4
+#>
 [CmdletBinding()]
 param(
     [ValidateSet('Test','Build','Plugin','All')][string]$Mode='Test',
-    [ValidateSet('Release','Debug')][string]$Configuration='Release'
+    [ValidateSet('Release','Debug')][string]$Configuration='Release',
+    [string]$Suite='Host',
+    [ValidateRange(1,10)][int]$Jobs=[Math]::Min(8,[Environment]::ProcessorCount)
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -24,45 +40,69 @@ $processVars = @{
     MSBUILDDISABLENODEREUSE = '1'
 }
 $before = @{}
-function Invoke-CrewBuild([string]$project,[string[]]$options=@()) {
-    & $sdk build $project -c $Configuration --configfile ./NuGet.Config --nologo -p:UseSharedCompilation=false @options
-    if ($LASTEXITCODE) { throw "Offline build failed for $project ($LASTEXITCODE)." }
+. (Join-Path $root 'tools/Parallel/Runner.ps1')
+if (!$PSBoundParameters.ContainsKey('Jobs') -and $env:HILLCREW_JOBS) {
+    if ($env:HILLCREW_JOBS -notmatch '^(?:[1-9]|10)$') { throw 'HILLCREW_JOBS must be an integer from 1 to 10.' }
+    $Jobs = [int]$env:HILLCREW_JOBS
 }
-function Invoke-CrewTest([string]$project) {
-    $options = @()
-    if ([IO.Path]::GetFileName($project) -eq 'Callbacks.Tests.csproj') {
-        $loader = Join-Path $tools 'loader-0.7.3'
-        if (!(Test-Path -LiteralPath (Join-Path $loader 'MonoMod.RuntimeDetour.dll'))) {
-            throw 'Run ./tools/Prepare-Build.ps1 -LoaderReferences for the managed Harmony test dependencies.'
+if ($Mode -ne 'Test' -and $PSBoundParameters.ContainsKey('Suite')) {
+    throw '-Suite is only supported with -Mode Test.'
+}
+$patterns = Get-CrewSuitePatterns
+if ($Mode -eq 'Test' -and !$patterns.Contains($Suite)) { throw "Unknown test suite '$Suite'." }
+$tests = @()
+if ($Mode -in 'Test','All') {
+    $projects = @(Get-ChildItem -Path "$root/tests/*/*.csproj" -File)
+    if ($Mode -eq 'All' -and $projects.Count -ne $patterns.Count) { throw 'Unexpected number of test projects.' }
+    foreach ($name in $patterns.Keys) {
+        if ($Mode -eq 'Test' -and $Suite -ne $name) { continue }
+        $matchesForSuite = @($projects | Where-Object { $_.Directory.Name -eq $name })
+        if ($matchesForSuite.Count -ne 1) { throw "Expected one project for $name." }
+        $project = $matchesForSuite[0]
+        $tests += [pscustomobject]@{
+            Name = $name
+            Project = $project.FullName
+            Pattern = $patterns[$name]
+            Arguments = @(Join-Path $project.DirectoryName "bin/$Configuration/net6.0/$($project.BaseName).dll")
         }
-        $options = @("-p:LoaderDir=$loader")
     }
-    Invoke-CrewBuild $project $options
-    $dll = Join-Path (Split-Path -Parent $project) "bin/$Configuration/net6.0/$([IO.Path]::GetFileNameWithoutExtension($project)).dll"
-    & $sdk $dll
-    if ($LASTEXITCODE) { throw "Tests failed for $project ($LASTEXITCODE)." }
 }
-Push-Location -LiteralPath $root
+$target = switch ($Mode) {
+    'Test' { $tests[0].Project }
+    'Build' { 'HillCrew.csproj' }
+    'Plugin' { 'tools/Plugin/HillCrew.Plugin.csproj' }
+    'All' { 'tools/Parallel/All.csproj' }
+}
+$options = @('build',$target,'-c',$Configuration,'--configfile','./NuGet.Config','--nologo',
+             '-p:UseSharedCompilation=false',"-m:$Jobs")
+$loader = Join-Path $tools 'loader-0.7.3'
+$plugin = $Mode -in 'All','Plugin'
+$callbacks = $Mode -eq 'All' -or ($Mode -eq 'Test' -and $Suite -eq 'Callbacks')
+if ($plugin -or $callbacks) {
+    if (($plugin -and !(Test-Path -LiteralPath (Join-Path $loader 'MelonLoader.dll'))) -or
+        ($callbacks -and !(Test-Path -LiteralPath (Join-Path $loader 'MonoMod.RuntimeDetour.dll')))) {
+        throw 'Private loader references unavailable. Run ./tools/Prepare-Build.ps1 -LoaderReferences.'
+    }
+    $options += "-p:LoaderDir=$loader"
+}
+
+$batch = @{
+    Executable = $sdk
+    Jobs = $Jobs
+    Root = $root
+    LogDir = Join-Path $root "artifacts/parallel/$Configuration/$Mode-$([guid]::NewGuid().ToString('N'))"
+}
 try {
     foreach ($k in $processVars.Keys) {
         $before[$k]=[Environment]::GetEnvironmentVariable($k,'Process')
         [Environment]::SetEnvironmentVariable($k,$processVars[$k],'Process')
     }
-    if ($Mode -eq 'Build') { Invoke-CrewBuild 'HillCrew.csproj' }
-    if ($Mode -eq 'Test') { Invoke-CrewTest 'tests/Host/Host.Tests.csproj' }
-    if ($Mode -eq 'All') {
-        foreach ($project in Get-ChildItem -Path ./tests/*/*.csproj | Sort-Object -Property FullName) {
-            Invoke-CrewTest $project.FullName
-        }
+    Write-Output "Build logs ($Jobs workers) $($batch.LogDir)"
+    Invoke-CrewBatch @batch -Tasks @(@{Name='Build'; Arguments=$options; Pattern=$null})
+    if ($plugin -and !(Test-Path -LiteralPath "$root/tools/Plugin/bin/$Configuration/net6.0/HillCrew.dll" -PathType Leaf)) {
+        throw 'Plugin output missing after build.'
     }
-    if ($Mode -in 'Plugin','All') {
-        $loader = Join-Path $tools 'loader-0.7.3'
-        if (!(Test-Path -LiteralPath (Join-Path $loader 'MelonLoader.dll'))) {
-            throw 'Private loader references unavailable. Run ./tools/Prepare-Build.ps1 -LoaderReferences.'
-        }
-        Invoke-CrewBuild 'tools/Plugin/HillCrew.Plugin.csproj' @("-p:LoaderDir=$loader")
-    }
+    if ($tests.Count) { Invoke-CrewBatch @batch -Tasks $tests }
 } finally {
     foreach ($k in $before.Keys) { [Environment]::SetEnvironmentVariable($k,$before[$k],'Process') }
-    Pop-Location
 }

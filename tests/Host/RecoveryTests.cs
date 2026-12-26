@@ -32,6 +32,17 @@ internal static partial class Program
         var events = new List<Input>();
         int help = 0;
         var config = CrewSettings.Parse("{\"Keys\":{\"Exit\":\"Ctrl+J\"}}");
+        Check(config.Keys["Exit"] == "Ctrl+J" && config.Keys["Board"] == "Ctrl+K",
+            "legacy partial maps keep a custom J key");
+        var old = new CrewSettings { Diagnostics = true };
+        old.Keys["Board"] = "Ctrl+F";
+        var upgraded = CrewSettings.Parse(System.Text.Json.JsonSerializer.Serialize(old));
+        Check(upgraded.Diagnostics && upgraded.Keys["Board"] == "Ctrl+J",
+            "legacy default no longer opens stock feedback");
+        Check(CrewSettings.Parse("{\"Keys\":{\"Board\":\"Ctrl+U\"}}").Keys["Board"] == "Ctrl+U",
+            "explicit boarding key retained");
+        Check(CrewSettings.Parse("{\"Help\":\"Ctrl+j\"}").Keys["Board"] == "Ctrl+K",
+            "custom help wins over inherited shortcut");
         var router = new ControlRouter(config, events.Add, () => help++);
         void Poll() => router.Sample(true, keys.Contains);
         Poll();

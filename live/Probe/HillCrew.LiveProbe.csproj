@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>10</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>HillCrew.LiveProbe</AssemblyName>
+    <RootNamespace>HillCrew.Lab</RootNamespace>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <DebugType>none</DebugType>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildThisFileDirectory)../..=/_/</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Contract/*.cs;../Checks/*.cs;*.cs" />
+    <Compile Include="$(FixtureContract)" Condition="'$(FixtureContract)' != ''" />
+    <Reference Include="HillCrew" HintPath="$(PluginPath)" Private="false" />
+    <Reference Include="MelonLoader" HintPath="$(LoaderDir)/MelonLoader.dll" Private="false" />
+    <AssemblyMetadata Include="ExpectedHillCrewVersion" Value="$(PluginVersion)" />
+  </ItemGroup>
+</Project>

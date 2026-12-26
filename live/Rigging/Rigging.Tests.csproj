@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>10</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestoreSources>$(MSBuildThisFileDirectory)</RestoreSources>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../HillCrew.csproj" Condition="'$(RiggingCore)' == ''" />
+    <Reference Include="HillCrew.Core" HintPath="$(RiggingCore)" Condition="'$(RiggingCore)' != ''" />
+    <Compile Include="../Checks/Rigging.cs" />
+    <Compile Include="../Contract/ILiveCheck.cs" Condition="Exists('../Contract/ILiveCheck.cs')" />
+    <Compile Include="Contract.stub" Condition="!Exists('../Contract/ILiveCheck.cs')" />
+    <Compile Include="Program.cs" />
+  </ItemGroup>
+</Project>

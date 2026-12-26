@@ -51,7 +51,7 @@ internal sealed class UnitySeatPort : ISeatPort, ISeatVisual
         var inputType = Live.TypeOf("Il2Cpp.VehicleInput");
         input = Require(Live.Get(vehicle, "vehicleInput") ?? Live.Get(player, "vehicleInput") ??
             Live.Component(vehicle, inputType) ?? Live.Component(player, inputType) ??
-            Live.Get(Live.Component(vehicle, Live.TypeOf("Il2Cpp.VehicleWinchSystem")), "vehicleInput"),
+            Live.Get(Live.VehicleWinch(vehicle), "vehicleInput"),
             "home VehicleInput");
         if (Live.Get(Live.Get(input, "Object"), "HasInputAuthority") is false)
             throw new InvalidOperationException("Lost home truck input authority");

@@ -105,10 +105,13 @@ internal static partial class Program
         Check(p.Read("rider") == "walk" && d.Read("rider") == "walk" && p.Read("parked") == "ExternallyEngaged",
             "both projected players see the walking passenger");
         Tap(p, "f");
+        Check(!d.Read("hud").Contains("ride with you") && p.Read("rider")=="walk",
+            "stock Feedback chord never sends a passenger request");
+        Tap(p, "j");
         Check(d.Read("hud").Contains("ride with you"), "driver HUD offers board request");
         Tap(d, "n");
         Check(p.Read("rider") == "walk" && p.Read("hud").Contains("declined"), "decline reaches guest overlay");
-        Tap(p, "f"); Tap(d, "y");
+        Tap(p, "j"); Tap(d, "y");
         Check(p.Read("rider") == "seat" && d.Read("rider") == "seat" && d.Read("steering") == "yes" &&
             p.Read("steering") == "no", "only driver steers during ride");
         Tap(p, "e");
@@ -159,7 +162,7 @@ internal static partial class Program
         Check(d.Read("release") == "1" && p.Read("release") == "0", "manual detach stays with driver");
         Tap(p, "home");
         Check(p.Read("mode") == "drive" && p.Read("parked") == "AutoHandbrake", "return-home restores map and parking state");
-        Tap(p, "e"); Tap(p, "f"); Tap(d, "y");
+        Tap(p, "e"); Tap(p, "j"); Tap(d, "y");
         Check(p.Read("rider") == "seat" && p.Read("steering") == "no", "passenger boards before connection loss");
         one.Key("channel", false);
         two.Key("channel", false);
@@ -173,7 +176,7 @@ internal static partial class Program
         Advance(55);
         Check(p.Read("mode") == "drive" && p.Read("rider") == "seat" && d.Read("rider") == "seat",
             "same roster can rejoin in a fresh state");
-        Tap(p, "e"); Tap(p, "f"); Tap(d, "y");
+        Tap(p, "e"); Tap(p, "j"); Tap(d, "y");
         Advance(260);
         Check(p.Read("rider") == "seat" && p.Read("steering") == "no" && d.Read("steering") == "yes",
             "a quiet ride stays connected on a healthy link");
@@ -185,7 +188,7 @@ internal static partial class Program
         blackout = false;
         Advance(115);
         Check(p.Read("mode") == "drive" && d.Read("rider") == "seat", "a recovered connection starts at home");
-        Tap(p, "e"); Tap(p, "f"); Tap(d, "y");
+        Tap(p, "e"); Tap(p, "j"); Tap(d, "y");
         Check(p.Read("rider") == "seat" && p.Read("steering") == "no", "new board request works after a silent link timeout");
         one.Quit(); two.Quit();
         Check(one.Read("iterators") == "ok" && two.Read("iterators") == "ok", "split IL2CPP player iterators advance and dispose on both sides");

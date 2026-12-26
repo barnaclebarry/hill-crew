@@ -32,3 +32,28 @@
 *.pem
 *.token
 *.secrets.json
+# Private game test runs, even when copied outside artifacts
+*.jsonl
+*.save
+**/summary.json
+**/inventory.json
+**/depart*.txt
+**/scripted-slot.txt
+**/restored.txt
+**/armed.txt
+**/active.txt
+**/lease.json
+**/before.json
+**/created-HillCrew*.txt
+**/solo*.txt
+**/Player*.json
+**/ProfileMetadata.json
+*.vdf
+*.fow
+*.bak
+*.acf
+*.dmp
+*.cfg
+**/backup/
+**/Il2CppAssemblyGenerator/
+**/over the hill_Data/

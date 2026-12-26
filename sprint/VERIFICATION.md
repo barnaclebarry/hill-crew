@@ -1,4 +1,4 @@
-# Hill Crew 0.2.1 alpha verification
+# Hill Crew 0.2.2 alpha verification
 
 The test target is Windows x64, *over the hill* Steam build `27598189`, MelonLoader 0.7.3 and .NET 6. See [QUICKSTART](../QUICKSTART.md) for installation, controls and removal. The release ZIP's `BUILD.json` gives the exact revision, plugin digest, test counts and binding status of that archive.
 
@@ -13,11 +13,26 @@ The test target is Windows x64, *over the hill* Steam build `27598189`, MelonLoa
 | [Runtime simulation](../tests/Runtime) | PASS | Keyboard and overlay, mixed control modes, water depth, tree and ground-anchor identity, menu, focus, vehicle loss, interrupted projections and unloading. |
 | [Two plugin instances](../tests/Linked) | PASS | A simulated host and guest exchange serialized messages, swap driver assignments, handle denial and acceptance, walk, board, clip, operate, detach, disconnect and rejoin. Both clients advance and dispose the split player iterators. A five-second silent link restores passenger controls. |
 | [Module suites](../tests) | PASS | Authority, command expiry, motor override, exits, visual motion, seat ownership, hook range and inventory state with synthetic data. |
-| [Live play](PLAYTEST.md) | UNRUN | Actual IL2CPP patching, game physics, shader visibility, camera tracking, terrain streaming, controller and wheel behavior, two computers, and other mods require isolated testing. |
+| [Isolated Unity](../live/Evidence/recorded/Engine.json) | PASS, three Boot checks and 26 Engine checks | Unity 6000.0.75f1 under Wine, actual IL2CPP input structs, virtual keyboard, collision, avatar and moving seat, rendered line geometry and teardown. Both batch and virtual display modes passed. |
+| [Signed-in scripted solo](../live/Evidence/recorded/Solo.json) | PASS, 11 milestones | Windows, Emerald Lake starter truck, Wheel Tuning 1.5.0 loaded. A real session, new outgoing input, visible rig and matching hand, exit, hook pickup, cancel, walk and return to driving. |
+| [Live stock cable and two PCs](PLAYTEST.md) | UNRUN | No clip candidate was available at the spawn. Actual attachment, pull, payout, release, load, passenger travel, remote consent and reconnection need further playtests. |
 
-The [public HillNet API](https://github.com/Jeffrharr/JoofOTHFramework/blob/master/HillNet.cs) was reviewed for channel registration, discovery, messages and ticking. Tests simulate the framework and do not run a third-party gameplay mod.
+The [public HillNet API](https://github.com/Jeffrharr/JoofOTHFramework/blob/master/HillNet.cs) informs channel registration, discovery, messages and ticking. The linked tests simulate the framework. Observing an installed gameplay mod load during the solo smoke test establishes only that configuration and route.
+
+## Recorded runs and regression
+
+The two recordings identify the same SHA-256 for the production DLL. The raw logs, game installation, profile and test assemblies stay private. For any release compare `recorded.samePlugin` in its `BUILD.json` before applying these observations to that build. Each hosted invocation performs offline verification and labels fresh live tests `UNRUN`. See the [live test guide](../live/README.md) for repeatable commands and the boundaries of each test.
+
+- The isolated batch invocation took 56 seconds including startup. Its engine milestones spanned 7.55 seconds. A windowed attempt exited before the probe started with code 9. A separate windowed trial passed in 81.9 seconds. The lab reports startup exits and missing checks separately.
+- The successful signed-in trial took 12.5 seconds from Staging through return, including selection of the unlocked cabin. The probe recorded 57.7 seconds from load to return. The game-local keyboard exercised Enter, Ctrl+E, Ctrl+G, Ctrl+B and Ctrl+J. Scripted axes took the walker about 2.1 m from the door and back. This did not test a physical controller or wheel.
+- [Runtime replay](../tests/Runtime/RecordedTrip.cs) uses the recorded action intervals on a flat fixture. It derives nine session and gameplay milestones through the same passive observers. Unity boot and the first frame stay outside managed coverage. The test rejects missing milestones, reordered actions, a clip when no anchor is available, or a failure to restore steering.
+- A local comparison on the same pre-release revision and warm tool cache took 110.8 seconds with one worker and 32.2 seconds with eight. Both ran 978 managed assertions, 24 additional simulated trips, 40 installer checks and 11 fixture scripts. The Windows and source archives matched byte for byte. Timings depend on the machine.
 
 ## Findings applied to the build
+
+- In the Unity lab, the character could move 0.8 m through a wall on the default layer. The walker now tests capsule clearance along each step in increments of at most 7.5 cm. Terrain and real vehicle variations remain field checks.
+- On the starter truck the winch lives on a child component. Resolution now checks the nearest vehicle and any available owner references before use. The managed fixture exercises conflicting and missing owners.
+- Ctrl+F opened the game's Feedback screen. Boarding now defaults to Ctrl+J. The old stock layout migrates in memory. Explicit custom shortcuts remain under player control. Both simulated driver roles also check that the former default never requests a seat with the new layout.
 
 - The local input callback is `VehicleInput.Fusion_INetworkRunnerCallbacks_OnInput`. Its second argument is a Fusion `NetworkInput` value. The mod uses typed `TryGet` and `Set`, preserves unrelated input, and avoids resimulation. A missing callback or incompatible projection moves to one fallback at a time. The `GetFrameInput` fallback is solo only.
 - IL2CPP exposes `ActivePlayers` through wrappers. The generic iterator supplies `Current`. Its separate non-generic and disposable projections expose `MoveNext` and `Dispose`.
@@ -34,10 +49,10 @@ The [stress test](../tests/Linked/Stress.cs) uses two copies of the managed fixt
 
 | Case | Trips | Full outages | Longest observed cutoff |
 |---|---:|---:|---:|
-| Host driving, guest with tree hook | 180 | 60 | 400 ms |
-| Guest driving, host with pre-placed anchor | 180 | 60 | 400 ms |
+| Host driving, guest with tree hook | 360 | 120 | 400 ms |
+| Guest driving, host with pre-placed anchor | 360 | 120 | 400 ms |
 
-These are local simulated times since the test cut the link. They do not measure real network latency, winch force or a physical rope. The standard build repeats three trips per assignment. The two stress scenarios count once each in the standard suite total. The per-frame checks in the long run are separate.
+Each row combines two runs of 180 trips. The cutoff measures simulated time since the test cut the link. Real network latency, winch force and rope behavior need separate measurement. The standard build repeats three trips per assignment. Hosted packaging adds 12 per driver. The two stress scenarios count once each in the standard suite total. The per-frame checks in the long run are separate.
 
 After a full build, run the longer version in the checkout with the private SDK.
 
@@ -62,4 +77,4 @@ The private snapshot stays in the development checkout. On another machine use t
 
 ## Next live checks
 
-Start with the [isolated playtest](PLAYTEST.md). Check ordinary steering first. In a safe spot, confirm F9 shows new local samples. Test a dry exit, walk a short loop and return through the left door. Try a tree and then a pre-placed ground anchor. Check both driver roles in a private co-op session, including a lost stop, rejoin and travel away from the parked vehicle. Keep the usual play installation separate.
+Repeat the [solo trial](../live/Native/README.md) for changes to the local input or vehicle paths. For new field coverage start at a reachable tree and then a pre-placed ground anchor. Use the [two-PC trial](../live/Paired/README.md) in both driver roles, including a lost stop, rejoin and travel away from the parked vehicle. Check cab alignment, the camera, terrain streaming and controller behavior separately.

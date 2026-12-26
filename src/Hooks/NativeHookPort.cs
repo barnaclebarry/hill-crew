@@ -19,7 +19,6 @@ internal sealed class NativeHookPort : IHookPort
     private readonly Dictionary<Truck, (int Socket, long At)> refreshed = new();
     private readonly HashSet<string> warnings = new();
     private readonly HookRenderer renderer = new();
-    private readonly Type winchType = Live.TypeOf("Il2Cpp.VehicleWinchSystem");
     private readonly Type physics = Live.TypeOf("UnityEngine.Physics");
 
     public static bool Available => Live.TypeOf("Il2Cpp.VehicleWinchSystem") != null &&
@@ -49,20 +48,15 @@ internal sealed class NativeHookPort : IHookPort
     private static object? Item(object? source, int index) => source is IList list
         ? list[index] : Live.Call(source, "get_Item", index) ?? Live.Call(source, "get_Item", (long)index);
 
-    private object? SystemFor(Truck truck)
-    {
-        var vehicle = bus.FindTruck(truck);
-        if (!Live.Alive(vehicle)) return null;
-        var winch = Live.Component(vehicle, winchType);
-        return Live.Alive(winch) ? winch : null;
-    }
+    private object? SystemFor(Truck truck) => Live.VehicleWinch(bus.FindTruck(truck));
 
     // Fusion's projected flags may expose a Value property or an implicit conversion.
     private static bool? Flag(object? value)
     {
         if (value == null) return null;
         if (value is bool flag) return flag;
-        return (Live.Get(value, "Value") ?? Live.Call(value.GetType(), "op_Implicit", value)) as bool?;
+        if (Live.Get(value, "Value") is bool member) return member;
+        return Live.Call(value.GetType(), "op_Implicit", value) as bool?;
     }
 
     public IReadOnlyList<HookSocket> Sockets(int player)

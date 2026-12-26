@@ -18,6 +18,7 @@ public static class Live
     private static readonly Dictionary<string, long> Missing = new(StringComparer.Ordinal);
     private static readonly Dictionary<(Type, bool, string), MemberInfo> Members = new();
     private static readonly Dictionary<(Type, bool, string, int), MethodInfo[]> Methods = new();
+    private static readonly Dictionary<(Type Source, Type Target), MethodInfo> Casts = new();
 
     public static Type TypeOf(string fullName)
     {
@@ -150,14 +151,56 @@ public static class Live
         return Project(component, type);
     }
 
+    // Some vehicles mount their stock winch below VehicleBase. Resolve just one
+    // candidate and check its owner every time, including after a vehicle swap.
+    public static object VehicleWinch(object vehicle)
+    {
+        var type = TypeOf("Il2Cpp.VehicleWinchSystem");
+        if (type == null || !Alive(vehicle)) return null;
+        if (type.IsInstanceOfType(vehicle)) return vehicle;
+        var interop = TypeOf("Il2CppInterop.Runtime.Il2CppType");
+        var native = Call(interop, "From", type) ?? type;
+        var winch = Project(Call(vehicle, "GetComponent", native), type);
+        bool direct = Alive(winch);
+        if (!direct)
+        {
+            winch = Project(Call(vehicle, "GetComponentInChildren", native), type);
+            if (!Alive(winch)) return null;
+        }
+
+        var player = Get(winch, "fusionPlayer");
+        var input = Get(winch, "vehicleInput");
+        if ((player != null && !Alive(player)) || (input != null && !Alive(input))) return null;
+        var owner = Get(player, "vehicleBase");
+        var inputOwner = Get(input, "vehicleBase") ?? Get(Get(input, "fusionPlayer"), "vehicleBase");
+        if (owner != null && (!Alive(owner) || !Same(owner, vehicle))) return null;
+        if (inputOwner != null && (!Alive(inputOwner) || !Same(inputOwner, vehicle))) return null;
+        var localInput = input == null ? null : Get(vehicle, "vehicleInput");
+        if (localInput != null && !Same(localInput, input)) return null;
+        if (direct || owner != null || inputOwner != null) return winch;
+
+        // When owner links are absent, require the nearest vehicle ancestor.
+        // A nested truck's own mount must never be adopted by its parent.
+        var baseType = TypeOf("Il2CppVehiclePhysics.VehicleBase") ?? vehicle.GetType();
+        var parentType = Call(interop, "From", baseType) ?? baseType;
+        var parent = Project(Call(winch, "GetComponentInParent", parentType), baseType);
+        return Alive(parent) && Same(parent, vehicle) ? winch : null;
+    }
+
     public static object Project(object component, Type type)
     {
         if (type == null || component == null) return null;
         if (type.IsInstanceOfType(component)) return component;
-        // IL2CPP can return a base Component projection for a derived component.
-        var cast = component?.GetType().GetMethods().FirstOrDefault(m => m.Name == "TryCast" &&
-            m.IsGenericMethodDefinition && m.GetGenericArguments().Length == 1 && m.GetParameters().Length == 0);
-        return cast?.MakeGenericMethod(type).Invoke(component, null);
+        // Repeated child lookups can return a base Component projection every frame.
+        // Cache only the closed method. Each call still validates the current instance.
+        var key = (component.GetType(), type);
+        if (!Casts.TryGetValue(key, out var cast))
+        {
+            var method = component.GetType().GetMethods().FirstOrDefault(m => m.Name == "TryCast" &&
+                m.IsGenericMethodDefinition && m.GetGenericArguments().Length == 1 && m.GetParameters().Length == 0);
+            Casts[key] = cast = method?.MakeGenericMethod(type);
+        }
+        return cast?.Invoke(component, null);
     }
 
     public static bool Same(object left, object right)

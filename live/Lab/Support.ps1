@@ -1,0 +1,72 @@
+#Requires -Version 7.2
+# Keep test runs off non-local daemons, even when a developer switches Docker contexts.
+function Assert-LabEndpoint([string]$Endpoint) {
+    if ($Endpoint -cnotmatch '\Anpipe:////\./pipe/(dockerDesktopLinuxEngine|docker_engine)\z') {
+        throw 'Select a local Docker Desktop Linux engine before running this lab.'
+    }
+}
+function Assert-LabSnapshot([string]$Cache) {
+    Assert-LabPath $Cache
+    $key=[IO.Path]::GetFileName($Cache)
+    $manifest=Join-Path $Cache 'inventory.json'
+    Assert-LabPath $manifest
+    if ($key -cnotmatch '\A27598189-[A-F0-9]{64}\z' -or $key -cne ('27598189-'+(Get-LabSha $manifest))) {
+        throw 'Snapshot manifest mismatch. Prepare a fresh private copy.'
+    }
+    $files=Get-Content -LiteralPath $manifest -Raw|ConvertFrom-Json -AsHashtable
+    foreach ($required in 'game/over the hill.exe','game/GameAssembly.dll','game/version.dll','dotnet/dotnet.exe',
+        'game/MelonLoader/Il2CppAssemblies/Assembly-CSharp.dll','game/UserLibs/JoofOTHFramework.dll') {
+        if (!$files.Contains($required)) { throw 'Incomplete snapshot.' }
+    }
+    # Enumerate the tree itself. Never follow an inventory path outside it.
+    foreach ($f in Get-LabFiles $Cache) {
+        $name=[IO.Path]::GetRelativePath($Cache,$f.FullName).Replace('\','/')
+        if ($name -ceq 'inventory.json') { continue }
+        if ($name -match '^game/(userdata|mods|plugins|saves)/|wheeltuning' -or
+            !$files.Contains($name) -or (Get-LabSha $f.FullName) -cne $files[$name]) { throw 'Unverified lab file. Prepare a fresh private copy.' }
+        $files.Remove($name)
+    }
+    if ($files.Count) { throw 'Missing snapshot inputs.' }
+}
+function Assert-LabContainer($Info,[string]$Id) {
+    if ($Id -cnotmatch '\A[a-f0-9]{32}\z' -or $Info.Config.Labels.'hillcrew.run' -cne $Id -or
+        $Info.Name -cne "/hillcrew-lab-$Id" -or $Info.Config.User -cne '10001:10001' -or
+        $Info.HostConfig.NetworkMode -cne 'none' -or $Info.HostConfig.Privileged -or
+        $Info.HostConfig.CapDrop -notcontains 'ALL' -or $Info.HostConfig.SecurityOpt -notcontains 'no-new-privileges' -or
+        $Info.Mounts.Count -ne 2 -or $Info.Mounts.Destination -notcontains '/snapshot' -or
+        $Info.Mounts.Destination -notcontains '/fixture' -or @($Info.Mounts|Where-Object {$_.RW -or $_.Type -ne 'bind'}).Count) {
+        throw 'Unexpected container or writable external mount.'
+    }
+}
+function Get-LabResult([string]$Run,[string]$Directory,[string]$Suite) {
+    $relative=if ($Suite -eq 'Engine') {'engine/events.jsonl'} else {'events.jsonl'}
+    $path=Join-Path $Directory $relative
+    $report=& (Join-Path $PSScriptRoot '../Evidence/Read.ps1') -Path $path -Run $Run -Suite $Suite -Json
+    $rc=$LASTEXITCODE
+    $summary=$report|ConvertFrom-Json
+    $expected=@('PASS','FAIL','UNRUN')
+    if ($rc -notin 0,1,2 -or !$summary -or $summary.Suite -cne $Suite -or
+        $expected[$rc] -cne $summary.Status -or $summary.Trials.Count -ne 1) { throw 'Invalid evidence reader response.' }
+    return $summary
+}
+
+# Keep runtime diagnostics separate from check credit. A process that exits
+# without evidence cannot pass, even with a zero exit code.
+function Get-LabOutcome([string[]]$Results,[bool]$Terminal,$Runtime) {
+    if (!$Results.Count -or @($Results | Where-Object { $_ -cnotin 'PASS','UNRUN','FAIL' }).Count -or
+        $Runtime.Running -isnot [bool] -or $Runtime.OOMKilled -isnot [bool] -or $null -eq $Runtime.ExitCode) {
+        throw 'Missing or invalid lab runtime state.'
+    }
+    $reason = if ($Runtime.OOMKilled) { 'out-of-memory' }
+        elseif (!$Runtime.Running) { 'player-exited' }
+        elseif (!$Terminal) { 'timeout' }
+        elseif ($Results -ccontains 'FAIL') { 'check-failed' }
+        elseif ($Results -ccontains 'UNRUN') { 'missing-evidence' }
+        else { 'complete' }
+    $state = if ($Results -ccontains 'FAIL') { 'FAIL' }
+        elseif ($reason -eq 'complete') { 'PASS' }
+        elseif ($Terminal -and ($Runtime.OOMKilled -or (!$Runtime.Running -and $Runtime.ExitCode -ne 0))) { 'FAIL' }
+        else { 'UNRUN' }
+    $code = if (!$Runtime.Running) { [int]$Runtime.ExitCode } else { $null }
+    [pscustomobject]@{ State=$state; Reason=$reason; ExitCode=$code }
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>10</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;../SoloTest.cs;../Departure.cs;../UnityKey.cs;../../Probe/NativePermit.cs;../../Contract/*.cs;../../Checks/People.cs;../../Checks/Rigging.cs" />
+    <Reference Include="Runtime.Tests" HintPath="$(RuntimePath)" />
+  </ItemGroup>
+</Project>

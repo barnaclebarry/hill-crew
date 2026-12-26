@@ -8,6 +8,17 @@ using UnityEngine;
 
 internal static partial class Program
 {
+    private readonly record struct ProjectedFlag(int Value)
+    {
+        public static implicit operator bool(ProjectedFlag flag) => flag.Value != 0;
+    }
+
+    private readonly struct NumericOnly
+    {
+        public readonly int Value;
+        public NumericOnly(int value) => Value = value;
+    }
+
     private static void TestRuntime()
     {
         var outgoing = new List<Intent>();
@@ -52,6 +63,18 @@ internal static partial class Program
         anchor.IsRigidbody = true;
         Press(ActionKind.Clip);
         Check(outgoing.Count == 1 && module.Preview?.Problem == HookProblem.NoAnchor, "dynamic target excluded");
+        anchor.IsRigidbody = new ProjectedFlag(0);
+        bus.Emit(NearTree);
+        Check(module.Preview?.CanClip == true, "implicit false allows a static anchor despite numeric Value");
+        anchor.IsRigidbody = new ProjectedFlag(1);
+        bus.Emit(NearTree);
+        Check(module.Preview?.Problem == HookProblem.NoAnchor, "implicit true excludes a dynamic anchor");
+        foreach (int number in new[] { 0, 1 })
+        {
+            anchor.IsRigidbody = new NumericOnly(number);
+            bus.Emit(NearTree);
+            Check(module.Preview?.Problem == HookProblem.NoAnchor, "numeric field alone cannot establish a static anchor");
+        }
         anchor.IsRigidbody = false;
         bus.Advance(bus.Current with { NowMs = 150 });
         Check(winch.Updates == 2 && module.Preview?.CanClip == true, "throttled refresh");
@@ -105,7 +128,7 @@ namespace Il2Cpp
     {
         public Vector3 Position { get; set; }
         public Collider Collider { get; } = new();
-        public bool IsRigidbody { get; set; }
+        public object IsRigidbody { get; set; } = false;
     }
 }
 
