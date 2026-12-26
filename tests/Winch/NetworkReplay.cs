@@ -105,6 +105,22 @@ internal static partial class Program
         d.Bus.Emit(new Input(ActionKind.ReelIn,false));
         Step(2060);
         Check(Tick(2060) == default && controls.Last().Grant == 0, "driver release stops promptly");
+        d.Bus.Emit(new Input(ActionKind.PayOut,true));
+        Step(2070);
+        Check(Tick(2070) == pay, "second driver operation pays out");
+        Input(ActionKind.Stop);
+        Input(ActionKind.Stop,false);
+        Step(2080);
+        Check(Tick(2080) == default && controls.Last().Grant == 0 && port.Releases == 0,
+            "passenger can stop the observed driver operation without detaching");
+        Input(ActionKind.ReelIn);
+        Step(2090);
+        d.Bus.Emit(new Input(ActionKind.PayOut,false));
+        Step(2100);
+        Check(Tick(2100) == pull && controls.Last().Operator == op,
+            "old driver key-up leaves the passenger's new operation alone");
+        Input(ActionKind.ReelIn,false);
+        Step(2110);
         port.State = line with { LengthM = 14, Stalled = true, NormalizedTension = .99f };
         Step(2165);
         Check(observed.Last() == port.State, "operator sees stalled cable");

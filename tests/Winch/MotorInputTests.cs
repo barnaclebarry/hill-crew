@@ -10,6 +10,27 @@ internal static partial class Program
     {
         var press = new Intent(ActionKind.ReelIn,T1,Cable:7);
         var stop = press with { Kind = ActionKind.Stop };
+        using var busy = new Peer(1,new Port());
+        busy.Bus.Emit(grant);
+        busy.Bus.Emit(Drive(Direction.In));
+        busy.Tap(ActionKind.PayOut);
+        Check(busy.Sent.Count == 0 && busy.Merge(1010) == pull,
+            "a rejected direction cannot send an unscoped stop for someone else's stroke");
+        busy.Bus.Emit(new Control(T1,7,0,0));
+        busy.Press(ActionKind.PayOut);
+        busy.Bus.Emit(grant with { Grant = 12 });
+        busy.Bus.Emit(Drive(Direction.In,1450) with { Grant = 12 });
+        busy.Press(ActionKind.PayOut,false);
+        Check(busy.Sent.Count == 1 && busy.Merge(1011) == pull,
+            "a different operator won a simultaneous press, stale key-up stays local");
+
+        using var lostFirst = new Peer(1,new Port());
+        lostFirst.Bus.Emit(grant);
+        lostFirst.Tick(1400);
+        lostFirst.Bus.Emit(Drive(Direction.In,1800));
+        Check(lostFirst.Merge(1401) == default && lostFirst.Sent.Single().Ref == 11,
+            "a delayed first pulse cannot start an operation after its initial 400 ms");
+
         using var pending = new Peer(2);
         pending.Bus.Emit(line);
         pending.Tap(ActionKind.ReelIn);
