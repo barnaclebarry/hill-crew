@@ -26,13 +26,6 @@ internal static class Program
         owner.vehicleBase.vehicleInput.Fusion_INetworkRunnerCallbacks_OnInput(OverlandNetworkRunner.Instance.NetworkRunner, packet);
         return packet.Value;
     }
-    private static void Tap(Button key)
-    {
-        key.isPressed = keys.leftCtrlKey.isPressed = true;
-        Step();
-        key.isPressed = keys.leftCtrlKey.isPressed = false;
-        Step();
-    }
     public static int Main()
     {
         try
@@ -61,13 +54,26 @@ internal static class Program
             Check(Sample(stranger).Throttle == .4f && state.Samples == 2, "skip a different instance of the same method");
             fixture.vehicleBase.winch.WinchIsAttached = true;
             Step();
-            Tap(keys.rKey);
             keys.leftBracketKey.isPressed = true;
             Step();
-            Check(Sample(fixture).Buttons.Mask == 10, "winch callback produces a reel signal on a fresh managed sample");
+            Check(Sample(fixture).Buttons.Mask == 10, "first press reels on a fresh managed sample");
+            keys.rightBracketKey.isPressed = true;
+            Step();
+            Check(Sample(fixture).Buttons.Mask == 2, "opposed controls stop on the next outgoing sample");
             keys.leftBracketKey.isPressed = false;
             Step();
-            Check(Sample(fixture).Buttons.Mask == 2, "managed neutral leaves unrelated bits unchanged");
+            Check(Sample(fixture).Buttons.Mask == 2, "releasing only one control stays neutral");
+            keys.rightBracketKey.isPressed = false;
+            Step();
+            keys.rightBracketKey.isPressed = true;
+            Step();
+            var payout = Sample(fixture);
+            Check(payout.Buttons.Mask == 34 && payout.Steering == 0 && payout.Throttle == 0,
+                "a fresh payout press preserves unrelated bits and keeps the parked truck still");
+            keys.rightBracketKey.isPressed = false;
+            Step();
+            Check(Sample(fixture).Buttons.Mask == 2 && fixture.vehicleBase.winch.WinchIsAttached,
+                "managed neutral retains the cable and unrelated bits");
             NetworkInput.ReadFault = true;
             Check(Sample(fixture).Throttle == .4f && !state.MotorBound, "a missing generic projection preserves the stock sample");
             Step();

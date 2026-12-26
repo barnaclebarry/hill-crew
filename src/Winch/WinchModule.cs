@@ -25,6 +25,7 @@ public sealed partial class WinchModule : IModule
         public long LastPublishMs;
         public ActionKind? Awaiting;
         public long IssuedMs;
+        public long DetachingUntil;
         public Rig(TruckView view) { View = view; Motor = new(view.Truck); }
     }
 
@@ -38,6 +39,7 @@ public sealed partial class WinchModule : IModule
     private readonly WinchLever lever = new();
     private CrewState member;
     private Truck operated, lastClip;
+    private Intent? starting;
     private bool suspended;
     private long sentMs;
 
@@ -52,14 +54,19 @@ public sealed partial class WinchModule : IModule
             ?? NativeWinchPort.Discover(crew);
         subscriptions.Add(crew.On<Reset>(_ => Clear()));
         subscriptions.Add(crew.On<TruckView>(Track));
+        subscriptions.Add(crew.On<TruckLost>(lost => Remove(lost.Truck)));
         subscriptions.Add(crew.On<MemberLeft>(left =>
         {
-            if (rigs.Remove(left.Home, out var rig)) ForgetControl(rig);
-            if (lastClip == left.Home) lastClip = default;
+            Remove(left.Home);
+            foreach (var rig in rigs.Values)
+                if (rig.Motor.Assignment.Operator == left.Player) CutControl(rig);
         }));
         subscriptions.Add(crew.On<CrewState>(s =>
         {
             if (s.Player != crew.Current.Me) return;
+            if (member.Player == s.Player && (member.Mode != s.Mode || member.Home != s.Home ||
+                member.Current != s.Current || member.Seat != s.Seat))
+                Release();
             member = s;
             if (s.Mode != Mode.Walking) lastClip = default;
         }));
@@ -74,6 +81,12 @@ public sealed partial class WinchModule : IModule
         subscriptions.Add(crew.On<Input>(HandleInput));
         subscriptions.Add(crew.On<Decision>(Commit));
         subscriptions.Add(crew.On<Frame>(Tick));
+    }
+
+    private void Remove(Truck truck)
+    {
+        if (rigs.Remove(truck, out var rig)) ForgetControl(rig);
+        if (lastClip == truck) lastClip = default;
     }
 
     private void Track(TruckView view)
@@ -106,6 +119,7 @@ public sealed partial class WinchModule : IModule
         if (rig.Motor.Cable != value.Cable)
         {
             ForgetControl(rig);
+            rig.DetachingUntil = 0;
             if (lastClip == value.Truck && value.Cable == 0) lastClip = default;
         }
         rig.Motor.Observe(value.Cable);
@@ -119,6 +133,11 @@ public sealed partial class WinchModule : IModule
 
     private void ForgetControl(Rig rig)
     {
+        if (starting?.Truck == rig.View.Truck)
+        {
+            starting = null;
+            lever.Cancel();
+        }
         if (operated == rig.View.Truck)
         {
             operated = default;
@@ -146,9 +165,17 @@ public sealed partial class WinchModule : IModule
             operated = default;
         }
         if (value.Grant == 0) return;
-        if (suspended || rig.Missing) { CutControl(rig); return; }
+        if (suspended || rig.Missing || rig.DetachingUntil > crew.Current.NowMs) { CutControl(rig); return; }
         if (value.Operator != crew.Current.Me) return;
-        if (rigs.TryGetValue(operated, out var previous)) CutControl(previous);
+        // A reply can race a key-up, focus change or rejected operation. A token
+        // alone never starts a held direction or chooses a different cable.
+        if (starting is not Intent press || press.Truck != value.Truck || press.Cable != value.Cable ||
+            lever.Motion == Direction.Neutral || crew.Current.NowMs - sentMs >= WinchMotor.TimeoutMs)
+        {
+            CutControl(rig);
+            return;
+        }
+        starting = null;
         operated = value.Truck;
     }
 
@@ -156,7 +183,8 @@ public sealed partial class WinchModule : IModule
     {
         if (suspended || !rigs.TryGetValue(value.Truck, out var rig) || !Owner(rig)) return;
         if (Expired(rig, crew.Current.NowMs)) return;
-        rig.Motor.Apply(value, crew.Current.NowMs);
+        if (rig.Motor.Apply(value, crew.Current.NowMs) && value.Direction == Direction.Neutral &&
+            operated == value.Truck) ForgetControl(rig);
     }
 
     private bool Expired(Rig rig, long nowMs)
@@ -197,10 +225,19 @@ public sealed partial class WinchModule : IModule
                 rig.Awaiting = null;
             }
         }
-        if (suspended || lever.Motion == Direction.Neutral || !rigs.TryGetValue(operated, out var active)) return;
         long elapsed = frame.NowMs - sentMs;
+        if (starting != null && elapsed >= WinchMotor.TimeoutMs)
+        {
+            Release();
+            starting = null;
+        }
+        if (suspended || lever.Motion == Direction.Neutral || !rigs.TryGetValue(operated, out var active)) return;
         if (elapsed >= WinchMotor.TimeoutMs) CutControl(active);
-        else if (elapsed >= WinchMotor.RefreshMs) SendMotion(active);
+        else if (elapsed >= WinchMotor.RefreshMs)
+        {
+            sentMs = frame.NowMs;
+            Send(active.Motor.Assignment, lever.Motion == Direction.In ? ActionKind.ReelIn : ActionKind.PayOut);
+        }
     }
 
     private bool Sample(Rig rig, long nowMs)
@@ -252,49 +289,55 @@ public sealed partial class WinchModule : IModule
 
     private void HandleInput(Input input)
     {
-        rigs.TryGetValue(operated, out var active);
         if (input.Kind is ActionKind.ReelIn or ActionKind.PayOut)
         {
-            if (lever.Change(input, !suspended && active != null) && active != null) SendMotion(active);
+            var target = SelectRig();
+            bool ready = !suspended && target != null && target.Motor.Cable != 0 && !target.Missing &&
+                target.DetachingUntil <= crew.Current.NowMs && starting?.Kind != ActionKind.Stop;
+            if (!lever.Change(input, ready)) return;
+            if (lever.Motion == Direction.Neutral) { Release(); return; }
+            // One leading edge. All subsequent refreshes require the matching
+            // token returned by the host, even for a local driver in solo.
+            var first = new Intent(input.Kind, target!.View.Truck, Cable: target.Motor.Cable);
+            starting = first;
+            sentMs = crew.Current.NowMs;
+            crew.Emit(first);
             return;
         }
-        if (input.Kind is not (ActionKind.RequestControl or ActionKind.Stop or ActionKind.Detach or ActionKind.Revoke))
-            return;
+        if (input.Kind is not (ActionKind.Stop or ActionKind.Detach)) return;
         if (!input.Held) { pressed.Remove(input.Kind); return; }
         if (!pressed.Add(input.Kind) || suspended) return;
-        var rig = active ?? SelectRig();
-        if (rig == null || rig.Motor.Cable == 0 || rig.Missing) return;
-        if (input.Kind == ActionKind.RequestControl)
+        if (input.Kind == ActionKind.Stop && (starting != null || operated != default))
         {
-            if (active == null)
-                crew.Emit(new Intent(input.Kind, rig.View.Truck, Cable: rig.Motor.Cable));
+            Release();
             return;
         }
-
-        if (active == null && !Owner(rig)) return;
+        var rig = rigs.GetValueOrDefault(starting?.Truck ?? operated) ?? SelectRig();
+        if (rig == null || rig.Motor.Cable == 0 || rig.Missing || rig.DetachingUntil > crew.Current.NowMs) return;
         var control = rig.Motor.Assignment;
-        if (input.Kind == ActionKind.Detach)
-        {
+        if (input.Kind == ActionKind.Detach) rig.DetachingUntil = crew.Current.NowMs + 2000;
+        if (Owner(rig) || control.Operator == crew.Current.Me || starting?.Truck == rig.View.Truck)
             ForgetControl(rig);
-            crew.Emit(new Intent(input.Kind, rig.View.Truck, Ref: control.Grant, Cable: rig.Motor.Cable));
-        }
-        else if (input.Kind == ActionKind.Revoke || active == null) CutControl(rig);
-        else
-        {
-            lever.Cancel();
-            SendMotion(active);
-        }
+        crew.Emit(new Intent(input.Kind, rig.View.Truck, Ref: control.Grant, Cable: rig.Motor.Cable));
     }
 
-    private void SendMotion(Rig rig)
+    private void Release()
     {
-        sentMs = crew.Current.NowMs;
-        Send(rig.Motor.Assignment, lever.Motion switch
+        lever.Cancel();
+        if (starting is { } first)
         {
-            Direction.In => ActionKind.ReelIn,
-            Direction.Out => ActionKind.PayOut,
-            _ => ActionKind.Stop
-        });
+            if (first.Kind == ActionKind.Stop) return;
+            // Keep the cancelled edge until its reply or timeout so a delayed
+            // token cannot be mistaken for a new press on the same cable.
+            var stop = first with { Kind = ActionKind.Stop };
+            starting = stop;
+            crew.Emit(stop);
+            return;
+        }
+        if (!rigs.TryGetValue(operated, out var rig)) return;
+        var control = rig.Motor.Assignment;
+        ForgetControl(rig);
+        if (control.Grant != 0 && control.Operator == crew.Current.Me) Send(control, ActionKind.Stop);
     }
 
     private void Send(Control control, ActionKind action) =>
@@ -304,8 +347,22 @@ public sealed partial class WinchModule : IModule
     {
         var request = decision.Request;
         var i = request.Intent;
-        if (!decision.Accepted || request.Epoch != crew.Current.Epoch ||
-            i.Kind is not (ActionKind.Clip or ActionKind.Detach) ||
+        if (request.Epoch != crew.Current.Epoch || request.Sequence == 0) return;
+        if (request.Sender == crew.Current.Me)
+        {
+            if (starting == i && (!decision.Accepted || i.Kind == ActionKind.Stop))
+            {
+                starting = null;
+                lever.Cancel();
+            }
+            if (!decision.Accepted && rigs.TryGetValue(i.Truck, out var target) && target.Motor.Cable == i.Cable)
+            {
+                if (i.Kind == ActionKind.Detach) target.DetachingUntil = 0;
+                if (i.Kind is ActionKind.ReelIn or ActionKind.PayOut && i.Ref != 0 &&
+                    i.Ref == target.Motor.Assignment.Grant && operated == i.Truck) ForgetControl(target);
+            }
+        }
+        if (!decision.Accepted || i.Kind is not (ActionKind.Clip or ActionKind.Detach) ||
             !commits.Add((request.Sender, request.Sequence))) return;
         if (i.Kind == ActionKind.Clip && request.Sender == crew.Current.Me) lastClip = i.Truck;
         if (suspended || port == null || !rigs.TryGetValue(i.Truck, out var rig) || !Owner(rig)) return;
@@ -322,6 +379,7 @@ public sealed partial class WinchModule : IModule
             else
             {
                 if (i.Cable == 0 || rig.Motor.Cable != i.Cable) return;
+                rig.DetachingUntil = crew.Current.NowMs + 2000;
                 ForgetControl(rig);
                 issued = port.TryDetach(i.Truck, i.Cable);
             }
@@ -344,7 +402,7 @@ public sealed partial class WinchModule : IModule
     {
         if (suspended) return;
         suspended = true;
-        lever.Cancel();
+        Release();
         foreach (var rig in rigs.Values) CutControl(rig);
     }
 
@@ -359,6 +417,7 @@ public sealed partial class WinchModule : IModule
         replaced.Clear();
         commits.Clear();
         member = default;
+        starting = null;
         operated = lastClip = default;
         sentMs = 0;
     }

@@ -69,41 +69,27 @@ internal static partial class Program
         }
         WinchButtons Tick(long offset) => winch.MergeInput(T1,port.State.Cable,default,Time(driver,offset));
         void Input(ActionKind action, bool down = true) => o.Bus.Emit(new Input(action,down));
-        void Approve(ActionKind kind, long t)
-        {
-            Step(t);
-            Check(prompts.Count == 1 && prompts[0].Request.Intent.Kind == kind, $"one driver prompt for {kind}");
-            d.Bus.Emit(new Intent(ActionKind.Approve,T1,Ref:prompts[0].Id));
-            prompts.Clear();
-            Step(t+1);
-        }
-        void Delegate(long t)
-        {
-            Input(ActionKind.RequestControl);
-            Input(ActionKind.RequestControl,false);
-            Approve(ActionKind.RequestControl,t);
-            Check(controls.Last().Grant != 0 && controls.Last().Operator == op, "approved remote cable control");
-        }
 
         Step(0);
         Check(observed.LastOrDefault() == line, "paired attached readback");
         o.Bus.Emit(new Intent(ActionKind.Board,T1,Seat:1));
-        Approve(ActionKind.Board,1);
-        Delegate(10);
+        Step(1);
         Step(1000);
         Input(ActionKind.ReelIn);
         Step(1000);
-        Check(Tick(1000) == pull, "approved remote pull");
+        var first = controls.Last();
+        Check(first.Grant != 0 && first.Operator == op && Tick(1000) == pull && prompts.Count == 0,
+            "first remote direction operates the cable without a prompt");
         Input(ActionKind.ReelIn,false);
         Check(peers[driver].Incoming.Count != 0, "stop queued to driver");
         peers[driver].Incoming.Clear(); // Simulate a lost stop, then a driver tick with no network dispatch.
         Check(Tick(1399) == pull && Tick(1400) == default && port.Releases == 0, "local deadline independent of both buses");
         Step(1400);
-        Check(controls.Last().Grant == 0, "expiry invalidates remote permission");
-        Delegate(1410);
+        Check(controls.Last().Grant == 0, "expiry invalidates the stroke");
+        Step(1410);
         Input(ActionKind.PayOut);
         Step(1412);
-        Check(Tick(1412) == pay, "new grant and fresh press can extend");
+        Check(controls.Last().Grant != first.Grant && Tick(1412) == pay, "fresh press can extend");
         for (int time = 1537; time <= 2037; time += 125)
         {
             Step(time);
@@ -111,14 +97,22 @@ internal static partial class Program
         }
         Input(ActionKind.PayOut,false);
         Step(2040);
-        Check(Tick(2040) == default && port.Releases == 0, "explicit stop retains cable");
+        Check(Tick(2040) == default && controls.Last().Grant == 0 && port.Releases == 0,
+            "key release retires the stroke and retains the cable");
+        d.Bus.Emit(new Input(ActionKind.ReelIn,true));
+        Step(2050);
+        Check(Tick(2050) == pull && controls.Last().Operator == driver, "driver can take the next stroke");
+        d.Bus.Emit(new Input(ActionKind.ReelIn,false));
+        Step(2060);
+        Check(Tick(2060) == default && controls.Last().Grant == 0, "driver release stops promptly");
         port.State = line with { LengthM = 14, Stalled = true, NormalizedTension = .99f };
         Step(2165);
         Check(observed.Last() == port.State, "operator sees stalled cable");
         Input(ActionKind.Detach);
         Input(ActionKind.Detach);
         Step(2170);
-        Check(port.Releases == 1 && Tick(2170) == default && observed.Last().Attached, "approved release under load issued once");
+        Check(port.Releases == 1 && Tick(2170) == default && observed.Last().Attached && prompts.Count == 0,
+            "direct detach under load issued once");
         port.State = free;
         Step(2171);
         Check(observed.Last() == free, "peer sees native release");
