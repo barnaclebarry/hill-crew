@@ -220,6 +220,18 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
                 LastSource = Live.Get(message.Sender, "RawEncoded") is int id ? id : Missing;
                 if (!LastSameRunner) continue;
                 peer = Id(message.Sender);
+                // Fusion 2.1 on Windows reports the destination on messages delivered
+                // to this client by SendReliableDataToPlayer. The two-player test
+                // confirms this for both slot assignments. Never reinterpret a remote
+                // player's ID, a server callback or a message from a different runner.
+                if (peer == local)
+                {
+                    if (local <= 0 || local == leader || Live.Get(activeRunner,"IsServer") is not false ||
+                        Live.Get(activeRunner,"GameMode")?.ToString() != "Client" ||
+                        !players.TryGetValue(leader,out var hostPlayer) ||
+                        !Supports(leader,hostPlayer,pose ? Poses : Commands)) continue;
+                    peer = leader;
+                }
                 if (!players.ContainsKey(peer)) continue;
                 packet = Convert.FromBase64String(message.Body);
                 Accepted++;

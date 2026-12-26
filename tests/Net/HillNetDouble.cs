@@ -15,6 +15,8 @@ namespace Il2Cpp
     internal sealed class Runner
     {
         public IntPtr Pointer { get; set; }
+        public bool IsServer { get; set; }
+        public string GameMode { get; set; } = "Client";
         public Player LocalPlayer { get; set; } = new(1);
         public object[] ActivePlayers { get; } = { new Player(0), new Player(1), new Encoded(2,28) };
     }
@@ -76,8 +78,25 @@ namespace NetworkTests
                 !pose && data.SequenceEqual(new byte[] {1,2,3}),"actual sender and control priority");
             Check(bridge.TryReceive(out sender,out data,out pose) && sender == 1 && pose &&
                 data.SequenceEqual(new byte[] {4,5}),"separate pose");
+            HillNet.Handlers[cmd.channel].DynamicInvoke(runner,new Player(1),cmd.message);
+            HillNet.Handlers[pos.channel].DynamicInvoke(runner,new Player(1),pos.message);
+            Check(bridge.TryReceive(out sender,out data,out pose) && sender == 1 && !pose &&
+                data.SequenceEqual(new byte[] {1,2,3}),"Fusion sends reliable host response with recipient slot");
+            Check(bridge.TryReceive(out sender,out data,out pose) && sender == 1 && pose &&
+                data.SequenceEqual(new byte[] {4,5}),"recipient slot also maps pose channel");
+            HillNet.CompatibleHost = false;
+            HillNet.Handlers[cmd.channel].DynamicInvoke(runner,new Player(1),cmd.message);
+            Check(!bridge.TryReceive(out _,out _,out _),"no local echo without host channel");
+            HillNet.CompatibleHost = true;
+            runner.GameMode = "Shared";
+            HillNet.Handlers[cmd.channel].DynamicInvoke(runner,new Player(1),cmd.message);
+            Check(!bridge.TryReceive(out _,out _,out _),"no local echo for shared authority");
+            runner.GameMode = "Host";
+            runner.IsServer = true;
             runner.LocalPlayer = new(0);
             Check(bridge.HostId == 1,"host local player");
+            HillNet.Handlers[cmd.channel].DynamicInvoke(runner,new Player(0),cmd.message);
+            Check(!bridge.TryReceive(out _,out _,out _),"server local echo never maps to a client");
             HillNet.Hidden = 1;
             bridge.Send(2,new byte[] {1,2},false);
             Check(!bridge.Peers.Contains(2) && HillNet.Sent.Count == 2,"PlayerHas uses PlayerId and filters sends");
