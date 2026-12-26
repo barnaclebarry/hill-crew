@@ -1,0 +1,89 @@
+using System;
+using System.IO;
+using HillCrew.Lab;
+
+namespace HillCrew.Local;
+
+// Supervised checks only. Exercise a fixed set of controls on this copy's Unity
+// keyboard. Never send a Windows keystroke or accept arbitrary keys from a file.
+internal sealed class FieldCheck : IDisposable
+{
+    private readonly string command;
+    private readonly Action<string> log;
+    private long next, until;
+    private UnityKey ctrl, key;
+    private string action;
+    private bool held;
+
+    public FieldCheck(string file, Action<string> log)
+    {
+        this.log = log;
+        command = file;
+    }
+
+    public void Tick(bool allowed)
+    {
+        var now = Environment.TickCount64;
+        try
+        {
+            if (key != null)
+            {
+                if (!allowed) { Finish("focus or gameplay changed"); return; }
+                if (!held && now >= until)
+                {
+                    if (ctrl != null && !ctrl.Down) { Finish("modifier not ready"); return; }
+                    key.Press();
+                    held = true;
+                    until = now + (action == "drive" ? 1550 : action.StartsWith("walk") ? 700 : 140);
+                }
+                else if (held && now >= until) Finish(key.Down ? "released" : "missed");
+                return;
+            }
+            if (now < next) return;
+            next = now + 150;
+            if (!File.Exists(command)) return;
+            var stamp = File.GetLastWriteTimeUtc(command);
+            var request = File.ReadAllText(command).Trim();
+            File.Delete(command);
+            var age = DateTime.UtcNow - stamp;
+            if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
+            string field = request switch
+            {
+                "drive" or "walk-forward" => "wKey",
+                "walk-left" => "aKey",
+                "walk-right" => "dKey",
+                "exit" => "eKey",
+                "return" => "homeKey",
+                "board" => "jKey",
+                "approve" => "yKey",
+                "pickup" => "gKey",
+                "cancel" => "bKey",
+                _ => null
+            };
+            if (field == null) return;
+            action = request;
+            var keyboard = UnityKey.Keyboard;
+            key = new UnityKey(keyboard, field);
+            if (action != "drive" && !action.StartsWith("walk"))
+            {
+                ctrl = new UnityKey(keyboard, "leftCtrlKey");
+                ctrl.Press();
+            }
+            until = now + 100;
+            log("check start " + action);
+        }
+        catch (Exception e) { Finish("cancelled " + e.GetBaseException().GetType().Name); }
+    }
+
+    private void Finish(string reason)
+    {
+        try { key?.Release(); }
+        finally { ctrl?.Release(); }
+        key = ctrl = null;
+        held = false;
+        log("check " + action + " " + reason);
+        next = Environment.TickCount64 + 400;
+    }
+
+    public void Dispose() { if (key != null) Finish("closed"); }
+}

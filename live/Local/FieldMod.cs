@@ -20,6 +20,7 @@ public sealed class FieldMod : MelonMod
     private long layoutAt;
     private FieldPanes panes;
     private FieldProof proof;
+    private FieldCheck check;
     private string FileFor(string suffix) => Path.Combine(run, name + suffix);
 
     private void Note(string message)
@@ -61,14 +62,16 @@ public sealed class FieldMod : MelonMod
             panes = new FieldPanes(host, Note);
             proof = new FieldProof(host, Note);
             map = new FieldMap(host, "R1A1_Valley", Note);
-            running = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim() != "Menu";
+            var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
+            running = mode is "Live" or "Verify";
+            if (mode == "Verify") check = new FieldCheck(FileFor(".request"), Note);
             if (running)
             {
                 var port = ushort.Parse(File.ReadAllText(Path.Combine(run, "port.txt")).Trim());
                 link = new FieldLink(host, port, Guid.ParseExact(id, "N"), Note);
                 link.Install();
             }
-            stopAt = Environment.TickCount64 + 240000;
+            stopAt = Environment.TickCount64 + (mode == "Verify" ? 900000 : 240000);
             active = true;
             Write(".init", Environment.ProcessId.ToString());
         }
@@ -118,6 +121,7 @@ public sealed class FieldMod : MelonMod
                 if (selected && !FieldSaves.Selected) { Stop("profile changed"); return; }
                 if (selected) Write(".json", proof.Sample());
             }
+            check?.Tick(proof.Both && panes.Focused && selected && link?.Ready == true);
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
             if (selected) map.Tick(windowed && running && hostReady);
             if (host && !announced && link?.Ready == true && proof.CanJoin)
@@ -138,6 +142,7 @@ public sealed class FieldMod : MelonMod
     public override void OnApplicationQuit()
     {
         if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
+        check?.Dispose();
         panes?.Dispose();
         active = false;
     }
