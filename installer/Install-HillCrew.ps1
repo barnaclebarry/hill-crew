@@ -9,8 +9,13 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $repository = 'barnaclebarry/rv-over-the-hill-yet'
 $loaderUrl = 'https://github.com/LavaGang/MelonLoader/releases/download/v0.7.3/MelonLoader.x64.zip'
 $loaderHash = '5b2b2f3d1cd42b59ec886c5bdc2663edae87a0097a4f4a8f58c0965a99dda416'
-$frameworkUrl = "https://github.com/$repository/releases/download/joof-1.2.0-hc1/JoofOTHFramework-1.2.0-hc1.zip"
-$frameworkHash = '350502a052630f73cfc26221edc4ae5a7ba48eda0a62928f730086957e6d2f4c'
+$frameworkUrl = "https://github.com/$repository/releases/download/joof-1.2.0-hc2/JoofOTHFramework-1.2.0-hc2.zip"
+$frameworkHash = 'a69fd0d89c3b0af66f0631a1a1870d70d70ccd1989db42ba144ca9ea14da8501'
+# Both Windows builds identify as 1.2.0. Only these exact build 1 files belong to this upgrade.
+$previousFramework = @{
+    'UserLibs/JoofOTHFramework.dll' = 'd696e2b49bdb2169f39c59aee5121bb61d4c3c55cb7f29fd0840ea1d75234345'
+    'UserLibs/JoofOTHFramework.NOTICE.txt' = '79f5b4cbe4ed38c71d6b285e7c795eaaeef09308c9faa25fc3c0bc2282397fcb'
+}
 $packageFiles = @('Mods/HillCrew.dll','UserData/HillCrew.json','QUICKSTART.md','BUILD.json','Install-HillCrew.cmd','SHA256SUMS.txt')
 
 function Assert-HillClosed {
@@ -212,22 +217,26 @@ function Get-HillPrerequisites([string]$Root,[string]$Temp) {
         $payload = Read-HillArchive $file $loaderHash @('MelonLoader/net6/MelonLoader.dll','version.dll') -Loader
         foreach ($name in $payload.Keys | Sort-Object) { $plan[$name] = $payload[$name] }
     }
-    $framework = Get-HillSafePath $Root 'UserLibs/JoofOTHFramework.dll'
+    $frameworkName = 'UserLibs/JoofOTHFramework.dll'
+    $framework = Get-HillSafePath $Root $frameworkName
     if ([IO.File]::Exists($framework)) {
         $version = Get-HillAssembly $framework 'JoofOTHFramework'
         if ($version -lt [version]'1.2.0' -or $version -ge [version]'2.0.0') {
             throw "Found JoofOTHFramework $version. Use a separate game copy with JoofOTHFramework 1.2.0 or a compatible 1.x release."
         }
-        Write-Host "Keeping existing JoofOTHFramework $version."
-    } else {
-        Write-Host 'Getting JoofOTHFramework 1.2.0 for multiplayer (Hill Crew Windows build 1)...'
-        $file = Join-Path $Temp 'framework.zip'
-        Receive-HillFile $frameworkUrl $file
-        $payload = Read-HillArchive $file $frameworkHash @('JoofOTHFramework.dll','LICENSE.txt','NOTICE.txt')
-        $plan['UserLibs/JoofOTHFramework.LICENSE.txt'] = $payload['LICENSE.txt']
-        $plan['UserLibs/JoofOTHFramework.NOTICE.txt'] = $payload['NOTICE.txt']
-        $plan['UserLibs/JoofOTHFramework.dll'] = $payload['JoofOTHFramework.dll']
+        if ((Get-HillFileDigest $framework) -cne $previousFramework[$frameworkName]) {
+            Write-Host "Keeping existing JoofOTHFramework $version."
+            return $plan
+        }
+        Write-Host 'Updating the Hill Crew build 1 framework to fix Windows co-op messages.'
     }
+    Write-Host 'Getting JoofOTHFramework 1.2.0 for multiplayer (Hill Crew Windows build 2)...'
+    $file = Join-Path $Temp 'framework.zip'
+    Receive-HillFile $frameworkUrl $file
+    $payload = Read-HillArchive $file $frameworkHash @('JoofOTHFramework.dll','LICENSE.txt','NOTICE.txt')
+    $plan['UserLibs/JoofOTHFramework.LICENSE.txt'] = $payload['LICENSE.txt']
+    $plan['UserLibs/JoofOTHFramework.NOTICE.txt'] = $payload['NOTICE.txt']
+    $plan[$frameworkName] = $payload['JoofOTHFramework.dll']
     return $plan
 }
 
@@ -247,7 +256,7 @@ function Write-HillFile([string]$Name,[byte[]]$Data) {
 }
 
 function Install-HillPlan([string]$Root,$Plan) {
-    # Preflight every destination. Only a genuine older HillCrew assembly can be replaced.
+    # Preflight all destinations before the first write. Check each old framework file independently.
     $changes = [Collections.Generic.List[object]]::new()
     $written = [Collections.Generic.Stack[object]]::new()
     $folders = [Collections.Generic.Stack[string]]::new()
@@ -261,10 +270,14 @@ function Install-HillPlan([string]$Root,$Plan) {
             if ($name -eq 'UserData/HillCrew.json') { Write-Host 'Keeping your current Hill Crew settings.'; continue }
             $old = Get-HillFileDigest $target
             if ($old -eq $hash) { continue }
-            if ($name -cne 'Mods/HillCrew.dll') { throw "Existing file conflicts with $name. No files replaced." }
-            [void](Get-HillAssembly $target 'HillCrew')
+            if ($name -ceq 'Mods/HillCrew.dll') {
+                [void](Get-HillAssembly $target 'HillCrew')
+                $label = 'HillCrew'
+            } elseif ($previousFramework.ContainsKey($name) -and $old -ceq $previousFramework[$name]) {
+                $label = [IO.Path]::GetFileName($name)
+            } else { throw "Existing file conflicts with $name. No files replaced." }
             $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
-            $backup = Get-HillSafePath $Root "UserData/HillCrew/Backups/HillCrew-$stamp-$id.bak"
+            $backup = Get-HillSafePath $Root "UserData/HillCrew/Backups/$label-$stamp-$id.bak"
         }
         $changes.Add([pscustomobject]@{ Name=$name; Target=$target; Hash=$hash; Old=$old; Backup=$backup })
     }
@@ -277,16 +290,17 @@ function Install-HillPlan([string]$Root,$Plan) {
             New-HillParent $item.Target $folders
             Write-HillFile $part $Plan[$item.Name]
             if ((Get-HillFileDigest $part) -ne $item.Hash) { throw 'Staging integrity check failed.' }
-            if ($item.Name -in @('version.dll','Mods/HillCrew.dll')) { Assert-HillClosed }
+            if ($item.Name -in @('version.dll','Mods/HillCrew.dll','UserLibs/JoofOTHFramework.dll')) { Assert-HillClosed }
             if ($item.Name -ceq 'Mods/HillCrew.dll') { [void](Get-HillAssembly $part 'HillCrew') }
+            if ($item.Name -ceq 'UserLibs/JoofOTHFramework.dll') { [void](Get-HillAssembly $part 'JoofOTHFramework') }
             if ($item.Backup) {
                 New-HillParent $item.Backup $folders
-                if ((Get-HillFileDigest $item.Target) -ne $item.Old) { throw 'The installed plugin changed during the update.' }
+                if ((Get-HillFileDigest $item.Target) -ne $item.Old) { throw "The installed $($item.Name) changed during the update." }
                 [IO.File]::Replace($part,$item.Target,$item.Backup)
             } else { [IO.File]::Move($part,$item.Target) }
             $written.Push($item)
             if ((Get-HillFileDigest $item.Target) -ne $item.Hash) { throw "Failed to verify $($item.Name)." }
-            if ($item.Backup) { Write-Host "Your previous plugin is backed up at $($item.Backup)" }
+            if ($item.Backup) { Write-Host "Previous $($item.Name) backed up at $($item.Backup)" }
         }
     } catch {
         $cause = $_
@@ -296,8 +310,12 @@ function Install-HillPlan([string]$Root,$Plan) {
             try {
                 [void](Get-HillSafePath $Root $item.Name)
                 if ((Get-HillFileDigest $item.Target) -ne $item.Hash) { throw 'File changed concurrently.' }
-                if ($item.Backup) { [IO.File]::Replace($item.Backup,$item.Target,$null) }
-                else { [IO.File]::Delete($item.Target) }
+                if ($item.Backup) {
+                    if ((Get-HillFileDigest $item.Backup) -ne $item.Old) { throw 'Backup changed concurrently.' }
+                    # PowerShell converts $null to an empty path for this .NET string argument.
+                    [IO.File]::Replace($item.Backup,$item.Target,[System.Management.Automation.Language.NullString]::Value)
+                    if ((Get-HillFileDigest $item.Target) -ne $item.Old) { throw 'Rollback verification failed.' }
+                } else { [IO.File]::Delete($item.Target) }
             } catch { Write-Warning "Check $($item.Target) manually. $($_.Exception.Message)" }
         }
         while ($folders.Count) {

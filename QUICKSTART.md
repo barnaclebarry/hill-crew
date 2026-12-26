@@ -4,7 +4,7 @@
 
 **Board with Ctrl+J.** The old Ctrl+F shortcut opens the game's Feedback screen. Version 0.2.2 switches the original default layout in memory and leaves your settings file intact. If you customized the layout and still have Ctrl+F under `Keys.Board`, change it to a free key with the game closed. Check F9 for the active shortcut.
 
-This build also detects the starter truck's child-mounted winch and stops the walker at solid walls even when Unity ignores contacts on the character layer. If you saved the original installer from build 3.1, download it again for the Windows checksum fix.
+This build also detects the starter truck's child-mounted winch and stops the walker at solid walls even when Unity ignores contacts on the character layer.
 
 A driver can keep steering while a second player rides, gets out, carries a hook to a tree and operates the winch. Each player keeps their own truck. This build provides one passenger seat.
 
@@ -14,7 +14,7 @@ On Steam build `27598189`, the Emerald Lake starter truck passed solo exit, hook
 
 ## Install or update on Windows x64
 
-Close the game. Download [Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) and double-click it. Do this on both PCs. Save the file to check for updates later. This unsigned installer may prompt Windows to ask for confirmation. Review the [source](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer) if unsure.
+**Download a fresh installer on both PCs for this update.** Older saved scripts fetch the latest mod but keep the earlier Windows networking library. Close the game, download [Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) and double-click it. Save this copy for future updates. Windows may ask you to confirm the unsigned installer. Review the [source](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer) if unsure.
 
 The installer locates the game's Steam library. If it cannot identify a single copy, select `over the hill.exe` in the file picker. To target a separate test copy, set `HILLCREW_GAME_DIR` for the current PowerShell session before running the script.
 
@@ -23,7 +23,9 @@ $env:HILLCREW_GAME_DIR = 'D:\Games\over the hill test'
 & .\Install-HillCrew.cmd
 ```
 
-The script downloads the latest published master package and verifies it against the GitHub release digest and the package checksums. It adds missing [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) and [JoofOTHFramework 1.2.0 for Windows](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/joof-1.2.0-hc1) from fixed releases. The independent framework build includes its MIT license and omits the optional Proton shutdown timer. Existing compatible libraries stay in place. A partial or conflicting loader stops the installation. Repair the loader manually or select a clean test copy. The script never starts the game.
+The script downloads the latest published master package and verifies it against the GitHub release digest and package checksums. It adds missing [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) and [JoofOTHFramework 1.2.0 for Windows, Hill Crew build 2](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/joof-1.2.0-hc2). A partial or conflicting loader stops the installation. Repair the loader manually or select a clean test copy. The script never starts the game.
+
+Windows build 2 preserves the full 16-byte label on Fusion messages so the game can recognize co-op traffic. It includes the MIT license and omits the optional Proton shutdown timer. The installer recognizes the previous Hill Crew framework and notice by their exact checksums and backs them up before replacement. It keeps other compatible framework builds, custom settings and unrelated mods. If you supply your own library, check both players have the message fix. The two Windows builds both report version 1.2.0. The bundled `UserLibs/JoofOTHFramework.NOTICE.txt` identifies the build.
 
 Launch through Steam and allow the loader to complete its first-run setup. If a dependency prompt appears, check the [loader requirements](https://github.com/LavaGang/MelonLoader/tree/v0.7.3#requirements). Compare the build number printed by the installer on both PCs. Keep the same framework version on each.
 
@@ -31,7 +33,7 @@ Launch through Steam and allow the loader to complete its first-run setup. If a 
 
 1. Start with matching copies of *over the hill*. The development target is Steam build `27598189`.
 2. Use [MelonLoader 0.7.3 for Windows x64](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) on the test copy. Let the loader prepare its game libraries once, then close the game.
-3. For online co-op, both players need [JoofOTHFramework](https://github.com/Jeffrharr/JoofOTHFramework#install). Follow its author's instructions and place `JoofOTHFramework.dll` in `UserLibs`. Solo play can run without this library. Use a private session with matching copies of Hill Crew and the framework.
+3. For co-op, use the [Windows build 2 framework ZIP](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/joof-1.2.0-hc2) on both PCs. On a clean test copy, place `JoofOTHFramework.dll` in `UserLibs` and keep the included license and notice alongside it as `JoofOTHFramework.LICENSE.txt` and `JoofOTHFramework.NOTICE.txt`. Solo play can run without this library. Use a private session with matching copies of Hill Crew and the framework.
 4. From this build, copy `Mods/HillCrew.dll` and `UserData/HillCrew.json` to the corresponding directories under the test game's root. Keep a previous configuration if you have already customized it.
 5. Start the test game and enter a truck. Look for the **Hill Crew** panel. Press **F9** to see the controls and input sample count. Move the steering control. The count should rise. If it stays at zero, retain stock driver winch controls and see the diagnostics below.
 
@@ -82,4 +84,5 @@ Edit `UserData/HillCrew.json` with the test game closed. Set `ShowHints` to fals
 - After a connection problem, release both winch keys. If offered, press **Ctrl+R** for fresh approval. A held button cannot restart a stopped motor after reapproval. A silent command channel times out after five seconds even if the lobby still lists both players. Check your original truck and request another ride when connected.
 - If the input count stays at zero for five seconds of active play, the mod tries the next supported callback. Keep using the driver's stock controls until the counter rises. If the game cannot confirm clearance, brake state or a safe floor, stay seated or reposition the truck. If the camera or driving inputs behave unexpectedly, pause the test and exit the isolated session.
 - Set `Diagnostics` to true for local troubleshooting. Record the game build, vehicle model, the Hill Crew messages, whether the input count rose and which step failed. Exclude personal identifiers and room codes.
-- To roll back, close the game. Copy a previous `UserData/HillCrew/Backups/HillCrew-*.bak` over `Mods/HillCrew.dll`. To remove the mod, remove only `Mods/HillCrew.dll`. Keep your settings in `UserData/HillCrew.json` if desired. Leave shared libraries used by other mods in place. Check ordinary driving, braking, camera and the stock winch before further testing.
+- To roll back the mod, close the game. Copy a previous `UserData/HillCrew/Backups/HillCrew-*.bak` over `Mods/HillCrew.dll`. If you also need to undo the framework update, copy the matching `JoofOTHFramework.dll-*.bak` and `JoofOTHFramework.NOTICE.txt-*.bak` from the same backup folder over their original files in `UserLibs`. Match the final identifier in both filenames. Returning to Windows build 1 also restores the co-op message issue.
+- To remove the mod, remove only `Mods/HillCrew.dll`. Keep your settings in `UserData/HillCrew.json` if desired. Leave shared libraries used by other mods in place. Check ordinary driving, braking, camera and the stock winch before further testing.
