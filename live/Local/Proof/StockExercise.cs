@@ -132,7 +132,8 @@ internal sealed class StockExercise : IDisposable
             step, position = At(body.position), speed = body.linearVelocity.magnitude, dynamicBody = !body.isKinematic,
             throttle = data.Throttle, brake = data.Brake, handbrake = winch.vehicleInput.handbrakeState.ToString(),
             pull = data.Buttons.IsSet((int)Button.AttachAndPullWinch), extend = data.Buttons.IsSet((int)Button.ExtendWinch),
-            release = data.Buttons.IsSet((int)Button.ReleaseWinch), cable = Cable(winch)
+            release = data.Buttons.IsSet((int)Button.ReleaseWinch), cable = Cable(winch),
+            registry = toolsOnly ? Portable(player.Object.InputAuthority) : null
         });
     }
 
@@ -313,6 +314,86 @@ internal sealed class StockExercise : IDisposable
         });
     }
 
+    private FunButton RearSocket()
+    {
+        var panel = Top<StateCarWinchPointSelection>();
+        if (panel == null || !Live.Same(panel.vehicleWinchSystem, winch)) return null;
+        var buttons = Choices(panel.contextUIWinchPointSelection).ToList();
+        Describe("rear socket", buttons);
+        var slots = winch.CarWinchPoints;
+        for (int i = 0; i < slots.Length; i++)
+        {
+            var slot = slots[i];
+            if (slot == null) continue;
+            var local = VehicleWinchSystem.ToLocal(winch.carRigidbody, slot.position);
+            if (local.z >= -1 || Math.Abs(local.x) > .5f) continue;
+            var option = buttons.SingleOrDefault(b => b.worldTrackingRectTransform.transformToTrack == slot);
+            if (option == null) continue;
+            socket = i + 1;
+            return option.button;
+        }
+        return null;
+    }
+
+    private FunButton PlacedButton(uint id)
+    {
+        var panel = Top<StateWorldWinchPointSelection>();
+        if (panel == null || panel.tutorialActionsLocked || !Live.Same(panel.vehicleWinchSystem, winch) ||
+            panel.carWinchPointTransform != winch.CarWinchPoints[socket - 1] ||
+            Portable(player.Object.InputAuthority)?.id != id) return null;
+        var buttons = Choices(panel.contextUIWinchPointSelection).ToList();
+        Describe("portable", buttons);
+        var points = winch.WorldAnchorPoints;
+        for (int i = 0; i < points.Count; i++)
+        {
+            var point = points[i];
+            if (point == null || point.Collider == null || Live.StockAnchorId(point) != id) continue;
+            var selected = buttons.Where(b =>
+            {
+                var tracking = b.worldTrackingRectTransform;
+                var match = tracking.transformToTrack;
+                var end = match == null ? tracking.worldPositionToTrack : match.position;
+                return Vector3.Distance(end, point.Position) <= .2f;
+            }).ToArray();
+            if (selected.Length == 1) return selected[0].button;
+        }
+        return null;
+    }
+
+    private IEnumerable<Wait> UsePlacedAnchor(uint id)
+    {
+        foreach (var wait in Press(Keys.m_UI_Cancel, "close exhausted tools", 125)) yield return wait;
+        yield return Until("driving after unavailable repeat", () => Top<StateGame>() != null);
+        yield return Delay("before rear clip", 750);
+        foreach (var wait in OpenMenu(false)) yield return wait;
+        yield return Until("rear socket button", () => RearSocket() != null);
+        RearSocket().OnSubmit(new BaseEventData(EventSystem.current));
+        yield return Until("registered portable button", () => PlacedButton(id) != null);
+        PlacedButton(id).OnSubmit(new BaseEventData(EventSystem.current));
+        yield return Until("stock portable cable", () => Top<StateGame>() != null && winch.WinchIsAttached &&
+            Portable(player.Object.InputAuthority)?.id == id);
+        yield return Delay("portable control", 1200);
+        var obj = winch.WinchedMovableObjectRigidbody?.Object;
+        if (obj == null || !obj.IsValid || obj.Id.Raw != id)
+        {
+            recovery = "BLOCKED different native mount";
+            yield break;
+        }
+        foreach (var wait in Stroke()) yield return wait;
+        StockItems("after portable release");
+        recovery = "OBSERVED portable";
+    }
+
+    private IEnumerable<Wait> Stroke()
+    {
+        foreach (var wait in Press(Keys.m_Driving_AttachWinch, "stock reel", 1350)) yield return wait;
+        yield return Delay("stock hold", 1400);
+        foreach (var wait in Press(Keys.m_Driving_ExtendWinch, "stock payout", 850)) yield return wait;
+        yield return Delay("stock hold after payout", 1000);
+        foreach (var wait in Press(Keys.m_Driving_ReleaseWinch, "stock detach", 175)) yield return wait;
+        yield return Until("detached truck", () => !winch.WinchIsAttached && winch.carRigidbody.linearVelocity.magnitude <= .12f, 12000);
+    }
+
     internal static UIButtonSelector ToolButton(FusionPlayer player, int owner)
     {
         var panels = Top<StateSelectTool>()?.contextUISelectTool?.AvailableToolsPanels;
@@ -387,12 +468,7 @@ internal sealed class StockExercise : IDisposable
             PickTree().OnSubmit(new BaseEventData(EventSystem.current));
             yield return Until("fixed stock attachment", () => Top<StateGame>() != null && winch.WinchIsAttached && winch.IsStaticAnchor);
             yield return Delay("attached control", 1200);
-            foreach (var wait in Press(Keys.m_Driving_AttachWinch, "stock reel", 1350)) yield return wait;
-            yield return Delay("stock hold", 1400);
-            foreach (var wait in Press(Keys.m_Driving_ExtendWinch, "stock payout", 850)) yield return wait;
-            yield return Delay("stock hold after payout", 1000);
-            foreach (var wait in Press(Keys.m_Driving_ReleaseWinch, "stock detach", 175)) yield return wait;
-            yield return Until("detached truck", () => !winch.WinchIsAttached && winch.carRigidbody.linearVelocity.magnitude <= .12f, 12000);
+            foreach (var wait in Stroke()) yield return wait;
             recovery = "OBSERVED";
         }
 
@@ -405,8 +481,10 @@ internal sealed class StockExercise : IDisposable
             var button = ToolButton(player, owner);
             if (button == null)
             {
-                equipment = attempt == 2 && Exhausted(before, cancelled, first, menu)
-                    ? "OBSERVED repeat unavailable, replacement UNRUN" : "BLOCKED no usable tool";
+                bool exhausted = attempt == 2 && Exhausted(before, cancelled, first, menu);
+                equipment = exhausted ? "OBSERVED repeat unavailable, replacement UNRUN" : "BLOCKED no usable tool";
+                if (exhausted && toolsOnly)
+                    foreach (var wait in UsePlacedAnchor(first.Portable.Value.id)) yield return wait;
                 yield break;
             }
             button.OnSubmit(new BaseEventData(EventSystem.current));

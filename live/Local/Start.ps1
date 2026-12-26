@@ -4,8 +4,8 @@ Runs two private copies of a reviewed Windows build. Default mode is manual
 play. -Check loads and verifies the pair then closes. -Survey reads stock
 targets and equipment from the parked drivers. -Stock runs a single private
 game with Hill Crew disabled for a stock trace. Add -ToolsOnly to
-isolate the stock tool UI. -Exercise also drives
-the fixed local route. -FocusCheck waits for a tester to select each window.
+skip the tree and exercise the placed anchor from the rear socket.
+-Exercise drives the fixed local route. -FocusCheck waits for a tester to select each window.
 -Rescue -Driver Host -Until Pull uses a walking Guest for a real cable test.
 Add -FocusedWalker to keep the actual foreground checks and manually focus
 the walking window through the entire trial. Drive adds a passenger ride

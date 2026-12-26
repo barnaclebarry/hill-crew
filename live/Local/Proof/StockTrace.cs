@@ -171,7 +171,13 @@ internal sealed class StockTrace : IDisposable
         {
             var point = points[i];
             if (point == null || Vector3.Distance(point.Position, placed) > 2f) continue;
-            rows.Add(new { target = Target(point), registered = Live.StockAnchorId(point) });
+            var body = point.Collider?.attachedRigidbody;
+            rows.Add(new { target = Target(point), registered = Live.StockAnchorId(point),
+                body = body == null ? null : new
+                {
+                    at = At(body.position), local = At(VehicleWinchSystem.ToLocal(body, point.Position)),
+                    kinematic = body.isKinematic, linear = body.linearVelocity.magnitude, angular = body.angularVelocity.magnitude
+                } });
         }
         return rows;
     }

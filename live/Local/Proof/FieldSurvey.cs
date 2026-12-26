@@ -22,13 +22,30 @@ internal static class FieldSurvey
     internal static object Cable(VehicleWinchSystem winch)
     {
         if (winch == null) return null;
+        object mount = null;
+        if (winch.WinchIsAttached && !winch.IsStaticAnchor)
+        {
+            var network = winch.WinchedMovableObjectRigidbody;
+            var obj = network?.Object;
+            var body = network?.Rigidbody;
+            var stored = At(winch.WinchAnchorPoint);
+            if (obj != null && obj.IsValid && body != null)
+            {
+                var world = VehicleWinchSystem.ToWorld(body, new Vector3(stored.x, stored.y, stored.z));
+                mount = new
+                {
+                    id = obj.Id.Raw, position = At(obj.transform.position), center = At(body.position), world = At(world),
+                    kinematic = body.isKinematic, linear = body.linearVelocity.magnitude, angular = body.angularVelocity.magnitude
+                };
+            }
+        }
         return new
         {
             attached = winch.WinchIsAttached, state = winch.WinchState.ToString(),
             fixedPoint = winch.IsStaticAnchor, socketLocal = At(winch.WinchAttachPointInCar),
             end = At(winch.WinchAnchorPoint), length = winch.RopeLength, tension = winch.Tension,
             normalized = winch.NormalizedTension, taut = (bool)winch.IsTaut, stalled = (bool)winch.IsStalled,
-            slipping = (bool)winch.IsSlipping, motion = winch.WinchMovingState.ToString()
+            slipping = (bool)winch.IsSlipping, motion = winch.WinchMovingState.ToString(), mount
         };
     }
 
