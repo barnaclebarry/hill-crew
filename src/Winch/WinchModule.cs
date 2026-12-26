@@ -16,6 +16,7 @@ public interface IWinchPort
 
 public sealed partial class WinchModule : IModule
 {
+    private const int AttachedRefreshMs = 1000;
     private readonly record struct ReleasePulse(int Sender, uint Cable, Mode Mode);
 
     private sealed class Rig
@@ -303,8 +304,14 @@ public sealed partial class WinchModule : IModule
         rig.Missing = false;
         Observe(value);
         if (rig.LastPublished is { } last && last.Cable == value.Cable &&
-            last.Slipping == value.Slipping && last.Stalled == value.Stalled &&
-            (last == value || nowMs - rig.LastPublishMs < WinchMotor.RefreshMs)) return true;
+            last.Slipping == value.Slipping && last.Stalled == value.Stalled)
+        {
+            long elapsed = nowMs - rig.LastPublishMs;
+            if (elapsed < WinchMotor.RefreshMs) return true;
+            // A joining peer can receive the first snapshot before discovering the truck.
+            // Repeat only fresh owner observations of an attached cable.
+            if (last == value && (!value.Attached || elapsed < AttachedRefreshMs)) return true;
+        }
         rig.LastPublished = value;
         rig.LastPublishMs = nowMs;
         if (Diagnostics) crew.Report("Winch", $"t={nowMs} owner readback {value}");

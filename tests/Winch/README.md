@@ -21,6 +21,7 @@ The winch suite runs with simulated driver and operator roles. See the release r
 | NetworkReplay, P1 host driving, P2 operating | Last command at driver time 1000 ms. The dropped stop left pull active at 1399 ms and neutral at 1400 ms. The cable stayed attached. |
 | NetworkReplay, P2 guest driving, P1 operating | Last command at driver time 71000 ms. Pull remained active at 71399 ms and went neutral at 71400 ms. The cable stayed attached. |
 | Both paired runs | A fresh press on the same cable sustained payout for 625 ms via 125 ms refreshes. Explicit stop retained the line. The operator saw stall and load, then the driver issued one release and both observed detachment. |
+| NetworkReplay with late truck discovery, both drivers | The initial cable report arrived before the helper could see the truck. A fresh report at 1000 ms made the stationary cable selectable on foot. Motion required a new press. Length changes retained the 125 ms interval and detach was immediate. This ordering still needs verification in an online session. |
 | MotorTests and ModuleTests | Opposed controls, a held button across detach, driver override, focus, timeout, disconnect handling, invalid truck generations, a missing port read, late commands, rejected clips, reset and disposal. |
 | NativeTests | Managed stand-ins for stock attachment, rope length, load, stall and slip. A boxed input sample retained independent steering, throttle and unrelated button bits. Solo re-entry restored driver input with the cable attached. |
 

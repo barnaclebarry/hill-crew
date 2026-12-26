@@ -27,7 +27,7 @@ internal static partial class Program
         }
     }
 
-    private static void NetworkReplay(int driver)
+    private static void NetworkReplay(int driver, bool lateTruck = false)
     {
         int op = 3-driver;
         var peers = new Dictionary<int, Pipe>();
@@ -50,7 +50,7 @@ internal static partial class Program
                 bus.On<Control>(controls.Add);
                 bus.On<WinchReadback>(value => { if (value.Truck == T1) observed.Add(value); });
             }
-            bus.Emit(new TruckView(T1,driver,default,0));
+            if (me == driver || !lateTruck) bus.Emit(new TruckView(T1,driver,default,0));
             bus.Emit(new TruckView(T2,op,new Vec(2,0,0),0));
             return host;
         }
@@ -71,6 +71,54 @@ internal static partial class Program
         void Input(ActionKind action, bool down = true) => o.Bus.Emit(new Input(action,down));
 
         Step(0);
+        if (lateTruck)
+        {
+            // The first handshake can complete before the next remote car scan.
+            // A guest may see the owner's snapshot before having a rig. A host
+            // cannot accept a guest's report before it knows the input owner.
+            var helper = o.Module<WinchModule>();
+            var pulses = new List<DriveWinch>();
+            d.Bus.On<DriveWinch>(pulses.Add);
+            host.Bus.Emit(new ExitCheck(T2,0,true,new Vec(2,0,0)));
+            o.Bus.Emit(new Intent(ActionKind.Exit,T2,Seat:0));
+            Step(1);
+            Check(observed.Count == (driver == 1 ? 1 : 0) && helper.SelectedTruck == default,
+                "no active remote rig before truck discovery");
+            o.Bus.Emit(new TruckView(T1,driver,default,0));
+            Step(500);
+            int initial = observed.Count;
+            Step(999);
+            Check(helper.SelectedTruck == default && observed.Count == initial,
+                "a newly discovered truck needs a fresh reading from its owner");
+            Step(1000);
+            Check(helper.SelectedTruck == T1 && observed.Count == initial + 1 && observed.Last() == line,
+                $"P{driver} stationary cable reaches a walker after late truck discovery");
+            Step(1999);
+            Check(observed.Count == initial + 1, "unchanged cable refresh is rate limited");
+            Step(2000);
+            Check(observed.Count == initial + 2 && controls.Count == 0 && pulses.Count == 0 &&
+                port.Clips == 0 && port.Releases == 0 && Tick(2000) == default,
+                "periodic state never repeats an attachment, release, grant or motor input");
+            Input(ActionKind.ReelIn);
+            Step(2001);
+            Check(Tick(2001) == pull && controls.Single().Operator == op, "only a fresh press moves the recovered rig");
+            Input(ActionKind.ReelIn,false);
+            Step(2002);
+            port.State = line with { LengthM = 9 };
+            Step(2124);
+            Check(observed.Count == initial + 2, "changed length retains the 125 ms throttle");
+            Step(2125);
+            Check(observed.Count == initial + 3 && observed.Last() == port.State,
+                "moving cable updates do not wait for the stationary refresh");
+            port.State = free;
+            Step(2126);
+            Check(observed.Count == initial + 4 && observed.Last() == free && helper.SelectedTruck == default,
+                "detach clears selection immediately");
+            Step(4126);
+            Check(observed.Count == initial + 4, "the detached cable stays quiet");
+            Console.WriteLine($"PASS stationary cable after late truck discovery, driver P{driver}, walker P{op}");
+            return;
+        }
         Check(observed.LastOrDefault() == line, "paired attached readback");
         o.Bus.Emit(new Intent(ActionKind.Board,T1,Seat:1));
         Step(1);

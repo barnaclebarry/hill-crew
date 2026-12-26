@@ -111,6 +111,8 @@ internal static partial class Program
         NativeTests();
         NetworkReplay(1);
         NetworkReplay(2);
+        NetworkReplay(1, lateTruck: true);
+        NetworkReplay(2, lateTruck: true);
         Console.WriteLine($"PASS: {assertions} winch assertions (offline only).");
     }
 }
