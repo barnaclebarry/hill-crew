@@ -120,12 +120,12 @@ function Invoke-FieldFocus([string]$Dir) {
     return @{status='PASS';switchOrder='Guest,Host';pausedPeer=$true;input='focused Unity keyboard'}
 }
 
-function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Timeout=8) {
+function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Timeout=8,[string]$ToolUser='') {
     $watch=[Diagnostics.Stopwatch]::StartNew()
     do {
         if (Test-Path -LiteralPath "$Dir/stop") { throw 'Live exercise stopped.' }
         [IO.File]::SetLastWriteTimeUtc("$Dir/watch",[DateTime]::UtcNow)
-        $pair=Get-FieldPair $Dir
+        $pair=Get-FieldPair $Dir $ToolUser
         if ($pair -and (& $Accept $pair)) { return $pair }
         Start-Sleep -Milliseconds 145
     } while ($watch.Elapsed.TotalSeconds -lt $Timeout)
@@ -134,9 +134,13 @@ function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Ti
 function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
         [ValidateSet('exit','walk-forward','board','drive','pickup','cancel','return',
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
-            'clip','plant','reel','payout','stop','detach')][string]$Action) {
+            'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
-    $snapshot=Get-FieldPair $Dir
+    $tools=$Action -cin 'choose-anchor','confirm-anchor','cancel-tools'
+    $snapshot=if ($tools) { Get-FieldPair $Dir $Role } else { Get-FieldPair $Dir }
+    if ($tools -and (!$snapshot -or $mode -cne 'Rescue' -or $snapshot[$Role].mode -cne 'Walking' -or !$snapshot[$Role].tools.active)) {
+        throw 'No active stock tool screen for the walking operator.'
+    }
     $permitted=$mode -cin 'Exercise','Rescue' -or ($mode -ceq 'Verify' -and $Action -cin 'exit','return' -and
         (Test-FieldFocus $snapshot $Role))
     if (!$permitted -or (Test-Path -LiteralPath "$Dir/stop") -or !$snapshot) { throw 'Game pair unavailable for automated input.' }

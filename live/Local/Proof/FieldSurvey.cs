@@ -34,7 +34,7 @@ internal static class FieldSurvey
 
     // Resolve by the stock UI operation, never by an assumed ID or English display name.
     // If the panel is not yet loaded the item count is unknown, even with an empty inventory.
-    private static uint? AnchorItem()
+    internal static uint? AnchorItem()
     {
         uint? id = null;
         foreach (var panel in Resources.FindObjectsOfTypeAll<ContextUIAvailableToolsPanel>())
@@ -56,6 +56,16 @@ internal static class FieldSurvey
 
     internal readonly record struct StockInventory(uint? anchorItem, int? available, int? equipped, object[] items);
     internal readonly record struct StockPlacement(uint id, Point? position = null);
+
+    internal static object AnchorCounts(FusionPlayer player, uint? id)
+    {
+        var inventory = player.CarInventory;
+        if (inventory == null || !id.HasValue) return null;
+        var available = inventory.GetAvailableItems();
+        var equipped = inventory.GetEquippedItems();
+        if (available == null || equipped == null) return null;
+        return new { item = id.Value, available = available.CountOf(id.Value), equipped = equipped.CountOf(id.Value) };
+    }
 
     internal static StockInventory? Inventory(FusionPlayer player)
     {

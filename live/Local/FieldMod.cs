@@ -94,7 +94,7 @@ public sealed class FieldMod : MelonMod
             map = new FieldMap(host, "R1A1_Valley", Note, single);
             survey = rescue || mode == "Survey";
             running = survey || mode is "Live" or "Verify" or "Exercise";
-            if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note, exercise);
+            if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note, exercise, rescue);
             if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
             if (single)
             {

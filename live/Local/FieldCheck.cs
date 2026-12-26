@@ -1,6 +1,9 @@
 using System;
 using System.IO;
 using HillCrew.Lab;
+using HillCrew.Host;
+using Il2Cpp;
+using UnityEngine.EventSystems;
 
 namespace HillCrew.Local;
 
@@ -9,16 +12,17 @@ namespace HillCrew.Local;
 internal sealed class FieldCheck : IDisposable
 {
     private readonly string command;
-    private readonly bool exercise;
+    private readonly bool exercise, rescue;
     private readonly Action<string> log;
     private long next, until;
     private UnityKey ctrl, key;
     private string action;
     private bool held, releasing;
 
-    public FieldCheck(string file, Action<string> log, bool exercise)
+    public FieldCheck(string file, Action<string> log, bool exercise, bool rescue)
     {
         this.exercise = exercise;
+        this.rescue = rescue;
         this.log = log;
         command = file;
     }
@@ -83,6 +87,17 @@ internal sealed class FieldCheck : IDisposable
             var age = DateTime.UtcNow - stamp;
             if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
             if (!exercise && request is not ("exit" or "return")) { log("check rejected: focus test"); return; }
+            if (request == "choose-anchor" && rescue && StockExercise.Top<StateSelectTool>() != null)
+            {
+                var obj = OverlandNetworkRunner.Instance?.LocalPlayerNetworkObject;
+                var player = obj == null || !obj.IsValid || !obj.HasInputAuthority ? null :
+                    Live.Component(obj, typeof(FusionPlayer)) as FusionPlayer;
+                var button = player == null ? null : StockExercise.ToolButton(player, obj.InputAuthority.RawEncoded);
+                if (button == null) { log("check rejected: stock item unavailable"); return; }
+                button.OnSubmit(new BaseEventData(EventSystem.current));
+                log("check choose-anchor released");
+                return;
+            }
             string field = request switch
             {
                 "drive" or "walk-forward" or "step-forward" => "wKey",
@@ -96,13 +111,17 @@ internal sealed class FieldCheck : IDisposable
                 "cancel" => "bKey",
                 "clip" => "cKey",
                 "plant" => "pKey",
+                "confirm-anchor" when rescue && StockExercise.Top<StatePortableWinchAnchorPositioning>() != null =>
+                    StockExercise.Binding(GameInput.PlayerInputActions.m_UI_Submit),
+                "cancel-tools" when rescue && (StockExercise.Top<StatePortableWinchAnchorPositioning>() != null ||
+                    StockExercise.Top<StateSelectTool>() != null) => StockExercise.Binding(GameInput.PlayerInputActions.m_UI_Cancel),
                 "reel" => "leftBracketKey",
                 "payout" => "rightBracketKey",
                 "stop" => "backslashKey",
                 "detach" => "xKey",
                 _ => null
             };
-            if (field == null) return;
+            if (field == null) { log("check rejected: game binding unavailable"); return; }
             action = request;
             var keyboard = UnityKey.Keyboard;
             key = new UnityKey(keyboard, field);

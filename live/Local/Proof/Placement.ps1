@@ -1,0 +1,102 @@
+#Requires -Version 7.2
+# The UI user owns the inventory and the registry entry even if another
+# driver owns the cable. Never infer a successful placement from a cursor hit.
+function Get-AnchorRegistry($View,$Plan) {
+    $owner=$Plan.people[$Plan.walker]
+    $rows=@($View.cars | Where-Object owner -eq $owner)
+    if ($rows.Count -eq 1 -and $rows[0].id -eq $Plan.home) { return $rows[0].stock.portable }
+}
+
+function Test-PlacementStock($Pair,$Plan,[bool]$Placed) {
+    if (!(Test-RescueWalker $Pair $Plan $false) -or !(Test-FieldParked $Pair)) { return $false }
+    $user=$Pair[$Plan.walker]
+    $info=$user.tools
+    $owner=$user.me
+    $id=$Plan.item
+    $count=[int]$Placed
+    if ($id -le 0 -or $user.inventory.item -ne $id -or $user.inventory.available -ne 1-$count -or
+        $user.inventory.equipped -ne 1 -or $info.charges -ne $count -or $info.placements -ne $count -or
+        $Pair[$Plan.driver].tools.placements -ne 0 -or $Pair[$Plan.driver].tools.charges -ne 0) { return $false }
+    $a=Get-AnchorRegistry $Pair.Host $Plan
+    $b=Get-AnchorRegistry $Pair.Guest $Plan
+    if (!$Placed) { return ($a.id -eq 0 -and $b.id -eq 0) }
+    return ($info.chargedOwner -eq $owner -and $info.chargedItem -eq $id -and $info.placedItem -eq $id -and
+        $a.id -gt 0 -and $b.id -eq $a.id -and (!$Plan.anchor -or $Plan.anchor -eq $a.id) -and
+        (Get-RescueDistance $info.placedAt $Plan.cursor) -le .2 -and
+        (Get-RescueDistance $info.placedAt $a.position) -le .2 -and
+        (Get-RescueDistance $info.placedAt $b.position) -le .2)
+}
+
+function Test-PlacementMap($View) {
+    return ($View.mode -ceq 'Walking' -and $View.state -ceq 'StateGame' -and !$View.tools.active -and
+        !$View.paused -and $View.inputMap -cin 'Driving','UIWithCameraZoomAndOrbit')
+}
+
+function Invoke-PortableTrial([string]$Dir,$Plan,$Survey) {
+    $walker=$Plan.walker
+    $Plan.home=$Survey[$walker].truck
+    $Plan.item=$Survey[$walker].inventory.anchorItem
+    $summary=[ordered]@{owner=$Plan.people[$walker]; item=$Plan.item;cancel='UNRUN'; place='UNRUN'
+        repeat='UNRUN'; replacement='UNRUN'; rejectedTerrain='UNRUN'}
+    foreach ($attempt in 'cancel','place','repeat') {
+        $repeat=$attempt -eq 'repeat'
+        $before=Wait-FieldFact $Dir 'walking gameplay input and stock inventory' { param($s)
+            (Test-PlacementMap $s[$walker]) -and (Test-PlacementStock $s $Plan $repeat)
+        }
+        Save-RescueCheckpoint $Dir "before-$attempt" $before
+        Send-FieldAction $Dir $walker plant
+        $tools=Wait-FieldFact $Dir 'native tools on the walking player' { param($s)
+            $v=$s[$walker]
+            $v.state -ceq 'StateSelectTool' -and $v.tools.active -and $v.tools.screen -ceq 'Tools' -and
+                $v.atMs -gt $before[$walker].atMs+1100 -and (Test-PlacementStock $s $Plan $repeat)
+        } -ToolUser $walker
+        Save-RescueCheckpoint $Dir "tools-$attempt" $tools
+        if ($repeat) {
+            if ($tools[$walker].selectable -ne $false) { throw 'Stock repeat is selectable despite the empty item count.' }
+            Send-FieldAction $Dir $walker cancel-tools
+            $closed=Wait-FieldFact $Dir 'unused repeat closed without a second cost' { param($s)
+                (Test-PlacementMap $s[$walker]) -and (Test-PlacementStock $s $Plan $true)
+            }
+            Save-RescueCheckpoint $Dir 'exhausted' $closed
+            $summary.repeat='unavailable'
+            return $summary
+        }
+        if (!$tools[$walker].selectable) { throw 'The equipped portable item was unavailable in the stock menu.' }
+        Send-FieldAction $Dir $walker choose-anchor
+        $preview=Wait-FieldFact $Dir 'native portable placement' { param($s)
+            $v=$s[$walker]
+            $v.state -ceq 'StatePortableWinchAnchorPositioning' -and $v.tools.active -and
+                $v.tools.screen -ceq 'Anchor' -and $v.tools.item -eq $Plan.item -and
+                $v.atMs -gt $tools[$walker].atMs+1200 -and (Test-PlacementStock $s $Plan $false)
+        } -ToolUser $walker
+        Save-RescueCheckpoint $Dir "preview-$attempt" $preview
+        if ($attempt -eq 'cancel') {
+            Send-FieldAction $Dir $walker cancel-tools
+            $cancel=Wait-FieldFact $Dir 'cancellation with no cost and no registered anchor' { param($s)
+                $s[$walker].atMs -gt $preview[$walker].atMs+1000 -and (Test-PlacementMap $s[$walker]) -and
+                    (Test-PlacementStock $s $Plan $false)
+            }
+            Save-RescueCheckpoint $Dir 'cancelled' $cancel
+            $summary.cancel='PASS'
+            continue
+        }
+        $Plan.cursor=$preview[$walker].tools.cursor
+        Send-FieldAction $Dir $walker confirm-anchor
+        $result=Wait-FieldFact $Dir 'one cost and one matching world anchor' { param($s)
+            $v=$s[$walker]
+            $v.atMs -gt $preview[$walker].atMs+2000 -and (
+                ((Test-PlacementMap $v) -and (Test-PlacementStock $s $Plan $true)) -or
+                ($v.state -ceq 'StatePortableWinchAnchorPositioning' -and $v.tools.active -and
+                    (Test-PlacementStock $s $Plan $false)))
+        } -ToolUser $walker
+        if ($result[$walker].tools.active) {
+            Save-RescueCheckpoint $Dir 'refused' $result
+            Send-FieldAction $Dir $walker cancel-tools
+            throw 'Stock confirmation left preview open without consuming an item or creating an anchor.'
+        }
+        $Plan.anchor=(Get-AnchorRegistry $result.Host $Plan).id
+        $summary.anchor=$Plan.anchor
+        $summary.place='PASS'
+        Save-RescueCheckpoint $Dir 'placed' $result
+    }
+}

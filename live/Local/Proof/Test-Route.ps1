@@ -204,6 +204,41 @@ try {
         }
         $plan.cable=15
         Assert-Route (Test-RescueClip $pair $plan) "$driver matching native endpoint"
+        $plant=$plan.Clone()
+        $plant.item=77
+        $plant.home=$pair[$walker].current
+        $plant.cursor=@{x=2;y=1;z=2}
+        foreach ($v in $pair.Values) {
+            $v.tools=@{active=$false;charges=0;placements=0}
+            $v.inventory=@{item=77;available=1;equipped=1}
+            $v.inputMap='UIWithCameraZoomAndOrbit'; $v.paused=$false
+            foreach ($c in $v.cars) { $c.stock.portable=@{id=0} }
+        }
+        Assert-Route (Test-PlacementMap $pair[$walker]) "$walker active walking input"
+        Assert-Route (Test-PlacementStock $pair $plant $false) 'no charge or registered anchor after cancel'
+        $pair[$walker].tools=@{active=$false;charges=1;placements=1;chargedOwner=$pair[$walker].me
+            chargedItem=77;placedItem=77;placedAt=@{x=2;y=1;z=2}}
+        $pair[$walker].inventory.available=0
+        foreach ($v in $pair.Values) {
+            $a=Get-AnchorRegistry $v $plant
+            $a.id=189; $a.position=@{x=2;y=1;z=2}
+        }
+        $plant.anchor=189
+        Assert-Route (Test-PlacementStock $pair $plant $true) 'paid once with matching registry'
+        $placement=$pair|ConvertTo-Json -Depth 10 -Compress
+        foreach ($change in @({$w.tools.charges++},{$w.tools.placements=0},{$w.inventory.available=1},{$w.inventory.equipped=0},
+            {$w.inventory.item++},{$w.tools.chargedItem++},{$w.tools.placedItem++},{$w.tools.chargedOwner++},
+            {$w.tools.placedAt.z++},{$other.id++},{$other.position.y++},{$test[$driver].tools.charges++})) {
+            $test=$placement | ConvertFrom-Json -AsHashtable -Depth 10
+            $w=$test[$walker]
+            $other=Get-AnchorRegistry $test[$driver] $plant
+            & $change
+            Assert-Route (!(Test-PlacementStock $test $plant $true)) "reject portable outcome after $change"
+        }
+        $w.paused=$true
+        Assert-Route (!(Test-PlacementMap $w)) 'no shortcut while paused'
+        $w.paused=$false; $w.inputMap='No focus'
+        Assert-Route (!(Test-PlacementMap $w)) 'no shortcut outside the gameplay input map'
         $server=Get-RescueCar $pair.Host $plan
         $rows=foreach ($i in 0..6) {
             $row=$server|ConvertTo-Json -Depth 8 -Compress|ConvertFrom-Json -AsHashtable

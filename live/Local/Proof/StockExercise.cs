@@ -39,7 +39,7 @@ internal sealed class StockExercise : IDisposable
     private readonly HashSet<string> diagnostics = new();
     private bool ended;
     private PlayerInputActions Keys => GameInput.PlayerInputActions;
-    private static T Top<T>() where T : Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase =>
+    internal static T Top<T>() where T : Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase =>
         HybridSingleton<GameStateManager>.Instance?.PeekState()?.TryCast<T>();
     private static long Now => Environment.TickCount64;
 
@@ -160,7 +160,7 @@ internal sealed class StockExercise : IDisposable
         return Until(stage, () => Now >= ready, ms + 1000);
     }
 
-    private string Binding(InputAction action)
+    internal static string Binding(InputAction action)
     {
         if (action == null || !action.enabled) return null;
         var controls = action.controls;
@@ -313,7 +313,7 @@ internal sealed class StockExercise : IDisposable
         });
     }
 
-    private UIButtonSelector ToolButton()
+    internal static UIButtonSelector ToolButton(FusionPlayer player, int owner)
     {
         var panels = Top<StateSelectTool>()?.contextUISelectTool?.AvailableToolsPanels;
         if (panels == null) return null;
@@ -402,7 +402,7 @@ internal sealed class StockExercise : IDisposable
             yield return Until("stock tool menu", () => Top<StateSelectTool>() != null);
             yield return Delay("tool UI", 650);
             var menu = StockItems("tool menu");
-            var button = ToolButton();
+            var button = ToolButton(player, owner);
             if (button == null)
             {
                 equipment = attempt == 2 && Exhausted(before, cancelled, first, menu)

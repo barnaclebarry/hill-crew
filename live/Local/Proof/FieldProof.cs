@@ -27,6 +27,7 @@ internal sealed class FieldProof : IDisposable
     private readonly List<IDisposable> records = new();
     private readonly Dictionary<string, bool> results = new();
     private ICrew observed;
+    private uint? anchorItem;
     private readonly Action<string> log;
     private readonly HashSet<string> reported = new();
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
@@ -119,6 +120,9 @@ internal sealed class FieldProof : IDisposable
         public float yaw { get; set; }
         public object hook { get; set; }
         public object rig { get; set; }
+        public object tools { get; set; }
+        public object inventory { get; set; }
+        public bool? selectable { get; set; }
     }
 
     // Only game asset and state identifiers. Do not log scene paths, session metadata or player labels.
@@ -145,6 +149,7 @@ internal sealed class FieldProof : IDisposable
             var obj = player?.Object;
             if (obj == null || !obj.IsValid || obj.Runner?.Pointer != runnerId ||
                 !obj.HasInputAuthority || obj.InputAuthority.RawEncoded != runner.LocalPlayer.RawEncoded) continue;
+            if (trace != null) anchorItem = FieldSurvey.AnchorItem();
             return JsonSerializer.Serialize(new
             {
                 run, host, pid = Environment.ProcessId, atMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -276,7 +281,12 @@ internal sealed class FieldProof : IDisposable
             };
             if (trace != null)
             {
-                if (car.local) trace.Frame(runner, player);
+                if (car.local)
+                {
+                    trace.Frame(runner, player);
+                    s.inventory = FieldSurvey.AnchorCounts(player, anchorItem);
+                    if (s.state == nameof(StateSelectTool)) s.selectable = StockExercise.ToolButton(player, owner) != null;
+                }
                 var winch = Live.VehicleWinch(player.vehicleBase) as VehicleWinchSystem;
                 car.stock = new
                 {
@@ -293,7 +303,8 @@ internal sealed class FieldProof : IDisposable
 
         var mine = s.cars.Find(c => c.local);
         var other = s.cars.Find(c => !c.local);
-        s.inField = mine != null && s.state == nameof(StateGame) && s.area.Length > 0 && s.scene.Length > 0;
+        bool toolUi = trace != null && s.state is nameof(StateSelectTool) or nameof(StatePortableWinchAnchorPositioning);
+        s.inField = mine != null && (s.state == nameof(StateGame) || toolUi) && s.area.Length > 0 && s.scene.Length > 0;
         s.both = s.inField && s.cars.Count == 2 && other != null && mine.id != other.id;
         try { ObserveMod(s, runner, mine, other); }
         catch (Exception e) { Report("mod", e); }
@@ -376,6 +387,14 @@ internal sealed class FieldProof : IDisposable
         if (!trace.Complete) results["trace"] = false;
         s.rig = results;
         var hooks = crew.Module<HookModule>();
+        var preview = Live.Get(hooks, "PortablePreview");
+        s.tools = new
+        {
+            active = Live.Get(hooks, "PortableUiActive") is true, screen = Live.Get(preview, "Screen")?.ToString(),
+            item = Live.Get(preview, "ItemId"), cursor = Live.Get(preview, "Cursor") is Vec cursor ? Where(cursor) : null,
+            charges = trace.Charges, placements = trace.Placements, chargedOwner = trace.ChargedPlayer,
+            chargedItem = trace.ChargedItem, placedItem = trace.PlacedItem, placedAt = trace.PlacedAt
+        };
         var pickup = hooks.Pickup;
         var line = hooks.Preview;
         s.hook = new
@@ -386,8 +405,7 @@ internal sealed class FieldProof : IDisposable
             hand = line.HasValue ? Where(line.Value.Hand.World) : null,
             ready = line?.CanClip == true, problem = line?.Problem.ToString(),
             kind = line?.Target.Kind.ToString(), objectId = line?.Target.ObjectId,
-            end = line.HasValue ? Where(line.Value.Target.World) : null,
-            plant = line?.PlantSpot is Vec spot ? Where(spot) : null
+            end = line.HasValue ? Where(line.Value.Target.World) : null
         };
         if (Live.Get(active, "cables") is not Dictionary<Truck, WinchReadback> cables ||
             Live.Get(active, "control") is not Dictionary<Truck, Control> operations) return;

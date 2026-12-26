@@ -2,6 +2,7 @@
 # Supervised cabin exercise only. Use current Fusion poses to choose the next
 # fixed Unity key. No game object is placed, rotated or moved by the observer.
 . "$PSScriptRoot/Load.ps1"
+. "$PSScriptRoot/Placement.ps1"
 function Test-RescuePoint($Point) {
     if (!$Point) { return $false }
     foreach ($axis in 'x','y','z') {
@@ -118,9 +119,17 @@ function Save-RescueCheckpoint([string]$Dir,[string]$Stage,$Pair) {
     Write-Host "Observed $Stage in both games."
 }
 
-function New-RescuePlan($Pair,$Driver,$Survey) {
+function New-RescuePlan($Pair,$Driver,$Survey,[switch]$Portable) {
     $walker=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
     $world=$Survey[$Driver]
+    $car=$Pair[$Driver].cars | Where-Object id -eq $world.truck
+    if ($car.cable.generation -lt 1 -or $car.cable.attached -or $car.cable.id -ne 0) { throw 'No free driver readback.' }
+    $plan=@{
+        driver=$Driver; walker=$walker; owner=$world.owner; truck=$world.truck; generation=$car.cable.generation
+        run=$Pair.Host.run; cable=0; people=@{Host=$Pair.Host.me;Guest=$Pair.Guest.me}
+        pids=@{Host=$Pair.Host.pid;Guest=$Pair.Guest.pid}
+    }
+    if ($Portable) { return $plan }
     if (!$world.treesLoaded -or $world.disabled -or $world.cable.attached -or $world.truck -ne $Pair[$Driver].current -or
         $world.owner -ne $Pair[$Driver].me -or $world.range -le 0) { throw 'No detached stock driver winch.' }
     # Use the front point on the starter truck, chosen by its projected local
@@ -137,13 +146,8 @@ function New-RescuePlan($Pair,$Driver,$Survey) {
     $tree=$trees[0]
     $near=@($slot.trees | Where-Object { (Get-RescueDistance $_.end $tree.end) -le .2 })
     if ($near.Count -ne 1) { throw 'Tree endpoint is ambiguous.' }
-    $car=$Pair[$Driver].cars | Where-Object id -eq $world.truck
-    if ($car.cable.generation -lt 1 -or $car.cable.attached -or $car.cable.id -ne 0) { throw 'No free driver readback.' }
-    return @{
-        driver=$Driver; walker=$walker; owner=$world.owner; truck=$world.truck; generation=$car.cable.generation
+    return $plan+@{
         socket=$slot.index; origin=$slot.position; local=$slot.local; end=$tree.end; approach=$tree.ground.point
-        run=$Pair.Host.run; cable=0; people=@{Host=$Pair.Host.me;Guest=$Pair.Guest.me}
-        pids=@{Host=$Pair.Host.pid;Guest=$Pair.Guest.pid}
     }
 }
 
@@ -152,7 +156,7 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
     try {
         $survey=Invoke-FieldSurvey $Dir
         $start=Get-FieldPair $Dir
-        $plan=New-RescuePlan $start $Driver $survey
+        $plan=New-RescuePlan $start $Driver $survey -Portable:($Until -eq 'Portable')
         $walker=$plan.walker
         [IO.File]::WriteAllText("$Dir/plan.json",($plan | ConvertTo-Json -Depth 6 -Compress))
         if (!(Test-RescuePair $start $plan)) { throw 'No matching crew and stock readback at the cabin.' }
@@ -161,6 +165,11 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
         Send-FieldAction $Dir $walker exit
         $walking=Wait-FieldFact $Dir 'both walkers at the same exit' { param($s)
             $s[$walker].atMs -gt $start[$walker].atMs+1600 -and (Test-RescueWalker $s $plan $false)
+        }
+        if ($Until -eq 'Portable') {
+            $stage='portable placement'
+            $portable=Invoke-PortableTrial $Dir $plan $survey
+            return [ordered]@{driver=$Driver; operator=$walker; portable=$portable; tree='UNRUN'; online='UNRUN'}
         }
         $stage='front socket'
         $from=Get-FieldPerson $walking[$walker] $walking[$walker].me
@@ -197,7 +206,7 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
         $summary.loadedWinch=Invoke-LoadedWinch $Dir $plan
         return $summary
     } catch {
-        $failure=@{stage=$stage; failure=$_.Exception.Message; pair=(Get-FieldPair $Dir)}
+        $failure=@{stage=$stage; failure=$_.Exception.Message; pair=(Get-FieldPair $Dir $walker)}
         [IO.File]::WriteAllText("$Dir/divergence.json",($failure | ConvertTo-Json -Depth 10 -Compress))
         throw "Rescue stopped at $stage. $($_.Exception.Message)"
     }

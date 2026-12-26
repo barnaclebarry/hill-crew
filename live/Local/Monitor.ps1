@@ -19,16 +19,18 @@ function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string
     finally { if ($reader){$reader.Dispose()};if ($stream){$stream.Dispose()} }
 }
 
-function Get-FieldPair([string]$Directory) {
+function Get-FieldPair([string]$Directory,[string]$ToolUser='') {
     $a=Get-FieldSample $Directory Host
     $b=Get-FieldSample $Directory Guest
     if (!$a -or !$b -or [math]::Abs($a.atMs-$b.atMs) -gt 1500 -or
         !$a.server -or $b.server -or $a.gameMode -cne 'Host' -or $b.gameMode -cne 'Client' -or
         $a.me -eq $b.me -or $a.pid -eq $b.pid) { return }
     foreach ($view in $a,$b) {
+        $tools=$ToolUser -cin 'Host','Guest' -and $view.server -eq ($ToolUser -ceq 'Host') -and
+            $view.mode -ceq 'Walking' -and $view.state -cin 'StateSelectTool','StatePortableWinchAnchorPositioning'
         if (!$view.running -or !$view.spawned -or !$view.inField -or $view.me -le 0 -or
             !$view.both -or !$view.crew -or !$view.motor -or $view.samples -lt 1 -or
-            $view.state -cne 'StateGame' -or $view.area -cne 'R1A1_Valley' -or
+            (!$tools -and $view.state -cne 'StateGame') -or $view.area -cne 'R1A1_Valley' -or
             $view.trucks -ne 2 -or $view.actors -ne 2 -or !$view.hud) { return }
     }
     return @{Host=$a;Guest=$b}
