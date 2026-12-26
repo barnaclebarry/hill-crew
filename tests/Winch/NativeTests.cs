@@ -193,8 +193,8 @@ namespace HillCrew.Tests.Winch
             system.WinchAnchorPoint = new(0,1,10);
             Check(!port.TryDetach(T1,loaded.Cable) && system.Detached == 0, "changed endpoint prevents stale release");
             Check(port.TryRead(T1,out var replaced) && replaced.Cable != loaded.Cable, "changed endpoint new identity");
-            Check(port.TryDetach(T1,replaced.Cable) && system.Detached == 1, "release requested");
-            Check(!port.TryDetach(T1,replaced.Cable) && system.Detached == 1, "release cannot replay while still attached");
+            Check(port.TryDetach(T1,replaced.Cable) && system.Detached == 0, "reserve the release without predicting a local detach");
+            Check(!port.TryDetach(T1,replaced.Cable) && system.Detached == 0, "release cannot replay while still attached");
             Check(port.TryRead(T1,out var pending) && pending == replaced, "await stock release");
             system.WinchIsAttached = false;
             Check(port.TryRead(T1,out var detached) && detached == free, "real detached state");
