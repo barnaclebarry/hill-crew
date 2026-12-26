@@ -12,7 +12,7 @@ pwsh -NoProfile -File ./live/People/Test.ps1
 
 The command builds HillCrew.Core and the checker separately using the local SDK and empty package sources. All build products and logs go under `artifacts/people/`. It prefers the shared `live/Contract/ILiveCheck.cs`. In a standalone topic checkout the script writes the agreed interface to the ignored artifact directory.
 
-The fixture runs the real session, authority, walker, rig, seat and input code with synthetic trucks, flat ground and two in-memory transports. It checks local walking, both forms of return, denial followed by approval, passenger motion, suppression, dismount, reset and unsubscribe. Negative cases include unsolicited state, a stale epoch, repeated polling, idle and periodic exit checks, a teleport, a displaced seat, samples from before boarding, conflicting hand evidence and submission after an unsafe exit. The last two deliberately generate failure reports in `results.log`. The test requires those reports.
+The fixture runs the real session, authority, walker, rig, seat and input code with synthetic trucks, flat ground and two in-memory transports. It checks local walking, both forms of return, direct boarding, passenger motion, suppression, dismount, reset and unsubscribe. Negative cases include unsolicited state, a stale epoch, repeated polling, idle and periodic exit checks, a teleport, a displaced seat, samples from before boarding, conflicting hand evidence and submission after an unsafe exit. The last two deliberately generate failure reports in `results.log`. The test requires those reports.
 
 ## Report schema
 

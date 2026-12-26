@@ -5,9 +5,9 @@
 | To try | What to do |
 |---|---|
 | Switch drivers | Click the **Host** window on the left or the **Guest** window on the right. Alt+Tab also works. Only the selected player should take input. |
-| Get in together | With both trucks stopped, press **Ctrl+E** as Guest. Walk with **WASD** to the Host truck's front passenger door. Press **Ctrl+J**, switch to Host and press **Ctrl+Y** while the prompt is up. |
+| Get in together | With both trucks stopped, press **Ctrl+E** as Guest. Walk with **WASD** to the Host truck's front passenger door. Press **Ctrl+J** to get in, then switch to Host to drive. |
 | Take a ride | Drive as Host. The Guest should ride in the front passenger seat. Stop before exiting. |
-| Handle a hook | On foot, press **Ctrl+G** to pick up an available hook and **Ctrl+B** to cancel. See the [controls](../../QUICKSTART.md) for attachment and approval. |
+| Handle a hook | On foot, press **Ctrl+G** to pick up an available hook and **Ctrl+B** to cancel. See the [controls](../../QUICKSTART.md) for attachment, placement and manual operation. |
 | Recover | **Ctrl+Home** returns to your own truck when safe. **F9** shows the current controls. |
 | Finish | Close either game window. Allow both to quit before starting Steam play or another local session. The launcher restores the original screen settings and checks the files. |
 
@@ -35,7 +35,7 @@ Run one at a time with the game closed. These are optional, local, interactive-d
 |---|---|
 | `./live/Local/Start.ps1 -Check` | Verify two distinct game processes, one loopback host, the correct map, nearby trucks, both drivers, the Hill Crew handshake, outgoing input and HUD. Close and verify cleanup. |
 | `./live/Local/Start.ps1 -FocusCheck` | Select Guest, wait for the exit and return, then select Host when prompted. In-process Unity key presses use the normal focus checks. The other window must pause its controls and stay seated. |
-| `./live/Local/Start.ps1 -Exercise` | Run the cabin route unattended. Check walking, seat consent, passenger input isolation, driver and passenger motion, hook pickup and cancellation, return and independent Guest driving. Verify both copies agree. |
+| `./live/Local/Start.ps1 -Exercise` | Run the cabin route unattended. Check walking, direct boarding, passenger input isolation, driver and passenger motion, hook pickup and cancellation, return and independent Guest driving. Verify both copies agree. |
 | `./live/Local/Start.ps1` | Manual play from a clean checkout. Check the final JSON for `CLOSED`. It earns no scripted route result. |
 
 To verify a release candidate, `./tools/Test-Candidate.ps1 -RunLab -RunField -Json` runs offline CI, the Docker Duo fixture and the signed-in game route concurrently. The command checks that all three used the same mod and prints a one-line summary. If resources are limited, run the standalone checks separately.

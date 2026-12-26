@@ -27,14 +27,14 @@ The host is always player 1. The first trip puts the host behind the wheel with 
 | Stage | Required observation |
 | --- | --- |
 | Connect | Two distinct processes exchange fresh identities, negotiate the production protocol and see both drivers. |
-| Board | The rider leaves a truck. The driver declines, then accepts a new request. The passenger loses steering while the driver keeps it. |
+| Board | The rider leaves a truck. The rider boards a parked truck directly. The passenger loses steering while the driver keeps it. |
 | Travel | The driver scripts a six-metre trip. The second process receives measured cab positions on a separate test channel. Both passenger avatars must follow the occupied Unity cab. |
 | Carry | Pickup and cancel reach both sides during a deliberate movement packet outage. A second pickup and walk move the visible hook more than two metres. |
 | Clip | The correct owner attaches a simulated cable to the expected socket and target. Both receive the cable readback. |
-| Operate | The rider requests control. Driver consent enables pull. Projected IL2CPP input buttons drive the simulated spool. |
-| Lose messages | Motor output must be neutral by 400 ms from the last pulse. Dropped revocation messages reconcile. A held button stays inhibited after renewed consent until released and pressed again. |
+| Operate | The rider holds the pull key. Projected IL2CPP input buttons drive the simulated spool. |
+| Lose messages | Motor output must be neutral by 400 ms from the last pulse. A dropped stop is reconciled. A held button stays inhibited until released and pressed again. |
 | Release | Neutral preserves the cable. Payout increases length. Only the owner detaches. |
-| Recover | Returning home restores controls. After reboarding, over five seconds of command silence releases the passenger. A fresh handshake and approval allow a new ride. |
+| Recover | Returning home restores controls. After reboarding, over five seconds of command silence releases the passenger. After reconnecting, the rider can board again. |
 | Quit | Production cleanup releases the test brake, map, camera and hook before the test objects are discarded. The virtual keyboard is removed. |
 
 The two clocks have independent origins. The test advances them in 50 ms increments and can run several simulation steps per Unity update. A timeout measured here is in **simulation time**. The loss cases drop actual outgoing mod messages while the fixture keeps its synchronization channel alive.

@@ -2,7 +2,7 @@
 
 [![Windows build and regression](https://github.com/barnaclebarry/rv-over-the-hill-yet/actions/workflows/release.yml/badge.svg?branch=master)](https://github.com/barnaclebarry/rv-over-the-hill-yet/actions/workflows/release.yml)
 
-**Hill Crew** is an experimental Windows x64 co-op mod for *over the hill*. Step out, ride as a passenger, carry the winch hook to a tree or an existing ground anchor, and operate the cable with the driver's approval. Walking players cannot plant new anchors yet.
+**Hill Crew** is an experimental Windows x64 co-op mod for *over the hill*. Get out, ride with a friend, carry a hook to a tree or ground anchor and work the winch together. Friends can board and use the equipment directly.
 
 ## Try both players on one PC
 
@@ -12,7 +12,7 @@ On a prepared Windows PC, open Steam and double-click **Over the Hill - Local Co
 
 1. Close the game. For initial testing, use a separate test install and disposable saves.
 2. [Download a fresh Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) and double-click it on each PC. Get this copy once for the 0.2.3 networking fix. Keep it for future updates. GitHub sign-in is unnecessary.
-3. Start the game through Steam. Press **F9** from a truck. Try **Ctrl+E** to get out and **Ctrl+J** by the passenger door to request a seat. The driver confirms with **Ctrl+Y**.
+3. Start the game through Steam. Press **F9** from a truck. Try **Ctrl+E** to get out and **Ctrl+J** by the passenger door to get in. Hold **[** or **]** to work a connected winch.
 
 The installer adds the pinned loader and multiplayer framework when missing, checks download digests, preserves compatible installations and settings, and backs up a replaced Hill Crew DLL. It leaves Wheel Tuning and other mods in place. See the [installer source](installer/Install-HillCrew.ps1), [controls and recovery](QUICKSTART.md) or [latest package](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest).
 

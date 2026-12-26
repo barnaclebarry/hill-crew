@@ -16,7 +16,7 @@ Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what t
 | Runtime integration or controls | `./Build.ps1 -Suite Runtime` | Engine keyboard checks and supervised Solo with a free hook |
 | Character, collision, passenger pose or line renderer | `./Build.ps1 -Suite Foot`, `Seats` or `Hooks` | Engine, then Solo for world-dependent behavior |
 | Winch inputs, stop, timeout or release | `./Build.ps1 -Suite Winch` and `Linked` | Engine for input bits, passive Rigging with a real attached stock cable for rope motion |
-| Co-op logic, passenger controls, consent or link recovery | `./live/Duo/Test.ps1` or `./Build.ps1 -Suite Linked` | `./live/Lab/Run.ps1 -Suite Duo` runs both driver assignments automatically |
+| Co-op logic, passenger controls, shared winching or link recovery | `./live/Duo/Test.ps1` or `./Build.ps1 -Suite Linked` | `./live/Lab/Run.ps1 -Suite Duo` runs both driver assignments automatically |
 | Real vehicle replication, framework delivery or remote field controls | `./live/Local/Proof/Test-Route.ps1` | `./live/Local/Start.ps1 -Exercise` on the signed-in PC, plus `-FocusCheck` for input changes |
 | Steam lobby, two-PC latency, reconnect or remote hardware | Local field route for game and mod behavior | Passive Paired with two PCs, then swap the driver |
 | Observer, cleanup, CI or installer | `./tools/Invoke-CI.ps1 -Slice Fixtures` or `-Slice Package` | Repeat affected live steps for changes to actual game interaction |
