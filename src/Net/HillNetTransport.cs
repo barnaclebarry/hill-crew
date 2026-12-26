@@ -33,6 +33,11 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
     private bool disposed, reported;
     private object? activeRunner;
     private int leader = Missing, local = Missing;
+    // Local diagnostics for live tests. Store no data from the payload or user identity.
+    internal int Received { get; private set; }
+    internal int Accepted { get; private set; }
+    internal int LastSource { get; private set; } = Missing;
+    internal bool LastSameRunner { get; private set; }
 
     private HillNetTransport(Type api, Func<object> runner, Action<string> log)
     {
@@ -209,10 +214,15 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
             }
             try
             {
-                if (disposed || !SameRunner(message.Runner,activeRunner)) continue;
+                if (disposed) continue;
+                Received++;
+                LastSameRunner = SameRunner(message.Runner, activeRunner);
+                LastSource = Live.Get(message.Sender, "RawEncoded") is int id ? id : Missing;
+                if (!LastSameRunner) continue;
                 peer = Id(message.Sender);
                 if (!players.ContainsKey(peer)) continue;
                 packet = Convert.FromBase64String(message.Body);
+                Accepted++;
                 return true;
             }
             catch (FormatException) { }

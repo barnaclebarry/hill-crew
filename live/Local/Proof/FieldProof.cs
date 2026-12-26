@@ -121,6 +121,9 @@ internal sealed class FieldProof
     private void Inspect()
     {
         if (Session?.GetValue(Melon<CrewMod>.Instance) is not GameSession active) return;
+        var overlay = Live.Get(Melon<CrewMod>.Instance, "overlay");
+        var font = Live.Get(overlay, "priorFont");
+        if (reported.Add("overlay" + font)) log($"HUD font {font} content {active.Lines().Count}");
         var bus = active.Network;
         var mod = active.Host?.Module<NetworkModule>();
         var api = Live.Get(bus, "api");
@@ -142,7 +145,8 @@ internal sealed class FieldProof
             roster += $" {Live.Get(p,"RawEncoded")}/{id}/{Live.Call(api, "PlayerHas",id,"HillCrew.v1")}";
         }
         log($"crew host {Live.Get(bus,"leader")} local {Live.Get(bus,"local")} hostChannel {Live.Call(api,"HostHas","HillCrew.v1")}" +
-            $" roster {list?.GetType().Name}[{roster}] peers [{peers}] links [{links}]");
+            $" roster {list?.GetType().Name}[{roster}] peers [{peers}] links [{links}]" +
+            $" incoming {Live.Get(bus,"Received")}/{Live.Get(bus,"Accepted")} from {Live.Get(bus,"LastSource")} same {Live.Get(bus,"LastSameRunner")}");
     }
 
     private void Observe(Snapshot s)
