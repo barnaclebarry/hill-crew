@@ -136,7 +136,7 @@ internal static partial class Program
                 ExpectedSlot = 0, MaxWinchRange = 10, MaxRopeLength = 0,
                 CarWinchPoints = new Transform?[] { new() }
             };
-            winch.carRigidbody.position = new(0,-.438f,-2.13f);
+            winch.carRigidbody.position = new(0,-.436f,-2.13f);
             var tree = new AnchorPoint { Position = new(7.5823f,.30666f,.245f), Collider = null };
             TerrainTreeManager.Instance = new();
             TerrainTreeManager.Instance.Trees.Add(tree);
@@ -194,11 +194,14 @@ internal static partial class Program
             bool Retained() => Live.Call(hooks,"TryClipHand",retry,null) is true;
             Check(issued && Retained() && winch.Committed == 1 && winch.IssuedAnchor == tree,
                 "fresh press retains the actual hand through driver dispatch");
-            // The stock solo trace quantized both socket and end by under 1 mm.
+            // The successful paired trial quantized both endpoints by under
+            // 1 mm and read the same 7.5925 m cable on the owner and walker.
             winch.WinchIsAttached = true;
-            winch.WinchAttachPointInCar = new(0,.43847656f,2.12988f);
+            winch.RopeLength = 7.5925016f;
+            winch.WinchAttachPointInCar = new(0,.43554688f,2.1298828f);
             winch.WinchAnchorPoint = new(7.5824f,.30628f,.24463f);
-            Check(port.TryRead(T1,out var cable) && Live.Call(port,"MatchesClip",T1,cable.Cable) is true,
+            Check(port.TryRead(T1,out var cable) && cable.LengthM == winch.RopeLength &&
+                Live.Call(port,"MatchesClip",T1,cable.Cable) is true,
                 "stock endpoint quantization preserves the selected tree");
             bus.Emit(cable);
             Check(!Retained() && GameObject.All.Count == 0, "confirmed cable retires both local and remote hands");
@@ -221,9 +224,12 @@ namespace Il2Cpp
         public void GetCloseTrees(ref List<AnchorPoint> points, Vector3 from, float radius, float vertical,
             TerrainTreeManagerConfig.TreeProperties filter, float minDot, Vector3 forward)
         {
+            // The observed unfiltered tree call is independent of the camera
+            // vector used to refresh general winch candidates.
             if (points.Count != 0 || from != default || radius != 10 || vertical != 20 ||
-                filter != TerrainTreeManagerConfig.TreeProperties.Winchable || minDot != -1 ||
-                forward != new Vector3(1,0,0)) throw new InvalidOperationException("Wrong tree query");
+                filter != TerrainTreeManagerConfig.TreeProperties.Winchable ||
+                !float.IsNegativeInfinity(minDot) || forward != default)
+                throw new InvalidOperationException("Wrong stock manual tree query");
             points.AddRange(Trees);
         }
     }

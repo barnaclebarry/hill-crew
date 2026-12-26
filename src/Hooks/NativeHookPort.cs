@@ -110,12 +110,12 @@ internal sealed class NativeHookPort : IHookPort
             if (!Live.Alive(slot) || !Live.TryPosition(location, out var from)) return anchors;
 
             long now = bus.Current.NowMs;
-            var aim = Live.CameraForward(from, hand.World);
             if (!refreshed.TryGetValue(socket.Truck, out var prev) ||
                 prev.Socket != socket.Index || now - prev.At >= 100)
             {
                 // Only refresh candidates. Never select a point or write winch input.
                 // Zero new entries can still leave a usable list. Revalidate each item below.
+                var aim = Live.CameraForward(from, hand.World);
                 if (!Live.Invoke(winch, "UpdatePotentialAnchorPoints", out var result, slot, false, aim))
                 {
                     Warn("No matching candidate refresh method. Clip disabled.");
@@ -129,7 +129,7 @@ internal sealed class NativeHookPort : IHookPort
                 refreshed[socket.Truck] = (socket.Index, now);
             }
 
-            foreach (var point in Candidates(winch, location, aim))
+            foreach (var point in Candidates(winch, location))
             {
                 if (HookPoints.Distance(hand.World, point.World) > HookPoints.HandReach + HookPoints.MatchTolerance) continue;
                 if (Inspect(winch, point, location, hand, Live.StockAnchorId, Warn) is HookAnchor anchor)
@@ -147,7 +147,7 @@ internal sealed class NativeHookPort : IHookPort
     // Local to one scan. Never retain an IL2CPP candidate across frames or send it.
     internal readonly record struct Point(object Native, Vec World, bool TerrainTree);
 
-    internal static IEnumerable<Point> Candidates(object winch, object origin, object aim)
+    internal static IEnumerable<Point> Candidates(object winch, object origin)
     {
         object source = Live.Get(winch, "WorldAnchorPoints");
         int count = Size(source, 4096);
@@ -168,9 +168,10 @@ internal sealed class NativeHookPort : IHookPort
             !Enum.TryParse(filter, "Winchable", out var winchable) ||
             Live.Get(winch, "MaxWinchRange") is not float radius || !float.IsFinite(radius) || radius <= 0 ||
             Live.Get(winch, "verticalTolerance") is not float vertical || !float.IsFinite(vertical)) yield break;
-        // A walker can stand behind the driver's camera. As in the field survey,
-        // query the full circle and leave range and vertical checks to the game.
-        object?[] args = { Activator.CreateInstance(source.GetType()), origin, radius, vertical, winchable, -1f, aim };
+        // Stock manual selection passes an unbounded dot product and zero
+        // direction here. The walker and driver can face different directions.
+        object?[] args = { Activator.CreateInstance(source.GetType()), origin, radius, vertical,
+            winchable, float.NegativeInfinity, Live.Vector(default) };
         if (!Live.Invoke(trees, "GetCloseTrees", out _, args)) yield break;
         count = Size(args[0], 4096);
         for (int i = 0; i < count; i++)

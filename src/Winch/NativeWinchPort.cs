@@ -166,7 +166,7 @@ public sealed class NativeWinchPort : IWinchPort
         if (aim == null || !Live.Invoke(winch, "UpdatePotentialAnchorPoints", out var refresh, socket, false, aim)
             || refresh is false or int and < 0) return false;
         NativeHookPort.Point? selected = null;
-        foreach (var point in NativeHookPort.Candidates(winch, origin, aim))
+        foreach (var point in NativeHookPort.Candidates(winch, origin))
         {
             if (HookPoints.Distance(point.World, target.World) > HookPoints.MatchTolerance) continue;
             if (selected != null) return false;
