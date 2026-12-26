@@ -179,6 +179,14 @@ try {
         $survey=@{$driver=$world}
         $plan=New-RescuePlan $pair $driver $survey
         Assert-Route (Test-RescuePair $pair $plan) "$driver selected"
+        $preview=@{hook=@{carrying=$true;ready=$true;truck=$plan.truck;generation=$plan.generation;socket=1
+            kind='Tree';objectId=0;end=$target;hand=@{x=4.6;y=1;z=3}}}
+        Assert-Route (Test-TreeInReach $preview $plan) 'settled matching hand preview'
+        $preview.hook.hand.x=4.42
+        Assert-Route (!(Test-TreeInReach $preview $plan)) 'hand out of reach despite feet near tree'
+        $preview.hook.hand.x=5
+        $preview.hook.objectId=2
+        Assert-Route (!(Test-TreeInReach $preview $plan)) 'wrong object even if hand is near'
         $slot.trees+=@($tree)
         $failed=$false
         try { $null=New-RescuePlan $pair $driver $survey } catch { $failed=$true }
@@ -196,6 +204,42 @@ try {
         }
         $plan.cable=15
         Assert-Route (Test-RescueClip $pair $plan) "$driver matching native endpoint"
+        $server=Get-RescueCar $pair.Host $plan
+        $rows=foreach ($i in 0..6) {
+            $row=$server|ConvertTo-Json -Depth 8 -Compress|ConvertFrom-Json -AsHashtable
+            $row.x=.04*$i
+            $row.throttle=0
+            $row.operation=@{id=0}
+            $c=$row.stock.cable
+            $c.motion='Still'; $c.slipping=$false; $c.stalled=$false; $c.taut=$true; $c.tension=500; $c.normalized=.4
+            $c.length=6-.04*$i
+            if ($i -gt 0 -and $i -lt 6) {
+                $row.operation=@{id=1;cable=15;player=$pair[$walker].me}
+                $c.motion='Pulling'
+            }
+            $row
+        }
+        $result=Measure-LoadedStroke $rows $plan Pulling .01
+        Assert-Route ($result.activeSamples -eq 5 -and $result.towardAnchorM -gt .1) "$driver loaded server stroke"
+        $good=$rows|ConvertTo-Json -Depth 8 -Compress
+        foreach ($change in @({$rows[3].throttle=.1},{$rows[3].kinematic=$true},{$rows[3].stock.cable.slipping=$true},
+            {$rows[3].operation.id++},{$rows[2].operation.cable++},{$rows[1].operation.player=12},
+            {$rows[3].stock.cable.motion='Extending'},{$rows[-1].stock.cable.length=6},{$rows[-1].x=0},
+            {$rows[-1].x=-.4},{$rows[3].stock.cable.end.z++},{$rows[-1].operation.id=1},
+            {$rows | ForEach-Object {$_.stock.cable.tension=0}},{$rows | ForEach-Object {$_.stock.cable.taut=$false}})) {
+            $rows=$good|ConvertFrom-Json -Depth 8 -AsHashtable
+            & $change
+            $failed=$false
+            try { $null=Measure-LoadedStroke $rows $plan Pulling .01 } catch { $failed=$true }
+            Assert-Route $failed "reject loaded stroke after $change"
+        }
+        $rows=$good|ConvertFrom-Json -Depth 8 -AsHashtable
+        foreach ($row in $rows) {
+            if ($row.operation.id) { $row.stock.cable.motion='Extending' }
+            $row.stock.cable.length=12-$row.stock.cable.length
+            $row.stock.cable.taut=$false
+        }
+        Assert-Route ((Measure-LoadedStroke $rows $plan Extending .01).toM -gt 6) 'stock payout into slack'
         $json=$pair|ConvertTo-Json -Depth 9 -Compress
         foreach ($change in @({$v.run='another'},{$v.pid++},{$v.me++},{$car.id++},{$car.cable.generation++},
             {$v.rig.prompt=$false},{$car.cable.id++},{$car.stock.cable.end.x+=.3},

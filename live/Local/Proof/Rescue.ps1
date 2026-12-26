@@ -1,6 +1,7 @@
 #Requires -Version 7.2
 # Supervised cabin exercise only. Use current Fusion poses to choose the next
 # fixed Unity key. No game object is placed, rotated or moved by the observer.
+. "$PSScriptRoot/Load.ps1"
 function Test-RescuePoint($Point) {
     if (!$Point) { return $false }
     foreach ($axis in 'x','y','z') {
@@ -61,15 +62,28 @@ function Get-RescueStep($Position,$Goal,[double]$Yaw) {
     return "$size-$direction"
 }
 
-function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holding) {
+function Test-TreeInReach($View,$Plan) {
+    $h=$View.hook
+    return ($h.carrying -and $h.truck -eq $Plan.truck -and $h.generation -eq $Plan.generation -and
+        $h.socket -eq $Plan.socket -and $h.ready -and $h.kind -ceq 'Tree' -and $h.objectId -eq 0 -and
+        (Get-RescueDistance $h.end $Plan.end) -le .2 -and (Get-RescueDistance $h.hand $h.end) -le 1.5)
+}
+
+function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holding,[switch]$Aim) {
     $role=$Plan.walker
     $stuck=0
     $pair=Wait-FieldFact $Dir 'matching walker' { param($s) Test-RescueWalker $s $Plan $Holding }
     for ($i=0; $i -lt 24; $i++) {
         $view=$pair[$role]
         $person=Get-FieldPerson $view $view.me
-        if ((Get-FieldDistanceM $person $Goal) -le $Radius) { return $pair }
-        $action=Get-RescueStep $person $Goal $view.yaw
+        if ($Holding -and (Test-TreeInReach $view $Plan)) { return $pair }
+        $near=(Get-FieldDistanceM $person $Goal) -le $Radius
+        if ($near -and !$Aim) { return $pair }
+        # Turning moves the hand by half a metre. Once the walker is on the
+        # surveyed approach, use short steps toward the actual endpoint.
+        $action=if ($near) {
+            (Get-RescueStep $person $Plan.end $view.yaw).Replace('walk-','step-')
+        } else { Get-RescueStep $person $Goal $view.yaw }
         Send-FieldAction $Dir $role $action
         $release=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $pair=Wait-FieldFact $Dir 'walker after a movement key' { param($s)
@@ -166,11 +180,9 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
         Save-RescueCheckpoint $Dir 'carried' $held
         $stage='tree approach'
         $null=Move-RescueWalker $Dir $plan @{x=$plan.approach.x;z=$frontZ} .49 $true
-        $null=Move-RescueWalker $Dir $plan $plan.approach .4 $true
+        $null=Move-RescueWalker $Dir $plan $plan.approach .55 $true -Aim
         $aim=Wait-FieldFact $Dir 'matching stock tree in reach' { param($s)
-            $h=$s[$walker].hook
-            (Test-RescueWalker $s $plan $true) -and $h.ready -and $h.kind -ceq 'Tree' -and $h.objectId -eq 0 -and
-                (Get-RescueDistance $h.end $plan.end) -le .2 -and (Get-RescueDistance $h.hand $h.end) -le 1.5
+            (Test-RescueWalker $s $plan $true) -and (Test-TreeInReach $s[$walker] $plan)
         }
         Save-RescueCheckpoint $Dir 'target' $aim
         $stage='attachment'
@@ -180,6 +192,9 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
         Save-RescueCheckpoint $Dir 'attached' $attached
         $summary=[ordered]@{ driver=$Driver; operator=$walker; truck=$plan.truck; cable=$plan.cable; socket=$plan.socket
             tree='PASS'; loadedWinch='UNRUN'; passengerDrive='UNRUN'; online='UNRUN' }
+        if ($Until -eq 'Clip') { return $summary }
+        $stage='loaded winch'
+        $summary.loadedWinch=Invoke-LoadedWinch $Dir $plan
         return $summary
     } catch {
         $failure=@{stage=$stage; failure=$_.Exception.Message; pair=(Get-FieldPair $Dir)}
