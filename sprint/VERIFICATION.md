@@ -8,7 +8,7 @@ Players can get out, walk as an articulated human character, board one available
 
 ## Measured on Emerald Lake
 
-On 2026-12-26 the [five-session candidate](../tools/Test-Candidate.ps1) passed on the prepared Windows PC with source `1c86743fdca6ab529e9139a37fba3cd8dccbbad2` and player DLL SHA-256 `cb6750bac3580d695ab560d534a8f1fba6f89b0c52e235cfed2cd29bc9832d2b`. Total wall time was 624.1 seconds. This digest also identifies the plugin in the separately run foreground and placement checks below. The public ZIP has its own checksum because it contains the build metadata and player documentation.
+On 2026-12-26 the [five-session candidate](../tools/Test-Candidate.ps1) passed on the prepared Windows PC with source `1c86743fdca6ab529e9139a37fba3cd8dccbbad2` and player DLL SHA-256 `cb6750bac3580d695ab560d534a8f1fba6f89b0c52e235cfed2cd29bc9832d2b`. Total wall time was 624.1 seconds. The foreground checks and the separate on-foot obstruction check used this same player DLL. The public ZIP has its own checksum because it contains the build metadata and player documentation.
 
 Two actual game processes loaded the Emerald Lake cabin and stock trucks under a single signed-in account. They ran Fusion Host and Client over private loopback on one PC. Each run backed up the disposable profile, checked the two game views and closed both processes. Saves, installed mods, configuration and the Steam Cloud cache were unchanged. The launcher restored the screen settings.
 
@@ -37,7 +37,7 @@ One earlier approach brought the helper within 0.73 m of a trunk. The mod lost v
 
 ## Single-player reference
 
-The [stock exercises](../live/Local/Proof/README.md) observed the game with Hill Crew gameplay disabled. Stock tree and portable runs moved the truck 0.239 m and 0.325 m respectively under positive tension. Those distances belong to the reference starts. The paired tests use independent starts and check a shortening line, tension, displacement above baseline drift, extension and a neutral hold after each stroke.
+The [stock exercises](../live/Local/Proof/README.md) observed the game with Hill Crew gameplay disabled. They used earlier instrumented builds to establish a baseline. The tree observation ran on `58d9ae6415` in 75 s, the portable observation on `710e2d6f4e` in 73 s and the obstructed preview on `56e1fa34a8` in 59 s. Stock tree and portable runs moved the truck 0.239 m and 0.325 m respectively under positive tension. Those distances belong to the reference starts. The paired tests use independent starts and check a shortening line, tension, displacement above baseline drift, extension and a neutral hold after each stroke.
 
 | Check | Observation on build 27598189 |
 |---|---|
@@ -58,6 +58,7 @@ The [offline replays](../docs/LIVE-REGRESSION.md) cover ambiguous targets, chang
 | Local assembly bindings | 138 reference hashes and 21 members checked, typed build passed. |
 | Source ZIP | A fresh extraction built with the pinned SDK and loader references reproduced the exact player DLL and passed all nine managed suites without the game installed in the build folder. |
 | Installer | Tested in temporary game directories, including repeat installs, upgrades from 0.2.3, settings preservation, backup and conflict handling. An explicit test folder worked in PowerShell 7 and Windows PowerShell 5.1. An invalid folder stopped installation. A stand-in for Wheel Tuning checked file preservation. |
+| Repeat cabin run | A clean `7b32748b23` build repeated the signed-in cabin test in 105 s with the same DLL. The two windows measured 5.62 m and 5.61 m together, then 3.20 m independently. The offline and isolated lab gates ran concurrently and passed. |
 | Window switch | Passed in 79 s on `93bcda295c` with the same player DLL. |
 | Focused walker with Host driving | Passed in 117 s on `8ccd935ffa` with the same player DLL. |
 | Focused walker with Guest driving | Passed in 116 s on `bad8514bb4` with the same player DLL. |
