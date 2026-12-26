@@ -145,13 +145,75 @@ function Read-EquipmentTrace([string]$File,$Result) {
     }
 }
 
-function Get-StockReference([string]$Dir,$Result,[bool]$Portable,[string]$WalkingDir) {
+function Assert-GroundActions($Events,[int]$Owner,[long]$Item,$Report) {
+    $expect=@('PerformToolsMenuAction','PerformOperation','OpenPlacement','pointer','refusal control',
+        'PlaceObjectIfValidPoint','ground result','ClosePlacement')
+    $actions=@($Events | Where-Object { $_.action -cin $expect -or
+        $_.action -cin 'AskForItemConsumption','PerformObjectPlacement' })
+    if (($actions.action -join ',') -cne ($expect -join ',')) { throw 'Unexpected stock refusal sequence or cost.' }
+    $op=$actions[1].data
+    $control=$actions[4]
+    $confirm=$actions[5].data
+    $result=$actions[6].data
+    $plan=@{item=$Item}
+    if ($Item -le 0 -or $op.player -ne $Owner -or $op.op -cne 'OpenPortableWinchAnchorUI' -or
+        $op.item -ne $Item -or $actions[2].data.item -ne $Item -or $actions[7].data.item -ne $Item -or
+        !(Test-GroundRefusal $Report $plan) -or !(Test-GroundRefusal $result $plan) -or
+        $Report.reason -cne $result.reason -or $Report.seen -ne $result.seen -or $control.data.reason -cne $result.reason -or
+        $control.data.item -ne $Item -or $control.data.seen -lt 3 -or $control.data.seen -ne $result.seen -or
+        $control.data.aimed -ne $true -or $control.data.submitted -ne $false -or $control.data.controls -ne 0 -or
+        $confirm.item -ne $Item -or !$confirm.hit -or !$confirm.inside -or
+        (Get-RescueDistance $result.point $Report.point) -gt .05 -or
+        (Get-RescueDistance $control.data.point $confirm.cursor) -gt .05 -or
+        (Get-RescueDistance $result.point $confirm.cursor) -gt .05 -or
+        (Get-RescueDistance $confirm.candidate @{x=0;y=0;z=0}) -ne 0) {
+        throw 'Stock refusal uses a different action, item, player or hit.'
+    }
+    # Three consecutive validations before Submit, then the stock recheck
+    # during the attempted action. A cleared candidate alone proves nothing.
+    $checks=@($Events | Where-Object { $_.action -cin $result.reason,'CalculatePlacementValidity' })
+    $before=@($checks | Where-Object { $_.sequence -lt $control.sequence -and
+        $_.sequence -gt $actions[3].sequence } | Select-Object -Last 6)
+    $after=@($checks | Where-Object { $_.sequence -gt $actions[5].sequence -and
+        $_.sequence -lt $actions[6].sequence } | Select-Object -First 2)
+    if ($before.Count -ne 6 -or $after.Count -ne 2) { throw 'Missing stock validation frames.' }
+    $samples=$before+$after
+    for ($i=0;$i -lt $samples.Count;$i+=2) {
+        $row=$samples[$i]
+        if ($row.action -cne $result.reason -or $row.data.ok -ne $false -or
+            (Get-RescueDistance $row.data.point $result.point) -gt .05 -or
+            $samples[$i+1].action -cne 'CalculatePlacementValidity') { throw 'Different stock obstacle check.' }
+        $s=$samples[$i+1].data
+        if ($s.item -ne $Item -or !$s.hit -or !$s.inside -or (Get-RescueDistance $s.cursor $result.point) -gt .05 -or
+            (Get-RescueDistance $s.candidate @{x=0;y=0;z=0}) -ne 0) { throw 'Different stock cursor or candidate.' }
+    }
+}
+
+function Get-StockReference([string]$Dir,$Result,[bool]$Portable,[string]$WalkingDir,[switch]$InvalidGround) {
     if ($Result.completeTrace -ne $true -or $Result.issue -or $Result.mode -cne 'Single' -or $Result.gameplayDisabled -ne $true -or
         $Result.area -cne 'R1A1_Valley' -or $Result.owner -le 0 -or $Result.truck -le 0 -or $Result.firstTick -ge $Result.tick -or
         $Result.run -cne (Split-Path -Leaf $Dir)) { throw 'Stock baseline not available.' }
     $events=@(Read-EquipmentTrace "$Dir/Host.stock.ndjson" $Result)
     if ($events[-1].action -cne 'finished' -or $events[-1].data.issue -or $events[-1].tick -ne $Result.tick) {
         throw 'Missing final stock sample.'
+    }
+    if ($InvalidGround) {
+        $tools=@($events | Where-Object action -CEQ 'tools' | ForEach-Object { $_.data })
+        $item=$tools[0].inventory.anchorItem
+        if ($Result.equipment -cne 'REFUSED' -or ($tools.phase -join ',') -cne 'before,tool menu,cancel') {
+            throw 'No completed stock ground refusal.'
+        }
+        foreach ($step in $tools) {
+            if ($step.inventory.anchorItem -ne $item -or $step.inventory.available -ne 1 -or
+                $step.inventory.equipped -ne 1 -or $step.portable.id -ne 0) { throw 'Refusal changed stock inventory or registry.' }
+        }
+        Assert-GroundActions $events $Result.owner $item $Result.ground
+        $summary=[ordered]@{rejectedTerrain=$Result.ground.reason; stockFrames=$Result.ground.seen; charges=0; placements=0}
+        if ($WalkingDir) {
+            $summary.walkingFrames=Assert-WalkingEquipment $WalkingDir $item $Result.ground.reason
+            $summary.walkingTools='matched'
+        }
+        return $summary
     }
     $placed=Assert-StockEquipment $events $Result.owner
     $plan=Get-StockCablePlan $events $placed $Portable
@@ -170,12 +232,24 @@ function Get-StockReference([string]$Dir,$Result,[bool]$Portable,[string]$Walkin
     return $observed
 }
 
-function Assert-WalkingEquipment([string]$Dir,[long]$Item) {
+function Assert-WalkingEquipment([string]$Dir,[long]$Item,[string]$Reason) {
     $plan=Get-Content -LiteralPath "$Dir/plan.json" -Raw | ConvertFrom-Json -AsHashtable
     $role=$plan.walker
     if ($role -cnotin 'Host','Guest' -or $plan.driver -ceq $role -or $plan.run -cne (Split-Path -Leaf $Dir) -or
         $plan.pids[$role] -ne [int](Get-Content -LiteralPath "$Dir/$role.pid" -Raw)) { throw 'Unknown walking user.' }
     $plan.item=$Item
+    $identity=@{run=$plan.run;pid=$plan.pids[$role];owner=$plan.people[$role];truck=$plan.home;firstTick=0;tick=[int]::MaxValue}
+    $actions=@(Read-EquipmentTrace "$Dir/$role.rescue.ndjson" $identity)
+    if ($Reason) {
+        $preview=Get-Content -LiteralPath "$Dir/ground.json" -Raw | ConvertFrom-Json -AsHashtable -Depth 12
+        $cancel=Get-Content -LiteralPath "$Dir/cancelled.json" -Raw | ConvertFrom-Json -AsHashtable -Depth 12
+        $report=$preview[$role].tools.ground
+        if ($report.reason -cne $Reason -or !(Test-PlacementStock $preview $plan $false) -or
+            !$preview[$role].tools.active -or !(Test-PlacementStock $cancel $plan $false) -or
+            !(Test-PlacementMap $cancel[$role])) { throw 'Walking refusal or cancellation differs from stock.' }
+        Assert-GroundActions $actions $plan.people[$role] $Item $report
+        return $report.seen
+    }
     $placed=Get-Content -LiteralPath "$Dir/placed.json" -Raw | ConvertFrom-Json -AsHashtable -Depth 12
     $plan.cursor=$placed[$role].tools.placedAt
     $plan.anchor=(Get-AnchorRegistry $placed.Host $plan).id
@@ -185,7 +259,5 @@ function Assert-WalkingEquipment([string]$Dir,[long]$Item) {
             throw "Unexpected paired inventory, object or UI at $phase."
         }
     }
-    $identity=@{run=$plan.run;pid=$plan.pids[$role];owner=$plan.people[$role];truck=$plan.home;firstTick=0;tick=[int]::MaxValue}
-    $actions=@(Read-EquipmentTrace "$Dir/$role.rescue.ndjson" $identity)
     Assert-PortableActions $actions $plan.people[$role] $Item $plan.cursor
 }

@@ -50,3 +50,5 @@ The tree endpoint is a fixed world point. For portable pulls the stock system st
 ```
 
 These are separate refusal runs. The observer follows the same Unity pointer and submit bindings in both games. Keep the keyboard and mouse free. The stock checks must reject the same in-view hit on at least three recent frames before the exercise can press Submit. A refusal requires one stock confirmation, the placement preview still open and no charges or objects before and after Cancel. Both runs cancel and report `UNRUN` if no invalid hit can be confirmed. No game validator is invoked by the observer.
+
+Use `Read-Stock.ps1` with the two refusal run names to compare recorded outcomes. For an obstructed point, the stock UI keeps the cursor hit and clears the placement candidate. The comparison requires the native clearance check to fail at that hit before Submit and again during the attempted action. It checks the item, operator, cost, object registry and return to gameplay separately on each run.

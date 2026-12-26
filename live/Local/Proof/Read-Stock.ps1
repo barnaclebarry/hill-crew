@@ -15,12 +15,14 @@ $base="$env:LOCALAPPDATA/HillCrew/Field/27598189/runs"
 $dir="$base/$Run"
 $mode=(Get-Content -LiteralPath "$dir/mode.txt" -Raw).Trim()
 $result=Get-Content -LiteralPath "$dir/Host.stock.json" -Raw | ConvertFrom-Json -AsHashtable
-if ($mode -cnotin 'Stock','StockTools' -or [IO.File]::Exists("$dir/Guest.pid") -or
+if ($mode -cnotin 'Stock','StockTools','StockGround' -or [IO.File]::Exists("$dir/Guest.pid") -or
     $result.pid -ne [int](Get-Content -LiteralPath "$dir/Host.pid" -Raw)) { throw 'Expected a solo stock trace.' }
 $walk=''
+$ground=$mode -ceq 'StockGround'
 if ($WalkingRun) {
     $walk="$base/$WalkingRun"
-    if ((Get-Content -LiteralPath "$walk/mode.txt" -Raw).Trim() -cne 'Rescue') { throw 'Expected a walking recovery trace.' }
+    $expected=if ($ground) { 'RescueGround' } else { 'Rescue' }
+    if ((Get-Content -LiteralPath "$walk/mode.txt" -Raw).Trim() -cne $expected) { throw 'Mismatched walking exercise.' }
 }
-$summary=Get-StockReference $dir $result ($mode -ceq 'StockTools') $walk
+$summary=Get-StockReference $dir $result ($mode -ceq 'StockTools') $walk -InvalidGround:$ground
 [ordered]@{status='RECORDED';stock=$summary} | ConvertTo-Json -Depth 4 -Compress

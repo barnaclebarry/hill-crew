@@ -63,7 +63,51 @@ function New-CableFixture([bool]$Portable) {
     New-Measurement 'detached' Still 8 .24
 }
 
+function Test-GroundFixture {
+    # A rejected stock candidate clears to zero, leaving the actual cursor
+    # hit intact. No input is justified by that zero point in isolation.
+    $point=@{x=1;y=0;z=2}
+    $report=@{item=7;outcome='REFUSED';reason='HasObstacleClearance';controls=1;seen=3
+        point=$point;aimed=$true;submitted=$true}
+    $hit=@{item=7;hit=$true;inside=$true;cursor=$point;candidate=@{x=0;y=0;z=0}}
+    $baseline=@(
+        @{action='PerformToolsMenuAction'}
+        @{action='PerformOperation';data=@{op='OpenPortableWinchAnchorUI';player=3;item=7}}
+        @{action='OpenPlacement';data=@{item=7}}
+        @{action='pointer'}
+        foreach ($i in 1..3) {
+            @{action='HasObstacleClearance';data=@{ok=$false;point=$point}}
+            @{action='CalculatePlacementValidity';data=$hit}
+        }
+        @{action='refusal control';data=@{item=7;point=$point;seen=3;reason='HasObstacleClearance'
+            controls=0;aimed=$true;submitted=$false}}
+        @{action='PlaceObjectIfValidPoint';data=$hit}
+        @{action='HasObstacleClearance';data=@{ok=$false;point=$point}}
+        @{action='CalculatePlacementValidity';data=$hit}
+        @{action='ground result';data=$report}
+        @{action='ClosePlacement';data=@{item=7}}
+    )
+    $seq=0
+    foreach ($row in $baseline) { $row.sequence=++$seq }
+    Assert-GroundActions $baseline 3 7 $report
+    Assert-Route ($seq -eq 16) 'stock obstacle refusal timeline'
+    $fixture=$baseline|ConvertTo-Json -Depth 9 -Compress
+    foreach ($change in @({$call[1].data.player++},{$call[4].data.ok=$true},{$call[4].data.point.x++},
+        {$call[5].data.hit=$false},{$call[7].data.cursor.z++},{$call[7].data.candidate.z++},
+        {$call[9].data.inside=$false},{$call[10].data.seen=2},{$call[11].data.cursor.z++},
+        {$call[11].data.candidate.x++},{$call[12].data.ok=$true},{$call[13].data.cursor.x++},
+        {$call[14].data.controls=0},{$call[14].data.item++},{$call[14].data.seen++},{$call[15].action='OpenPlacement'},
+        {$call[8].action='AskForItemConsumption'},{$call[8].action='PerformObjectPlacement'})) {
+        $call=$fixture|ConvertFrom-Json -Depth 9 -AsHashtable
+        & $change
+        $failed=$false
+        try { Assert-GroundActions $call 3 7 $report } catch { $failed=$true }
+        Assert-Route $failed "reject refusal after $change"
+    }
+}
+
 function Test-StockFixtures([string]$Dir) {
+    Test-GroundFixture
     $tools=@(New-EquipmentFixture)
     $placed=Assert-StockEquipment $tools 3
     Assert-Route ($placed.id -eq 42) 'stock placement, cancellation and unavailable repeat'
