@@ -1,3 +1,5 @@
+#nullable enable
+using System.Collections.Generic;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -10,6 +12,19 @@ using HillCrew.Lab;
 
 static class Program
 {
+    private static int port;
+
+    private static int TestPort()
+    {
+        var reservation = new TcpListener(IPAddress.Loopback,0);
+        try
+        {
+            reservation.Start();
+            return ((IPEndPoint)reservation.LocalEndpoint).Port;
+        }
+        finally { reservation.Stop(); }
+    }
+
     private static void Check(bool ok)
     {
         if (!ok) throw new Exception("Duo link assertion failed");
@@ -82,28 +97,59 @@ static class Program
         Check(digest.Length == 64 && digest == link.SentDigest && digest != link.ReceivedDigest);
     }
 
-    private static void Pair(int me,string run)
+    private static string Route(DuoLink link,int me)
     {
-        using var link = new DuoLink(me,run);
+        Wait(link);
+        UnityEngine.Physics.GroundHeight = () => UnityEngine.BoxCollider.Top;
+        var down = new HashSet<string>();
+        var checks = new List<string>();
+        var trip = new DuoTrip(me,link,(name,value) => Check(value ? down.Add(name) : down.Remove(name)),
+            down.Contains,(id,ok,detail) =>
+            {
+                if (!ok) throw new Exception($"P{me} failed {id} {detail}");
+                checks.Add(id + "=" + detail);
+            });
+        foreach (var ignored in trip.Run()) { }
+        link.Exchange(trip.Tick+1);
+        Check(down.Count == 0 && checks.Count == 54 && trip.Tick == 980 &&
+            link.Sent > link.SentPoses && link.SentPoses > 0 && link.Dropped > 0);
+        return string.Join(" ",checks);
+    }
+
+    private static void Pair(int me,string run,bool route = false)
+    {
+        using var link = new DuoLink(me,run,port);
         link.Poll();
         if (me == 2) Thread.Sleep(2200); // Exercise a refused connection before host startup.
         var start = new ProcessStartInfo(Environment.ProcessPath!) {UseShellExecute=false, RedirectStandardOutput=true};
         start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
         start.ArgumentList.Add((3 - me).ToString());
         start.ArgumentList.Add(run);
+        start.ArgumentList.Add(port.ToString());
+        start.ArgumentList.Add(route ? "route" : "wire");
         using var child = Process.Start(start)!;
-        Play(link,me);
-        Check(child.WaitForExit(5000) && child.ExitCode == 0);
-        Check(child.StandardOutput.ReadToEnd().Trim() ==
-              $"{link.PeerId} {link.LocalId} {link.ReceivedDigest} {link.SentDigest}");
+        try
+        {
+            var output = child.StandardOutput.ReadToEndAsync();
+            string checks = route ? Route(link,me) : "";
+            if (!route) Play(link,me);
+            Check(child.WaitForExit(8000) && child.ExitCode == 0);
+            Check(output.GetAwaiter().GetResult().Trim() ==
+                $"{link.PeerId} {link.LocalId} {link.ReceivedDigest} {link.SentDigest} {checks}".TrimEnd());
+            if (route) Console.WriteLine("ROUTE " + checks);
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill();
+        }
     }
 
     private static void Invalid(string run,string? badPrefix,byte[]? frame)
     {
-        using var host = new DuoLink(1,run);
+        using var host = new DuoLink(1,run,port);
         host.Poll();
         using var fake = new TcpClient();
-        fake.Connect(IPAddress.Loopback,34819);
+        fake.Connect(IPAddress.Loopback,port);
         var wire = fake.GetStream();
         host.Poll();
         var id = badPrefix ?? "HCD1" + run + Guid.NewGuid().ToString("N");
@@ -123,14 +169,18 @@ static class Program
 
     public static void Main(string[] args)
     {
-        if (args.Length == 2)
+        if (args.Length == 4)
         {
             int me = int.Parse(args[0]);
-            using var link = new DuoLink(me,args[1]);
-            Play(link,me);
-            Console.WriteLine($"{link.LocalId} {link.PeerId} {link.SentDigest} {link.ReceivedDigest}");
+            using var link = new DuoLink(me,args[1],int.Parse(args[2]));
+            string checks = "";
+            if (args[3] == "route") checks = Route(link,me);
+            else Play(link,me);
+            Console.WriteLine($"{link.LocalId} {link.PeerId} {link.SentDigest} {link.ReceivedDigest} {checks}");
             return;
         }
+        Check(args.Length == 0);
+        port = TestPort();
         string run = Guid.NewGuid().ToString("N");
         Reject<ArgumentOutOfRangeException>(() => new DuoLink(0,run));
         Reject<ArgumentException>(() => new DuoLink(1,new string('A',32)));
@@ -143,6 +193,10 @@ static class Program
         Invalid(run,null,new byte[] {2,1,0,0,0,4,0,2,1,0,0}); // unknown channel
         Invalid(run,null,new byte[] {2,1,0,0,0,3,0,1,1,0}); // missing payload
         Invalid(run,null,new byte[] {2,1,0}); // disconnect mid-header
+        RigTests.Run();
+        UnityEngine.Physics.GroundHeight = () => UnityEngine.BoxCollider.Top;
+        WorldTests.Run();
+        Pair(1,Guid.NewGuid().ToString("N"),true);
         Console.WriteLine("PASS Duo loopback subprocesses, launch orders, traffic, drops, digests and malformed frames");
     }
 }

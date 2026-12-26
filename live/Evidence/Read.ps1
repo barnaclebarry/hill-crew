@@ -35,8 +35,16 @@ $guest = @{
     PairedSeats=$observe+$rider; PairedRigging=$observe+$carry; Paired=$observe+$rider+$carry
 }
 
+$isDuo = $Suite -eq 'Duo'
+if ($isDuo) {
+    . (Join-Path $PSScriptRoot '../Duo/Evidence.ps1')
+    $primary.Duo = $guest.Duo = @($duoChecks.Keys)
+}
+
 function Read-Trial([string]$File, [string]$Role, [string[]]$Required) {
-    $known = if ($Role -eq 'engine') { $engine + @('engine-error','probe-error') } else { $probeIds }
+    $data = @{}
+    $known = if ($isDuo) { $Required + @('duo-error','probe-error') }
+        elseif ($Role -eq 'engine') { $engine + @('engine-error','probe-error') } else { $probeIds }
     $results = @{}
     $timing = [ordered]@{}
     $previous = -1L
@@ -127,7 +135,11 @@ function Read-Trial([string]$File, [string]$Role, [string[]]$Required) {
                                 'probe-error' { $problem = 'probe-error'; throw 'impossible' }
                                 'engine-error' { $problem = 'engine-error'; throw 'impossible' }
                             }
-                            if ($Role -eq 'engine') {
+                            if ($isDuo) {
+                                $next = [array]::IndexOf($Required,$id)
+                                if ($next -lt 0 -or $next -le $phase) { $problem='order'; throw 'order' }
+                                Read-DuoDetail $Role $id $detail $data
+                            } elseif ($Role -eq 'engine') {
                                 $next = switch ($id) {
                                     'engine-loaded' { 0 }
                                     'engine-ready' { 1 }
@@ -161,7 +173,7 @@ function Read-Trial([string]$File, [string]$Role, [string[]]$Required) {
         Role=$Role; Status=$state; Events=$line; LastMs=$previous; AtMs=$timing
         Passed=@($results.Keys | Where-Object { $results[$_] } | Sort-Object)
         Missing=$missing; Failed=$failed; Problem=$problem
-        Version=$version; Digest=$digest
+        Version=$version; Digest=$digest; Duo=$data
     }
 }
 
@@ -175,7 +187,7 @@ elseif (!$Path -or ($PeerPath -and !$guest.ContainsKey($Suite))) { $problem = 'i
 else {
     $label = $primary.Keys | Where-Object { $_ -eq $Suite }
     $paired = $guest.ContainsKey($label)
-    $role = if ($paired) { 'driver' } elseif ($label -eq 'Engine') { 'engine' } else { 'local' }
+    $role = if ($isDuo) { 'host' } elseif ($paired) { 'driver' } elseif ($label -eq 'Engine') { 'engine' } else { 'local' }
     $reports += Read-Trial $Path $role $primary[$label]
     if ($paired) {
         if (!$PeerPath) { $problem = 'missing-peer' }
@@ -189,10 +201,23 @@ else {
     if ($reports.Status -contains 'FAIL' -or $problem -in 'version-mismatch','same-log') { $status = 'FAIL' }
     elseif ($problem -or $reports.Status -contains 'UNRUN') { $status = 'UNRUN' }
     else { $status = 'PASS' }
+    if ($isDuo -and $status -ceq 'PASS') {
+        $problem = Compare-DuoTrial $reports[0].Duo $reports[1].Duo
+        if ($problem) { $status = 'FAIL' }
+    }
 }
 $summary = [ordered]@{
     Suite=$label; Status=$status; Problem=$problem
     Trials=@($reports | Select-Object Role,Status,Events,LastMs,Passed,Missing,Failed,Problem,AtMs)
+}
+if ($isDuo -and $status -ceq 'PASS') {
+    $a = $reports[0].Duo
+    $b = $reports[1].Duo
+    $summary.PluginSHA256 = $a.Plugin
+    $summary.Steps = 2*$duoSteps.cleanup
+    $summary.Packets = $a.Sent+$b.Sent
+    $summary.Poses = $a.SentPoses+$b.SentPoses
+    $summary.Dropped = $a.Dropped+$b.Dropped
 }
 if ($IncludePluginVersion -and $status -ceq 'PASS' -and $label -ceq 'Solo') {
     # The only source metadata requested by the recorded exporter is the validated numeric version.

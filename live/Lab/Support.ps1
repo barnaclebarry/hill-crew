@@ -50,14 +50,29 @@ function Assert-LabContainer($Info,[string]$Id,[string]$LoopbackOf) {
     }
 }
 function Get-LabResult([string]$Run,[string]$Directory,[string]$Suite) {
-    $relative=if ($Suite -eq 'Engine') {'engine/events.jsonl'} else {'events.jsonl'}
+    $relative=switch ($Suite) {
+        Engine { 'engine/events.jsonl' }
+        Duo { 'duo/events.jsonl' }
+        default { 'events.jsonl' }
+    }
     $path=Join-Path $Directory $relative
-    $report=& (Join-Path $PSScriptRoot '../Evidence/Read.ps1') -Path $path -Run $Run -Suite $Suite -Json
+    $extra=@{}
+    $trials=1
+    if ($Suite -eq 'Duo') {
+        $extra.PeerPath=Join-Path $Directory 'guest/duo/events.jsonl'
+        $trials=2
+    }
+    $report=& (Join-Path $PSScriptRoot '../Evidence/Read.ps1') -Path $path -Run $Run -Suite $Suite -Json @extra
     $rc=$LASTEXITCODE
     $summary=$report|ConvertFrom-Json
     $expected=@('PASS','FAIL','UNRUN')
     if ($rc -notin 0,1,2 -or !$summary -or $summary.Suite -cne $Suite -or
-        $expected[$rc] -cne $summary.Status -or $summary.Trials.Count -ne 1) { throw 'Invalid evidence reader response.' }
+        $expected[$rc] -cne $summary.Status -or $summary.Trials.Count -ne $trials) { throw 'Invalid evidence reader response.' }
+    if ($Suite -eq 'Duo' -and $summary.Status -ceq 'PASS' -and
+        $summary.PluginSHA256 -cne (Get-LabSha (Join-Path $Directory 'fixture/HillCrew.dll'))) {
+        $summary.Status='FAIL'
+        $summary.Problem='staged-plugin-mismatch'
+    }
     return $summary
 }
 
@@ -80,4 +95,18 @@ function Get-LabOutcome([string[]]$Results,[bool]$Terminal,$Runtime) {
         else { 'UNRUN' }
     $code = if (!$Runtime.Running) { [int]$Runtime.ExitCode } else { $null }
     [pscustomobject]@{ State=$state; Reason=$reason; ExitCode=$code }
+}
+
+# Prefer an explicit check failure, then a player exit over its waiting partner's timeout.
+function Get-LabSummaryOutcome([object[]]$Outcomes) {
+    if (!$Outcomes.Count) { throw 'No player results.' }
+    foreach ($state in 'FAIL','UNRUN','PASS') {
+        $same=@($Outcomes | Where-Object State -ceq $state)
+        if (!$same.Count) { continue }
+        foreach ($row in $same) {
+            if ($row.Reason -in 'out-of-memory','player-exited') { return $row }
+        }
+        return $same[0]
+    }
+    throw 'Invalid lab outcomes.'
 }

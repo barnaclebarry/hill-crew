@@ -26,7 +26,7 @@ namespace UnityEngine
     }
 }
 
-internal static class Program
+internal static class WorldTests
 {
     private sealed class Offline : INetworkTransport
     {
@@ -114,7 +114,7 @@ internal static class Program
         Check(!course.Parked && GameObject.All.All(o => o.Dead || o.Kept), "reset controls and avatars");
     }
 
-    public static void Main()
+    public static void Run()
     {
         for (int me = 1; me <= 2; ++me)
         for (int driver = 1; driver <= 2; ++driver)

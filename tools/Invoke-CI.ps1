@@ -20,6 +20,7 @@ $scriptArgs = @('-NoProfile','-NonInteractive','-File')
 $fixtures = [ordered]@{
     # Give the longest synthetic Git checks a slot on smaller hosted runners.
     Team     = 'tools/Team/Test.ps1'
+    Duo      = 'live/Duo/Test.ps1'
     Solo     = 'live/Solo/Test.ps1'
     Native   = 'live/Native/Test.ps1'
     Paired   = 'live/Paired/Test.ps1'

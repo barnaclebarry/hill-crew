@@ -37,6 +37,7 @@ internal sealed class DuoWorld : IDisposable, IWalkingInput, IWaterProbe
     public Vec Origin { get; } = new(-317, 640, 411);
     public object LocalPlayer { get; }
     public bool Parked => controls?.Parked == true;
+    public bool Restored => controls?.Restored == true;
     public float Forward { get; set; }
 
     public DuoWorld(int me, int driver)
@@ -132,6 +133,7 @@ internal sealed class DuoWorld : IDisposable, IWalkingInput, IWaterProbe
         private Guid map;
         private ParkingBrake brake;
         public bool Parked => brake == ParkingBrake.ExternallyEngaged;
+        public bool Restored => !Parked && map == Guid.Empty && camera is Truck saved && saved == local;
 
         public Controls(CrewBus bus, Truck home)
         {

@@ -49,4 +49,62 @@ foreach ($case in $cases) {
     catch { $refused = $true }
     if (!$refused) { throw "Unexpected candidate acceptance for $case" }
 }
-"PASS $($cases.Count+1) synthetic candidate checks"
+# Two complete engines and a reciprocal pair are mandatory in the default local gate.
+. (Join-Path $PSScriptRoot '../../live/Duo/Evidence.ps1')
+$shared = @{
+    state='PASS'; reason='complete'; suite='Duo'; players=2; build='27598189'
+    signedIn='UNRUN'; twoPC='UNRUN'; online='UNRUN'; stockCable='UNRUN'
+    files=@{'HillCrew.dll'=$hash.ToUpperInvariant(); 'HillCrew.DuoTests.dll'=('E'*64)}
+    evidence=@()
+}
+foreach ($player in 1,2) {
+    foreach ($fixtureReport in @((New-Suite Boot 3),(New-Suite Engine 26))) {
+        $fixtureReport.Player=$player
+        $shared.evidence+=$fixtureReport
+    }
+}
+$pair=New-Suite Duo $duoChecks.Count
+$pair.Trials+=(New-Suite Duo $duoChecks.Count).Trials
+$pair.Trials[0].Role='host'
+$pair.Trials[1].Role='guest'
+foreach ($trial in $pair.Trials) { $trial.Passed=@($duoChecks.Keys) }
+$pair.PluginSHA256=$hash.ToUpperInvariant()
+$pair.Steps=980
+$pair.Packets=537
+$pair.Poses=234
+$pair.Dropped=101
+$shared.evidence+=$pair
+$result=Get-CrewCandidateResult $revision $build $shared $hash -Duo
+if ($result.players -ne 2 -or $result.duoChecks -ne 120 -or $result.packets -ne 537 -or
+    $result.engine -ne 52 -or $result.duo -cne 'PASS' -or $result.online -cne 'UNRUN') {
+    throw 'Invalid two-player summary.'
+}
+$mutations = @(
+    { $view.evidence[0].Player=2 }
+    { $view.evidence[3].Status='UNRUN' }
+    { $view.evidence[4].Problem='transcript-mismatch' }
+    { $view.evidence[4].Status='FAIL' }
+    { $view.evidence[4].Trials[1].Role='host' }
+    { $view.evidence[4].Trials[0].Passed[5]='other' }
+    { $view.evidence[4].Trials[1].Passed[0]='other' }
+    { $view.evidence[4].Steps=979 }
+    { $view.evidence[4].Packets=0 }
+    { $view.evidence[4].Poses=0 }
+    { $view.evidence[4].Dropped=0 }
+    { $view.evidence[4].PluginSHA256='c'*64 }
+    { $view.evidence=$view.evidence[0..3] }
+    { $view.players=1 }
+    { $view.files.Remove('HillCrew.DuoTests.dll') }
+    { $view.suite='Engine' }
+    { $view.stockCable='PASS' }
+    { $view.online='PASS' }
+)
+foreach ($case in $mutations) {
+    $view=$shared | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
+    . $case
+    $refused=$false
+    try { Get-CrewCandidateResult $revision $build $view $hash -Duo | Out-Null }
+    catch { $refused=$true }
+    if (!$refused) { throw "Unexpected Duo acceptance for $case" }
+}
+"PASS $($cases.Count+$mutations.Count+2) synthetic candidate checks"

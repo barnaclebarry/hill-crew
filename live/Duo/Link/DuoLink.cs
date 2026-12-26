@@ -16,7 +16,8 @@ namespace HillCrew.Lab;
 // One pair per isolated network namespace. Only the game thread touches the queues.
 internal sealed class DuoLink : INetworkTransport, IDisposable
 {
-    private const int Port = 34819, MaxPacket = 256, MaxCount = 128;
+    private readonly int port;
+    private const int MaxPacket = 256, MaxCount = 128;
     // Sender, step, body length. Each data record is channel, length, opaque Wire bytes.
     private const int Header = 7, Capacity = Header + MaxCount * (3 + MaxPacket);
     private readonly byte[] outgoing = new byte[Capacity], incoming = new byte[Capacity];
@@ -49,11 +50,12 @@ internal sealed class DuoLink : INetworkTransport, IDisposable
     public string SentDigest => Convert.ToHexString(sentHash.GetCurrentHash());
     public string ReceivedDigest => Convert.ToHexString(receivedHash.GetCurrentHash());
 
-    public DuoLink(int me,string run)
+    public DuoLink(int me,string run,int port = 34819)
     {
         if (me is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(me));
         if (!ValidId(run)) throw new ArgumentException("Expected 32 lowercase hex digits",nameof(run));
         this.me = me;
+        this.port = port;
         prefix = "HCD1" + run;
     }
 
@@ -66,7 +68,7 @@ internal sealed class DuoLink : INetworkTransport, IDisposable
         {
             if (listener == null)
             {
-                listener = new TcpListener(IPAddress.Loopback,Port);
+                listener = new TcpListener(IPAddress.Loopback,port);
                 listener.Server.Blocking = false;
                 listener.Start(1);
             }
@@ -80,7 +82,7 @@ internal sealed class DuoLink : INetworkTransport, IDisposable
 
         if (Environment.TickCount64 < retry) return false;
         client ??= new TcpClient(AddressFamily.InterNetwork);
-        connecting ??= client.ConnectAsync(IPAddress.Loopback,Port);
+        connecting ??= client.ConnectAsync(IPAddress.Loopback,port);
         if (!connecting.IsCompleted) return false;
         try { connecting.GetAwaiter().GetResult(); }
         catch (SocketException e) when (e.SocketErrorCode == SocketError.ConnectionRefused)

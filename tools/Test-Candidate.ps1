@@ -6,7 +6,7 @@ Opt into a full local CI run and a cached engine lab without sign-in for reviewe
 ./tools/Test-Candidate.ps1 -RunLab -Json
 #>
 [CmdletBinding()]
-param([switch]$RunLab,[switch]$Json)
+param([switch]$RunLab,[switch]$SinglePlayer,[switch]$Json)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Parallel/Runner.ps1')
@@ -57,13 +57,14 @@ try {
     $started = [DateTime]::UtcNow
     $phase = 'CI or cached lab failed'
     $common = @('-NoProfile','-NonInteractive','-File')
+    $suite = if ($SinglePlayer) { 'Engine' } else { 'Duo' }
     $tasks = @(
         @{ Name='CI'; Arguments=$common + 'tools/Invoke-CI.ps1'; Pattern=$null
            Required=@("(?m)^PASS [1-9][0-9]* offline assertions for $revision\b",
                       '(?m)^PASS 24 extended linked trips','(?m)^PASS [1-9][0-9]* fixture scripts') }
         @{ Name='Lab'; Pattern=$null; Environment=@{DOCKER_HOST=$endpoint}
            # An absent, unique fallback path prevents selection of an installed game.
-           Arguments=$common + @('live/Lab/Run.ps1','-Suite','Engine','-Json','-GameDir',"$dir/no-capture") }
+           Arguments=$common + @('live/Lab/Run.ps1','-Suite',$suite,'-Json','-GameDir',"$dir/no-capture") }
     )
     Invoke-CrewBatch -Tasks $tasks -Executable (Join-Path $PSHOME 'pwsh.exe') -Root $root -LogDir $dir `
         -Jobs 2 -TimeoutSeconds 1200 -Brief | Out-Null
@@ -83,13 +84,16 @@ try {
     $hash = (Get-FileHash -LiteralPath "$run/fixture/HillCrew.dll" -Algorithm SHA256).Hash
     $phase = 'Candidate revision changed or checkout became dirty'
     if ((Get-CandidateRevision) -cne $revision) { throw $phase }
-    $phase = 'Plugin mismatch or incomplete Boot and Engine checks'
-    $result = Get-CrewCandidateResult $revision $build $lab $hash
+    $phase = "Plugin mismatch or incomplete $suite checks"
+    $result = Get-CrewCandidateResult $revision $build $lab $hash -Duo:(!$SinglePlayer)
     $elapsed = [math]::Round($timer.Elapsed.TotalSeconds,1)
     $result | Add-Member -NotePropertyName elapsedSeconds -NotePropertyValue $elapsed
     $result | Add-Member -NotePropertyName matchesRecordedPlugin -NotePropertyValue $build.recorded.samePlugin
     if ($Json) { $result | ConvertTo-Json -Compress }
-    else { "PASS $($revision.Substring(0,10)) in ${elapsed}s | CI $($result.offline) | same DLL | Boot 3 Engine 26 | signed-in and two-PC UNRUN" }
+    else {
+        $label=if ($SinglePlayer) { 'Duo UNRUN' } else { "Duo $($result.duoChecks) | $($result.packets) packets" }
+        "PASS $($revision.Substring(0,10)) in ${elapsed}s | CI $($result.offline) | same DLL | Boot $($result.boot) Engine $($result.engine) | $label | online and stock cable UNRUN"
+    }
 } catch {
     $failure = [ordered]@{status='FAIL'; reason=$phase; logs=$logs}
     if ($Json) { $failure | ConvertTo-Json -Compress }

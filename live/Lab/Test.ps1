@@ -49,6 +49,19 @@ foreach ($change in @(
     & $change
     Assert-Denied { Assert-LabContainer $test $id }
 }
+$partner='b'*64
+$guest=$fake|ConvertTo-Json -Depth 7|ConvertFrom-Json
+$guest.Name+='-guest'
+$guest | Add-Member -NotePropertyName Id -NotePropertyValue ('c'*64)
+$guest.HostConfig.NetworkMode="container:$partner"
+Assert-LabContainer $guest $id $partner
+Assert-Denied { Assert-LabContainer $guest $id }
+Assert-Denied { Assert-LabContainer $guest $id $guest.Id }
+Assert-Denied { Assert-LabContainer $guest $id 'short' }
+Assert-Denied { Assert-LabContainer $guest $id ('d'*64) }
+Assert-Denied { Assert-LabContainer $fake $id $partner }
+$guest.HostConfig.NetworkMode='host'
+Assert-Denied { Assert-LabContainer $guest $id $partner }
 $inventory=[ordered]@{}
 $inputs='game/over the hill.exe','game/GameAssembly.dll','game/version.dll','dotnet/dotnet.exe',
     'game/MelonLoader/Il2CppAssemblies/Assembly-CSharp.dll','game/UserLibs/JoofOTHFramework.dll',
@@ -87,6 +100,13 @@ $early = Get-LabOutcome @('UNRUN','UNRUN') $false $ended
 Assert-Check ($early.Reason -ceq 'player-exited' -and $early.ExitCode -eq 9 -and $early.State -ceq 'UNRUN')
 Assert-Check ((Get-LabOutcome 'PASS' $true $ended).State -ceq 'FAIL')
 Assert-Check ((Get-LabOutcome 'FAIL' $false $ended).State -ceq 'FAIL')
+$waiting=Get-LabOutcome 'UNRUN' $false $running
+$failed=Get-LabOutcome 'FAIL' $true $running
+$good=Get-LabOutcome 'PASS' $true $running
+Assert-Check ((Get-LabSummaryOutcome @($waiting,$early)).Reason -ceq 'player-exited')
+Assert-Check ((Get-LabSummaryOutcome @($good,$early,$failed)).State -ceq 'FAIL')
+Assert-Check ((Get-LabSummaryOutcome @($good,$waiting)).State -ceq 'UNRUN')
+Assert-Check ((Get-LabSummaryOutcome @($good,$good)).State -ceq 'PASS')
 $ended.OOMKilled=$true
 Assert-Check ((Get-LabOutcome 'UNRUN' $false $ended).Reason -ceq 'out-of-memory')
 Assert-Denied { Get-LabOutcome 'PASS' $true @{} }

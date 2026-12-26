@@ -161,6 +161,9 @@ $outcomes=@()
 foreach ($player in $players) {
     $checks=@(Get-LabResult $id $player.Folder Boot)
     if ($engine) { $checks+=Get-LabResult $id $player.Folder Engine }
+    if ($duo) {
+        foreach ($check in $checks) { $check | Add-Member -NotePropertyName Player -NotePropertyValue ($outcomes.Count+1) }
+    }
     $reports+=$checks
     $outcomes+=Get-LabOutcome $checks.Status $player.Terminal $player.Runtime
 }
@@ -169,28 +172,28 @@ if ($duo) {
     $reports+=$pair
     $outcomes+=Get-LabOutcome @($pair.Status) ($players.Terminal -notcontains $false) $players[0].Runtime
 }
-$outcome=($outcomes | Where-Object State -eq 'FAIL' | Select-Object -First 1) ??
-    ($outcomes | Where-Object State -eq 'UNRUN' | Select-Object -First 1) ?? $outcomes[0]
+$outcome=Get-LabSummaryOutcome $outcomes
 $state=$outcome.State
 $summary=[ordered]@{
     run=$id; state=$state; mode=$Mode; suite=$Suite; players=$players.Count; build='27598189'; elapsedSeconds=[math]::Round($timer.Elapsed.TotalSeconds,2)
     reason=$outcome.Reason; playerExit=$outcome.ExitCode
     startupSeconds=[math]::Round($startup,2); image=$imageId; files=$digests; evidence=$reports
-    signedIn='UNRUN'; twoPC='UNRUN'
+    signedIn='UNRUN'; twoPC='UNRUN'; online='UNRUN'; stockCable='UNRUN'
 }
 Set-LabFile (Join-Path $dir 'summary.json') ($summary|ConvertTo-Json -Depth 10 -Compress)
 if ($Json) { $summary | ConvertTo-Json -Depth 10 -Compress }
 else {
     foreach ($result in $reports) {
         foreach ($row in $result.Trials) {
-            "$($row.Status) $($result.Suite) $($row.Role) events=$($row.Events) ms=$($row.LastMs) $($row.Problem)".TrimEnd()
+            $role=if ($result.Player) { "P$($result.Player)" } else { $row.Role }
+            "$($row.Status) $($result.Suite) $role events=$($row.Events) ms=$($row.LastMs) $($row.Problem)".TrimEnd()
             if ($row.Failed.Count) { "  failed $($row.Failed -join ' ')" }
-            if ($row.Missing.Count) { "  unrun $($row.Missing -join ' ')" }
+            if ($row.Missing.Count) { "  unrun $($row.Missing.Count) starting at $($row.Missing[0])" }
         }
         if ($result.Problem) { "  $($result.Suite) $($result.Problem)" }
     }
     if ($duo -and $pair.Status -ceq 'PASS') {
-        "Duo | both drivers | $($pair.Packets) delivered | $($pair.Poses) poses | $($pair.Dropped) deliberately dropped | online and stock cable UNRUN"
+        "Duo | both drivers | $($pair.Packets) exchanged | $($pair.Poses) poses | $($pair.Dropped) deliberately dropped | online and stock cable UNRUN"
     }
     if ($state -ne 'PASS') {
         $code=if ($null -ne $outcome.ExitCode) { " exit=$($outcome.ExitCode)" } else { '' }
