@@ -233,6 +233,33 @@ internal static partial class Program
         Check(timed.Reports.Count(r => r.Contains("Clip issued")) == 2, "fresh action can retry");
     }
 
+    private static void SelectionTests()
+    {
+        using var walker = new Peer(2);
+        Check(walker.D.SelectedTruck == default, "no attached truck selected on foot");
+        walker.Bus.Emit(line);
+        walker.Bus.Emit(line with { Truck = T2, Cable = 9 });
+        Check(walker.D.SelectedTruck == T1 && walker.Sent.Count == 0, "show nearest friend's existing cable before input");
+        walker.Press(ActionKind.ReelIn);
+        walker.Bus.Emit(new CrewState(2,Mode.Walking,T2,T1,-1,new Vec(0,0,-5)));
+        Check(walker.D.SelectedTruck == walker.Sent.Single().Truck && walker.D.SelectedTruck == T1,
+            "keep the pending stroke selected while moving closer to a second cable");
+        walker.Bus.Emit(grant);
+        Check(walker.D.SelectedTruck == T1, "show the operating truck during a stroke");
+        walker.Press(ActionKind.ReelIn,false);
+        Check(walker.Sent.Last().Truck == T1 && walker.D.SelectedTruck == T2, "release first cable then show nearest");
+        walker.Bus.Emit(free);
+        walker.Bus.Emit(new Decision(new Request(1,2,1,new Intent(ActionKind.Clip,T1,Target:tree)),true,"ok"));
+        walker.Bus.Emit(line with { Cable = 12 });
+        Check(walker.D.SelectedTruck == T1, "the walker's last clip takes priority over the nearest truck");
+        walker.Bus.Emit(free);
+        walker.Tap(ActionKind.Detach);
+        Check(walker.D.SelectedTruck == T2 && walker.Sent.Last() == new Intent(ActionKind.Detach,T2,Cable:9),
+            "fall back to the same attached truck for display and detach");
+        walker.Bus.Emit(new CrewState(2,Mode.Riding,T2,T1,1,default));
+        Check(walker.D.SelectedTruck == T1, "a passenger sees the occupied rig");
+    }
+
     static partial void ModuleTests()
     {
         Relay(false);
@@ -240,5 +267,6 @@ internal static partial class Program
         LossTests();
         MotorInputTests();
         DecisionTests();
+        SelectionTests();
     }
 }

@@ -47,6 +47,9 @@ public sealed partial class WinchModule : IModule
     /// <summary>Log outgoing forward-tick buttons and owner readback to the local ICrew reporter.</summary>
     public bool Diagnostics { get; set; }
 
+    /// <summary>The truck targeted by the local winch controls, or default when no rig is selected.</summary>
+    public Truck SelectedTruck => InputRig()?.View.Truck ?? default;
+
     public void Bind(ICrew instance)
     {
         if (subscriptions.Count != 0) throw new InvalidOperationException("WinchModule already bound");
@@ -301,11 +304,13 @@ public sealed partial class WinchModule : IModule
         return rigs.GetValueOrDefault(member.Current);
     }
 
+    private Rig? InputRig() => rigs.GetValueOrDefault(starting?.Truck ?? operated) ?? SelectRig();
+
     private void HandleInput(Input input)
     {
         if (input.Kind is ActionKind.ReelIn or ActionKind.PayOut)
         {
-            var target = rigs.GetValueOrDefault(starting?.Truck ?? operated) ?? SelectRig();
+            var target = InputRig();
             bool ready = !suspended && target != null && target.Motor.Cable != 0 && !target.Missing &&
                 (target.Motor.Assignment.Grant == 0 || operated == target.View.Truck) &&
                 target.DetachingUntil <= crew.Current.NowMs && starting?.Kind != ActionKind.Stop;
@@ -327,7 +332,7 @@ public sealed partial class WinchModule : IModule
             Release();
             return;
         }
-        var rig = rigs.GetValueOrDefault(starting?.Truck ?? operated) ?? SelectRig();
+        var rig = InputRig();
         if (rig == null || rig.Motor.Cable == 0 || rig.Missing || rig.DetachingUntil > crew.Current.NowMs) return;
         var control = rig.Motor.Assignment;
         if (input.Kind == ActionKind.Detach) rig.DetachingUntil = crew.Current.NowMs + 2000;
