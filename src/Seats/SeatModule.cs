@@ -11,7 +11,6 @@ namespace HillCrew.Seats;
 public sealed class SeatModule : IModule
 {
     private const float Parked = .5f;
-    private const long PromptMs = 10000;
     private static readonly int[] Ranges = { 50, 250, 1000 };
     private readonly Dictionary<Truck, TruckView> trucks = new();
     private readonly HashSet<Truck> tracked = new();
@@ -24,12 +23,10 @@ public sealed class SeatModule : IModule
     private long nextTripCheck;
     private bool disposed, recovering;
     private Vec? feet;
-    private long promptTime;
-    private uint lastPrompt;
     private int nextRange;
 
     public SeatLayout Layout { get; init; } = Standard;
-    public Pending? Prompt { get; private set; }
+    public Pending? Prompt => null; // Compatibility with older HUD consumers.
     public bool? CanExit { get; private set; }
     public bool SuppressDriving => !disposed && bus != null && Local(out var s) && s.Mode != Mode.Driving;
     private bool Local(out CrewState s) => actors.TryGetValue(bus.Current.Me, out s);
@@ -63,7 +60,6 @@ public sealed class SeatModule : IModule
             if (Valid(c.World) && float.IsFinite(c.Yaw) && controls?.MoveCamera(c) == false)
                 Recover("Lost walker camera");
         }));
-        subscriptions.Add(bus.On<Pending>(Invite));
         subscriptions.Add(bus.On<Decision>(Resolve));
         subscriptions.Add(bus.On<ExitCheck>(e =>
         {
@@ -113,7 +109,6 @@ public sealed class SeatModule : IModule
         CanExit = null;
         nextRange = 0;
         feet = state.Mode == Mode.Walking ? state.Position : null;
-        if (Prompt is Pending p && p.Request.Intent.Truck != state.Home) Prompt = null;
         if (state.Mode == Mode.Driving) recovering = false;
         if (recovering) return;
         nextTripCheck = bus.Current.NowMs + 250;
@@ -152,7 +147,6 @@ public sealed class SeatModule : IModule
 
     private void Tick(Frame frame)
     {
-        if (Prompt.HasValue && frame.NowMs - promptTime >= PromptMs) Prompt = null;
         foreach (var key in tracked)
             if (bus.FindTruck(key) == null) ForgetTruck(key);
 
@@ -180,26 +174,12 @@ public sealed class SeatModule : IModule
         }
     }
 
-    private void Invite(Pending pending)
-    {
-        var req = pending.Request;
-        if (req.Epoch != bus.Current.Epoch || pending.Id <= lastPrompt || req.Sender == bus.Current.Me ||
-            !trucks.TryGetValue(req.Intent.Truck, out var truck) || truck.Driver != bus.Current.Me ||
-            req.Intent.Kind is not (ActionKind.Board or ActionKind.RequestControl or ActionKind.Plant or ActionKind.Clip))
-            return;
-        lastPrompt = pending.Id;
-        promptTime = bus.Current.NowMs;
-        Prompt = pending;
-        Log($"P{req.Sender} requests {req.Intent.Kind}. Approve or deny.");
-    }
-
     private void Resolve(Decision result)
     {
         var req = result.Request;
         if (req.Epoch != bus.Current.Epoch) return;
-        if (Prompt is Pending prompt && prompt.Request == req) Prompt = null;
         if (req.Sender == bus.Current.Me && !result.Accepted &&
-            req.Intent.Kind is ActionKind.Board or ActionKind.Approve or ActionKind.Deny)
+            req.Intent.Kind == ActionKind.Board)
             Log(result.Reason);
     }
 
@@ -207,10 +187,6 @@ public sealed class SeatModule : IModule
     {
         if (!input.Held || recovering || !Local(out var s)) return;
         if (input.Kind == ActionKind.Board && s.Mode != Mode.Riding) Board(s);
-        if (input.Kind is not (ActionKind.Approve or ActionKind.Deny) || Prompt is not Pending p) return;
-        Prompt = null;
-        if (bus.Current.NowMs - promptTime < PromptMs && s.Home == p.Request.Intent.Truck)
-            bus.Emit(new Intent(input.Kind, s.Home, Ref: p.Id));
     }
 
     private void Board(CrewState self)
@@ -241,7 +217,7 @@ public sealed class SeatModule : IModule
     private bool FreeSeat(TruckView v)
     {
         if (actors.TryGetValue(v.Driver, out var driver) &&
-            (driver.Mode != Mode.Driving || driver.Home != v.Truck)) return false;
+            (driver.Mode == Mode.Riding || driver.Home != v.Truck || driver.Current != v.Truck)) return false;
         foreach (var actor in actors.Values)
             if (actor.Mode == Mode.Riding && actor.Current == v.Truck) return false;
         return true;
@@ -251,7 +227,6 @@ public sealed class SeatModule : IModule
     {
         tracked.Remove(key);
         if (!trucks.Remove(key, out var truck)) return;
-        if (Prompt?.Request.Intent.Truck == key || Prompt?.Request.Sender == truck.Driver) Prompt = null;
         actors.Remove(truck.Driver);
         if (bus.Current.Me == truck.Driver)
         {
@@ -279,8 +254,6 @@ public sealed class SeatModule : IModule
         trucks.Clear();
         tracked.Clear();
         feet = null;
-        lastPrompt = 0;
-        Prompt = null;
         CanExit = null;
         recovering = false;
     }

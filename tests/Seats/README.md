@@ -10,9 +10,9 @@ The seat tests use stand-in projections. The host suite repeats convoy trips wit
 
 | Run | Evidence | Result |
 |---|---|---|
-| Synthetic trip 1 and 2 | P2 leaves T2. P1 denies the first request and approves the next. Both peers see seat 1 in T1 at 50, 250 and 1,000 metres separation. A blocked exit keeps P2 seated. P2 leaves at the destination and recovers T2. | PASS |
+| Synthetic trip 1 and 2 | P2 leaves T2. P2 tries an occupied seat, then boards directly when the seat is free. Both peers see seat 1 in T1 at 50, 250 and 1,000 metres separation. A blocked exit keeps P2 seated. P2 leaves at the destination and recovers T2. | PASS |
 | Local stack | Four original brake states, a second map above ours, failed capture or retarget, cleanup errors, repeated states, disconnect, vehicle replacement, reset, and unload | PASS |
-| Door and prompt | Rotated truck, moving truck, occupied seat, own driver door, stale and replayed prompts, winch approval | PASS |
+| Door and direct boarding | Rotated truck, moving truck, occupied seat, own driver door, boarding with a walking owner and ignored legacy prompts | PASS |
 | Synthetic Unity projections | Chase target, walking anchor disposal, exact opaque map token, inactive map, lost original target, brake readback and replacement under the same ID | PASS |
 | Real cameras, wheel and controller, doors, visibility, terrain and collision | Requires two independent development setups | UNRUN |
 
@@ -21,7 +21,7 @@ The seat tests use stand-in projections. The host suite repeats convoy trips wit
 - Bind one `HillCrew.Seats.SeatModule` per peer. Track each vehicle before its `TruckView`. The module detects Unity at bind time. An optional `ISeatPort` service overrides the default camera, map and brake adapter. An optional `ISeatVisual` service overrides its local interpolated position and rotation. The offline fixture can use synthetic `TruckView` positions and zero angles.
 - `SuppressDriving` is true for the local walker or rider. Filter local driving input including wheel axes there. The driver of the passenger's occupied truck keeps independent input. The seat code never transfers vehicle authority.
 - The walking module owns Exit, ExitCheck and ReturnHome. The seat module uses `CameraTarget` on foot and emits `SeatPose` for occupied seats. Its `CanExit` reflects the latest walking check for the local occupied seat. An exit check cannot grant a transition.
-- Board chooses a free door within 2 m on a truck moving at most 0.5 m/s. A walker can enter their own truck through its driver door. For the short camera probe the adjacent driver may also ask for the passenger seat while both vehicles are parked. Only a new approved state updates controls. `Prompt` exposes board, winch, clip and portable-anchor invitations to the HUD. Approve or Deny addresses the original ID. The network module decides which operations require confirmation.
+- Board chooses a free door within 2 m on a truck moving at most 0.5 m/s. A walker can enter their own truck through its driver door. For the short camera probe the adjacent driver may also ask for the passenger seat while both vehicles are parked. Only a new confirmed seat state updates controls. The driver can be outside the parked vehicle. Other players cannot take the driver's seat.
 - Call `ForgetTruck` on a confirmed despawn. A tracked truck removed via `CrewBus.Forget` is also detected on the following frame. Reset while the old vehicle and camera are still resolvable. The brake restore must target the exact old generation.
 - The standard two-seat profile uses provisional offsets in metres. Verify the right passenger door, hip position and left driver door for the chosen model in isolation. There is no evidence for additional passenger seats yet.
 
@@ -34,7 +34,7 @@ The local `VehicleInput` must expose a writable `handbrakeState` and acknowledge
 ## Isolated distance check
 
 1. Use matching builds on two separate development setups with isolated saves and cloud state. Record plugin revision, game build, truck model, starting brake state, camera, maps, baseline throttle and wheel behaviour. Do not change a personal installation.
-2. Park T2 alongside T1. Try a denial, then approve P2 for T1 seat 1. Observe P2's camera and map. Hold throttle and turn the wheel on P2. T2 must stay parked and P1 alone must steer T1. Orbit and zoom separately on both peers.
+2. Park T2 alongside T1. Board T1 seat 1 with P2. No response is needed from P1. Observe P2's camera and map. Hold throttle and turn the wheel on P2. T2 must stay parked and P1 alone must steer T1. Orbit and zoom separately on both peers.
 3. Stop when the passenger log first reports each separation of 50 m, 250 m and 1 km. Use the reported distance from T2, independent of road length. Record T1 visibility, seat alignment, terrain rendering, ground collision and the ability to exit and reboard at each stop. Stop extending the route if streaming fails. Keep that failure in the results.
 4. At the last verified stop, force an obstructed exit, then use solid clear ground. Check the walking view at the destination. Recover T2, verify its original chase target, steering, throttle and brake. Check menus still operate. Repeat the trip and record driver departure, passenger departure, garage change and scene reset separately.
 5. Attach build, roles, elapsed time, distance, result and log or clip for each isolated attempt. Exclude room codes and account information. Leave the live row UNRUN until observed.

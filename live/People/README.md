@@ -26,8 +26,7 @@ A local transition needs an observed button press, matching intent, accepted dec
 | `people-avatar-hand` | The local visible walking rig has at least 20 pieces. Its pelvis matches the feet and its hand matches the current hand event within 2 cm. Three contradictory samples fail the check. |
 | `people-walk` | At least 2 m horizontal displacement over five moving steps and 400 ms. Invalid speeds, long gaps and jumps reset progress. |
 | `people-return` | Boarding the original driver door restores the occupied driver seat and releases the driving gate. |
-| `people-driver-decline` | Driver sees a board prompt and sends the matching denial. Authority acknowledges it and the requester remains outside that passenger seat for the 350 ms observation window. |
-| `people-driver-approve` | Driver sees the matching approval acknowledged and the original request granted. Both seated rigs are present in the requested truck. |
+| `people-driver-board` | An accepted direct passenger action matches a new boarding transition at the correct truck. Both seated rigs, seat poses and driver control are visible. |
 | `people-board` | Rider occupies seat 1 on a different truck. The original truck is parked and the local driving gate is active. |
 | `people-passenger-suppression` | The driving gate stays active with a parked home truck and at least three fresh input callbacks after boarding. Releasing the gate while riding fails the check. |
 | `people-passenger-follow` | A matching seated rig and passenger seat follow the target truck over at least 5 m, five moving frames and 400 ms. Discontinuities reset progress. |
@@ -41,7 +40,7 @@ A local transition needs an observed button press, matching intent, accepted dec
 Use the coordinator's isolated setups, matching builds and a private session. Collect each peer's report separately. These are the default keys.
 
 1. Park on flat ground. Press **Ctrl+E**, walk straight for more than 2 m and have the other player check avatar and glove visibility. Walk to the original driver door and press **Ctrl+J**. Check steering and camera recovery.
-2. Exit again and approach the other truck's passenger door. Request boarding with **Ctrl+J**. The driver declines with **Ctrl+N**, waits one second, then approves the next request with **Ctrl+Y**. Check both seated characters and orbit each camera independently.
+2. Exit again and approach the other truck's passenger door. Board with **Ctrl+J**. Keep the driver's hands off the controls during boarding. Check both seated characters and orbit each camera independently.
 3. Drive steadily for 10 m while the passenger's truck stays in view. Verify the actual passenger steering, throttle and wheel have no effect on either truck. Try **Ctrl+E** while the occupied truck is moving slowly above the exit threshold. Stay seated for at least one second.
 4. Stop on clear ground, dismount with **Ctrl+E**, then press **Ctrl+Home**. Confirm the original vehicle, camera, parking brake and controls are usable. Repeat the trip with the driver and passenger roles reversed.
 5. In a separate attempt end the isolated session while walking or riding. Verify the game removes the rig and restores controls through normal session teardown.
