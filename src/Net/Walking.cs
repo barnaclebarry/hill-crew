@@ -10,7 +10,7 @@ internal sealed partial class CrewAuthority
 {
     // Root-to-hand offset plus reach and a small allowance for the pose interval.
     // D and F still have to resolve the real socket, range and target locally.
-    private const float ReachM = 3.5f, MaxDistanceM = 60;
+    private const float ReachM = 3.5f, MaxDistanceM = WinchReadback.MaxOperatorDistanceM;
     private readonly Dictionary<int, Request> carries = new();
     private readonly Dictionary<int, (long time,float budget)> travel = new();
     private readonly Dictionary<int, Pose> poses = new();

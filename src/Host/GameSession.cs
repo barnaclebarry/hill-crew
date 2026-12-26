@@ -267,7 +267,13 @@ public sealed class GameSession : IDisposable
         if (host == null || !self.HasValue)
         {
             if (settings.Diagnostics || status.Contains("unavailable") || status.Contains("compatible host"))
+            {
+#if HILLCREW_MELON
+                lines.Add($"HILL CREW {CrewMod.ReleaseVersion}   /   {status}");
+#else
                 lines.Add($"HILL CREW   /   {status}");
+#endif
+            }
             if (host != null && notice.Length > 0 && last - lastNotice < 5000) lines.Add(notice);
             return lines;
         }
@@ -319,7 +325,7 @@ public sealed class GameSession : IDisposable
         if (cables.TryGetValue(rig, out var w) && w.Attached)
         {
             string flags = w.Stalled ? "   STALLED" : w.Slipping ? "   SLIPPING" : "";
-            lines.Add($"Cable {w.LengthM:0.0} m     tension {Math.Clamp(w.NormalizedTension, 0, 1):0%}{flags}");
+            lines.Add($"P{winch.SelectedDriver} cable {w.LengthM:0.0} m     tension {Math.Clamp(w.NormalizedTension, 0, 1):0%}{flags}");
             if (control.TryGetValue(rig, out var operation) && operation.Operator != world.Me)
                 lines.Add($"P{operation.Operator} is winching");
             lines.Add(MotorBound ?

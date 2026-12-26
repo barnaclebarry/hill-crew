@@ -5,6 +5,7 @@ using System;
 namespace HillCrew.V1
 {
     public enum Mode { Driving, Walking, Riding }
+    // Keep retired action numbers reserved. They are absent from the v5 controls and wire.
     public enum ActionKind
     {
         Exit, Board, Approve, Deny, ReturnHome, TakeHook, CancelHook, Clip, Plant,
@@ -37,7 +38,7 @@ namespace HillCrew.V1
     public readonly record struct Pending(uint Id, Request Request);
     public readonly record struct Decision(Request Request, bool Accepted, string Reason);
 
-    // Host-approved state, delivered locally by B. Seat 0 = driver, 1 = passenger, -1 = on foot.
+    // State replicated by the host. Seat 0 = driver, 1 = passenger, -1 = on foot.
     public readonly record struct CrewState(int Player, Mode Mode, Truck Home, Truck Current,
         int Seat, Vec Position);
     public readonly record struct MemberLeft(int Player, Truck Home);
@@ -48,7 +49,10 @@ namespace HillCrew.V1
     public readonly record struct LocalPose(Pose Value);
     public readonly record struct RemotePose(Pose Value);
     public readonly record struct WinchReadback(Truck Truck, uint Cable, bool Attached, float LengthM,
-        float NormalizedTension, bool Stalled, bool Slipping);
+        float NormalizedTension, bool Stalled, bool Slipping)
+    {
+        public const float MaxOperatorDistanceM = 60;
+    }
 
     // One in-process bus per plugin instance. Subscribe in Bind, dispose on plugin unload.
     // A queues callbacks onto the game thread. Unity objects are resolved locally by Truck key.

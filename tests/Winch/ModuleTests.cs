@@ -251,7 +251,14 @@ internal static partial class Program
         walker.Bus.Emit(free);
         walker.Bus.Emit(new Decision(new Request(1,2,1,new Intent(ActionKind.Clip,T1,Target:tree)),true,"ok"));
         walker.Bus.Emit(line with { Cable = 12 });
-        Check(walker.D.SelectedTruck == T1, "the walker's last clip takes priority over the nearest truck");
+        Check(walker.D.SelectedTruck == T1 && walker.D.SelectedDriver == 1, "show the last rigged truck and its driver");
+        walker.Bus.Emit(new LocalPose(new Pose(2,new Vec(0,0,-60),0,0,false)));
+        Check(walker.D.SelectedTruck == T1, "the existing range boundary is inclusive");
+        walker.Bus.Emit(new LocalPose(new Pose(2,new Vec(0,0,-61),0,0,false)));
+        Check(walker.D.SelectedTruck == T2 && walker.D.SelectedDriver == 2, "an out-of-range clip does not mask a usable cable");
+        walker.Bus.Emit(new LocalPose(new Pose(2,new Vec(0,0,-66),0,0,false)));
+        Check(walker.D.SelectedTruck == default && walker.D.SelectedDriver == 0, "hide distant cables");
+        walker.Bus.Emit(new LocalPose(new Pose(2,new Vec(0,0,-5),0,0,false)));
         walker.Bus.Emit(free);
         walker.Tap(ActionKind.Detach);
         Check(walker.D.SelectedTruck == T2 && walker.Sent.Last() == new Intent(ActionKind.Detach,T2,Cable:9),

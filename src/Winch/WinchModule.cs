@@ -49,6 +49,7 @@ public sealed partial class WinchModule : IModule
 
     /// <summary>The truck targeted by the local winch controls, or default when no rig is selected.</summary>
     public Truck SelectedTruck => InputRig()?.View.Truck ?? default;
+    public int SelectedDriver => InputRig()?.View.Driver ?? 0;
 
     public void Bind(ICrew instance)
     {
@@ -288,7 +289,6 @@ public sealed partial class WinchModule : IModule
     {
         if (member.Mode == Mode.Walking)
         {
-            if (rigs.TryGetValue(lastClip, out var clip) && clip.Motor.Cable != 0) return clip;
             Rig? nearest = null;
             float best = float.PositiveInfinity;
             foreach (var candidate in rigs.Values)
@@ -297,6 +297,8 @@ public sealed partial class WinchModule : IModule
                 Vec a = member.Position, b = candidate.View.Position;
                 float x = a.X-b.X, y = a.Y-b.Y, z = a.Z-b.Z;
                 float distance = x*x+y*y+z*z;
+                if (!float.IsFinite(distance) || distance > WinchReadback.MaxOperatorDistanceM * WinchReadback.MaxOperatorDistanceM) continue;
+                if (candidate.View.Truck == lastClip) return candidate;
                 if (distance < best) { best = distance; nearest = candidate; }
             }
             return nearest;
