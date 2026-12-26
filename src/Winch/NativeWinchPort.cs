@@ -14,9 +14,9 @@ public sealed class NativeWinchPort : IWinchPort
     private const long IssueTimeoutMs = 2_000;
     private readonly Func<Truck, object?> resolve;
     private readonly Func<object, uint?>? portableIdentity;
-    private readonly record struct Endpoints(int? Mount, Vec LocalSocket, Vec Anchor, bool? Fixed);
-    private readonly record struct Selection(int? Mount, Vec? LocalSocket, Target Target, long Deadline);
-    private readonly record struct Cable(uint Id, Endpoints Ends, bool Matched, uint Portable, long ReleasingUntil = 0);
+    private readonly record struct Endpoints(int? Mount, Vec LocalSocket, Vec Anchor, bool? Fixed, uint ObjectId, int? Body);
+    private readonly record struct Selection(int? Mount, Vec LocalSocket, Target Target, long Deadline, int? Body);
+    private readonly record struct Cable(uint Id, Endpoints Ends, bool Matched, long ReleasingUntil = 0);
     private readonly Dictionary<Truck, Cable> active = new();
     private readonly Dictionary<Truck, Selection> pending = new();
     private ICrew? crew;
@@ -56,9 +56,8 @@ public sealed class NativeWinchPort : IWinchPort
 
     private static int? Mount(object winch) => Live.Call(winch, "GetInstanceID") as int?;
 
-    // A static stock attachment carries a world point, not a network object ID.
-    // Recheck the previously selected portable in the registry even if the menu list was cleared.
-    private static bool Registered(uint id)
+    // Recheck the exact body and registry object after the menu cache is gone.
+    private static bool Registered(uint id, object obj)
     {
         var manager = Live.Get(Live.TypeOf("Il2Cpp.MapNetworkManager"), "Instance");
         if (!Live.Alive(manager)) return false;
@@ -66,7 +65,8 @@ public sealed class NativeWinchPort : IWinchPort
         {
             var item = Live.Get(pair, "Value");
             if (Live.Alive(item) && Live.Get(item, "IsValid") is true &&
-                Live.Get(Live.Get(item, "Id"), "Raw") is uint current && current == id) return true;
+                Live.Get(Live.Get(item, "Id"), "Raw") is uint current && current == id &&
+                Live.Same(obj, item)) return true;
         }
         return false;
     }
@@ -112,21 +112,32 @@ public sealed class NativeWinchPort : IWinchPort
             Endpoint(Live.Get(winch, "WinchAttachPointInCar")) is not Vec socket ||
             Endpoint(Live.Get(winch, "WinchAnchorPoint")) is not Vec anchor) return false;
 
-        // Compare the game's stored endpoints exactly across samples. Moving the truck
-        // changes neither a car-local socket nor a fixed world endpoint.
-        var ends = new Endpoints(Mount(winch), socket, anchor, NativeHookPort.Flag(Live.Get(winch, "IsStaticAnchor")));
+        // Stock trees store a world point. Stock portables store a point local
+        // to the networked body. Keep the raw local point for cable identity.
+        var fixedPoint = NativeHookPort.Flag(Live.Get(winch, "IsStaticAnchor"));
+        var movable = fixedPoint is false ? Live.Get(winch, "WinchedMovableObjectRigidbody") : null;
+        var obj = Live.Get(movable, "Object");
+        var body = Live.Get(movable, "Rigidbody");
+        uint objectId = Live.Alive(obj) && Live.Get(obj, "IsValid") is true &&
+            Live.Get(Live.Get(obj, "Id"), "Raw") is uint id ? id : 0;
+        int? bodyId = Live.Alive(body) ? Mount(body) : null;
+        bool portable = objectId != 0 && bodyId.HasValue && Live.Get(body, "isKinematic") is true &&
+            Live.Get(winch, "WinchState")?.ToString() == "AttachedToMovableObject" && Registered(objectId, obj);
+        var ends = new Endpoints(Mount(winch), socket, anchor, fixedPoint, objectId, bodyId);
         if (!active.TryGetValue(truck, out var previous) || previous.Ends != ends ||
-            previous.Portable != 0 && !Registered(previous.Portable))
+            previous.Matched && ends.Fixed is false && !portable)
         {
             if (serial == uint.MaxValue) return false;
-            // A different stock attachment is still a busy cable. It cannot confirm
-            // this request, nor can a later reattachment take credit for it.
-            bool matched = pending.Remove(truck, out selection) && ends.Fixed is true &&
-                ends.Mount.HasValue && ends.Mount == selection.Mount && selection.LocalSocket is Vec local &&
-                HookPoints.Distance(socket, local) <= HookPoints.MatchTolerance &&
-                HookPoints.Distance(anchor, selection.Target.World) <= HookPoints.MatchTolerance &&
-                (selection.Target.ObjectId == 0 || Registered(selection.Target.ObjectId));
-            previous = new(++serial, ends, matched, matched ? selection.Target.ObjectId : 0);
+            // Unrelated stock attachments are busy cables, never confirmation
+            // of this action. Compare in world coordinates exactly once.
+            Vec? world = fixedPoint is true ? anchor : portable
+                ? Endpoint(Live.Call(winch.GetType(), "ToWorld", body, Live.Vector(anchor))) : null;
+            bool matched = pending.Remove(truck, out selection) && world is Vec point &&
+                ends.Mount.HasValue && ends.Mount == selection.Mount &&
+                selection.Body == bodyId && objectId == selection.Target.ObjectId &&
+                HookPoints.Distance(socket, selection.LocalSocket) <= HookPoints.MatchTolerance &&
+                HookPoints.Distance(point, selection.Target.World) <= HookPoints.MatchTolerance;
+            previous = new(++serial, ends, matched);
             active[truck] = previous;
         }
         value = new(truck, previous.Id, true, length, tension, stall, slip);
@@ -185,11 +196,17 @@ public sealed class NativeWinchPort : IWinchPort
         var body = Live.Get(winch, "carRigidbody");
         var localPoint = Live.Alive(body) ? Live.Call(winch.GetType(), "ToLocal", body, origin) : null;
         if (Endpoint(localPoint) is not Vec local) return false;
+        int? anchorBody = null;
+        if (target.Kind == TargetKind.Portable)
+        {
+            var rigidbody = Live.Get(Live.Get(match.Native, "Collider"), "attachedRigidbody");
+            if (!Live.Alive(rigidbody) || (anchorBody = Mount(rigidbody)) == null) return false;
+        }
         // In the stock game the selection screen handles the two Select*
         // notifications. An on-foot helper has no such screen. Submit the
         // same native anchor and body-local socket as its confirmation does.
         if (!Issue(winch, "AttachToAnchorPoint", match.Native, localPoint!)) return false;
-        pending[truck] = new(Mount(winch), local, anchor.At(target.Socket), Now + IssueTimeoutMs);
+        pending[truck] = new(Mount(winch), local, anchor.At(target.Socket), Now + IssueTimeoutMs, anchorBody);
         return true;
     }
 
