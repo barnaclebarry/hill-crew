@@ -169,17 +169,27 @@ internal sealed class UnityKeys
         return ModeName == "Driving" || (usingOrbit && ModeName == "UIWithCameraZoomAndOrbit");
     }
 
-    internal bool IsGameplay(bool usingOrbit) =>
-        CurrentMap(usingOrbit) is string name && (name == "Driving" || (usingOrbit && name == "UIWithCameraZoomAndOrbit"));
+    // Only GameSession's verified local peer path calls this. A client that
+    // already had focus adds one blur map over Driving when windows switch.
+    // Keep real input disabled and reject pauses, tools and unknown overlays.
+    internal bool IsGameplay(bool usingOrbit)
+    {
+        object maps = Live.Call(gameInput, "GetActiveMaps");
+        string name = ReadMap(maps, usingOrbit);
+        if (name == "Driving" || (usingOrbit && name == "UIWithCameraZoomAndOrbit")) return true;
+        return !usingOrbit && name == "GameHasNoFocus" && Live.Get(maps, "Length") is 2 or 2L &&
+            MapAt(maps, 1)?.ToString() == "Driving";
+    }
 
-    private string CurrentMap(bool usingOrbit)
+    private static object MapAt(object maps, int index) => maps is Array values ? values.GetValue(index) :
+        Live.Call(maps, "get_Item", index) ?? Live.Call(maps, "get_Item", (long)index);
+
+    private string CurrentMap(bool usingOrbit) => ReadMap(Live.Call(gameInput, "GetActiveMaps"), usingOrbit);
+
+    private string ReadMap(object maps, bool usingOrbit)
     {
         // A pause menu can sit above our orbit map. Prefer the top active map over membership.
-        object maps = Live.Call(gameInput, "GetActiveMaps");
-        object mode = null;
-        if (Live.Get(maps, "Length") is > 0 or > 0L)
-            mode = maps is Array values ? values.GetValue(0) :
-                Live.Call(maps, "get_Item", 0) ?? Live.Call(maps, "get_Item", 0L);
+        object mode = Live.Get(maps, "Length") is > 0 or > 0L ? MapAt(maps, 0) : null;
         mode ??= Live.Get(gameInput, "CurrentMap");
         if (mode != null && !mode.GetType().IsEnum)
             mode = Live.Get(mode, "HasValue") is false ? null : Live.Get(mode, "Value") ?? Live.Get(mode, "value");

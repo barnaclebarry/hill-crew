@@ -145,12 +145,13 @@ internal static partial class Program
         Check(p.Read("starts") == "0" && d.Read("starts") == "0" && d.Read("bits") == "2",
             "a key pressed while inactive stays inhibited when focus returns");
         p.Key("leftBracketKey", false); Advance();
-        d.Key("companion", true); d.Key("focus", false); Advance(2);
+        // A previously focused local game puts GameHasNoFocus above Driving.
+        d.Key("blur", true); d.Key("companion", true); d.Key("focus", false); Advance(2);
         p.Key("leftBracketKey", true); Advance(25);
         Check(d.Read("bits") == "10" && d.Read("hud").Contains("paused") &&
             d.Read("stroke") == p.Read("stroke") && d.Read("starts") == "1",
             "one press in the active window starts one stroke through the paired driver");
-        d.Key("focus", true); d.Key("companion", false); Advance(2);
+        d.Key("blur", false); d.Key("focus", true); d.Key("companion", false); Advance(2);
         Check(d.Read("bits") == "10" && d.Read("axes") == "stock" && p.Read("bits") == "2" && p.Read("axes") == "parked",
             "remote pull persists across refreshes with stock driver axes");
         blackout = true;

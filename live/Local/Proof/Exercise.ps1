@@ -89,9 +89,14 @@ function Test-FieldFocus($Pair,[ValidateSet('Host','Guest')][string]$Role) {
 function Test-FieldSelection($Pair,[string]$Role,[bool]$Walking) {
     if (!(Test-FieldRigs $Pair) -or !(Test-FieldFocus $Pair $Role) -or !(Test-FieldParked $Pair)) { return $false }
     $other=if ($Role -eq 'Guest') { 'Host' } else { 'Guest' }
-    if ($Pair[$other].relaying -isnot [bool] -or !$Pair[$other].relaying -or
-        $Pair[$other].peerWindow -isnot [bool] -or !$Pair[$other].peerWindow -or
-        $Pair[$other].underlyingMap -cne 'Driving' -or $Pair[$other].toolsActive -ne $false) { return $false }
+    $idle=$Pair[$other]
+    $maps=@($idle.maps)
+    $driving=($maps.Count -eq 1 -and $maps[0] -ceq 'Driving') -or
+        ($maps.Count -eq 2 -and $maps[0] -ceq 'GameHasNoFocus' -and $maps[1] -ceq 'Driving')
+    if ($idle.relaying -isnot [bool] -or !$idle.relaying -or
+        $idle.peerWindow -isnot [bool] -or !$idle.peerWindow -or !$driving -or
+        $idle.drivingMapActive -isnot [bool] -or !$idle.drivingMapActive -or
+        $idle.underlyingMap -cne $maps[0] -or $idle.toolsActive -ne $false) { return $false }
     $owner=$Pair[$Role].me
     foreach ($view in $Pair.Host,$Pair.Guest) {
         $onFoot=$Walking -and $view.me -eq $owner

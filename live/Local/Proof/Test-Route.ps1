@@ -116,6 +116,7 @@ try {
     $p.Guest.focus=$true; $p.Guest.paused=$false; $p.Guest.inputMap='Driving'
     $p.Host.focus=$false; $p.Host.paused=$true; $p.Host.inputMap='No focus'
     $p.Host.underlyingMap='Driving'; $p.Host.peerWindow=$true; $p.Host.toolsActive=$false
+    $p.Host.maps=@('Driving'); $p.Host.drivingMapActive=$true
     $p.Host.relaying=$false
     Assert-Route (!(Test-FieldSelection $p Guest $false)) 'parked background driver must be able to relay a peer stroke'
     $p.Host.relaying=$true
@@ -132,6 +133,12 @@ try {
     $p.Guest.inputMap='Pause'
     Assert-Route (!(Test-FieldFocus $p Guest)) 'a menu is open'
     $p.Guest.inputMap='Driving'
+    $p.Host.underlyingMap='GameHasNoFocus'
+    $p.Host.maps=@('GameHasNoFocus','Driving')
+    Assert-Route (Test-FieldSelection $p Guest $false) 'verified stock blur layer over the driver after switching'
+    $p.Host.maps=@('GameHasNoFocus','Pause','Driving')
+    Assert-Route (!(Test-FieldSelection $p Guest $false)) 'paused driver still has a lower driving map'
+    $p.Host.maps=@('Driving'); $p.Host.underlyingMap='Driving'
     $p.Host.cars[1].x=2000
     Assert-Route (!(Test-FieldSpawn $p)) 'intermediate guest spawn'
     $p.Host.cars[1].x=5

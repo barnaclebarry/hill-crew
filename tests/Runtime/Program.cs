@@ -80,8 +80,30 @@ internal static partial class Program
         // Leave the child mounted for the full pickup, clip, motor and release replay.
     }
 
+    private static void WindowMaps()
+    {
+        var keys = new UnityKeys();
+        const GameInput.Map blur = GameInput.Map.GameHasNoFocus, drive = GameInput.Map.Driving;
+        const GameInput.Map menu = GameInput.Map.LoadingScreen;
+        try
+        {
+            GameInput.Overlay = new[] { blur, drive };
+            Assert(keys.IsGameplay(false) && !keys.Active(false) && !keys.IsGameplay(true),
+                "paired driver relay can see through the stock blur map without reading background keys");
+            foreach (var stack in new[] { new[] { blur }, new[] { blur, menu },
+                new[] { blur, menu, drive }, new[] { menu, drive }, new[] { blur, drive, menu },
+                new[] { blur, GameInput.Map.UIWithCameraZoomAndOrbit } })
+            {
+                GameInput.Overlay = stack;
+                Assert(!keys.IsGameplay(false) && !keys.Active(false), "reject covered driving map " + string.Join(",", stack));
+            }
+        }
+        finally { GameInput.Overlay = null; }
+    }
+
     public static void Main()
     {
+        WindowMaps();
         Local.Object.Player = Local;
         WinchMounts();
         OverlandNetworkRunner.Instance.SpawnedCharacters.Add(Runner.LocalPlayer, Local.Object);

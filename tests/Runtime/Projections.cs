@@ -293,10 +293,11 @@ namespace Il2Cpp
     }
     public static class GameInput
     {
-        public enum Map { Driving, UIWithCameraZoomAndOrbit, LoadingScreen }
+        public enum Map { Driving, UIWithCameraZoomAndOrbit, LoadingScreen, GameHasNoFocus }
         public static Map CurrentMap = Map.Driving;
         public static bool Covered;
-        public static Map[] GetActiveMaps() => Covered ? new[] { Map.LoadingScreen, CurrentMap } : new[] { CurrentMap };
+        public static Map[] Overlay { get; set; }
+        public static Map[] GetActiveMaps() => Overlay ?? (Covered ? new[] { Map.LoadingScreen, CurrentMap } : new[] { CurrentMap });
         private static Guid map;
         public static bool IsMapActive(Map mode) => mode == CurrentMap;
         public static Guid PushMap(Map next, int priority)
