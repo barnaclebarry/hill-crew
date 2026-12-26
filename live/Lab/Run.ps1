@@ -1,14 +1,14 @@
 #Requires -Version 7.2
 <#
 Run actual Unity, MelonLoader, the release plugin and separate test assemblies.
-No Steam account, network or writable host mount is supplied. Tests stop at
-the engine boundary. Passing never implies signed-in play or two live clients.
+No Steam account, external network or writable host mount is supplied. Duo
+uses two players sharing only a private loopback network. No online session.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Engine','Boot')][string]$Suite='Engine',
+    [ValidateSet('Engine','Boot','Duo')][string]$Suite='Engine',
     [ValidateSet('batch','window')][string]$Mode='batch',
-    [ValidateRange(30,600)][int]$TimeoutSeconds=150,
+    [ValidateRange(30,600)][int]$TimeoutSeconds=210,
     [string]$GameDir,
     [switch]$Refresh,
     [switch]$RebuildImage,
@@ -21,7 +21,10 @@ if (!$IsWindows) { throw 'Use Docker Desktop with Linux containers on a Windows 
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $root=(Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
 $id=[guid]::NewGuid().ToString('N')
-$name="hillcrew-lab-$id"
+$duo=$Suite -eq 'Duo'
+if ($duo -and $Mode -eq 'window' -and !$PSBoundParameters.ContainsKey('TimeoutSeconds')) {
+    $TimeoutSeconds=480  # software rendering two displays is much slower than batch
+}
 $dir=Get-LabRun (Join-Path $root 'artifacts/live') $id
 $fixture=Join-Path $dir 'fixture'
 [void][IO.Directory]::CreateDirectory($fixture)
@@ -46,11 +49,12 @@ if ($cache.Contains(',') -or $fixture.Contains(',')) { throw 'Choose local paths
 
 # Separate output directories allow simultaneous builds of other revisions.
 $build=Join-Path $dir 'build'
-& (Join-Path $PSScriptRoot '../Engine/Build.ps1') -OutDir $build *>> $diag
+& (Join-Path $PSScriptRoot '../Engine/Build.ps1') -OutDir $build -Duo:$duo *>> $diag
 $plugin=Join-Path $build 'plugin/HillCrew.dll'
 & (Join-Path $root 'tools/Build-LiveProbe.ps1') -PluginPath $plugin -OutDir "$build/probe" *>> $diag
 $files=@($plugin,"$build/probe/HillCrew.LiveProbe.dll","$root/config/HillCrew.json","$PSScriptRoot/launch.sh")
-if ($Suite -eq 'Engine') { $files+="$build/HillCrew.EngineTests.dll" }
+if ($Suite -ne 'Boot') { $files+="$build/HillCrew.EngineTests.dll" }
+if ($duo) { $files+="$build/HillCrew.DuoTests.dll" }
 $digests=[ordered]@{}
 foreach ($file in $files) {
     $leaf=Split-Path $file -Leaf
@@ -58,75 +62,145 @@ foreach ($file in $files) {
     [IO.File]::Copy($file,$destination)
     $digests[$leaf]=Get-LabSha $destination
 }
-$engine=[int]($Suite -eq 'Engine')
-$argsList=@('create','--name',$name,'--network=none','--label',"hillcrew.run=$id",'--cap-drop=ALL',
-    '--security-opt=no-new-privileges','--cpus=6','--memory=9g','--pids-limit=768','--shm-size=512m',
-    '--mount',"type=bind,source=$cache,target=/snapshot,readonly",
-    '--mount',"type=bind,source=$fixture,target=/fixture,readonly",
-    '--env',"HILLCREW_LAB_RUN=$id",'--env',"HILLCREW_LAB_ENGINE=$engine",
-    '--pull','never',$imageId,'sh','/fixture/launch.sh',$Mode)
-$cid=docker @client @argsList
-if ($LASTEXITCODE -or $cid -cnotmatch '^[a-f0-9]{64}$') { throw 'Failed to create an isolated lab container.' }
-$observed=$false
-$startup=$timer.Elapsed.TotalSeconds
-try {
+$engine=[int]($Suite -ne 'Boot')
+
+function New-LabPlayer([int]$Index,[string]$Partner) {
+    $network=if ($Partner) { "container:$Partner" } else { 'none' }
+    $name="hillcrew-lab-$id"
+    $out=$dir
+    if ($Partner) { $name+='-guest'; $out=Join-Path $dir 'guest' }
+    $role=if ($duo) { $Index } else { 0 }
+    $argsList=@('create','--name',$name,"--network=$network",'--label',"hillcrew.run=$id",
+        '--cap-drop=ALL','--security-opt=no-new-privileges','--cpus=6','--memory=9g',
+        '--pids-limit=768','--shm-size=512m',
+        '--mount',"type=bind,source=$cache,target=/snapshot,readonly",
+        '--mount',"type=bind,source=$fixture,target=/fixture,readonly",
+        '--env',"HILLCREW_LAB_RUN=$id",'--env',"HILLCREW_LAB_ENGINE=$engine",
+        '--env',"HILLCREW_LAB_PEER=$role",'--pull','never',$imageId,'sh','/fixture/launch.sh',$Mode)
+    $cid=docker @client @argsList
+    if ($LASTEXITCODE -or $cid -cnotmatch '\A[a-f0-9]{64}\z') { throw 'Failed to create an isolated lab container.' }
+    # Register the immutable ID before any operation that might fail.
+    $players.Add([pscustomobject]@{Id=$cid; Folder=$out; Terminal=$false; Runtime=$null})
     $details=docker @client inspect $cid | ConvertFrom-Json | Select-Object -First 1
-    Assert-LabContainer $details $id
-    if ($details.Image -cne $imageId) { throw 'Image changed between prepare and launch.' }
+    Assert-LabContainer $details $id $Partner
+    if ($details.Id -cne $cid -or $details.Image -cne $imageId) { throw 'Player or image changed between prepare and launch.' }
     docker @client start $cid | Out-Null
     if ($LASTEXITCODE) { throw 'Container failed to start.' }
-    $file=if ($engine){'/lab/runs/engine/events.jsonl'}else{'/lab/runs/events.jsonl'}
-    $pattern=if ($engine){'engine-complete|engine-error|probe-error'}else{'plugin-loaded|probe-error'}
-    while ($timer.Elapsed.TotalSeconds-$startup -lt $TimeoutSeconds) {
-        # A terminal record ends polling. Only the full strict replay below awards credit.
-        & docker @client exec $cid grep -qE $pattern $file 2>$null
-        if (!$LASTEXITCODE) { $observed=$true; break }
-        if ((docker @client inspect --format '{{.State.Running}}' $cid) -ne 'true') { break }
+}
+
+function Save-LabPlayer($Player) {
+    $cid=$Player.Id
+    $out=$Player.Folder
+    [void][IO.Directory]::CreateDirectory($out)
+    docker @client logs $cid *> (Join-Path $out 'launcher.log')
+    $paths=[ordered]@{
+        'events.jsonl'='/lab/runs/events.jsonl'
+        'loader.log'='/lab/game/MelonLoader/Latest.log'
+        'unity.log'='/lab/runs/unity.log'
+        'wine.log'='/lab/runs/wine.log'
+    }
+    if ($engine) { $paths['engine/events.jsonl']='/lab/runs/engine/events.jsonl' }
+    if ($duo) { $paths['duo/events.jsonl']='/lab/runs/duo/events.jsonl' }
+    foreach ($relative in $paths.Keys) {
+        $to=Join-Path $out $relative
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
+        # A missing file receives no credit from the strict evidence reader.
+        & docker @client cp "$($cid):$($paths[$relative])" $to 2>$null
+    }
+    $Player.Runtime=docker @client inspect --format '{{json .State}}' $cid | ConvertFrom-Json
+    if ($LASTEXITCODE -or !$Player.Runtime) { throw 'Could not verify the player state.' }
+}
+
+$players=[Collections.Generic.List[object]]::new()
+$startup=$timer.Elapsed.TotalSeconds
+try {
+    New-LabPlayer 1
+    if ($duo) { New-LabPlayer 2 $players[0].Id }
+    $paths=@('/lab/runs/events.jsonl')
+    $pattern='plugin-loaded|probe-error'
+    if ($engine) {
+        $paths+='/lab/runs/engine/events.jsonl'
+        $pattern='engine-complete|engine-error|probe-error'
+    }
+    if ($duo) {
+        $paths+='/lab/runs/duo/events.jsonl'
+        $pattern='duo-complete|duo-error|engine-error|probe-error|"pass":false'
+    }
+    :watch while ($timer.Elapsed.TotalSeconds-$startup -lt $TimeoutSeconds) {
+        foreach ($player in $players) {
+            if ($player.Terminal) { continue }
+            $cid=$player.Id
+            # Only the strict replays below award credit. Stop both on a reported failure.
+            & docker @client exec $cid grep -qE $pattern @paths 2>$null
+            if (!$LASTEXITCODE) {
+                $player.Terminal=$true
+                if ($duo) {
+                    & docker @client exec $cid grep -qE '"pass":false' @paths 2>$null
+                    if (!$LASTEXITCODE) { break watch }
+                }
+                continue
+            }
+            if ((docker @client inspect --format '{{.State.Running}}' $cid) -ne 'true') { break watch }
+        }
+        if ($players.Terminal -notcontains $false) { break }
         Start-Sleep -Milliseconds 950
     }
-    docker @client logs $cid *> (Join-Path $dir 'launcher.log')
-    # Single files limit diagnostics to the private output directory.
-    foreach ($pair in @(
-        @('/lab/runs/events.jsonl','events.jsonl'),
-        @('/lab/runs/engine/events.jsonl','engine/events.jsonl'),
-        @('/lab/game/MelonLoader/Latest.log','loader.log'),
-        @('/lab/runs/unity.log','unity.log'),
-        @('/lab/runs/wine.log','wine.log')
-    )) {
-        $to=Join-Path $dir $pair[1]
-        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
-        & docker @client cp "$($cid):$($pair[0])" $to 2>$null
-    }
-    $runtime=docker @client inspect --format '{{json .State}}' $cid | ConvertFrom-Json
-    if ($LASTEXITCODE -or !$runtime) { throw 'Could not verify the player state.' }
+    foreach ($player in $players) { Save-LabPlayer $player }
 } finally {
-    # Only the immutable container ID returned by this invocation is eligible.
-    $own=docker @client inspect --format '{{index .Config.Labels "hillcrew.run"}}' $cid
-    if ($LASTEXITCODE -or $own -cne $id) { throw 'Lab identity changed. Review the local run.' }
-    docker @client rm --force $cid | Out-Null
-    if ($LASTEXITCODE) { throw 'Lab cleanup failed.' }
+    # The guest borrows the first player's loopback. Retire that guest first.
+    $cleanupFailed=$false
+    for ($i=$players.Count-1; $i -ge 0; --$i) {
+        $cid=$players[$i].Id
+        $own=docker @client inspect --format '{{index .Config.Labels "hillcrew.run"}}' $cid
+        if ($LASTEXITCODE -or $own -cne $id) { $cleanupFailed=$true; continue }
+        docker @client rm --force $cid | Out-Null
+        if ($LASTEXITCODE) { $cleanupFailed=$true }
+    }
+    if ($cleanupFailed) { throw 'Lab identity check or cleanup failed. Review the local run.' }
 }
-$reports=@(Get-LabResult $id $dir Boot)
-if ($engine) { $reports+=Get-LabResult $id $dir Engine }
-$outcome=Get-LabOutcome $reports.Status $observed $runtime
+
+$reports=@()
+$outcomes=@()
+foreach ($player in $players) {
+    $checks=@(Get-LabResult $id $player.Folder Boot)
+    if ($engine) { $checks+=Get-LabResult $id $player.Folder Engine }
+    if ($duo) {
+        foreach ($check in $checks) { $check | Add-Member -NotePropertyName Player -NotePropertyValue ($outcomes.Count+1) }
+    }
+    $reports+=$checks
+    $outcomes+=Get-LabOutcome $checks.Status $player.Terminal $player.Runtime
+}
+$pairStatus=''
+if ($duo) {
+    $pair=Get-LabResult $id $dir Duo
+    $reports+=$pair
+    $pairStatus=$pair.Status
+}
+$outcome=Get-LabSummaryOutcome $outcomes $pairStatus
 $state=$outcome.State
 $summary=[ordered]@{
-    run=$id; state=$state; mode=$Mode; build='27598189'; elapsedSeconds=[math]::Round($timer.Elapsed.TotalSeconds,2)
-    reason=$outcome.Reason; playerExit=$outcome.ExitCode
+    run=$id; state=$state; mode=$Mode; suite=$Suite; players=$players.Count; build='27598189'; elapsedSeconds=[math]::Round($timer.Elapsed.TotalSeconds,2)
+    reason=$outcome.Reason; playerExit=$outcome.ExitCode; exitedPlayer=$outcome.ExitedPlayer
     startupSeconds=[math]::Round($startup,2); image=$imageId; files=$digests; evidence=$reports
-    signedIn='UNRUN'; twoPC='UNRUN'
+    signedIn='UNRUN'; twoPC='UNRUN'; online='UNRUN'; stockCable='UNRUN'
 }
 Set-LabFile (Join-Path $dir 'summary.json') ($summary|ConvertTo-Json -Depth 10 -Compress)
 if ($Json) { $summary | ConvertTo-Json -Depth 10 -Compress }
 else {
     foreach ($result in $reports) {
-        $row=$result.Trials[0]
-        "$($result.Status) $($result.Suite) events=$($row.Events) ms=$($row.LastMs) $($row.Problem)".TrimEnd()
-        if ($row.Failed.Count) { "  failed $($row.Failed -join ' ')" }
-        if ($row.Missing.Count) { "  unrun $($row.Missing -join ' ')" }
+        foreach ($row in $result.Trials) {
+            $role=if ($result.Player) { "P$($result.Player)" } else { $row.Role }
+            "$($row.Status) $($result.Suite) $role events=$($row.Events) ms=$($row.LastMs) $($row.Problem)".TrimEnd()
+            if ($row.Failed.Count) { "  failed $($row.Failed -join ' ')" }
+            if ($row.Missing.Count) { "  unrun $($row.Missing.Count) starting at $($row.Missing[0])" }
+        }
+        if ($result.Problem) { "  $($result.Suite) $($result.Problem)" }
+    }
+    if ($duo -and $pair.Status -ceq 'PASS') {
+        "Duo | both drivers | $($pair.Packets) exchanged | $($pair.Poses) poses | $($pair.Dropped) deliberately dropped | online and stock cable UNRUN"
     }
     if ($state -ne 'PASS') {
-        $code=if ($null -ne $outcome.ExitCode) { " exit=$($outcome.ExitCode)" } else { '' }
+        $code=if ($null -ne $outcome.ExitCode) { " P$($outcome.ExitedPlayer) exit=$($outcome.ExitCode)" } else { '' }
         "Lab reason=$($outcome.Reason)$code"
     }
     "$state in $($summary.elapsedSeconds)s. Private diagnostics in artifacts/live/$id/"

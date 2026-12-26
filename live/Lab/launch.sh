@@ -5,7 +5,8 @@ set -eu
 umask 077
 mkdir -p "$XDG_RUNTIME_DIR" /lab/runs /lab/game/Mods /lab/game/UserData
 chmod 700 "$XDG_RUNTIME_DIR"
-export DISPLAY=:93
+# Linux abstract X11 sockets are visible across a shared loopback namespace.
+if [ "${HILLCREW_LAB_PEER:-0}" = "2" ]; then export DISPLAY=:94; else export DISPLAY=:93; fi
 Xvfb "$DISPLAY" -screen 0 1100x720x24 -nolisten tcp >/lab/runs/xserver.log 2>&1 &
 for i in $(seq 1 50); do
     xdpyinfo >/dev/null 2>&1 && break
@@ -35,12 +36,31 @@ if [ "${HILLCREW_LAB_ENGINE:-0}" = "1" ]; then
     mkdir /lab/runs/engine
     printf %s "$HILLCREW_LAB_RUN" > /lab/runs/engine/armed.txt
 fi
+case "${HILLCREW_LAB_PEER:-0}" in
+    0) ;;
+    1|2)
+        test "$HILLCREW_LAB_ENGINE" = 1
+        # No host network, published port or other player data is needed.
+        test "$(ls /sys/class/net)" = lo
+        cp /fixture/HillCrew.DuoTests.dll Mods/
+        mkdir /lab/runs/duo
+        printf %s "$HILLCREW_LAB_RUN" > /lab/runs/duo/armed.txt
+        ;;
+    *) exit 64 ;;
+esac
 cp /fixture/HillCrew.json UserData/
 printf %s "$HILLCREW_LAB_RUN" > /lab/runs/armed.txt
 export HILLCREW_LAB_DIR='Z:\lab\runs'
 echo fixture-ready
 case "$1" in
-    window) set -- -force-d3d11 -screen-width 960 -screen-height 540 -screen-fullscreen 0 ;;
+    window)
+        export LP_NUM_THREADS=4
+        if [ "${HILLCREW_LAB_PEER:-0}" = 0 ]; then
+            set -- -force-d3d11 -screen-width 960 -screen-height 540 -screen-fullscreen 0
+        else
+            set -- -force-d3d11 -screen-width 640 -screen-height 360 -screen-fullscreen 0
+        fi
+        ;;
     batch) set -- -batchmode -nographics ;;
     *) exit 64 ;;
 esac
@@ -51,4 +71,7 @@ wine './over the hill.exe' "$@" -noaudio -logFile 'Z:\lab\runs\unity.log' \
     >/lab/runs/wine.log 2>&1
 code=$?
 printf 'player-exit %s\n' "$code"
+if [ -r /sys/fs/cgroup/memory.events ]; then
+    grep -E '^(max|oom|oom_kill) ' /sys/fs/cgroup/memory.events || true
+fi
 exit "$code"

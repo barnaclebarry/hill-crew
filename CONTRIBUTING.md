@@ -33,7 +33,9 @@ Use [one coordinator and up to five workers](docs/TEAM.md) when changes have ind
 | Check every managed suite, the installer and release bundle | `./tools/Invoke-CI.ps1 -Slice Package` |
 | Check test harnesses, evidence, safety and team workflow | `./tools/Invoke-CI.ps1 -Slice Fixtures` |
 | Both jobs in a bounded local worker pool | `./tools/Invoke-CI.ps1` |
-| Full CI and a fresh cached Unity trial together on a prepared developer PC | `./tools/Test-Candidate.ps1 -RunLab` |
+| Two managed processes playing both driver roles through the mod on Windows | `./live/Duo/Test.ps1` |
+| [Two game instances on one PC](live/Duo/README.md) with a private loopback connection | `./live/Lab/Run.ps1 -Suite Duo` |
+| Full CI and a fresh two-player Unity trial on a prepared developer PC | `./tools/Test-Candidate.ps1 -RunLab` |
 
 Choose a module from Callbacks, Foot, Hooks, Host, Linked, Net, Runtime, Seats or Winch. The local default caps concurrency at eight workers. Set `$env:HILLCREW_JOBS` from 1 to 10 for the current shell. Each invocation writes per-process logs under `artifacts/parallel/`. Use different worktrees for simultaneous builds. Hosted Package and Fixtures start independently on Windows. Either failing or skipping blocks the required PR check and deployment. A push check has a different name so it cannot satisfy PR protection.
 

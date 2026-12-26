@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([string]$PluginPath,[string]$OutDir)
+param([string]$PluginPath,[string]$OutDir,[switch]$Duo)
 $ErrorActionPreference='Stop'
 & (Join-Path $PSScriptRoot '../Probe/Build-Environment.ps1') {
     if (!$OutDir) { $OutDir=Join-Path $root 'artifacts/live/engine' }
@@ -15,4 +15,9 @@ $ErrorActionPreference='Stop'
     $project=Join-Path $root 'live/Engine/HillCrew.EngineTests.csproj'
     & $sdk build $project @options "-p:BaseIntermediateOutputPath=$obj/cases/" "-p:PluginPath=$plugin" -o $OutDir
     if ($LASTEXITCODE -or ![IO.File]::Exists((Join-Path $OutDir 'HillCrew.EngineTests.dll'))) { throw 'Engine fixture compile failed.' }
+    if ($Duo) {
+        $project=Join-Path $root 'live/Duo/HillCrew.DuoTests.csproj'
+        & $sdk build $project @options "-p:BaseIntermediateOutputPath=$obj/duo/" "-p:PluginPath=$plugin" -o $OutDir
+        if ($LASTEXITCODE -or ![IO.File]::Exists((Join-Path $OutDir 'HillCrew.DuoTests.dll'))) { throw 'Duo fixture compile failed.' }
+    }
 }

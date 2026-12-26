@@ -28,10 +28,21 @@ function Assert-LabSnapshot([string]$Cache) {
     }
     if ($files.Count) { throw 'Missing snapshot inputs.' }
 }
-function Assert-LabContainer($Info,[string]$Id) {
+function Assert-LabContainer($Info,[string]$Id,[string]$LoopbackOf) {
+    # Only the second player may share the freshly inspected first player's
+    # network namespace. That namespace is created with --network=none.
+    $name = "/hillcrew-lab-$Id"
+    $network = 'none'
+    if ($LoopbackOf) {
+        if ($LoopbackOf -cnotmatch '\A[a-f0-9]{64}\z' -or $Info.Id -ceq $LoopbackOf) {
+            throw 'Missing or invalid isolated partner.'
+        }
+        $name += '-guest'
+        $network = "container:$LoopbackOf"
+    }
     if ($Id -cnotmatch '\A[a-f0-9]{32}\z' -or $Info.Config.Labels.'hillcrew.run' -cne $Id -or
-        $Info.Name -cne "/hillcrew-lab-$Id" -or $Info.Config.User -cne '10001:10001' -or
-        $Info.HostConfig.NetworkMode -cne 'none' -or $Info.HostConfig.Privileged -or
+        $Info.Name -cne $name -or $Info.Config.User -cne '10001:10001' -or
+        $Info.HostConfig.NetworkMode -cne $network -or $Info.HostConfig.Privileged -or
         $Info.HostConfig.CapDrop -notcontains 'ALL' -or $Info.HostConfig.SecurityOpt -notcontains 'no-new-privileges' -or
         $Info.Mounts.Count -ne 2 -or $Info.Mounts.Destination -notcontains '/snapshot' -or
         $Info.Mounts.Destination -notcontains '/fixture' -or @($Info.Mounts|Where-Object {$_.RW -or $_.Type -ne 'bind'}).Count) {
@@ -39,14 +50,29 @@ function Assert-LabContainer($Info,[string]$Id) {
     }
 }
 function Get-LabResult([string]$Run,[string]$Directory,[string]$Suite) {
-    $relative=if ($Suite -eq 'Engine') {'engine/events.jsonl'} else {'events.jsonl'}
+    $relative=switch ($Suite) {
+        Engine { 'engine/events.jsonl' }
+        Duo { 'duo/events.jsonl' }
+        default { 'events.jsonl' }
+    }
     $path=Join-Path $Directory $relative
-    $report=& (Join-Path $PSScriptRoot '../Evidence/Read.ps1') -Path $path -Run $Run -Suite $Suite -Json
+    $extra=@{}
+    $trials=1
+    if ($Suite -eq 'Duo') {
+        $extra.PeerPath=Join-Path $Directory 'guest/duo/events.jsonl'
+        $trials=2
+    }
+    $report=& (Join-Path $PSScriptRoot '../Evidence/Read.ps1') -Path $path -Run $Run -Suite $Suite -Json @extra
     $rc=$LASTEXITCODE
     $summary=$report|ConvertFrom-Json
     $expected=@('PASS','FAIL','UNRUN')
     if ($rc -notin 0,1,2 -or !$summary -or $summary.Suite -cne $Suite -or
-        $expected[$rc] -cne $summary.Status -or $summary.Trials.Count -ne 1) { throw 'Invalid evidence reader response.' }
+        $expected[$rc] -cne $summary.Status -or $summary.Trials.Count -ne $trials) { throw 'Invalid evidence reader response.' }
+    if ($Suite -eq 'Duo' -and $summary.Status -ceq 'PASS' -and
+        $summary.PluginSHA256 -cne (Get-LabSha (Join-Path $Directory 'fixture/HillCrew.dll'))) {
+        $summary.Status='FAIL'
+        $summary.Problem='staged-plugin-mismatch'
+    }
     return $summary
 }
 
@@ -59,8 +85,8 @@ function Get-LabOutcome([string[]]$Results,[bool]$Terminal,$Runtime) {
     }
     $reason = if ($Runtime.OOMKilled) { 'out-of-memory' }
         elseif (!$Runtime.Running) { 'player-exited' }
-        elseif (!$Terminal) { 'timeout' }
         elseif ($Results -ccontains 'FAIL') { 'check-failed' }
+        elseif (!$Terminal) { 'timeout' }
         elseif ($Results -ccontains 'UNRUN') { 'missing-evidence' }
         else { 'complete' }
     $state = if ($Results -ccontains 'FAIL') { 'FAIL' }
@@ -69,4 +95,27 @@ function Get-LabOutcome([string[]]$Results,[bool]$Terminal,$Runtime) {
         else { 'UNRUN' }
     $code = if (!$Runtime.Running) { [int]$Runtime.ExitCode } else { $null }
     [pscustomobject]@{ State=$state; Reason=$reason; ExitCode=$code }
+}
+
+# Keep the strictest verdict. An exited player explains a peer's socket failure or timeout.
+function Get-LabSummaryOutcome([object[]]$Outcomes,[string]$PairStatus) {
+    if ($Outcomes.Count -notin 1,2 -or ($Outcomes.Count -eq 1 -and $PairStatus) -or
+        ($Outcomes.Count -eq 2 -and $PairStatus -cnotin 'PASS','FAIL','UNRUN')) { throw 'Invalid player results.' }
+    $states=@($Outcomes.State)
+    if ($PairStatus) { $states+=$PairStatus }
+    if (@($states | Where-Object { $_ -cnotin 'PASS','FAIL','UNRUN' }).Count) { throw 'Invalid player verdict.' }
+    $state=if ($states -ccontains 'FAIL') { 'FAIL' } elseif ($states -ccontains 'UNRUN') { 'UNRUN' } else { 'PASS' }
+    $reason=if ($state -ceq 'FAIL') { 'check-failed' } elseif ($state -ceq 'UNRUN') { 'missing-evidence' } else { 'complete' }
+    $summary=[pscustomobject]@{ State=$state; Reason=$reason; ExitCode=$null; ExitedPlayer=$null }
+    for ($i=0; $i -lt $Outcomes.Count; $i++) {
+        $row=$Outcomes[$i]
+        if ($row.Reason -cin 'out-of-memory','player-exited') {
+            $summary.Reason=$row.Reason
+            $summary.ExitCode=$row.ExitCode
+            $summary.ExitedPlayer=$i+1
+            break
+        }
+        if ($row.Reason -ceq 'timeout' -and $state -ceq 'UNRUN') { $summary.Reason='timeout' }
+    }
+    return $summary
 }

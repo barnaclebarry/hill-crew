@@ -1,6 +1,6 @@
 # Hill Crew live regression
 
-The fastest loop runs the current mod against an observed solo route. Use the more expensive real game checks when the change depends on Unity, input, a particular vehicle or another player. All commands below run from a trusted Windows x64 Git checkout using PowerShell 7.2 or later.
+For co-op changes, the [Duo fixture](Duo/README.md) runs two independent copies of the game on one PC. For solo changes, the fastest loop runs the current mod against the previously observed trip. All commands below run from a trusted Windows x64 Git checkout using PowerShell 7.2 or later.
 
 ## Choose the smallest useful test
 
@@ -10,7 +10,8 @@ The fastest loop runs the current mod against an observed solo route. Use the mo
 | Runtime integration or controls | `./Build.ps1 -Suite Runtime` | Engine keyboard checks and supervised Solo with a free hook |
 | Character, collision, passenger pose or line renderer | `./Build.ps1 -Suite Foot`, `Seats` or `Hooks` | Engine, then Solo for world-dependent behavior |
 | Winch inputs, stop, timeout or release | `./Build.ps1 -Suite Winch` and `Linked` | Engine for input bits, passive Rigging with a real attached stock cable for rope motion |
-| Co-op, ownership, passenger controls or consent | `./Build.ps1 -Suite Linked` | Passive Paired with two PCs, then swap the driver |
+| Co-op logic, passenger controls, consent or link recovery | `./live/Duo/Test.ps1` or `./Build.ps1 -Suite Linked` | `./live/Lab/Run.ps1 -Suite Duo` runs both driver assignments automatically |
+| Actual online joining, vehicle replication, framework delivery or remote field controls | `./live/Lab/Run.ps1 -Suite Duo` for mod logic | Passive Paired with two PCs, then swap the driver |
 | Observer, cleanup, CI or installer | `./tools/Invoke-CI.ps1 -Slice Fixtures` or `-Slice Package` | Repeat affected live steps for changes to actual game interaction |
 
 ### Fast loop without Steam
@@ -36,7 +37,7 @@ Prepare once on a development PC with a local Docker Desktop Linux engine, enoug
 ./live/Lab/Run.ps1
 ```
 
-The first run builds a local image. Each trial verifies the cached inventory, builds in isolated output folders, runs the actual Unity player with the production DLL and separate test assemblies, then removes its own container. Only the cache and fixture mount read-only. The player gets no network, Steam credentials, normal saves or other gameplay mods. The engine fixture uses owned test geometry and IL2CPP input values. Startup stops at the account boundary. A loaded game world and physics on an attached cable require separate tests.
+The first run builds a local image. Each trial verifies the cached inventory, builds in isolated output folders, runs the actual Unity player with the production DLL and separate test assemblies, then removes its own containers. The cache and fixture mount read-only. The player has no external network, Steam credentials, normal saves or other gameplay mods. Duo gives both isolated processes the same private loopback network. The engine fixture uses owned test geometry and IL2CPP input values. Startup stops at the account boundary. A loaded game world and physics on an attached cable require separate tests.
 
 The cache under `%LOCALAPPDATA%\HillCrew\Lab` is independent of the game's current Mods and UserData folders. Use `-Refresh` only to deliberately recapture the supported build while closed. Keep using the existing snapshot if MelonLoader or Wheel Tuning is removed. After a game update treat the old cache as evidence only for the old build. Use `-RebuildImage` after changing the image definition.
 
@@ -48,10 +49,11 @@ Once the cache and local image are prepared, use a clean, reviewed commit and ru
 ./tools/Test-Candidate.ps1 -RunLab
 ```
 
-This runs the full CI suite and a fresh, isolated Unity trial concurrently. It compares the release DLL with the one actually staged in the lab and checks the Git revision before and after. It prints one summary line. Add `-Json` for a machine-readable result. It requires the existing private cache and stays out of signed-in Steam. The hosted fixture job tests the result checks using synthetic inputs only.
+This runs full CI alongside the two-player Unity lab. It requires both Boot and Engine runs plus the [Duo route](Duo/README.md) and verifies both plugin hashes against the package. It checks the Git revision before and after. Add `-Json` for one machine-readable summary or `-SinglePlayer` for the lighter one-player lab. Neither mode touches signed-in Steam. Hosted CI exercises the route in two managed processes and tests the scoring rules using synthetic inputs.
 
 | Command | Result |
 |---|---|
+| `./live/Lab/Run.ps1 -Suite Duo` | Two copies of the game, two independent keyboards, a private connection and both driving roles |
 | `./live/Lab/Run.ps1 -Suite Boot` | Check the probe, a Unity frame and the loaded plugin |
 | `./live/Lab/Run.ps1` | Boot plus 26 checks for the virtual keyboard, winch inputs, avatar, wall, seat and hook |
 | `./live/Lab/Run.ps1 -Mode window` | Same checks on an isolated virtual display with software rendering |

@@ -29,6 +29,7 @@ Solo, Rigging and the paired suites require Observe on each participating machin
 | PairedRigging | Driver tree clip, driver consent, reel in, pay out, stop and detach. Guest pickup and cancel. |
 | Paired | Both paired suites in the same trial. |
 | Engine | Separate engine file with all 26 engine checks described below. |
+| Duo | Two separate [Duo streams](../Duo/README.md#evidence-and-diagnosis) from the same local run. Check reciprocal instance IDs, plugin, 60 ordered checks each, tick offsets, traffic counts and two matching transmission digests. |
 
 For a pair, assign both peers **one shared fresh run token** in separate private launch directories. The five-field schema has no other trial key. Supply the driver with `-Path` and the guest with `-PeerPath`. Logs must differ, carry the expected token throughout and report matching plugin versions. Each peer must earn its own checks. Clocks are process-local. Use a new token for a second trial with roles reversed.
 

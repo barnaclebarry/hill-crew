@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <LangVersion>10</LangVersion>
+    <DefineConstants>$(DefineConstants);CREW_LOADER_TEST</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs;../DuoTrip.cs;../Link/*.cs;../Rig/*.cs;../World/*.cs;../../../tests/Foot/UnityFixture.cs" />
+    <Reference Include="HillCrew" HintPath="$(PluginPath)" />
+  </ItemGroup>
+</Project>

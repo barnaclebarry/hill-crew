@@ -21,13 +21,14 @@ namespace UnityEngine
     public static partial class Physics
     {
         public static float Depth;
+        public static Func<float> GroundHeight = () => 0;
         public static float? WallZ;
         public static bool Obstacle,Submerged,MovingFloor;
         public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit,
             float distance, int mask, QueryTriggerInteraction triggers)
         {
             bool river=mask==16 && triggers==QueryTriggerInteraction.Collide;
-            var point=new Vector3(origin.x,river ? Depth : 0,origin.z);
+            var point=new Vector3(origin.x,river ? Depth : GroundHeight(),origin.z);
             hit=new RaycastHit(point,new Vector3(0,1,0),MovingFloor ? new object() : null);
             return (river ? Depth>0 : triggers==QueryTriggerInteraction.Ignore && (mask&20)==0) &&
                 direction.y==-1 && origin.y-point.y>=0 && origin.y-point.y<distance;
@@ -39,7 +40,8 @@ namespace UnityEngine
     }
     public class Object
     {
-        public bool Dead;
+        public bool Dead, Kept;
+        public static void DontDestroyOnLoad(Object item) => item.Kept = true;
         public static implicit operator bool(Object obj) => obj!=null && !obj.Dead;
         public static void Destroy(Object obj)
         {
