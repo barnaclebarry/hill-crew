@@ -15,7 +15,7 @@ public sealed class NativeWinchPort : IWinchPort
     private readonly Func<Truck, object?> resolve;
     private readonly Func<object, uint?>? portableIdentity;
     private readonly record struct Endpoints(int? Mount, Vec LocalSocket, Vec Anchor, bool? Fixed, uint ObjectId, int? Body);
-    private readonly record struct Selection(int? Mount, Vec LocalSocket, Target Target, long Deadline, int? Body);
+    private readonly record struct Selection(int? Mount, Vec LocalSocket, Target Target, long Deadline);
     private readonly record struct Cable(uint Id, Endpoints Ends, bool Matched, long ReleasingUntil = 0);
     private readonly Dictionary<Truck, Cable> active = new();
     private readonly Dictionary<Truck, Selection> pending = new();
@@ -134,7 +134,7 @@ public sealed class NativeWinchPort : IWinchPort
                 ? Endpoint(Live.Call(winch.GetType(), "ToWorld", body, Live.Vector(anchor))) : null;
             bool matched = pending.Remove(truck, out selection) && world is Vec point &&
                 ends.Mount.HasValue && ends.Mount == selection.Mount &&
-                selection.Body == bodyId && objectId == selection.Target.ObjectId &&
+                objectId == selection.Target.ObjectId &&
                 HookPoints.Distance(socket, selection.LocalSocket) <= HookPoints.MatchTolerance &&
                 HookPoints.Distance(point, selection.Target.World) <= HookPoints.MatchTolerance;
             previous = new(++serial, ends, matched);
@@ -196,17 +196,13 @@ public sealed class NativeWinchPort : IWinchPort
         var body = Live.Get(winch, "carRigidbody");
         var localPoint = Live.Alive(body) ? Live.Call(winch.GetType(), "ToLocal", body, origin) : null;
         if (Endpoint(localPoint) is not Vec local) return false;
-        int? anchorBody = null;
-        if (target.Kind == TargetKind.Portable)
-        {
-            var rigidbody = Live.Get(Live.Get(match.Native, "Collider"), "attachedRigidbody");
-            if (!Live.Alive(rigidbody) || (anchorBody = Mount(rigidbody)) == null) return false;
-        }
+        // The candidate collider is a child at the hook. Stock readback
+        // references the separate registered root at ground level.
         // In the stock game the selection screen handles the two Select*
         // notifications. An on-foot helper has no such screen. Submit the
         // same native anchor and body-local socket as its confirmation does.
         if (!Issue(winch, "AttachToAnchorPoint", match.Native, localPoint!)) return false;
-        pending[truck] = new(Mount(winch), local, anchor.At(target.Socket), Now + IssueTimeoutMs, anchorBody);
+        pending[truck] = new(Mount(winch), local, anchor.At(target.Socket), Now + IssueTimeoutMs);
         return true;
     }
 
