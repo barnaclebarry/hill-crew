@@ -32,7 +32,7 @@ try {
     $phase = 'Prepared local SDK, loader and framework caches required'
     $tools = & (Join-Path $PSScriptRoot 'ToolPath.ps1')
     foreach ($name in 'dotnet/dotnet.exe','dotnet-sdk-6.0.428-win-x64.zip','MelonLoader-0.7.3-x64.zip',
-                       'loader-0.7.3/MelonLoader.dll','JoofOTHFramework-1.2.0-hc1.zip') {
+                       'loader-0.7.3/MelonLoader.dll','JoofOTHFramework-1.2.0-hc2.zip') {
         if (![IO.File]::Exists((Join-Path $tools $name))) { throw $phase }
     }
 
