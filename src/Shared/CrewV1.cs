@@ -30,11 +30,12 @@ namespace HillCrew.V1
     public readonly record struct SeatPose(Truck Truck, int Seat, Vec World, Vec EulerDegrees);
     public readonly record struct ExitCheck(Truck Truck, int Seat, bool Safe, Vec Ground);
 
-    // Caller submits an intent. B assigns sender and sequence from the local context / transport.
-    // Ref is the pending request ID for Approve/Deny or current grant ID for motor commands.
+    // The connection supplies sender and sequence. The first motor press has
+    // Ref zero. Further commands identify that same continuous press.
     public readonly record struct Intent(ActionKind Kind, Truck Truck, int Seat = 0,
         Target Target = default, uint Ref = 0, uint Cable = 0);
     public readonly record struct Request(uint Epoch, int Sender, uint Sequence, Intent Intent);
+    // Retained for compatibility tests. No current session publishes this message.
     public readonly record struct Pending(uint Id, Request Request);
     public readonly record struct Decision(Request Request, bool Accepted, string Reason);
 

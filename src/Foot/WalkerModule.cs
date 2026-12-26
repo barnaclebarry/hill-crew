@@ -308,7 +308,7 @@ namespace HillCrew.Foot
                     !ExitSolver.Walkable(floor) || MathF.Abs(feet.Y-floor.Height)>ExitSolver.MaxStep ||
                     !ExitSolver.Supported(ground,feet with {Y=floor.Height}) ||
                     !ground.CanStand(feet,ExitSolver.Radius,ExitSolver.Height))
-                    throw new InvalidOperationException("Approved ground is unavailable here. Returning home.");
+                    throw new InvalidOperationException("No safe ground at this exit. Returning home.");
                 float yaw=0;
                 if (trucks.TryGetValue(state.Current,out var truck))
                     yaw=MathF.Atan2(feet.X-truck.Position.X,feet.Z-truck.Position.Z)*180/MathF.PI;

@@ -260,7 +260,7 @@ public sealed partial class HookModule : IModule
                     Drop(r.Sender, false);
                 break;
             case ActionKind.Clip:
-                // B grants permission. Only D can attach. Keep the line until native readback.
+                // The truck's input owner submits the stock attachment. Keep the line until native readback.
                 if (matching && carriers.ContainsKey(r.Sender))
                 {
                     awaiting = i;
