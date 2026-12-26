@@ -141,4 +141,65 @@ foreach ($case in $badRuns) {
     try { Assert-CrewFieldResult $field $revision $hash } catch { $refused=$true }
     if (!$refused) { throw "Unexpected field acceptance for $case" }
 }
-"PASS $($cases.Count+$mutations.Count+$badRuns.Count+3) synthetic candidate checks"
+# Match the signed-in run schema without a game or a personal account. A
+# connected pair or a moving slack cable must never get credit for recovery.
+$valid = $fieldData | ConvertTo-Json -Depth 5 | ConvertFrom-Json -AsHashtable
+$valid.Remove('route')
+$valid.rescue = @{
+    driver='Host'; operator='Guest'; truck=7; cable=1; socket=1; tree='PASS'; online='UNRUN'
+    passengerDrive=@{rideM=@{Host=3.0;Guest=3.1}; maxGapM=.01; returned=$true}
+    loadedWinch=@{controlDriftM=.001; detached=$true
+        reel=@{direction='Pulling';operation=1;activeSamples=9;peakTension=12000;fromM=7.59;toM=7.24;towardAnchorM=.2}
+        payout=@{direction='Extending';operation=2;activeSamples=6;peakTension=0;fromM=7.24;toM=7.9;towardAnchorM=0}}
+}
+Assert-CrewRescueResult $valid $revision $hash Host Drive
+$anchor = $valid | ConvertTo-Json -Depth 6 | ConvertFrom-Json -AsHashtable
+$anchor.rescue.driver='Guest'
+$anchor.rescue.operator='Host'
+$anchor.rescue.tree='UNRUN'
+$anchor.rescue.passengerDrive='UNRUN'
+$anchor.rescue.socket=2
+$anchor.rescue.portable=@{owner=3; item=17; anchor=80; place='PASS'; clip='PASS'; cancel='PASS'; repeat='unavailable'}
+Assert-CrewRescueResult $anchor $revision $hash Guest Anchor
+$badRescues=@(
+    { $r.operator='Host' }
+    { $r.driver='Guest' }
+    { $r.online='PASS' }
+    { $r.socket=0 }
+    { $r.cable=0 }
+    { $r.tree='UNRUN' }
+    { $r.passengerDrive.returned=$false }
+    { $r.passengerDrive.rideM.Guest=.4 }
+    { $r.loadedWinch.detached='false' }
+    { $r.loadedWinch.reel.peakTension=0 }
+    { $r.loadedWinch.reel.towardAnchorM=.01 }
+    { $r.loadedWinch.reel.toM=7.58 }
+    { $r.loadedWinch.reel.fromM=[double]::NaN }
+    { $r.loadedWinch.payout.activeSamples=1 }
+    { $r.loadedWinch.payout.direction='Pulling' }
+    { $r.loadedWinch.payout.operation=1 }
+    { $r.loadedWinch.payout.fromM=7.5 }
+    { $r.loadedWinch.payout.toM=7.25 }
+    { $r.loadedWinch.controlDriftM=.1 }
+)
+$badAnchors=@(
+    { $r.portable.anchor=0 }
+    { $r.portable.cancel='UNRUN' }
+    { $r.portable.place='UNRUN' }
+    { $r.portable.clip='UNRUN' }
+    { $r.portable.repeat='available' }
+    { $r.passengerDrive='PASS' }
+    { $r.Remove('portable') }
+)
+foreach ($until in 'Drive','Anchor') {
+    $sample,$driver,$errors = if ($until -eq 'Drive') { $valid,'Host',$badRescues } else { $anchor,'Guest',$badAnchors }
+    foreach ($case in $errors) {
+        $field = $sample | ConvertTo-Json -Depth 6 | ConvertFrom-Json -AsHashtable
+        $r = $field.rescue
+        . $case
+        $refused=$false
+        try { Assert-CrewRescueResult $field $revision $hash $driver $until } catch { $refused=$true }
+        if (!$refused) { throw "Unexpected $until acceptance for $case" }
+    }
+}
+"PASS $($cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+5) synthetic candidate checks"

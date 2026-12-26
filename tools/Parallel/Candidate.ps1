@@ -9,13 +9,21 @@ function Assert-CrewTrial($Trial,[int]$Count) {
 
 # Accept only the complete exercise on the same production binary. An initial
 # connection, focus-only check or saved comparison earns no route credit.
-function Assert-CrewFieldResult($Field,$Revision,$FixtureHash) {
+function Assert-CrewPair($Field,$Revision,$FixtureHash) {
     Set-StrictMode -Version Latest
     if ($Field.status -cne 'PASS' -or $Field.revision -cne $Revision -or $Field.plugin -ine $FixtureHash -or
         $Field.area -cne 'R1A1_Valley' -or $Field.dynamicBodies -ne 2 -or $Field.savesAndMods -cne 'unchanged' -or
         $Field.cloudCacheChanges -ne 0 -or $Field.screenSettingsRestored -lt 1) { throw 'Field run or cleanup mismatch.' }
+    foreach ($flag in $Field.loopback,$Field.crew,$Field.input) {
+        if ($flag -isnot [bool] -or !$flag) { throw 'Missing field connection.' }
+    }
+}
+
+function Assert-CrewFieldResult($Field,$Revision,$FixtureHash) {
+    Set-StrictMode -Version Latest
+    Assert-CrewPair $Field $Revision $FixtureHash
     $route=$Field.route
-    foreach ($flag in $Field.loopback,$Field.crew,$Field.input,$route.directBoarding,
+    foreach ($flag in $route.directBoarding,
              $route.passengerCannotDrive,$route.hookPickupCancel,$route.returnHome) {
         if ($flag -isnot [bool] -or !$flag) { throw 'Missing field checkpoint.' }
     }
@@ -85,4 +93,49 @@ function Get-CrewCandidateResult($Revision,$Build,$Lab,$FixtureHash,[switch]$Duo
         $result.dropped=$pair.Dropped
     }
     return [pscustomobject]$result
+}
+
+# Validate physical outcomes even if a summarized run claims PASS. Hardware IDs
+# and private traces stay on the field machine. Only the short metrics leave it.
+function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
+        [ValidateSet('Host','Guest')][string]$Driver,[ValidateSet('Drive','Anchor')][string]$Until) {
+    Set-StrictMode -Version Latest
+    Assert-CrewPair $Field $Revision $FixtureHash
+    $r = $Field.rescue
+    $walker = if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
+    if ($r.driver -cne $Driver -or $r.operator -cne $walker -or $r.online -cne 'UNRUN' -or
+        $r.truck -lt 1 -or $r.cable -lt 1 -or $r.socket -lt 1) { throw 'Wrong crew or missing physical attachment.' }
+    $load = $r.loadedWinch
+    $pull = $load.reel
+    $pay = $load.payout
+    $metrics = @($load.controlDriftM, $pull.peakTension, $pull.towardAnchorM)
+    foreach ($stroke in $pull,$pay) {
+        $metrics += @($stroke.activeSamples, $stroke.operation, $stroke.fromM, $stroke.toM)
+        if ($stroke.activeSamples -lt 2 -or $stroke.operation -lt 1 -or $stroke.fromM -le 0 -or $stroke.toM -le 0) {
+            throw 'Missing active stroke or cable length.'
+        }
+    }
+    if ($Until -eq 'Drive') {
+        $ride = $r.passengerDrive
+        $metrics += @($ride.rideM.Host, $ride.rideM.Guest, $ride.maxGapM)
+        if ($r.tree -cne 'PASS' -or $ride.returned -isnot [bool] -or !$ride.returned -or
+            $ride.rideM.Host -lt 2 -or $ride.rideM.Guest -lt 2 -or $ride.maxGapM -gt 1.5) {
+            throw 'Passenger drive or tree evidence missing.'
+        }
+    } else {
+        $p = $r.portable
+        if ($r.tree -cne 'UNRUN' -or $r.passengerDrive -cne 'UNRUN' -or $p.cancel -cne 'PASS' -or
+            $p.place -cne 'PASS' -or $p.clip -cne 'PASS' -or $p.repeat -cne 'unavailable' -or
+            $p.item -lt 1 -or $p.anchor -lt 1 -or $p.owner -lt 1) { throw 'Portable placement or reuse missing.' }
+    }
+    foreach ($number in $metrics) {
+        if ($number -isnot [ValueType] -or $number -is [bool] -or ![double]::IsFinite($number) -or $number -lt 0) {
+            throw 'Invalid recovery measurement.'
+        }
+    }
+    if ($load.detached -isnot [bool] -or !$load.detached -or $load.controlDriftM -gt .05 -or
+        $pull.direction -cne 'Pulling' -or $pay.direction -cne 'Extending' -or $pull.operation -eq $pay.operation -or
+        $pull.peakTension -le 0 -or $pull.towardAnchorM -lt [math]::Max(.1,$load.controlDriftM+.05) -or
+        $pull.fromM-$pull.toM -lt .02 -or $pay.toM-$pay.fromM -lt .02 -or
+        [math]::Abs($pull.toM-$pay.fromM) -gt .05) { throw 'Unconfirmed loaded recovery.' }
 }
