@@ -12,7 +12,7 @@ namespace HillCrew.Host;
 /// <summary>Only loader entry point. The game and any co-op framework are optional runtime projections.</summary>
 public sealed partial class CrewMod : MelonMod
 {
-    internal const string ReleaseVersion = "0.2.3";
+    internal const string ReleaseVersion = "0.3.0";
     private static readonly string[] Projections =
     {
         "Assembly-CSharp", "Fusion.Runtime", "Il2CppFusion.Runtime", "UnityEngine.CoreModule",

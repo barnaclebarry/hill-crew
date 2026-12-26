@@ -17,7 +17,7 @@
   {
     "lane": "hooks",
     "paths": [
-      "src/Hooks/HookModule.cs",
+      "src/Hooks/HookTargetChecks.cs",
       "src/Hooks/HookPoints.cs",
       "src/Hooks/HookRenderer.cs",
       "src/Hooks/NativeHookPort.cs",
@@ -37,9 +37,11 @@
       "src/Hooks/PortablePlacement.cs",
       "tests/Hooks/PortableTests.cs",
       "tests/Hooks/NativePortableTests.cs",
-      "tools/Bindings"
+      "tools/Bindings",
+      "src/Hooks/HookModule.cs",
+      "tests/Hooks/README.md"
     ],
-    "task": "Locate the normal portable anchor item action and show how it opens StatePortableWinchAnchorPositioning, derived from StateTerrainObjectPlacement. Inspect the real preview, validity and confirm steps, including PlaceObjectIfValidPoint. Verify the call sequence in play. Prefer the original item action and placement UI, with walking input or an aim adapter. Use the highest verified stock entry point on the actor that the game requires. Never call a placement RPC directly, invent terrain rules, spawn a replacement anchor or edit inventory. Measure success, rejection, cancellation and replacement in solo, including item changes, ownership and object lifetime. Update Portable.cs and its tests to match observed behavior. Verify item costs and object identity changes before enforcing either. No driver permission. Observe the stock result once, with no duplicate execution on both peers. Keep IPortablePort only if it can faithfully wrap the observed flow. If the native UI cannot be driven from foot, keep stock placement available and report the missing link to the coordinator. Test with ./Build.ps1 -Suite Hooks and a binding probe. The coordinator owns wiring, on-screen controls and live trials."
+    "task": "Locate the normal portable anchor item action and show how it opens StatePortableWinchAnchorPositioning, derived from StateTerrainObjectPlacement. Inspect the real preview, validity and confirm steps, including PlaceObjectIfValidPoint. Verify the call sequence in play. Prefer the original item action and placement UI, with walking input or an aim adapter. Wire HookModule into the crew service registry and update just the portable parts of HookModule.cs. Prefer the stock Tools selector while walking. Use the highest verified stock entry point on the actor that the game requires. Never call a placement RPC directly, invent terrain rules, spawn a replacement anchor or edit inventory. Measure success, rejection, cancellation and replacement in solo, including item changes, ownership and object lifetime. Update Portable.cs and its tests to match observed behavior. Verify item costs and object identity changes before enforcing either. No driver permission. Observe the stock result once, with no duplicate execution on both peers. Keep IPortablePort only if it can faithfully wrap the observed flow. If the native UI cannot be driven from foot, keep stock placement available and report the missing link to the coordinator. Test with ./Build.ps1 -Suite Hooks and a binding probe. The coordinator owns wiring, on-screen controls and live trials."
   },
   {
     "lane": "motor",
@@ -55,7 +57,7 @@
       "tests/Callbacks",
       "live/Engine/WinchEngine.cs"
     ],
-    "task": "Mirror the stock driver's button meanings and timing confirmed in solo. Route commands through the vehicle owner's normal input. Leave forces, friction, tension, spool limits, stall, slip, rope length and attachment to the game. No permission or control request button. The first directional input operates the connected cable. Separate stale input protection from game motor behavior. Own pull, pay out, neutral, release, handoff and loss on the vehicle owner's real outgoing samples. Start with an already attached cable and existing fake IWinchPort so the clip work cannot block this lane. Verify the remote operator can work the cable while the driver retains steering, and that passenger throttle cannot move the truck. Preserve unrelated input bits. Stop on release, reversal, loss of focus to an unrelated app, override, changed cable, lost link or stale command. Require neutral on the first tick at or after the 400 ms deadline, with no implicit detach. Test ./Build.ps1 -Suite Winch and ./Build.ps1 -Suite Callbacks in both driving assignments. Give the coordinator minimal pulse and timeout evidence. Send readback adapter requests to hooks, and authority requests to network."
+    "task": "Mirror the stock driver's button meanings and timing confirmed in solo. Route commands through the vehicle owner's normal input. Leave forces, friction, tension, spool limits, stall, slip, rope length and attachment to the game. No permission or control request button. The first directional input operates the connected cable. Separate stale input protection from game motor behavior. Own pull, pay out, neutral, release, handoff and loss on the vehicle owner's real outgoing samples. Start with an already attached cable and existing fake IWinchPort so the clip work cannot block this lane. Verify the remote operator can work the cable while the driver retains steering, and that passenger throttle cannot move the truck. Preserve unrelated input bits. Stop on release, reversal, loss of focus to an unrelated app, override, changed cable, lost link or stale command. Require neutral on the first tick at or after the 400 ms deadline, with no implicit detach. Test ./Build.ps1 -Suite Winch and ./Build.ps1 -Suite Callbacks in both driving assignments. Give the coordinator minimal pulse and timeout evidence. Send readback adapter requests to hooks, and authority requests to network. Dispatch TryClip(Request) and check MatchesClip when the Hooks branch is integrated. Test remote operation by holding a direction with no preliminary button."
   },
   {
     "lane": "network",

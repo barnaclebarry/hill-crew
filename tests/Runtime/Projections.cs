@@ -305,6 +305,9 @@ namespace Il2Cpp
     }
     public sealed class VehicleWinchSystem
     {
+        public bool IsStaticAnchor => true;
+        public Rigidbody carRigidbody = new();
+        public static Vector3 ToLocal(Rigidbody rb, Vector3 world) => world; // Identity body in this projection
         public FusionPlayer fusionPlayer { get; set; }
         public VehicleInput vehicleInput { get; set; }
         public Vehicle NearestVehicle { get; set; }
