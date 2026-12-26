@@ -3,7 +3,8 @@
 Runs two private copies of a reviewed Windows build. Default mode is manual
 play. -Check loads and verifies the pair then closes. -Survey reads stock
 targets and equipment from the parked drivers. -Stock runs a single private
-game with Hill Crew disabled for a stock trace. -Exercise also drives
+game with Hill Crew disabled for a stock trace. Add -ToolsOnly to
+isolate the stock tool UI. -Exercise also drives
 the fixed local route. -FocusCheck waits for a tester to select each window.
 None of these modes installs a file in Steam's game folder.
 #>
@@ -11,7 +12,8 @@ None of these modes installs a file in Steam's game folder.
 param(
     [Parameter(ParameterSetName='Smoke')][switch]$Check,
     [Parameter(ParameterSetName='Survey')][switch]$Survey,
-    [Parameter(ParameterSetName='Stock')][switch]$Stock,
+    [Parameter(ParameterSetName='Stock',Mandatory)][switch]$Stock,
+    [Parameter(ParameterSetName='Stock')][switch]$ToolsOnly,
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
     [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
@@ -107,7 +109,8 @@ try {
         Write-FieldProgress 'Backing up saves and checking slot 5' 29
         $run=New-FieldTrip $base
         if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base }
-        $mode=if ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}elseif ($Stock){'Stock'}else{'Live'}
+        $mode=if ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
+            elseif ($Stock -and $ToolsOnly){'StockTools'}elseif ($Stock){'Stock'}else{'Live'}
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)

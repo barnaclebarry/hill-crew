@@ -84,7 +84,7 @@ public sealed class FieldMod : MelonMod
             FieldSaves.Install(HarmonyInstance);
             Note("Read-only save guard installed for disposable slot 5.");
             var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
-            bool single = mode == "Stock";
+            bool single = mode is "Stock" or "StockTools";
             exercise = mode == "Exercise";
             supervised = File.Exists(Path.Combine(run, "watch"));
             panes = new FieldPanes(host, Note, exercise || single);
@@ -98,7 +98,7 @@ public sealed class FieldMod : MelonMod
             {
                 if (!host || !supervised) throw new InvalidOperationException("Stock exercise requires one supervised game.");
                 trace = new StockTrace(id, FileFor(".stock.ndjson"), HarmonyInstance);
-                stock = new StockExercise(id, trace, row => Write(".stock.json", row), Note);
+                stock = new StockExercise(id, trace, row => Write(".stock.json", row), Note, mode == "StockTools");
             }
             if (running)
             {

@@ -24,6 +24,7 @@ internal sealed class StockExercise : IDisposable
     private readonly record struct Wait(string Step, long Until, Func<bool> Ready);
     private readonly List<FieldSurvey.Tree> trees = new();
     private readonly StockTrace trace;
+    private readonly bool toolsOnly;
     private readonly string run;
     private readonly Action<string> finish, log;
     private IEnumerator<Wait> route;
@@ -42,10 +43,11 @@ internal sealed class StockExercise : IDisposable
         HybridSingleton<GameStateManager>.Instance?.PeekState()?.TryCast<T>();
     private static long Now => Environment.TickCount64;
 
-    internal StockExercise(string run, StockTrace trace, Action<string> finish, Action<string> log)
+    internal StockExercise(string run, StockTrace trace, Action<string> finish, Action<string> log, bool toolsOnly)
     {
         this.run = run;
         this.trace = trace;
+        this.toolsOnly = toolsOnly;
         this.finish = finish;
         this.log = log;
     }
@@ -188,9 +190,40 @@ internal sealed class StockExercise : IDisposable
         trace.Record("released", new { purpose });
     }
 
+    private RadialMenu Menu(bool tools)
+    {
+        var menus = Resources.FindObjectsOfTypeAll<RadialMenu>();
+        var ready = new List<RadialMenu>();
+        foreach (var menu in menus)
+        {
+            if (menu == null) continue;
+            bool sameInput = Live.Same(menu.localPlayerVehicleInput, winch.vehicleInput) && winch.vehicleInput != null;
+            bool sameWinch = Live.Same(menu.localPlayerCarWinchSystem, winch);
+            bool active = menu.isActiveAndEnabled;
+            string identity = $"{tools}/{active}/{sameInput}/{sameWinch}/{menu.tutorialRestrictsMenuToWinch}/{menu.isOpen}";
+            if (diagnostics.Add(identity))
+                trace.Record("radial menu", new { tools, active, sameInput, sameWinch, open = menu.isOpen,
+                    enabled = menu.enabled, activeObject = menu.gameObject.activeInHierarchy,
+                    registered = menu.firstTimeRegistered, restricted = menu.tutorialRestrictsMenuToWinch,
+                    hold = Binding(Keys.m_RadialMenu_NavigationHoldAction) });
+            if (active && !menu.isOpen && (sameWinch || sameInput) && (!tools || !menu.tutorialRestrictsMenuToWinch))
+                ready.Add(menu);
+        }
+        return ready.Count == 1 ? ready[0] : null;
+    }
+
     private IEnumerable<Wait> OpenMenu(bool tools)
     {
         var action = tools ? Keys.m_RadialMenu_ToolsMenuAction : Keys.m_RadialMenu_WinchAction;
+        RadialMenu menu = null;
+        long next = 0;
+        yield return Until(tools ? "local tools menu" : "local winch menu", () =>
+        {
+            if (Top<StateGame>() == null || Now < next) return false;
+            next = Now + 250;
+            menu = Menu(tools);
+            return Binding(action) != null || menu != null;
+        }, 12000);
         if (Binding(action) != null)
         {
             foreach (var wait in Press(action, tools ? "tools menu" : "winch menu", 100)) yield return wait;
@@ -198,9 +231,6 @@ internal sealed class StockExercise : IDisposable
         }
         // Some layouts expose no shortcut outside the radial menu. Use its own
         // normal action on this truck rather than constructing a selection state.
-        var menu = UnityEngine.Object.FindObjectsOfType<RadialMenu>().SingleOrDefault(m =>
-            m != null && m.isActiveAndEnabled && Live.Same(m.localPlayerCarWinchSystem, winch));
-        if (menu == null || menu.tutorialRestrictsMenuToWinch || menu.isOpen) throw new InvalidOperationException();
         trace.Record("radial action", new { tools });
         if (tools) menu.PerformToolsMenuAction();
         else menu.PerformWinchAction();
@@ -302,7 +332,7 @@ internal sealed class StockExercise : IDisposable
     {
         yield return Until("parked solo truck", () => winch.carRigidbody.linearVelocity.magnitude <= .12f &&
             !winch.carRigidbody.isKinematic && Top<StateGame>() != null, 12000);
-        yield return Delay("stationary control", 1500);
+        yield return Delay("stationary control", 4500);
         trace.Record("survey", trace.Survey(player, trees));
         trace.Record("keyboard", new
         {
@@ -311,7 +341,8 @@ internal sealed class StockExercise : IDisposable
             detach = Binding(Keys.m_Driving_ReleaseWinch)
         });
         StockItems("before");
-        if (winch.WinchIsAttached || winch.WinchPointsDisabled || trees.Count == 0)
+        if (toolsOnly) recovery = "UNRUN";
+        else if (winch.WinchIsAttached || winch.WinchPointsDisabled || trees.Count == 0)
             recovery = "BLOCKED at cabin";
         else
         {
