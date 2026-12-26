@@ -46,7 +46,7 @@ Run one at a time with the game closed. These are optional, local, interactive-d
 
 To verify a release candidate, `./tools/Test-Candidate.ps1 -RunLab -RunField -Json` runs offline CI, the Docker Duo fixture and the signed-in game route concurrently. The command checks that all three used the same mod and prints a one-line summary. For the full release check, use `./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json`. It adds four recoveries with both drivers and both anchor types. Each test uses fresh game state and the same plugin digest.
 
-The automated routes send short-lived Unity input events inside each game. Ordinary unattended exercises temporarily permit background input. The interactive foreground tests preserve the normal input checks. No route sends desktop keys. The focus test accepts only exit and return in the active game. Manual play has no input command reader. A focus check exercises selection and game input handling. A hardware keyboard or controller still needs its own playtest.
+The automated routes send short-lived Unity input events inside each game. Ordinary unattended exercises temporarily permit background input. The interactive foreground tests preserve the normal input checks. No route sends desktop keys. The focus test accepts only exit and return in the active game. It also checks that the inactive driver can relay the other window's winch commands with its local keys paused. Try both starting in the background and switching away after driving. The stock game uses different input maps in those two cases. Manual play has no input command reader. A focus check exercises selection and game input handling. A hardware keyboard or controller still needs its own playtest.
 
 ## Data boundaries and recovery
 
