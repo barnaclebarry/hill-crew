@@ -111,6 +111,7 @@ internal sealed class FieldProof
     {
         s.focus = Application.isFocused;
         s.scene = Asset(SceneManager.GetActiveScene().name);
+        if (!HybridSingleton<GameStateManager>.Initialised()) return;
         var top = HybridSingleton<GameStateManager>.Instance?.PeekState();
         s.state = Asset(top?.GetIl2CppType()?.Name);
         var world = OverlandNetworkRunner.Instance;

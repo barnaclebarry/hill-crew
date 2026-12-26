@@ -1,0 +1,108 @@
+#Requires -Version 7.2
+. "$PSScriptRoot/../Native/Transaction.ps1"
+
+function Get-FieldScreen {
+    $values=[ordered]@{}
+    $key=Get-Item -LiteralPath 'HKCU:\Software\Funselektor\over the hill' -ErrorAction Stop
+    foreach ($item in $key.Property) {
+        if ($item -cmatch '^(Screenmanager [a-zA-Z0-9 ]+|UnitySelectMonitor)_h[0-9]+$' -and $key.GetValueKind($item) -eq 'DWord') {
+            $values[$item]=[int]$key.GetValue($item)
+        }
+    }
+    return $values
+}
+function Restore-FieldScreen([string]$Directory) {
+    Assert-LabClosed
+    $before=Get-Content -LiteralPath "$Directory/screen.json" -Raw|ConvertFrom-Json -AsHashtable
+    $current=Get-FieldScreen
+    $restored=0
+    foreach ($key in $current.Keys) {
+        if ($before.Contains($key) -and $before[$key] -ne $current[$key]) {
+            Set-ItemProperty -LiteralPath 'HKCU:\Software\Funselektor\over the hill' -Name $key -Type DWord -Value ([int]$before[$key])
+            $restored++
+        }
+    }
+    return $restored
+}
+function New-FieldTrip([string]$Base) {
+    Assert-LabClosed
+    if (!(Get-Process -Name 'steam' -ErrorAction SilentlyContinue)) { throw 'Open Steam with your game account, then retry.' }
+    $slot=@(Get-ChildItem -Path "$env:USERPROFILE/AppData/LocalLow/Funselektor/over the hill/Steam/*/Saves/Player5.json" -File)
+    if ($slot.Count -ne 1) { throw 'Expected one local Steam profile with an existing disposable slot 5.' }
+    Assert-LabPath $slot[0].FullName
+    try { $header=(Get-Content -LiteralPath $slot[0].FullName -Raw|ConvertFrom-Json -AsHashtable).Header }
+    catch { throw 'Unable to verify your disposable profile.' }
+    if ($header.Name -cne 'Player5') { throw 'Slot check failed.' }
+    $saved=& "$PSScriptRoot/../Native/Run.ps1" -Action Backup | ConvertFrom-Json
+    if ($saved.run -cnotmatch '^[0-9a-f]{32}$' -or $saved.verified -lt 1) { throw 'Backup failed.' }
+    $run=Join-Path $Base ('runs/'+$saved.run)
+    Assert-LabPath $run
+    if (Test-Path -LiteralPath $run) { throw 'Duplicate field trial.' }
+    [void][IO.Directory]::CreateDirectory($run)
+    (Get-FieldScreen) | ConvertTo-Json -Compress | Set-Content -LiteralPath "$run/screen.json"
+    $socket=[Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback,0))
+    try { $port=$socket.Client.LocalEndPoint.Port } finally { $socket.Dispose() }
+    $port | Set-Content -LiteralPath "$run/port.txt"
+    $saved.run | Set-Content -LiteralPath "$run/live"
+    return $run
+}
+function Install-FieldBuild([string]$Base) {
+    Assert-LabClosed
+    $root=(Resolve-Path "$PSScriptRoot/../..").Path
+    foreach ($name in 'Host','Guest') {
+        $folder=Join-Path $Base $name
+        foreach ($sub in 'Mods','UserData') {
+            Assert-LabPath "$folder/$sub"
+            [void][IO.Directory]::CreateDirectory("$folder/$sub")
+        }
+        $paths=@{
+            'Mods/HillCrew.dll'='artifacts/field/crew/HillCrew.dll'
+            'Mods/HillCrew.Local.dll'='artifacts/field/local/HillCrew.Local.dll'
+        }
+        foreach ($path in $paths.Keys) {
+            $src=Join-Path $root $paths[$path]
+            $dest=Join-Path $folder $path
+            Assert-LabPath $dest
+            $tmp=$dest+'.'+[guid]::NewGuid().ToString('N')
+            [IO.File]::Copy($src,$tmp)
+            if ((Get-LabSha $tmp) -cne (Get-LabSha $src)) { throw 'Field build changed while copying.' }
+            [IO.File]::Move($tmp,$dest,$true)
+        }
+        $settings=Get-Content -LiteralPath "$root/config/HillCrew.json" -Raw | ConvertFrom-Json
+        $settings.Diagnostics=$true
+        $settings.Multiplayer=$true
+        $settings | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$folder/UserData/HillCrew.json"
+    }
+}
+function Start-FieldGame([string]$Base,[string]$Directory,[ValidateSet('Host','Guest')][string]$Role) {
+    $game=Join-Path $Base $Role
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=Join-Path $game 'over the hill.exe'
+    $start.WorkingDirectory=$game
+    $start.UseShellExecute=$false
+    foreach ($key in @($start.Environment.Keys)) {
+        if ($key -match '^(GITHUB_TOKEN|GH_TOKEN|HILLCREW_LAB_.*|HILL_FIELD_.*|DOTNET_STARTUP_HOOKS)$') { [void]$start.Environment.Remove($key) }
+    }
+    $start.Environment['HILL_FIELD_RUN']=Split-Path -Leaf $Directory
+    $start.Environment['HILL_FIELD_ROLE']=$Role
+    foreach ($arg in '-screen-fullscreen','0','-screen-width','960','-screen-height','540','-monitor','1','-logFile',"$Directory/$Role-player.log",'--melonloader.hideconsole') {
+        $start.ArgumentList.Add($arg)
+    }
+    $child=[Diagnostics.Process]::Start($start)
+    if (!$child) { throw "Could not launch $Role." }
+    $child.Id | Set-Content -LiteralPath "$Directory/$Role.pid"
+    return $child
+}
+function Complete-FieldTrip([string]$Directory) {
+    Assert-LabClosed
+    $run=Split-Path -Leaf $Directory
+    $screen=Restore-FieldScreen $Directory
+    $status=& "$PSScriptRoot/../Native/Run.ps1" -Action Status -Run $run -Profile 5 | ConvertFrom-Json
+    $status.PSObject.Properties.Remove('run')
+    $status|Add-Member -NotePropertyName resolutionRestored -NotePropertyValue $screen
+    $status | ConvertTo-Json -Compress | Set-Content -LiteralPath "$Directory/after.json"
+    if ($status.modChanges -or $status.configChanges -or $status.metadataChanged -or $status.originalProfileFilesChanged -or $status.newProfileFiles -or $status.disposableChanges) {
+        throw 'Save or mod difference after this trial. Inspect the private backup before another run.'
+    }
+    return $status
+}

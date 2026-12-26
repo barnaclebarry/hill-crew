@@ -1,0 +1,108 @@
+using System;
+using System.IO;
+using Il2Cpp;
+using MelonLoader;
+using UnityEngine;
+
+[assembly: MelonInfo(typeof(HillCrew.Local.FieldMod), "Hill Crew Local", "0.1.0", "Hill Crew")]
+[assembly: MelonGame("Funselektor", "over the hill")]
+
+namespace HillCrew.Local;
+
+public sealed class FieldMod : MelonMod
+{
+    private string run, name;
+    private bool host, active, quitting, selected;
+    private long next, stopAt;
+    private FieldMap map;
+    private FieldPanes panes;
+    private FieldProof proof;
+    private string FileFor(string suffix) => Path.Combine(run, name + suffix);
+
+    private void Note(string message)
+    {
+        try { File.AppendAllText(FileFor(".log"), DateTime.UtcNow.ToString("HH:mm:ss.fff") + " " + message + "\n"); }
+        catch (IOException) { }
+        LoggerInstance.Msg(message);
+    }
+
+    private void Write(string suffix, string text)
+    {
+        var path = FileFor(suffix);
+        File.WriteAllText(path + ".new", text);
+        File.Move(path + ".new", path, true);
+    }
+
+    private void Stop(string why)
+    {
+        if (quitting) return;
+        quitting = true;
+        Note("Leaving private test: " + why);
+        Application.Quit();
+    }
+
+    public override void OnInitializeMelon()
+    {
+        var id = Environment.GetEnvironmentVariable("HILL_FIELD_RUN");
+        name = Environment.GetEnvironmentVariable("HILL_FIELD_ROLE");
+        if (!Guid.TryParseExact(id, "N", out _) || name is not ("Host" or "Guest")) return;
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HillCrew", "Field", "27598189");
+        if (!string.Equals(Environment.ProcessPath, Path.Combine(root, name, "over the hill.exe"), StringComparison.OrdinalIgnoreCase)) return;
+        run = Path.Combine(root, "runs", id);
+        if (!File.Exists(Path.Combine(run, "live"))) return;
+        host = name == "Host";
+        try
+        {
+            FieldSaves.Install(HarmonyInstance);
+            Note("Read-only save guard installed for disposable slot 5.");
+            panes = new FieldPanes(host, Note);
+            proof = new FieldProof(host, Note);
+            map = new FieldMap(host, "R1A1_Valley", Note);
+            stopAt = Environment.TickCount64 + 180000;
+            active = true;
+            Write(".init", Environment.ProcessId.ToString());
+        }
+        catch (Exception e)
+        {
+            Note("Startup stopped: " + e.GetBaseException().GetType().Name + " " + e.GetBaseException().Message);
+            Stop("setup failed");
+        }
+    }
+
+    public override void OnUpdate()
+    {
+        if (!active || quitting) return;
+        try
+        {
+            var now = Environment.TickCount64;
+            panes.Tick();
+            if (now >= next)
+            {
+                next = now + 250;
+                if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
+                    now > stopAt) { Stop("end of run"); return; }
+                if (FieldSaves.Selected && !selected)
+                {
+                    Note("Disposable profile confirmed in memory.");
+                    selected = true;
+                }
+                if (selected && !FieldSaves.Selected) { Stop("profile changed"); return; }
+                Write(".json", proof.Sample());
+            }
+            map.Tick(false);
+        }
+        catch (IOException) { }
+        catch (Exception e)
+        {
+            Note("Update stopped: " + e.GetBaseException().GetType().Name + " " + e.GetBaseException().Message);
+            Stop("update failed");
+        }
+    }
+
+    public override void OnApplicationQuit()
+    {
+        if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
+        panes?.Dispose();
+        active = false;
+    }
+}
