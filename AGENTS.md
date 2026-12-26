@@ -2,9 +2,17 @@
 
 Start each change from updated `origin/master` on its own branch or worktree. Do not push to `master` directly. Use a pull request, wait for the required regression check, and merge with GitHub squash merge after authorization.
 
+## Preserve native behavior and regression evidence
+
+For mechanics the game already provides, start with the normal single-player action. Reuse the highest verified stock entry point and leave validation, inventory, object lifetime and physics with the game. Add interaction, permissions and observation around it. Trace uncertain behavior before assuming its result. Keep unsupported actions unavailable until the native path is established.
+
+Use the [live regression procedure](docs/LIVE-REGRESSION.md) to turn an observed failure into a small deterministic case, vary it and repeat the applicable live check. Record which expectations came from the game, which are Hill Crew rules, and what still needs live proof. Keep sanitized regression cases, the command and remaining gaps in Git.
+
 ## When the owner says go
 
 For an agreed multi-part change, the coordinator runs the [team workflow](docs/TEAM.md) without asking the owner to create chats or relay messages. Start up to five independent Astra 6.3 workers alongside the coordinator when requested and available. Use the chat tools to start or resume each worker with its generated prompt. Use a separate branch and worktree per worker. A worker receiving a lane prompt does only that assignment and never spawns a second team.
+
+For the recovery milestone, read the [plan](sprint/RESCUE.md), [six assignments](sprint/rescue-wave.json) and [latest verification record](sprint/VERIFICATION.md). Check current branches, handoffs, releases and evidence before resuming. A worktree reserves files. Assign only as many workers as the current session supports and fill slots as they open. For later milestones use the current agreed scope and a fresh plan.
 
 1. Fetch the base. Agree on the shared interfaces first. Give shared code, integration, live trials and publication a single owner. Use `tools/Team/Wave.ps1 Start` for two or more independent assignments. Keep new worker commits off the integration worktree.
 2. Every worker owns relevant regression cases and verifies each small checkpoint with a focused suite. Record the reviewed commit, command, result and local log with `Ready`. Return the SHA, summary and remaining risk. Read only the failed logs when needed.

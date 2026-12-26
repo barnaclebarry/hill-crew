@@ -22,6 +22,8 @@ Never commit credentials, local absolute paths, game binaries, generated project
 
 ## Parallel work and CI
 
+Read the [recovery plan](sprint/RESCUE.md) for the current six assignments and the [live regression procedure](docs/LIVE-REGRESSION.md) for reducing observed behavior to a fast case. Include the originating observation, exact fast test and remaining live verification in your handoff.
+
 Use [one coordinator and up to five workers](docs/TEAM.md) when changes have independent owners. The coordinator consumes reviewed commits as they arrive. A worker runs the affected suite locally and supplies the result with the commit. Avoid six redundant full builds.
 
 | Need | PowerShell command from the repository root |

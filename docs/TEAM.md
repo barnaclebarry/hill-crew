@@ -4,6 +4,18 @@ Use PowerShell 7.2 or later and Git. Each worker gets a topic branch, a sibling 
 
 When the owner requests automatic parallel work and says **go**, the coordinator reads the plan, allocates the worktrees below and starts the chats through the available chat tools. Select Astra 6.3 when available and requested. Bind each chat to its allocated directory and deliver the matching prompt. Reuse its context for follow-up work on the same assignment. The PowerShell script handles checkout isolation and handoffs. The coordinator handles chat creation.
 
+## Resume a wave without the previous chat
+
+For the recovery milestone use the [current plan](../sprint/RESCUE.md) and [six assignments](../sprint/rescue-wave.json). These travel with the source. Read the [live regression procedure](LIVE-REGRESSION.md) before turning field observations into fixtures. For a future feature, keep the procedure and create a new plan with its own scopes and acceptance cases.
+
+1. Check the current Git branch, upstream tip, open PRs and [verified results](../sprint/VERIFICATION.md). A dated result belongs to that build. A fresh clone has the plan and tests but no local handoff records.
+2. On the same PC, inspect `git worktree list` and the common Git directory returned by `git rev-parse --path-format=absolute --git-common-dir`. For a matching existing wave use `./tools/Team/Wave.ps1 Status -Wave rescue1 -Diff` before resuming. Check `Verify -Lane` against the pinned SHA. Recover the last integrated change from the integration branch and private handoff notes. Use `git cherry-pick -x` for new reviewed checkpoints to preserve origin in the integration branch before squashing.
+3. Give free slots the highest-priority ready work. Leave a waiting branch clean while another task proceeds. Return the failed case, seed, reviewed revision and first divergence to the worker. Reuse worker context where available. The coordinator owns the live desktop and shared code.
+4. Freeze one candidate per required scenario and combine pending changes into the next one. A detached test worktree can finish while the integration branch advances. Keep the candidate SHA with the results. Never replace a running signed-in session or claim results on a later binary.
+5. At PR time include the verified worker SHAs, scope, new fast cases, tested DLL hash, fresh checks and unresolved items in the review. Put durable, non-personal outcomes in the verification record. Keep worktree paths, raw logs and run IDs local. After a squash, the PR and tracked record carry the evidence.
+
+The existing `Fixtures` job calls `./tools/Team/Test.ps1`. It allocates the checked-in rescue plan in a disposable Git repository to validate exclusive ownership, reserved coordinator paths and all six generated prompts. A green fixture run covers the handoff machinery. The coordinator still needs to review real commits, authorize a candidate for live use and score its results.
+
 ## Keep integration moving
 
 | Owner | Start immediately | Handoff |

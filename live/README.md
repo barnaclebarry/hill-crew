@@ -6,6 +6,8 @@ For real co-op on one PC, use the [Emerald Lake launcher](Local/README.md). It s
 
 **Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. When the coordinator has approval for signed-in testing and a prepared PC, add `-RunField` to launch the actual game route alongside them and compare all three DLL hashes. Reserve the Windows desktop and both private game copies for that run. The field launcher handles normal shutdown even when other tests fail. GitHub Actions only runs synthetic checks of these rules.
 
+Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what to capture, replay, vary and recheck in the game. The [recovery plan](../sprint/RESCUE.md) lists the remaining real-vehicle and inventory observations.
+
 ## Choose the smallest useful test
 
 | Change | Fast check | Fresh test before claiming the behavior works |
