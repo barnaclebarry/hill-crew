@@ -150,6 +150,21 @@ internal static partial class Spec
             Check(parked.Out.Single() == new Intent(ActionKind.Board,T1,1), "Board a parked truck while driver is out");
         }
 
+        using (var between = new Peer(2))
+        {
+            between.Bus.Emit(Walk with { Position = new(1.15f, 0, .25f) });
+            between.Bus.Emit(Truck2 with { Position = new(3.1f, 0, 0) });
+            between.Bus.Emit(Truck1 with { SpeedMps = .8f });
+            between.Press(ActionKind.Board);
+            between.Bus.Emit(Truck1);
+            between.Bus.Emit(Ride with { Player = 3, Home = new Truck(103, 1) });
+            between.Press(ActionKind.Board);
+            Check(between.Out.Count == 0, "A moving or occupied door cannot redirect a walker into the other truck");
+            between.Bus.Emit(Walk with { Position = new(2f, 0, .25f) });
+            between.Press(ActionKind.Board);
+            Check(between.Out.Single() == new Intent(ActionKind.Board, T2, 0), "Step to the other door and board it directly");
+        }
+
         using var guest = new Peer(2, new Visual());
         guest.Bus.Emit(Walk);
         guest.Bus.Emit(new LocalPose(new Pose(2, new(0, 0, 2), 0, 0, false)));

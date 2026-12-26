@@ -57,7 +57,8 @@ internal readonly record struct Pad(Button Keys, float Yaw)
             throw new InvalidDataException("Unexpected local player input");
         var keys = (Button)BinaryPrimitives.ReadInt32LittleEndian(data[20..]);
         float yaw = BinaryPrimitives.ReadSingleLittleEndian(data[24..]);
-        if ((uint)keys >= 1 << 23 || ((keys & Button.Clear) != 0 && keys != Button.Clear)
+        const uint retired = (7u << 11) | (1u << 15);
+        if ((uint)keys >= 1 << 23 || ((uint)keys & retired) != 0 || ((keys & Button.Clear) != 0 && keys != Button.Clear)
             || !float.IsFinite(yaw) || MathF.Abs(yaw) > 360)
             throw new InvalidDataException("Invalid local controls");
         return new Pad(keys, yaw);

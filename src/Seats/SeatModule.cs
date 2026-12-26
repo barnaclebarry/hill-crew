@@ -200,8 +200,8 @@ public sealed class SeatModule : IModule
         foreach (var v in trucks.Values)
         {
             bool own = v.Truck == self.Home;
-            if ((own && driving) || MathF.Abs(v.SpeedMps) > Parked || Distance(source, v.Position) > 5 ||
-                (!own && !FreeSeat(v)) || !Transform(v, out var world, out var angles)) continue;
+            if ((own && driving) || Distance(source, v.Position) > 5 ||
+                !Transform(v, out var world, out var angles)) continue;
             var door = World(world, angles, own ? Layout.LeftDoor : Layout.RightDoor);
             // Allow the parked-truck camera probe from the adjacent driver seat as well.
             float d = Distance(source, door);
@@ -210,6 +210,12 @@ public sealed class SeatModule : IModule
             best = v.Truck;
         }
         if (best.Generation == 0) { Log("Move closer to an available door on a parked truck."); return; }
+        // Do not put a walker into a different truck when the nearest door
+        // starts moving or a second player takes its last seat.
+        var target = trucks[best];
+        if (!float.IsFinite(target.SpeedMps) || MathF.Abs(target.SpeedMps) > Parked)
+        { Log("Wait for the nearest truck to stop."); return; }
+        if (best != self.Home && !FreeSeat(target)) { Log("Passenger seat unavailable."); return; }
         bus.Emit(new Intent(ActionKind.Board, best, best == self.Home ? 0 : 1));
     }
 
