@@ -206,7 +206,10 @@ internal sealed class StockExercise : IDisposable
                     enabled = menu.enabled, activeObject = menu.gameObject.activeInHierarchy,
                     registered = menu.firstTimeRegistered, restricted = menu.tutorialRestrictsMenuToWinch,
                     hold = Binding(Keys.m_RadialMenu_NavigationHoldAction) });
-            if (active && !menu.isOpen && (sameWinch || sameInput) && (!tools || !menu.tutorialRestrictsMenuToWinch))
+            // The registered component is disabled between holds even though its
+            // vehicle and active GameObject are already bound. Ignore UI prefabs.
+            if (menu.gameObject.activeInHierarchy && menu.firstTimeRegistered && !menu.isOpen &&
+                sameWinch && sameInput && (!tools || !menu.tutorialRestrictsMenuToWinch))
                 ready.Add(menu);
         }
         return ready.Count == 1 ? ready[0] : null;
@@ -229,11 +232,25 @@ internal sealed class StockExercise : IDisposable
             foreach (var wait in Press(action, tools ? "tools menu" : "winch menu", 100)) yield return wait;
             yield break;
         }
-        // Some layouts expose no shortcut outside the radial menu. Use its own
-        // normal action on this truck rather than constructing a selection state.
-        trace.Record("radial action", new { tools });
+        // Open the registered radial through the game's keyboard action, then
+        // submit its normal shortcut on the bound truck while the hold is active.
+        var field = Binding(Keys.m_RadialMenu_NavigationHoldAction);
+        trace.Record("control", new { purpose = "open radial", binding = field });
+        if (field == null) throw new MissingMemberException();
+        key = new UnityKey(UnityKey.Keyboard, field);
+        key.Press();
+        yield return Until("open radial", () => key.Down && menu != null && menu.isActiveAndEnabled && menu.isOpen, 2200);
+        yield return Delay("radial UI", 300);
+        if (!key.Down || !menu.isOpen || !menu.isActiveAndEnabled || !Live.Same(menu.localPlayerCarWinchSystem, winch) ||
+            !Live.Same(menu.localPlayerVehicleInput, winch.vehicleInput)) throw new InvalidOperationException();
+        trace.Record("radial action", new { tools, shortcut = Binding(action) });
         if (tools) menu.PerformToolsMenuAction();
         else menu.PerformWinchAction();
+        // Do not also execute a hovered item when the held menu closes.
+        if (menu != null && menu.isOpen) menu.CloseRadialMenu(false);
+        key.Release();
+        yield return Until("release radial", () => key.Up, 700);
+        key = null;
     }
 
     private static IEnumerable<ContextUIWinchPointButton> Choices(ContextUIWinchPointSelection panel)
