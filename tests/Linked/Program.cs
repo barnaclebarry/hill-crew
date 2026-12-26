@@ -178,6 +178,48 @@ internal static partial class Program
         p.Key("rightBracketKey", true); Advance();
         Check(d.Read("bits") == "34", "operator extends from outside");
         p.Key("rightBracketKey", false); Advance();
+
+        // Keep the operator's key down throughout. The driver must cut the
+        // relay independently, even before an operator key-up can arrive.
+        foreach (bool loading in new[] { false, true })
+        {
+            string cause = loading ? "loading beneath window blur" : "unrelated foreground application";
+            d.Key("blur", true); d.Key("companion", true); d.Key("focus", false); Advance(2);
+            p.Key("leftBracketKey", true); Advance(10);
+            string starts = d.Read("starts"), stroke = d.Read("stroke");
+            Check(d.Read("bits") == "10" && stroke != "0" && stroke == p.Read("stroke"),
+                $"paired pull is active before {cause}");
+            if (loading) d.Key("blurLoading", true);
+            else d.Key("companion", false);
+
+            void CheckNeutral(string phase)
+            {
+                bool neutral = true;
+                for (int i = 0; i < 20; i++)
+                {
+                    Advance(1);
+                    neutral &= d.Read("bits") == "2" && d.Read("axes") == "stock" &&
+                        p.Read("bits") == "2" && p.Read("axes") == "parked";
+                }
+                Check(neutral && d.Read("starts") == starts && d.Read("stroke") == "0" &&
+                    p.Read("stroke") == "0" && d.Read("release") == "0", $"{cause} | {phase}");
+            }
+            CheckNeutral("neutral from first sample with cable attached and driver axes intact");
+            d.Key("blur", true); d.Key("companion", true);
+            CheckNeutral("restoring the paired relay cannot restart a held input");
+            d.Key("blur", false); d.Key("focus", true); d.Key("companion", false);
+            CheckNeutral("refocusing the driver cannot restart a held input");
+            p.Key("leftBracketKey", false); Advance();
+            d.Key("blur", true); d.Key("companion", true); d.Key("focus", false); Advance(2);
+            p.Key("leftBracketKey", true); Advance(10);
+            Check(d.Read("bits") == "10" && int.Parse(d.Read("starts")) == int.Parse(starts) + 1 &&
+                d.Read("stroke") != "0" && d.Read("stroke") != stroke && d.Read("stroke") == p.Read("stroke"),
+                $"{cause} | a fresh press starts exactly one new paired pull");
+            p.Key("leftBracketKey", false); Advance();
+            Check(d.Read("bits") == "2" && d.Read("release") == "0" &&
+                d.Read("stroke") == "0" && p.Read("stroke") == "0", $"{cause} | key-up stops without detaching");
+            d.Key("blur", false); d.Key("focus", true); d.Key("companion", false); Advance(2);
+        }
         d.Key("companion", true); d.Key("focus", false); Advance(2);
         Tap(p, "x");
         Check(d.Read("release") == "1" && p.Read("release") == "0" && d.Read("bits") == "2",

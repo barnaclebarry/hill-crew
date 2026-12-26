@@ -105,9 +105,11 @@ public static class Client
     public static void Key(string name, bool value)
     {
         if (name == "channel") { JoofOTHFramework.HillNet.Online = value; return; }
-        if (name == "blur")
+        if (name is "blur" or "blurLoading")
         {
-            GameInput.Overlay = value ? new[] { GameInput.Map.GameHasNoFocus, GameInput.Map.Driving } : null;
+            GameInput.Overlay = !value ? null : name == "blurLoading"
+                ? new[] { GameInput.Map.GameHasNoFocus, GameInput.Map.LoadingScreen, GameInput.Map.Driving }
+                : new[] { GameInput.Map.GameHasNoFocus, GameInput.Map.Driving };
             return;
         }
         if (name == "focus") { Application.isFocused = value; return; }
