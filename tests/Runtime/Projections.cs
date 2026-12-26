@@ -158,7 +158,7 @@ namespace Il2CppFusion
         public NetworkInput() => slot = new();
         public NetworkInputData Value => slot.Value;
         public bool IsValid => slot != null;
-        public static bool ReadFault;
+        public static bool ReadFault, FalseOnWrite, IgnoreWrite;
         public bool TryGet<T>(out T value) where T : new()
         {
             if (ReadFault) throw new InvalidOperationException("Simulated unavailable generic input binding");
@@ -167,8 +167,8 @@ namespace Il2CppFusion
         }
         public bool Set<T>(T value) where T : new()
         {
-            slot.Value = (NetworkInputData)(object)value;
-            return true;
+            if (!IgnoreWrite) slot.Value = (NetworkInputData)(object)value;
+            return !FalseOnWrite;
         }
     }
     public class NetworkRunner

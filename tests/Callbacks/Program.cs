@@ -54,9 +54,15 @@ internal static class Program
             Check(Sample(stranger).Throttle == .4f && state.Samples == 2, "skip a different instance of the same method");
             fixture.vehicleBase.winch.WinchIsAttached = true;
             Step();
+            NetworkInput.FalseOnWrite = true;
             keys.leftBracketKey.isPressed = true;
             Step();
             Check(Sample(fixture).Buttons.Mask == 10, "first press reels on a fresh managed sample");
+            Step();
+            Check(Sample(fixture).Buttons.Mask == 10 && state.MotorBound &&
+                mod.HarmonyInstance.GetPatchedMethods().Single().Name == "Fusion_INetworkRunnerCallbacks_OnInput",
+                "a false replacement result with exact same-packet readback keeps the next pulse");
+            NetworkInput.FalseOnWrite = false;
             keys.rightBracketKey.isPressed = true;
             Step();
             Check(Sample(fixture).Buttons.Mask == 2, "opposed controls stop on the next outgoing sample");
@@ -74,6 +80,20 @@ internal static class Program
             Step();
             Check(Sample(fixture).Buttons.Mask == 2 && fixture.vehicleBase.winch.WinchIsAttached,
                 "managed neutral retains the cable and unrelated bits");
+            // A false result with a different sample must still trip the fallback.
+            var capture = InputCapture.Outgoing(typeof(VehicleInput), typeof(NetworkInputData), typeof(NetworkRunner), typeof(NetworkInput));
+            var dropped = new NetworkInput();
+            dropped.Set(NetworkInputData.Standard);
+            foreach (bool negative in new[] { true, false })
+            {
+                NetworkInput.FalseOnWrite = negative;
+                NetworkInput.IgnoreWrite = true;
+                bool refused = false;
+                try { capture.ApplyOutgoing(fixture, dropped, (_, sample) => { InputCapture.SuppressAxes(sample); return true; }); }
+                catch (InvalidOperationException) { refused = true; }
+                finally { NetworkInput.FalseOnWrite = NetworkInput.IgnoreWrite = false; }
+                Check(refused && dropped.Value.Throttle == .4f, "a stale packet fails regardless of the write result");
+            }
             NetworkInput.ReadFault = true;
             Check(Sample(fixture).Throttle == .4f && !state.MotorBound, "a missing generic projection preserves the stock sample");
             Step();

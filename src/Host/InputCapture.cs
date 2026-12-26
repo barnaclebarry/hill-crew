@@ -62,8 +62,16 @@ public sealed class InputCapture
         if (read.Invoke(packet, args) is not true || args[0]?.GetType() != SampleType) return false;
         var sample = RuntimeHelpers.GetObjectValue(args[0]);
         if (!filter(owner, sample)) return false;
-        if (!Equals(sample, args[0]) && write.Invoke(packet, new[] { sample }) is not true)
-            throw new InvalidOperationException("Fusion declined the local input sample.");
+        if (!Equals(sample, args[0]))
+        {
+            write.Invoke(packet, new[] { sample });
+            // A populated Fusion packet can report false on replacement even
+            // though the updated struct is already in this outgoing tick.
+            // Never write twice. Keep this callback only on an exact readback.
+            args[0] = Activator.CreateInstance(SampleType);
+            if (read.Invoke(packet, args) is not true || !Equals(sample, args[0]))
+                throw new InvalidOperationException("Fusion did not retain the local input sample.");
+        }
         return true;
     }
 
