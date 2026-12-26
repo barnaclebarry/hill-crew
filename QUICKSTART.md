@@ -10,7 +10,7 @@ A driver can keep steering while a second player rides, gets out, carries a hook
 
 ## Test status
 
-Two real local game processes on Steam build `27598189` passed the Emerald Lake boarding, ride, free hook, return and driving checks. Each driver also passed the window focus test. The [one-PC developer launcher](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) is separate from this player installer. A two-PC connection, precise cab alignment, stock rope movement, controller input and long-distance terrain still need playtesting. Use disposable saves and an isolated setup. A copied game folder can share your Steam profile and cloud saves.
+Two real local game processes on Steam build `27598189` passed the Emerald Lake boarding, ride, free hook, return and driving checks. Each driver also passed the window focus test. The [one-PC developer launcher](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) is separate from this player installer. The local pair also tested real tree and portable-anchor attachments under load. A two-PC connection, cab alignment across vehicle models, controller input and long-distance terrain still need playtesting. Use disposable saves and an isolated setup. A copied game folder can share your Steam profile and cloud saves.
 
 ## Install or update on Windows x64
 

@@ -11,12 +11,12 @@ On a prepared Windows PC, open Steam and double-click **Over the Hill - Local Co
 ## Install or update on both PCs
 
 1. Close the game. For initial testing, use a separate test install and disposable saves.
-2. [Download a fresh Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) and double-click it on each PC. Get this copy once for the 0.2.3 networking fix. Keep it for future updates. GitHub sign-in is unnecessary.
+2. [Download a fresh Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) and double-click it on each PC. Keep this installer and run it again to update both PCs. GitHub sign-in is unnecessary.
 3. Start the game through Steam. Press **F9** from a truck. Try **Ctrl+E** to get out and **Ctrl+J** by the passenger door to get in. Hold **[** or **]** to work a connected winch.
 
 The installer adds the pinned loader and multiplayer framework when missing, checks download digests, preserves compatible installations and settings, and backs up a replaced Hill Crew DLL. It leaves Wheel Tuning and other mods in place. See the [installer source](installer/Install-HillCrew.ps1), [controls and recovery](QUICKSTART.md) or [latest package](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest).
 
-**Test status for 0.2.3.** On Steam build `27598189`, two local game processes passed the [Emerald Lake route](live/Local/README.md). The guest got out, walked, requested and took a seat, rode with the host, handled a free hook and drove their own truck. Both foreground assignments passed separately. Online co-op, a stock cable under load and physical anchor attachment still need field tests. See the [verification report](sprint/VERIFICATION.md) and [playtest steps](sprint/PLAYTEST.md).
+**Test status for 0.3.0.** Two real game processes on Steam build `27598189` completed a tree recovery, a passenger drive and a portable-anchor recovery on Emerald Lake. The game handled terrain, equipment charges, rope tension and vehicle motion. Separate-PC Steam play is still unverified. See the [verification report](sprint/VERIFICATION.md) for results by role and the [playtest steps](sprint/PLAYTEST.md) for the remaining checks.
 
 ## Build from a clean checkout
 
@@ -32,6 +32,6 @@ For a quick local check run `./Build.ps1 -Suite Runtime` after preparation. This
 
 **Practice yard.** [Play-HillCrew.cmd](Play-HillCrew.cmd) opens a separate [simulated course](live/Play/README.md) for quick tests without Steam. Press Tab to switch and F5 to reset. For the game map and real vehicle physics use [Play-OverTheHill.cmd](Play-OverTheHill.cmd) after [setup](live/Local/README.md).
 
-On a prepared development PC, `./tools/Test-Candidate.ps1 -RunLab` runs CI and the two-player Unity lab together without signing into Steam. Add `-RunField -Json` to also run the signed-in Emerald Lake route on the same revision after reviewing the code and confirming a disposable profile.
+On a prepared development PC, `./tools/Test-Candidate.ps1 -RunLab` runs CI and the two-player Unity lab together without signing into Steam. After reviewing the code and confirming the disposable profile, add `-RunField -Json` for the cabin route or `-RunRescue -Json` for the complete two-driver field suite.
 
 See [parallel development](docs/TEAM.md), [live test setup](live/README.md) and [protected releases](CONTRIBUTING.md). This repository excludes game libraries, personal mods and saves.

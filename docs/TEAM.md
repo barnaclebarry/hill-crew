@@ -33,6 +33,13 @@ For each ready lane, run `Verify -Lane`, review the actual diff, then cherry-pic
 
 Run focused checks at each handoff. Workers changing co-op behavior can run `./live/Duo/Test.ps1` in their own worktree. Use `./tools/Test-Candidate.ps1 -RunLab` on a stable reviewed candidate to run full CI and the [two-player Unity lab](../live/Duo/README.md) concurrently. One coordinator owns the live pair. Its isolated processes need no signed-in account or second person. Report online transport and stock cable behavior separately. Continue independent review while it runs. Keep the user-facing summary to commit, verdict, duration, missing checks and any failing log location. Use the [live guide](../live/README.md) for the single-owner Steam step. Repeat a live test when its tested behavior, plugin binary or relevant environment changes. Finish with full-wave verification, a source review and the two hosted jobs on the proposed merge.
 
+## When the recovery path changes
+
+1. Start the [passive stock checks](../live/Local/README.md) on the reserved PC while the other lanes run small, independent tests. Reduce each surprising observation to a reproducible case with one counterexample. A different input owner, stale item, or old wire version should be tested before the next launch.
+2. During integration use one clean, detached build for the current live trial. Keep the integration branch open to the next handoff. A separate detached build can run `./tools/Test-Candidate.ps1 -RunLab -Json` while the game is occupied. Never rebuild a library inside a running game.
+3. On a reviewed, frozen release candidate use `./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json`. CI and the headless two-player lab run alongside the first live cabin trip. Four fresh recoveries then share the one signed-in profile in sequence. A failed restoration or changed revision stops subsequent launches. Run only the affected checkpoint while debugging.
+4. For UI changes recheck `-FocusCheck` and `-Rescue -Driver Host -Until Pull -FocusedWalker`. These runs preserve the real Windows focus guard. Summarize the release with the plugin digest and measured outcomes from both roles. A two-PC test remains separate.
+
 ## Allocate from an updated base
 
 Start at a **clean checkout matching the updated `origin/master`**. Refresh that tracking ref through the normal repository workflow first. The script compares local refs and cannot know whether the server has moved.
