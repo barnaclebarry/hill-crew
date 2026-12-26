@@ -86,7 +86,6 @@ internal sealed class FieldCheck : IDisposable
                 "exit" => "eKey",
                 "return" => "homeKey",
                 "board" => "jKey",
-                "approve" => "yKey",
                 "pickup" => "gKey",
                 "cancel" => "bKey",
                 _ => null

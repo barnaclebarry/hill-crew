@@ -13,6 +13,7 @@ function New-TestSide([bool]$Server) {
     $cars=foreach ($owner in 2,3) { @{owner=$owner;id=$owner+500;x=5*($owner-2);y=0;z=0;speed=0} }
     $who=if ($Server){2}else{3}
     return @{
+        run=Split-Path -Leaf $dir; tick=10
         pid=1000+$who; me=$who; host=$Server; server=$Server; gameMode=if ($Server){'Host'}else{'Client'}
         atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();running=$true;spawned=$true;inField=$true
         area='R1A1_Valley';state='StateGame';both=$true;crew=$true;motor=$true;hud=$true;samples=30
@@ -42,6 +43,10 @@ try {
     $view.pid++
     Save-TestSide Host $view
     Assert-Route (!(Get-FieldSample $dir Host)) 'wrong PID'
+    $view=New-TestSide $true
+    $view.run='different'
+    Save-TestSide Host $view
+    Assert-Route (!(Get-FieldSample $dir Host)) 'wrong trip'
     Save-TestSide Host (New-TestSide $true)
     $view=New-TestSide $false
     $view.gameMode='Host'
@@ -55,6 +60,21 @@ try {
     $p=Get-FieldPair $dir
     Assert-Route (Test-FieldSpawn $p) 'two parked drivers'
     Assert-Route (Test-FieldActor $p Driving) 'both drive'
+    $survey=@{run=$p.Host.run;pid=$p.Host.pid;host=$true;atMs=$p.Host.atMs;tick=11
+        driver=@{truck=502;owner=2;cable=@{attached=$false};sockets=@()}}
+    Save-TestSide Host.survey $survey
+    Assert-Route ((Get-DriverSurvey $dir $p.Host $p.Host.atMs).owner -eq 2) 'current driver survey'
+    foreach ($change in @({$survey.tick=10},{$survey.pid=1003},{$survey.run='other'},{$survey.host=$false},
+            {$survey.atMs--},{$survey.driver.truck=503},{$survey.driver.owner=3},{$survey.driver.cable=$null})) {
+        $survey=Get-Content -LiteralPath "$dir/Host.survey.json" -Raw | ConvertFrom-Json -AsHashtable
+        $good=($survey | ConvertTo-Json -Compress -Depth 5)
+        & $change
+        Save-TestSide Host.survey $survey
+        $failed=$false
+        try { $null=Get-DriverSurvey $dir $p.Host $p.Host.atMs } catch { $failed=$true }
+        Assert-Route $failed "refuse mismatched survey $change"
+        [IO.File]::WriteAllText("$dir/Host.survey.json",$good)
+    }
     $denied=$false
     try { Send-FieldAction $dir Guest exit }
     catch { if ($_.Exception.Message -ne 'Game pair unavailable for automated input.') {throw}; $denied=$true }
@@ -113,7 +133,7 @@ try {
     Assert-Route (!(Test-FieldActor $p Riding)) 'passenger missing on client'
     "PASS $count local route and input isolation checks (synthetic)"
 } finally {
-    foreach ($name in 'Host.pid','Guest.pid','Host.json','Guest.json','mode.txt','Guest.tmp','Guest.request') {
+    foreach ($name in 'Host.pid','Guest.pid','Host.json','Guest.json','Host.survey.json','mode.txt','Guest.tmp','Guest.request') {
         [IO.File]::Delete((Join-Path $dir $name))
     }
     [IO.Directory]::Delete($dir)

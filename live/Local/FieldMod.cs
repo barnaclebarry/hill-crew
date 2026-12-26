@@ -12,7 +12,7 @@ namespace HillCrew.Local;
 public sealed class FieldMod : MelonMod
 {
     private string run, name;
-    private bool host, active, quitting, selected, exercise, supervised;
+    private bool host, active, quitting, selected, exercise, supervised, survey, requestSeen;
     private System.Diagnostics.Process partner;
     private bool PartnerFocused() => selected && proof.Both && partner != null && !partner.HasExited && PaneWindow.IsForeground(partner.Id);
 
@@ -85,9 +85,10 @@ public sealed class FieldMod : MelonMod
             exercise = mode == "Exercise";
             supervised = File.Exists(Path.Combine(run, "watch"));
             panes = new FieldPanes(host, Note, exercise);
-            proof = new FieldProof(host, Note, exercise ? null : panes.IsForeground, PartnerFocused);
+            proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused);
             map = new FieldMap(host, "R1A1_Valley", Note);
-            running = mode is "Live" or "Verify" or "Exercise";
+            survey = mode == "Survey";
+            running = survey || mode is "Live" or "Verify" or "Exercise";
             if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note, exercise);
             if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
             if (running)
@@ -151,6 +152,17 @@ public sealed class FieldMod : MelonMod
                 if (selected)
                 {
                     Write(".json", proof.Sample(panes.Focused, check != null));
+                    if (survey && proof.Both && File.Exists(Path.Combine(run, "survey")))
+                    {
+                        // Require a later frame than the snapshot which triggered this request.
+                        if (!requestSeen) requestSeen = true;
+                        else if (proof.Survey() is string reading)
+                        {
+                            Write(".survey.json", reading);
+                            survey = false;
+                            Note("Observed driver winch, terrain and stock inventory.");
+                        }
+                    }
                     if (proof.ReturnedToMenu || map.Status == "returned to menu") { Stop("returned to menu"); return; }
                 }
             }

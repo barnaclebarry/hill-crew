@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Text.Json;
 using HillCrew.Foot;
-using HillCrew.Seats;
 using HillCrew.Host;
 using HillCrew.Net;
 using HillCrew.V1;
@@ -20,6 +19,7 @@ namespace HillCrew.Local;
 internal sealed class FieldProof
 {
     private readonly bool host;
+    private readonly string run;
     private readonly Action<string> log;
     private readonly HashSet<string> reported = new();
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
@@ -34,8 +34,9 @@ internal sealed class FieldProof
     private bool played;
     public bool ReturnedToMenu { get; private set; }
 
-    internal FieldProof(bool host, Action<string> log, Func<bool> foreground, Func<bool> companion)
+    internal FieldProof(string run, bool host, Action<string> log, Func<bool> foreground, Func<bool> companion)
     {
+        this.run = run;
         this.foreground = foreground;
         this.host = host;
         this.log = log;
@@ -76,6 +77,7 @@ internal sealed class FieldProof
 
     private sealed class Snapshot
     {
+        public string run { get; init; }
         public int pid { get; } = Environment.ProcessId;
         public long atMs { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         public bool host { get; init; }
@@ -100,7 +102,6 @@ internal sealed class FieldProof
         public bool paused { get; set; } = true;
         public List<Car> cars { get; } = new(2);
         public List<Person> people { get; } = new(2);
-        public string prompt { get; set; } = "";
         public int trucks { get; set; }
         public int actors { get; set; }
         public bool hud { get; set; }
@@ -108,7 +109,7 @@ internal sealed class FieldProof
     }
 
     // Only game asset and state identifiers. Do not log scene paths, session metadata or player labels.
-    private static string Asset(string value)
+    internal static string Asset(string value)
     {
         if (string.IsNullOrEmpty(value) || value.Length > 96) return "";
         foreach (var c in value)
@@ -122,9 +123,27 @@ internal sealed class FieldProof
         if (reported.Add(issue)) log?.Invoke("Field observation unavailable: " + issue);
     }
 
+    public string Survey()
+    {
+        var runner = OverlandNetworkRunner.Instance?.NetworkRunner;
+        if (!Both || runner == null || runner.Pointer != runnerId || runner.IsResimulation) return null;
+        foreach (var player in players)
+        {
+            var obj = player?.Object;
+            if (obj == null || !obj.IsValid || obj.Runner?.Pointer != runnerId ||
+                !obj.HasInputAuthority || obj.InputAuthority.RawEncoded != runner.LocalPlayer.RawEncoded) continue;
+            return JsonSerializer.Serialize(new
+            {
+                run, host, pid = Environment.ProcessId, atMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                tick = runner.Tick.Raw, driver = FieldSurvey.Driver(player)
+            });
+        }
+        return null;
+    }
+
     public string Sample(bool focused, bool verify)
     {
-        var s = new Snapshot { host = host, focus = focused };
+        var s = new Snapshot { run = run, host = host, focus = focused };
         try { Observe(s); }
         catch (Exception e)
         {
@@ -265,7 +284,6 @@ internal sealed class FieldProof
         var network = crew.Module<NetworkModule>();
         // HasHost alone is always true on a server. Check the exact other player's two-way handshake.
         s.crew = s.both && network?.HasHost == true && Paired?.Invoke(network, new object[] { other.owner }) is true;
-        s.prompt = crew.Module<SeatModule>()?.Prompt?.Request.Intent.Kind.ToString() ?? "";
         s.hud = Live.Get(Live.Get(mod, "overlay"), "priorFont") is int font && font > 0;
         if (!s.both || crew.Module<WalkerModule>() is not WalkerModule walkers) return;
         s.trucks = (Live.Get(active, "game") as GameWorld)?.Count ?? 0;

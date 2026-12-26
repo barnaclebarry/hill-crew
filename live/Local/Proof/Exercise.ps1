@@ -45,6 +45,38 @@ function Test-FieldStill($Before,$After,[int]$Owner) {
     return $true
 }
 
+function Invoke-FieldSurvey([string]$Dir) {
+    $pair=Wait-FieldFact $Dir 'two parked drivers before the stock survey' { param($s)
+        (Test-FieldParked $s) -and (Test-FieldSpawn $s)
+    }
+    $requested=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    [IO.File]::WriteAllText("$Dir/survey","$requested")
+    $null=Wait-FieldFact $Dir 'both stock surveys' { param($s)
+        [IO.File]::Exists("$Dir/Host.survey.json") -and [IO.File]::Exists("$Dir/Guest.survey.json") -and
+            (Test-FieldParked $s) -and (Test-FieldSpawn $s)
+    }
+    $result=[ordered]@{}
+    foreach ($side in 'Host','Guest') {
+        $result[$side]=Get-DriverSurvey $Dir $pair[$side] $requested
+    }
+    return $result
+}
+
+function Get-SurveySummary($Drivers) {
+    $summary=[ordered]@{}
+    foreach ($side in 'Host','Guest') {
+        $driver=$Drivers[$side]
+        $eligible=@($driver.sockets | Where-Object eligible -gt 0)
+        $summary[$side]=[ordered]@{
+            truck=$driver.truck; rangeM=$driver.range; attached=$driver.cable.attached; disabled=$driver.disabled
+            sockets=$driver.sockets.Count; treesLoaded=$driver.treesLoaded; socketsWithClearTrees=$eligible.Count
+            anchorsAvailable=$driver.inventory.available; anchorsEquipped=$driver.inventory.equipped
+            itemId=$driver.inventory.anchorItem; tools=$driver.inventory.items; placed=$driver.portable.id
+        }
+    }
+    return $summary
+}
+
 # Match the foreground window and Hill Crew's native input state. Never activate
 # a window here. A tester picks a player and retains the keyboard at all times.
 function Test-FieldFocus($Pair,[ValidateSet('Host','Guest')][string]$Role) {
@@ -100,7 +132,7 @@ function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Ti
     throw "Live exercise did not confirm $Name."
 }
 function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
-        [ValidateSet('exit','walk-forward','board','approve','drive','pickup','cancel','return')][string]$Action) {
+        [ValidateSet('exit','walk-forward','board','drive','pickup','cancel','return')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
     $snapshot=Get-FieldPair $Dir
     $permitted=$mode -ceq 'Exercise' -or ($mode -ceq 'Verify' -and $Action -cin 'exit','return' -and
@@ -166,9 +198,7 @@ function Invoke-FieldExercise([string]$Dir) {
     }
     $distance=Get-FieldDistanceM $from (Get-FieldPerson $walk.Guest $walk.Guest.me)
     Send-FieldAction $Dir Guest board
-    $null=Wait-FieldFact $Dir 'seat request on the host' { param($s) $s.Host.prompt -ceq 'Board' }
-    Send-FieldAction $Dir Host approve
-    $seated=Wait-FieldFact $Dir 'guest in the approved host seat' { param($s) Test-FieldActor $s Riding }
+    $seated=Wait-FieldFact $Dir 'guest directly in the host passenger seat' { param($s) Test-FieldActor $s Riding }
     Send-FieldAction $Dir Guest drive
     $still=Wait-FieldFact $Dir 'passenger input without driving' { param($s)
         $s.Guest.atMs -gt $seated.Guest.atMs + 1600 -and $s.Guest.samples -gt $seated.Guest.samples -and
@@ -196,7 +226,7 @@ function Invoke-FieldExercise([string]$Dir) {
         status='PASS'; area=$hostDrive.area; walkM=[math]::Round($distance,2); rideM=$hostDrive.metres
         guestDriveM=$guestDrive.metres; dynamicBodies=$hostDrive.serverDynamicBodies
         maxGapM=[math]::Max($hostDrive.maxGapM,$guestDrive.maxGapM)
-        approvedPassenger=$true; passengerCannotDrive=$true; hookPickupCancel=$true; returnHome=$true
+        directBoarding=$true; passengerCannotDrive=$true; hookPickupCancel=$true; returnHome=$true
         loadedWinch='UNRUN'; online='UNRUN'; routeSeconds=[int]$sw.Elapsed.TotalSeconds
     }
 }

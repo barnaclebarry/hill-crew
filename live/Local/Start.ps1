@@ -1,13 +1,15 @@
 #Requires -Version 7.2
 <#
 Runs two private copies of a reviewed Windows build. Default mode is manual
-play. -Check loads and verifies the pair then closes. -Exercise also drives
+play. -Check loads and verifies the pair then closes. -Survey reads stock
+targets and equipment from the parked drivers. -Exercise also drives
 the fixed local route. -FocusCheck waits for a tester to select each window.
 None of these modes installs a file in Steam's game folder.
 #>
 [CmdletBinding(DefaultParameterSetName='Play')]
 param(
     [Parameter(ParameterSetName='Smoke')][switch]$Check,
+    [Parameter(ParameterSetName='Survey')][switch]$Survey,
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
     [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
@@ -18,7 +20,7 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
 }
 . "$PSScriptRoot/FieldFiles.ps1"
 . "$PSScriptRoot/Monitor.ps1"
-if ($Exercise -or $FocusCheck) { . "$PSScriptRoot/Proof/Exercise.ps1" }
+if ($Exercise -or $FocusCheck -or $Survey) { . "$PSScriptRoot/Proof/Exercise.ps1" }
 
 function Write-FieldProgress([string]$Line,[int]$Percent) {
     if ($ProgressState) {
@@ -103,7 +105,7 @@ try {
         Write-FieldProgress 'Backing up saves and checking slot 5' 29
         $run=New-FieldTrip $base
         Install-FieldBuild $base
-        $mode=if ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}else{'Live'}
+        $mode=if ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}else{'Live'}
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
@@ -122,6 +124,9 @@ try {
             if ($Exercise) {
                 Write-FieldProgress 'Testing walking, boarding, driving and the hook in both games' 100
                 $result.route=Invoke-FieldExercise $run
+            } elseif ($Survey) {
+                Write-FieldProgress 'Reading the stock winch, trees, terrain and tool inventory' 100
+                $result.survey=Get-SurveySummary (Invoke-FieldSurvey $run)
             } elseif ($FocusCheck) {
                 $result.switches=Invoke-FieldFocus $run
             } elseif (!$Check) {
@@ -145,7 +150,7 @@ try {
             }
             $after=Complete-FieldTrip $run
             if ($result -and !$issue) {
-                $result.status=if ($Exercise -or $FocusCheck -or $Check){'PASS'}else{'CLOSED'}
+                $result.status=if ($Survey){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check){'PASS'}else{'CLOSED'}
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges
                 $result.screenSettingsRestored=$after.resolutionRestored

@@ -10,7 +10,8 @@ function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string
         $reader=[IO.StreamReader]::new($stream)
         $row=$reader.ReadToEnd() | ConvertFrom-Json -AsHashtable -Depth 6
         if ($row -isnot [Collections.IDictionary] -or $row.atMs -isnot [long] -or $row.pid -isnot [long] -or
-            $row.pid -lt 1 -or $row.host -isnot [bool] -or $row.host -ne ($Role -eq 'Host')) { return }
+            $row.pid -lt 1 -or $row.host -isnot [bool] -or $row.host -ne ($Role -eq 'Host') -or
+            $row.run -cne (Split-Path -Leaf $Directory)) { return }
         $age=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$row.atMs
         if ($age -lt -1000 -or $age -gt 5000 -or $row.pid -ne [int][IO.File]::ReadAllText("$Directory/$Role.pid")) { return }
         return $row
@@ -43,6 +44,28 @@ function Test-FieldRigs($Pair) {
         }
     }
     return $true
+}
+
+# Bind this one-shot survey to the current pair and the launcher request that
+# followed spawn. An inventory value of null means unresolved, never zero uses.
+function Get-DriverSurvey([string]$Directory,$View,[long]$Requested) {
+    $role=if ($View.server) { 'Host' } else { 'Guest' }
+    $file="$Directory/$role.survey.json"
+    if (![IO.File]::Exists($file)) { return }
+    if ([IO.FileInfo]::new($file).Length -gt 1048576) { throw 'Stock survey exceeds the local limit.' }
+    $sample=Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable -Depth 10
+    $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if ($sample.run -cne (Split-Path -Leaf $Directory) -or $sample.run -cne $View.run -or
+        $sample.pid -isnot [long] -or $sample.pid -ne $View.pid -or $sample.host -isnot [bool] -or
+        $sample.host -ne $View.server -or $sample.atMs -isnot [long] -or $sample.atMs -lt $Requested -or
+        $sample.atMs -gt $now -or $now-$sample.atMs -gt 8000 -or $sample.tick -isnot [long] -or
+        $sample.tick -le $View.tick) { throw "$role survey does not belong to this live run." }
+    $driver=$sample.driver
+    if (!$driver -or $driver.truck -ne $View.current -or $driver.owner -ne $View.me -or
+        $driver.cable.attached -isnot [bool] -or $driver.sockets -isnot [array]) {
+        throw "$role stock winch unavailable or wrong truck."
+    }
+    return $driver
 }
 
 # The client briefly appears at its previous location before the cabin spawn.
