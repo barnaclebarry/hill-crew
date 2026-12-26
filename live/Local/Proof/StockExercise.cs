@@ -340,10 +340,26 @@ internal sealed class StockExercise : IDisposable
         return null;
     }
 
-    private void StockItems(string phase) => trace.Record("tools", new
+    private readonly record struct Items(StockInventory? Inventory, StockPlacement? Portable);
+
+    private Items StockItems(string phase)
     {
-        phase, inventory = Inventory(player), portable = Portable(player.Object.InputAuthority)
-    });
+        var inventory = Inventory(player);
+        var portable = Portable(player.Object.InputAuthority);
+        trace.Record("tools", new { phase, inventory, portable });
+        return new(inventory, portable);
+    }
+
+    private bool Exhausted(Items before, Items cancel, Items first, Items repeat)
+    {
+        var item = before.Inventory?.anchorItem;
+        bool Matches(Items sample, int count) => sample.Inventory?.anchorItem == item &&
+            sample.Inventory?.available == count && sample.Inventory?.equipped == before.Inventory?.equipped;
+        return item is > 0 && trace.Charges == 1 && trace.Placements == 1 && trace.ChargedPlayer == owner &&
+            trace.PlacedItem == item && trace.ChargedItem == item && Matches(before, 1) && Matches(cancel, 1) &&
+            before.Portable?.id == 0 && cancel.Portable?.id == 0 && Matches(first, 0) && Matches(repeat, 0) &&
+            first.Portable?.id > 0 && first.Portable?.position == trace.PlacedAt && repeat.Portable == first.Portable;
+    }
 
     private IEnumerable<Wait> Run()
     {
@@ -357,7 +373,8 @@ internal sealed class StockExercise : IDisposable
             pull = Binding(Keys.m_Driving_AttachWinch), extend = Binding(Keys.m_Driving_ExtendWinch),
             detach = Binding(Keys.m_Driving_ReleaseWinch)
         });
-        StockItems("before");
+        var before = StockItems("before");
+        Items cancelled = default, first = default;
         if (toolsOnly) recovery = "UNRUN";
         else if (winch.WinchIsAttached || winch.WinchPointsDisabled || trees.Count == 0)
             recovery = "BLOCKED at cabin";
@@ -384,9 +401,14 @@ internal sealed class StockExercise : IDisposable
             foreach (var wait in OpenMenu(true)) yield return wait;
             yield return Until("stock tool menu", () => Top<StateSelectTool>() != null);
             yield return Delay("tool UI", 650);
-            StockItems("tool menu");
+            var menu = StockItems("tool menu");
             var button = ToolButton();
-            if (button == null) { equipment = "BLOCKED no usable tool"; yield break; }
+            if (button == null)
+            {
+                equipment = attempt == 2 && Exhausted(before, cancelled, first, menu)
+                    ? "OBSERVED repeat unavailable, replacement UNRUN" : "BLOCKED no usable tool";
+                yield break;
+            }
             button.OnSubmit(new BaseEventData(EventSystem.current));
             yield return Until("portable preview", () => Top<StatePortableWinchAnchorPositioning>() != null);
             yield return Delay("preview", 900);
@@ -401,7 +423,9 @@ internal sealed class StockExercise : IDisposable
             if (Top<StateSelectTool>() != null)
                 foreach (var wait in Press(Keys.m_UI_Cancel, "close tools", 125)) yield return wait;
             yield return Until("driving after tools", () => Top<StateGame>() != null);
-            StockItems(attempt == 0 ? "cancel" : attempt == 1 ? "first attempt" : "repeat");
+            var result = StockItems(attempt == 0 ? "cancel" : attempt == 1 ? "first attempt" : "repeat");
+            if (attempt == 0) cancelled = result;
+            else if (attempt == 1) first = result;
         }
         equipment = "OBSERVED";
     }

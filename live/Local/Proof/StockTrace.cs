@@ -20,11 +20,18 @@ internal sealed class StockTrace : IDisposable
     private readonly string run;
     private readonly StreamWriter writer;
     private readonly Dictionary<string, long> repeated = new();
+    private readonly HashSet<string> faults = new();
     private readonly int thread = Environment.CurrentManagedThreadId;
     private int sequence, tick, owner;
     private uint truck;
     private bool surveying;
     public bool Complete { get; private set; } = true;
+    internal int Placements { get; private set; }
+    internal int Charges { get; private set; }
+    internal uint PlacedItem { get; private set; }
+    internal uint ChargedItem { get; private set; }
+    internal int ChargedPlayer { get; private set; }
+    internal Point PlacedAt { get; private set; }
 
     internal StockTrace(string run, string path, HarmonyLib.Harmony harmony)
     {
@@ -116,7 +123,16 @@ internal sealed class StockTrace : IDisposable
             }
             trace.Record(method, read());
         }
-        catch { trace.Complete = false; } // Never throw across a stock call.
+        catch (Exception ex)
+        {
+            trace.Complete = false;
+            try
+            {
+                if (trace.faults.Add(method))
+                    trace.Record("observer fault", new { method, error = ex.GetBaseException().GetType().Name });
+            }
+            catch { } // A logging failure must never throw across a stock call.
+        }
     }
 
     private static object Socket(VehicleWinchSystem system, Transform slot)
@@ -143,9 +159,13 @@ internal sealed class StockTrace : IDisposable
             forward = At(__2), added = __result, count = __instance.WorldAnchorPoints.Count }, true);
     private static void Range(Anchor __0, Vector3 __1, bool __result) =>
         Observe("IsAnchorInRange", () => new { target = Target(__0), from = At(__1), accepted = __result }, true);
+    // Disabled filters can have non-finite limits. Preserve them by name in
+    // the trace without relaxing numeric checks for world points or loads.
+    private static object Limit(float value) =>
+        float.IsFinite(value) ? value : value.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
     private static void Trees(Vector3 __1, float __2, float __3, TreeFilter __4, float __5, Vector3 __6) =>
-        Observe("GetCloseTrees", () => new { from = At(__1), radius = __2, vertical = __3, filter = __4.ToString(),
-            minDot = __5, forward = At(__6) }, true);
+        Observe("GetCloseTrees", () => new { from = At(__1), radius = Limit(__2), vertical = Limit(__3),
+            filter = __4.ToString(), minDot = Limit(__5), forward = At(__6) }, true);
     private static void SelectSocket(VehicleWinchSystem __instance, Transform __0) =>
         Observe("SelectCarWinchPoint", () => Socket(__instance, __0));
     private static void SelectTarget(VehicleWinchSystem __instance, Anchor __0, Transform __1) =>
@@ -170,9 +190,21 @@ internal sealed class StockTrace : IDisposable
     private static void Confirm(StateTerrainObjectPlacement __instance) =>
         Observe("PlaceObjectIfValidPoint", () => Cursor(__instance));
     private static void Place(StatePortableWinchAnchorPositioning __instance, Vector3 __0) =>
-        Observe("PerformObjectPlacement", () => new { item = __instance.consumableItemId, position = At(__0) });
+        Observe("PerformObjectPlacement", () =>
+        {
+            current.Placements++;
+            current.PlacedItem = __instance.consumableItemId;
+            current.PlacedAt = At(__0);
+            return new { item = current.PlacedItem, position = current.PlacedAt };
+        });
     private static void Consume(CarInventory __instance, uint __0) =>
-        Observe("AskForItemConsumption", () => new { item = __0, player = __instance.Object.InputAuthority.RawEncoded });
+        Observe("AskForItemConsumption", () =>
+        {
+            current.Charges++;
+            current.ChargedItem = __0;
+            current.ChargedPlayer = __instance.Object.InputAuthority.RawEncoded;
+            return new { item = __0, player = current.ChargedPlayer };
+        });
     private static void Close(StateTerrainObjectPlacement __instance) =>
         Observe("ClosePlacement", () => new { item = __instance.consumableItemId });
 

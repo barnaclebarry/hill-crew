@@ -54,7 +54,10 @@ internal static class FieldSurvey
         return id;
     }
 
-    internal static object Inventory(FusionPlayer player)
+    internal readonly record struct StockInventory(uint? anchorItem, int? available, int? equipped, object[] items);
+    internal readonly record struct StockPlacement(uint id, Point? position = null);
+
+    internal static StockInventory? Inventory(FusionPlayer player)
     {
         var inventory = player.CarInventory;
         if (inventory == null) return null;
@@ -70,11 +73,8 @@ internal static class FieldSurvey
             id, available = available.CountOf(id), equipped = equipped.CountOf(id),
             asset = PlayerInventoryManager.ItemNameLookup(id, out var name) ? FieldProof.Asset(name) : ""
         }).ToArray();
-        return new
-        {
-            anchorItem = anchor, available = anchor.HasValue ? available.CountOf(anchor.Value) : (int?)null,
-            equipped = anchor.HasValue ? equipped.CountOf(anchor.Value) : (int?)null, items
-        };
+        return new(anchor, anchor.HasValue ? available.CountOf(anchor.Value) : null,
+            anchor.HasValue ? equipped.CountOf(anchor.Value) : null, items);
     }
 
     private static int CountOf(this Il2CppSystem.Collections.Generic.List<uint> list, uint id)
@@ -84,14 +84,14 @@ internal static class FieldSurvey
         return count;
     }
 
-    internal static object Portable(PlayerRef owner)
+    internal static StockPlacement? Portable(PlayerRef owner)
     {
         var map = MapNetworkManager.Instance;
         if (map == null) return null;
         if (!map.PlayerRefToPortableWinchAnchorNetworkObject.TryGet(owner, out var obj))
-            return new { id = 0u };
+            return new(0u);
         if (obj == null || !obj.IsValid || obj.Id.Raw == 0) return null;
-        return new { id = obj.Id.Raw, position = At(obj.transform.position) };
+        return new(obj.Id.Raw, At(obj.transform.position));
     }
 
     private static object Ground(Vector3 near)
