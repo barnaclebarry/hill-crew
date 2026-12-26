@@ -5,10 +5,17 @@
     <LangVersion>10</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <DefineConstants>$(DefineConstants);HILLCREW_MELON;CREW_LOADER_TEST</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="**/*.cs" Exclude="bin/**;obj/**;artifacts/**" />
     <Compile Include="../../src/**/*.cs" Exclude="../../src/**/bin/**;../../src/**/obj/**" />
     <Compile Include="../Foot/UnityFixture.cs" />
+    <Compile Include="../../live/Contract/ILiveCheck.cs" />
+    <Compile Include="../../live/Probe/Observer.cs" />
+    <Compile Include="../../live/Checks/People.cs" />
+    <Compile Include="../../live/Checks/Rigging.cs" />
+    <EmbeddedResource Include="../../live/Evidence/recorded/Solo.json" LogicalName="HillCrew.RecordedSolo" />
   </ItemGroup>
 </Project>

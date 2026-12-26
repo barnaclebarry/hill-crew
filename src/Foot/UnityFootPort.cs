@@ -207,6 +207,28 @@ namespace HillCrew.Foot
 
         public Vec MoveBody(Vec delta)
         {
+            // The game's collision matrix can ignore layer 2 against Default even
+            // though explicit overlap queries see its walls. Check the same standing
+            // capsule as the motor, including intermediate points on longer moves.
+            const float spacing = .075f; // at least one check per normal 60 Hz jog step
+            float horizontal = MathF.Sqrt(delta.X*delta.X + delta.Z*delta.Z);
+            if (!FootMath.Valid(delta) || horizontal > 64*spacing)
+                throw new ArgumentOutOfRangeException(nameof(delta));
+            if (horizontal > 0)
+            {
+                Require(Live.TryPosition(Live.Get(transform,"position"),out var start),"controller position");
+                int count = (int)MathF.Ceiling(horizontal/spacing);
+                Vec Scale(float f) => new(delta.X*f,delta.Y*f,delta.Z*f);
+                for (int i=1; i<=count; i++)
+                {
+                    var d=Scale((float)i/count);
+                    var sample=new Vec(start.X+d.X,start.Y+d.Y,start.Z+d.Z);
+                    if (CanStand(sample,ExitSolver.Radius,ExitSolver.Height)) continue;
+                    if (i==1) return start;
+                    delta=Scale((float)(i-1)/count);
+                    break;
+                }
+            }
             Require(Live.Alive(controller) && Live.Invoke(controller,"Move",out _,Live.Vector(delta)),
                 "CharacterController.Move");
             Require(Live.TryPosition(Live.Get(transform,"position"),out var feet),"controller position");

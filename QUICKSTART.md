@@ -1,14 +1,16 @@
-# Hill Crew 0.2.1 alpha
+# Hill Crew 0.2.2 alpha
 
 **Both players should use the same build.** Press F9 to compare versions. Earlier 0.1.0 copies use a different message format. Your existing 0.1.0 settings still work.
 
-Version 0.2.1 keeps the hook visible to both players when movement updates are lost. If you saved the original installer from build 3.1, download it again for the Windows checksum fix.
+**Board with Ctrl+J.** The old Ctrl+F shortcut opens the game's Feedback screen. Version 0.2.2 switches the original default layout in memory and leaves your settings file intact. If you customized the layout and still have Ctrl+F under `Keys.Board`, change it to a free key with the game closed. Check F9 for the active shortcut.
+
+This build also detects the starter truck's child-mounted winch and stops the walker at solid walls even when Unity ignores contacts on the character layer. If you saved the original installer from build 3.1, download it again for the Windows checksum fix.
 
 A driver can keep steering while a second player rides, gets out, carries a hook to a tree and operates the winch. Each player keeps their own truck. This build provides one passenger seat.
 
 ## Test status
 
-The plugin compiles for Windows x64. Selected API calls compiled against the libraries from Steam build `27598189`. Simulated players completed the trip in both driver roles. Live gameplay, physics, cab alignment, input, streaming and a two-PC connection remain untested. Use an isolated test install with disposable saves and separate cloud state. Leave your regular play install and its mods alone.
+On Steam build `27598189`, the Emerald Lake starter truck passed solo exit, hook pickup, cancel, walk and return with Wheel Tuning 1.5.0 loaded. That trip used a scripted walking direction and in-game key presses. Simulated players completed both co-op roles. Treat a two-PC connection, cab alignment, stock rope movement, controller input and long-distance terrain as experimental. Use disposable saves and an isolated test setup. A copied game folder can still share your Steam profile and cloud saves.
 
 ## Install or update on Windows x64
 
@@ -39,12 +41,12 @@ For an older or development ZIP, copy the two mod files manually. The included i
 
 Park two trucks side by side on level, dry ground near a stock winch tree. Leave room at the passenger door.
 
-1. The second player presses **Ctrl+E** to get out, walks to the first truck's right door and presses **Ctrl+F**. The driver accepts with **Ctrl+Y**. Confirm that only the driver steers.
+1. The second player presses **Ctrl+E** to get out, walks to the first truck's right door and presses **Ctrl+J**. The driver accepts with **Ctrl+Y**. Confirm that only the driver steers.
 2. Stop the truck. The passenger gets out, approaches a bumper socket and presses **Ctrl+G** when prompted. Carry the free line to the tree. Press **Ctrl+C** when the clip prompt appears. The driver may need to approve the attachment. Wait for the cable length to appear.
 3. The person outside presses **Ctrl+R**. The driver approves. Hold **[** to pull, release to hold, then hold **]** to pay out. **Ctrl+X** detaches the cable. The driver can revoke control with **Ctrl+V**.
 4. Walk back to the passenger door and board again. Take a short drive, stop and check both players can see the exit. **Ctrl+Home** returns control to your own vehicle at its parked location.
 
-For solo play, get out of your truck and follow the same hook and winch steps. Your own request needs no second approval. Walk to the left door and press **Ctrl+F** to drive again.
+For solo play, get out of your truck and follow the same hook and winch steps. Your own request needs no second approval. Walk to the left door and press **Ctrl+J** to drive again.
 
 ## Controls
 
@@ -53,7 +55,7 @@ For solo play, get out of your truck and follow the same hook and winch steps. Y
 | Show or hide detailed controls | F9 |
 | Get out when stationary | Ctrl+E |
 | Walk and jog | WASD and left Shift, or left stick and stick click |
-| Enter the closest available door | Ctrl+F |
+| Enter the closest available door | Ctrl+J |
 | Accept or decline the active prompt | Ctrl+Y or Ctrl+N |
 | Recover control of the original truck | Ctrl+Home |
 | Take the nearest eligible hook | Ctrl+G |

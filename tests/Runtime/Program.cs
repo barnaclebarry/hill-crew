@@ -11,7 +11,7 @@ using Il2CppFusion;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly CrewMod Mod = new();
     private static readonly Keyboard K = Keyboard.current;
@@ -47,9 +47,43 @@ internal static class Program
         return Mod.HarmonyInstance.Sample(player);
     }
 
+    private static void WinchMounts()
+    {
+        var vehicle = Local.vehicleBase;
+        var winch = vehicle.winch;
+        Assert(Live.VehicleWinch(vehicle) == winch && vehicle.ChildLookups == 0, "direct mount takes precedence");
+        vehicle.ChildMount = true;
+        Assert(Live.VehicleWinch(vehicle) == null, "unverified child refused");
+        var other = new FusionPlayer();
+        winch.NearestVehicle = other.vehicleBase;
+        Assert(Live.VehicleWinch(vehicle) == null, "nested vehicle cannot lend its child winch");
+        winch.NearestVehicle = vehicle;
+        Assert(Live.VehicleWinch(vehicle) == winch, "nearest parent confirms mount without owner fields");
+        winch.fusionPlayer = other;
+        Assert(Live.VehicleWinch(vehicle) == null, "foreign player wins over matching parent");
+        winch.NearestVehicle = null;
+        winch.fusionPlayer = Local;
+        winch.vehicleInput = other.vehicleBase.vehicleInput;
+        Assert(Live.VehicleWinch(vehicle) == null, "conflicting input owner refused");
+        winch.vehicleInput = vehicle.vehicleInput;
+        Assert(Live.VehicleWinch(vehicle) == winch, "projected child belongs to local truck");
+        using var bus = new CrewBus(new Frame(1,1,true,0,0));
+        var home = new Truck(10,1);
+        bus.Track(home, vehicle);
+        vehicle.vehicleInput = null;
+        Assert(new UnitySeatPort(bus).ReadBrake(home) == ParkingBrake.AutoHandbrake,
+            "brake fallback resolves vehicle input through verified child mount");
+        vehicle.vehicleInput = winch.vehicleInput;
+        winch.fusionPlayer = other;
+        Assert(Live.VehicleWinch(vehicle) == null, "cached cast never bypasses current ownership");
+        winch.fusionPlayer = Local;
+        // Leave the child mounted for the full pickup, clip, motor and release replay.
+    }
+
     public static void Main()
     {
         Local.Object.Player = Local;
+        WinchMounts();
         OverlandNetworkRunner.Instance.SpawnedCharacters.Add(Runner.LocalPlayer, Local.Object);
         var camera = CameraFollowUpdater.ActiveCameraUpdater;
         var original = camera.parent;
@@ -64,6 +98,7 @@ internal static class Program
         var sample = Sample(Local);
         Assert(sample.Steering == .73f && sample.Throttle == .4f && sample.Buttons.Mask == 2 && Session.MotorBound,
             "unmodified local input when driving");
+        ReplaySolo();
         Tap(K.f9Key);
         Assert(GUI.Text.Any(t => t.Contains("input samples")), "keyboard to diagnostics overlay");
         Assert(GUI.Text.Any(t => t.Contains(CrewMod.ReleaseVersion)), "expanded HUD identifies the exact multiplayer build");
@@ -147,6 +182,8 @@ internal static class Program
         Tap(K.xKey);
         Assert(winch.Releases == 1 && !winch.WinchIsAttached, "explicit release is issued once");
         Tap(K.fKey);
+        Assert(Session.Host.Module<SeatModule>().SuppressDriving, "stock Feedback shortcut cannot board");
+        Tap(K.jKey);
         Assert(!Session.Host.Module<SeatModule>().SuppressDriving && input.handbrakeState == VehicleInput.Brake.AutoHandbrake &&
             camera.parent == original && GameInput.CurrentMap == GameInput.Map.Driving, "board restores camera, original brake and original input map");
         Tap(K.eKey);

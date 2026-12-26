@@ -1,6 +1,6 @@
 # Three-day co-op playtest
 
-**Offline first.** See the [verification report](VERIFICATION.md) for the results, including real build metadata and simulated sessions.
+**Offline first.** See the [verification report](VERIFICATION.md) for the evidence, [live guide](../live/README.md) for commands and [two-PC trial](../live/Paired/README.md) for the paired procedure.
 
 **Protect personal play.** Build and stage outside Steam. Use a dedicated test copy for live checks. Keep personal saves and other mods separate. Maintainers can cache optional generated references locally with `sprint/DevRefs.ps1`.
 
@@ -12,7 +12,11 @@ Use host P1 driving T1 and guest P2 parked in T2 at camp. T1 has passenger seat 
 2. P2 exits at rest, takes S1 and clips to A1. P1 approves P2 as operator. Reject motor commands before approval. Reel in while P1 steers, stop, pay out and release. Both peers must see the same cable state.
 3. Test a lost stop. Accept the last pull refresh at receiver time 1,000 ms. With no more refreshes, neutral must apply on the first simulation tick at or after 1,400 ms. A normal stop or driver override takes effect on the next tick. Expiry stops the motor and leaves the cable attached. Reject delayed input for the expired grant.
 
-## Optional live matrix
+## Solo baseline
+
+The isolated engine and approved supervised Steam test both passed on build 27598189. To reproduce the signed-in route, follow the [native guide](../live/Native/README.md) with the Emerald Lake starter and `-RequireHook`. A 9-event trip can prove the walking loop. The repository baseline requires all 11 events. A carried hook is a preview until the stock system confirms attachment.
+
+## Remaining two-PC matrix
 
 Confirm two separate development setups, isolated saves and cloud state, no active personal gameplay and a safe test window. Another profile in the personal game is insufficient. If unavailable, leave tests UNRUN and continue offline. Use matching builds in a private session. Record the development baseline, model, socket and location. No third-party gameplay mod is required.
 
@@ -33,7 +37,8 @@ Copy one row per attempt. Use PASS, FAIL, BLOCKED or UNRUN. Omit account IDs and
 
 | Run / build | Fake or live | Driver / operator | Expected / observed, elapsed ms | Result | Log or clip / owner |
 |---|---|---|---|---|---|
-| — | — | — | — | UNRUN | — |
+| 0.2.2 · 27598189 | Isolated Unity | No account | Batch engine checks over 7,549 ms | PASS | [26 milestones](../live/Evidence/recorded/Engine.json) |
+| 0.2.2 · 27598189 | Scripted single player | Local driver | Exit, carry, cancel, walk, board in 12,500 ms from Staging | PASS | [11 milestones](../live/Evidence/recorded/Solo.json) |
 
 **If blocked** — Keep driver-operated winching when remote control fails. Limit travel to the last verified distance if streaming fails. Mark the original tests failed or blocked.
 

@@ -108,7 +108,9 @@ namespace UnityEngine.InputSystem
 {
     public partial class Keyboard
     {
-        public Button leftCtrlKey = new(), eKey = new(), fKey = new(), gKey = new(), cKey = new(), homeKey = new(),
+        public bool added = true, enabled = true;
+        public Button anyKey = new(), enterKey = new();
+        public Button leftCtrlKey = new(), eKey = new(), fKey = new(), jKey = new(), gKey = new(), cKey = new(), homeKey = new(),
             rKey = new(), leftBracketKey = new(), rightBracketKey = new(), f9Key = new(), xKey = new(),
             yKey = new(), nKey = new(), vKey = new(), bKey = new();
     }
@@ -229,7 +231,18 @@ namespace Il2Cpp
         public Transform transform = new() { position = new Vector3(0, .5f, 0) };
         public VehicleInput vehicleInput = new();
         public VehicleWinchSystem winch = new();
-        public object GetComponent(Type type) => type == typeof(VehicleWinchSystem) ? winch : null;
+        public bool ChildMount { get; set; }
+        public int ChildLookups { get; private set; }
+        public object GetComponent(Type type) => !ChildMount && type == typeof(VehicleWinchSystem) ? winch : null;
+        public object GetComponentInChildren(Type type)
+        {
+            ChildLookups++;
+            return type == typeof(VehicleWinchSystem) ? new ComponentView(winch) : null;
+        }
+        private sealed record ComponentView(object Value)
+        {
+            public T TryCast<T>() where T : class => Value as T;
+        }
     }
     public sealed class VehicleInput
     {
@@ -279,6 +292,10 @@ namespace Il2Cpp
     }
     public sealed class VehicleWinchSystem
     {
+        public FusionPlayer fusionPlayer { get; set; }
+        public VehicleInput vehicleInput { get; set; }
+        public Vehicle NearestVehicle { get; set; }
+        public object GetComponentInParent(Type type) => type == typeof(Vehicle) ? NearestVehicle : null;
         public sealed class AnchorCollider : Collider
         {
             public NetworkObject Parent;

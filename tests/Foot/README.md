@@ -20,7 +20,7 @@ The simulated Unity checks exercise keyboard, gamepad, heading, ground rays, wat
 
 ## Pending isolated live checks
 
-Every item below is unverified in Over the Hill. Follow sprint/PLAYTEST.md on isolated installations.
+The isolated Unity fixture verified ground, an avatar, walking, a blocking wall, a moving seat and cleanup. The signed-in solo trip verified a dry exit, hand pose, short walk and driver return. Use [the playtest matrix](../../sprint/PLAYTEST.md) for the remaining combinations below.
 
 1. Verify Unity projection names, keyboard/controller actions, actual heading and loss of focus. Confirm that walking never also drives the parked truck. Check menu and chat navigation.
 2. Try each door and rear exit on differently sized vehicles. Test a slope, cliff edge, wheel, closed space, river, bridge, moving platform and unloaded terrain. Confirm ground and water representation before relying on depth rejection. Check for truck-root offsets and missing layer bindings.

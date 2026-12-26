@@ -8,7 +8,7 @@
     <Deterministic>true</Deterministic>
     <AssemblyName>HillCrew.Core</AssemblyName>
     <RootNamespace>HillCrew</RootNamespace>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/**/*.cs" Exclude="src/**/bin/**;src/**/obj/**" />

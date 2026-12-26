@@ -1,0 +1,86 @@
+# Run a local team wave
+
+Use PowerShell 7.2 or later and Git. Each worker gets a topic branch, a sibling worktree and a private prompt. The coordinator starts the chats and handles authorized publication and integration. The Git tool supports two to six worker directories. For a six-chat budget, use one coordinator and up to five workers.
+
+When the owner requests automatic parallel work and says **go**, the coordinator reads the plan, allocates the worktrees below and starts the chats through the available chat tools. Select Astra 6.3 when available and requested. Bind each chat to its allocated directory and deliver the matching prompt. Reuse its context for follow-up work on the same assignment. The PowerShell script handles checkout isolation and handoffs. The coordinator handles chat creation.
+
+## Keep integration moving
+
+| Owner | Start immediately | Handoff |
+|---|---|---|
+| Coordinator | Pin the base, shared contracts, validation targets and release branch | Integrate reviewed checkpoints, supervise the single Steam trial and follow the PR through publication |
+| Build | Isolate processes and release outputs | Scheduling, installer and packaging checks |
+| Observer | Pin check IDs, failure rules and evidence schema | Strict reader, probe and privacy tests |
+| People | Implement walking and seat checks | Focused movement, ownership and recovery cases |
+| Rigging | Implement hook and motor checks | Focused socket, authorization and cutoff cases |
+| Test operator tooling | Prepare reusable setup and teardown | Synthetic rollback, trip and two-PC fixtures |
+
+Adapt these example roles to the change. Assign every shared path to one person. Worker tests can start against unchanged contracts while the coordinator prepares a clean combined checkout. Do not wait for all chats to finish before checking the first candidate.
+
+For each ready lane, run `Verify -Lane`, review the actual diff, then cherry-pick the approved range in the integration worktree. Store the last consumed SHA per lane privately. On a follow-up, verify ancestry with `git merge-base --is-ancestor` and consume only the new commits. Reconcile any divergent branch before continuing. For integration checks that must overlap new edits, create a detached test worktree at the exact integrated SHA. Never move its HEAD while a test runs.
+
+Run focused checks at each handoff. Use `./tools/Test-Candidate.ps1 -RunLab` on a stable reviewed candidate to run full CI and the cached Unity lab concurrently. Continue independent review while it runs. Keep the user-facing summary to commit, verdict, duration, missing checks and any failing log location. Use the [live guide](../live/README.md) for the single-owner Steam step. Repeat a live test when its tested behavior, plugin binary or relevant environment changes. Finish with full-wave verification, a source review and the two hosted jobs on the proposed merge.
+
+## Allocate from an updated base
+
+Start at a **clean checkout matching the updated `origin/master`**. Refresh that tracking ref through the normal repository workflow first. The script compares local refs and cannot know whether the server has moved.
+
+Run this example from the repository root. Replace the tasks and paths with the current assignments. Use a fresh wave name for each new base or plan.
+
+```powershell
+$base = git rev-parse --verify refs/remotes/origin/master
+$tasks = @(
+    @{ lane='hooks'; paths=@('src/Hooks','tests/Hooks'); task='Test and fix hook cancellation during a reset.' }
+    @{ lane='foot'; paths=@('src/Foot','tests/Foot'); task='Test and fix hand pose restoration after a reset.' }
+)
+New-Item -ItemType Directory -Force artifacts | Out-Null
+ConvertTo-Json -InputObject $tasks -Depth 5 | Set-Content ./artifacts/plan.json
+$jobs = ./tools/Team/Wave.ps1 Start -Wave reset -Base $base -Plan ./artifacts/plan.json
+$jobs | Format-List
+$jobs | ForEach-Object { Get-Content -Raw -LiteralPath $_.Prompt }
+```
+
+Use lowercase names starting with a letter, up to 31 letters, digits or hyphens. List literal repository paths with forward slashes. A directory owns all its descendants. Overlapping ownership is rejected case-insensitively. Give shared files a single owner. The example creates `../hc-reset-hooks` on `team/reset/hooks` and a corresponding foot checkout. Open each chat at its listed directory and supply that lane's prompt.
+
+The plan, prompts, lock and handoff records live under the common Git directory in `team-waves/<wave>/`. They stay out of commits. Keep logs and local input files in ignored `artifacts/`. Avoid credentials and private gameplay data in all of these files.
+
+## Publish a worker checkpoint
+
+Work inside the assigned checkout. Commit small increments, review the complete diff against the pin, and run relevant tests against that exact commit. For example, in the hooks lane after committing changes, run the following.
+
+```powershell
+$sha = git rev-parse HEAD
+git diff origin/master $sha --
+New-Item -ItemType Directory -Force artifacts | Out-Null
+pwsh -NoProfile -File ./Build.ps1 -Mode Test *> ./artifacts/host.log
+$verdict = if ($LASTEXITCODE -eq 0) { 'Pass' } else { 'Fail' }
+./tools/Team/Wave.ps1 Ready -Wave reset -Lane hooks -Reviewed $sha `
+    -Verdict $verdict -Test 'pwsh -NoProfile -File ./Build.ps1 -Mode Test' -Log artifacts/host.log
+```
+
+Record the actual command and result, including a failing run. The marker stores the base, reviewed full SHA, verdict, time, command and log path plus its SHA-256 digest. The worker attests to the review and test result. The script checks the pin and evidence integrity. A new commit or a changed log requires another review and handoff. Keep the recorded log in place through integration.
+
+## Check and consume the pins
+
+```powershell
+./tools/Team/Wave.ps1 Status -Wave reset -Diff | Format-Table -Wrap
+$early = ./tools/Team/Wave.ps1 Verify -Wave reset -Lane hooks
+git diff --stat $early.Base $early.Sha --
+```
+
+Status lists touched paths, including earlier commits and current edits. `Outside` identifies ownership violations and `Overlap` identifies files touched in multiple lanes. Use full-wave Status to see collisions. Single-lane Verify checks that lane independently while other chats keep working. The coordinator can review its diff and arrange an authorized topic-branch push for early CI under [the repository workflow](../CONTRIBUTING.md).
+
+For combined testing, run from a clean checkout in the same repository. Consume only the full hashes from a successful verification.
+
+```powershell
+$pins = @(./tools/Team/Wave.ps1 Verify -Wave reset)
+$pins | Select-Object Lane,Base,Sha,Verdict,Log | ConvertTo-Json
+```
+
+Full verification returns all pins together or throws. It rejects dirty or missing worktrees, a changed tracking base, wrong branches, loss of ancestry, changes outside ownership, stale HEADs, altered evidence, and missing or failed records. Reverify immediately before use. Integration partners can inspect the exact commits by SHA and combine them in their own authorized test checkout. Nothing here creates a merge, pushes a branch or starts a hosted chat.
+
+## Recovery and regression
+
+Repeat the same Start command to inspect and reuse clean allocations or resume an interrupted allocation. Changed plans and conflicting paths or branches stop the operation. Inspect `git worktree list --porcelain` before resolving any conflict. The coordinator never resets, prunes or removes worker checkouts. If the tracking base advances, review outstanding work and allocate a fresh wave on the updated base.
+
+Run `pwsh -NoProfile -File ./tools/Team/Test.ps1` for the synthetic regression suite. It creates a temporary Git repository and local tracking ref under `artifacts/`, exercises allocation and handoff, then removes its own fixture.

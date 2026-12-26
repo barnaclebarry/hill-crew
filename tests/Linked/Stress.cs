@@ -67,7 +67,7 @@ internal static partial class Program
         {
             Tap(p, "e");
             Check(p.Read("rider") == "walk" && d.Read("rider") == "walk", "did not exit");
-            Tap(p, "f");
+            Tap(p, "j");
             Check(d.Read("hud").Contains("ride with you"), "no boarding prompt");
             Tap(d, "y"); Next(120);
             Check(p.Read("rider") == "seat" && p.Read("steering") == "no" && d.Read("rider") == "seat", "seat state");

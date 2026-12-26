@@ -27,7 +27,7 @@ public sealed class NativeWinchPort : IWinchPort
     {
         var type = Live.TypeOf("Il2Cpp.VehicleWinchSystem");
         if (type == null) return null;
-        return new NativeWinchPort(truck => Live.Component(crew.FindTruck(truck), type), Live.StockAnchorId);
+        return new NativeWinchPort(truck => Live.VehicleWinch(crew.FindTruck(truck)), Live.StockAnchorId);
     }
 
     internal void Clear() => active.Clear();
@@ -37,7 +37,7 @@ public sealed class NativeWinchPort : IWinchPort
         result = false;
         if (value == null) return false;
         if (value is not bool)
-            value = Live.Get(value, "Value") ?? Live.Call(value.GetType(), "op_Implicit", value);
+            value = Live.Get(value, "Value") is bool member ? member : Live.Call(value.GetType(), "op_Implicit", value);
         if (value is not bool flag) return false;
         result = flag;
         return true;

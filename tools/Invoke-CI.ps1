@@ -1,28 +1,63 @@
 #Requires -Version 7.2
-# The local validation command and the GitHub Actions build use the same code.
+# All runs the same checks locally as the two independent hosted jobs.
 [CmdletBinding()]
-param()
+param([ValidateSet('All','Package','Fixtures')][string]$Slice='All')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $root = Split-Path -Parent $PSScriptRoot
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use 64-bit PowerShell 7 on Windows.' }
-Push-Location -LiteralPath $root
-try {
-    & ./tools/Prepare-Build.ps1 -Sdk -LoaderReferences
-    $tools = & ./tools/ToolPath.ps1
-    & pwsh -NoProfile -File ./sprint/Check-Contract.ps1
-    if ($LASTEXITCODE) { throw 'Contract fixture failed.' }
+. (Join-Path $PSScriptRoot 'Parallel/Runner.ps1')
+$jobs = [Math]::Min(8,[Environment]::ProcessorCount)
+if ($env:HILLCREW_JOBS) {
+    if ($env:HILLCREW_JOBS -notmatch '^(?:[1-9]|10)$') { throw 'HILLCREW_JOBS must be an integer from 1 to 10.' }
+    $jobs = [int]$env:HILLCREW_JOBS
+}
+$pwsh = Join-Path $PSHOME 'pwsh.exe'
+$legacy = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+$scriptArgs = @('-NoProfile','-NonInteractive','-File')
+# These use independent scratch paths and can share the local worker pool
+# with the read-only checks on the staged package.
+$fixtures = [ordered]@{
+    # Give the longest synthetic Git checks a slot on smaller hosted runners.
+    Team     = 'tools/Team/Test.ps1'
+    Solo     = 'live/Solo/Test.ps1'
+    Native   = 'live/Native/Test.ps1'
+    Paired   = 'live/Paired/Test.ps1'
+    Trip     = 'live/Native/Test-Trip.ps1'
+    Probe    = 'live/Probe/Test.ps1'
+    People   = 'live/People/Test.ps1'
+    Rigging  = 'live/Rigging/Test.ps1'
+    Parallel = 'tools/Parallel/Test.ps1'
+    Candidate = 'tools/Parallel/Test-Candidate.ps1'
+    Evidence = 'live/Evidence/Test.ps1'
+    Lab      = 'live/Lab/Test.ps1'
+}
+$recordings = [ordered]@{
+    Engine = 'live/Evidence/recorded/Engine.json'
+    Solo   = 'live/Evidence/recorded/Solo.json'
+}
+$required = @()
+if ($Slice -ne 'Package') {
+    $required += $fixtures.Values
+    $required += $recordings.Values
+}
+if ($Slice -ne 'Fixtures') { $required += 'sprint/Check-Contract.ps1','tools/Test-Installer.ps1' }
+$missing = @($required | Where-Object { ![IO.File]::Exists((Join-Path $root $_)) })
+if ($missing.Count) { throw "Missing mandatory CI files: $($missing -join ', ')" }
+
+function Write-CrewRecordedComparison([string]$BuildFile) {
+    $record = (Get-Content -LiteralPath $BuildFile -Raw | ConvertFrom-Json).recorded
+    $status = if ($record.samePlugin) { 'plugin hash matches' } else { 'different plugin' }
+    foreach ($key in $recordings.Keys) {
+        Write-Output "RECORDED $key | $status | no fresh live test"
+    }
+}
+
+function Invoke-CrewPackageChecks([object[]]$Alongside = @()) {
     $result = & ./tools/Stage.ps1
     $package = $result.PluginPackage
-    $info = & ./tools/Test-Release.ps1 -Path $package -ExpectedRevision $result.Revision
+    & ./tools/Test-Release.ps1 -Path $package -ExpectedRevision $result.Revision | Out-Null
     Write-Output "PASS $($result.Assertions) offline assertions for $($result.Revision)"
-    $info.suites | Format-List
-    $sdk = Join-Path $tools 'dotnet/dotnet.exe'
-    $env:DOTNET_ROOT = Split-Path -Parent $sdk
-    $env:DOTNET_MULTILEVEL_LOOKUP = '0'
-    & $sdk ./tests/Linked/bin/Release/net6.0/Linked.Tests.dll --stress 12 748221
-    if ($LASTEXITCODE) { throw 'Two-peer outage regression failed.' }
-
     $publish = Join-Path $root 'artifacts/publish'
     [void][IO.Directory]::CreateDirectory($publish)
     $names = 'HillCrew-win-x64.zip','HillCrew-source.zip','Install-HillCrew.cmd','BUILD.json','QUICKSTART.md'
@@ -34,11 +69,31 @@ try {
             [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($name),(Join-Path $publish $name),$true)
         }
     } finally { $zip.Dispose() }
+    Write-CrewRecordedComparison (Join-Path $publish 'BUILD.json')
 
-    # The real standalone wrapper targets Windows PowerShell 5.1.
-    $legacy = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    & $legacy -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File ./tools/Test-Installer.ps1 -Assets $publish -Tools $tools
-    if ($LASTEXITCODE) { throw 'Installer regression failed.' }
+    # The linked program runs 12 deterministic trips per driver. Require both
+    # summaries so a fallback to the short default run cannot pass this gate.
+    $checks = @(
+        @{
+            Name='Stress'; Executable=$sdk
+            Arguments=@('tests/Linked/bin/Release/net6.0/Linked.Tests.dll','--stress','12','748221')
+            Pattern=(Get-CrewSuitePatterns)['Linked']
+            Required=@('(?m)^PASS P1 driving seed 748221, 12 trips,','(?m)^PASS P2 driving seed 749647, 12 trips,')
+        }
+        @{
+            Name='Installer'; Executable=$legacy
+            # ProcessStartInfo otherwise passes PowerShell 7 modules to Windows PowerShell 5.1.
+            Environment=@{ PSModulePath=(Join-Path (Split-Path -Parent $legacy) 'Modules') }
+            Arguments=@('-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',
+                        'tools/Test-Installer.ps1','-Assets',$publish,'-Tools',$tools)
+            Pattern='(?m)^PASS (\d+) Windows installer checks'
+        }
+        @{
+            Name='Contract'; Arguments=$scriptArgs + 'sprint/Check-Contract.ps1'; Pattern=$null
+            Required=@('(?m)^Contract compiled\.')
+        }
+    )
+    Invoke-CrewBatch @batch -Tasks ($checks + $Alongside)
     $rows = foreach ($name in $names) {
         $hash = (Get-FileHash -LiteralPath (Join-Path $publish $name) -Algorithm SHA256).Hash.ToLowerInvariant()
         "$hash  $name"
@@ -47,8 +102,57 @@ try {
     [IO.File]::WriteAllText((Join-Path $publish $manifest),($rows -join [char]10)+[char]10,[Text.UTF8Encoding]::new($false))
     $actual = @(Get-ChildItem -LiteralPath $publish -Force | ForEach-Object { $_.Name })
     if (Compare-Object ($names + $manifest) $actual -CaseSensitive) { throw 'Unexpected publish directory contents.' }
+    Write-Output "PASS 24 extended linked trips and six release assets in $publish"
+}
+
+function Get-CrewFixtureTasks($scripts) {
+    foreach ($fixture in $scripts.GetEnumerator()) {
+        @{
+            Name=$fixture.Key; Arguments=$scriptArgs + $fixture.Value; Pattern=$null
+            Required=@('(?m)^PASS\b')
+        }
+    }
+}
+
+$batch = @{
+    Executable=$pwsh; Root=$root; Jobs=$jobs; Brief=$true
+    LogDir=(Join-Path $root "artifacts/parallel/CI-$Slice-$([guid]::NewGuid().ToString('N'))")
+}
+$before = @{}
+Push-Location -LiteralPath $root
+try {
+    $revision = git --no-optional-locks rev-parse HEAD
+    if ($LASTEXITCODE -or !$revision) { throw 'Missing Git revision.' }
     $changes = git --no-optional-locks status --porcelain
-    if ($LASTEXITCODE -or $changes -or (git rev-parse HEAD) -cne $result.Revision) { throw 'Checkout changed during verification.' }
-    Write-Output "Validated six release assets in $publish"
-    Write-Output $rows
-} finally { Pop-Location }
+    if ($LASTEXITCODE -or $changes) { throw 'CI requires a clean checkout.' }
+    # Hosted slices have separate checkouts. Locally both reuse the prepared
+    # worktree tools without a global install or persisting PATH in the runner.
+    & ./tools/Prepare-Build.ps1 -Sdk -LoaderReferences
+    $tools = & ./tools/ToolPath.ps1
+    $dotnet = Join-Path $tools 'dotnet'
+    $sdk = Join-Path $dotnet 'dotnet.exe'
+    if (![IO.File]::Exists($sdk)) { throw 'Prepared SDK executable missing.' }
+    $settings = @{
+        DOTNET_ROOT=$dotnet; DOTNET_ROOT_X64=$dotnet; DOTNET_MULTILEVEL_LOOKUP='0'
+        DOTNET_CLI_HOME=(Join-Path $root 'artifacts/cli')
+        DOTNET_CLI_TELEMETRY_OPTOUT='1'; DOTNET_GENERATE_ASPNET_CERTIFICATE='false'
+        DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='1'; DOTNET_NOLOGO='1'
+        PATH="$dotnet$([IO.Path]::PathSeparator)$env:PATH"
+    }
+    foreach ($key in $settings.Keys) {
+        $before[$key] = [Environment]::GetEnvironmentVariable($key,'Process')
+        [Environment]::SetEnvironmentVariable($key,$settings[$key],'Process')
+    }
+    Write-Output "CI $Slice ($jobs workers) logs at $($batch.LogDir)"
+    switch ($Slice) {
+        'Package'  { Invoke-CrewPackageChecks }
+        'Fixtures' { Invoke-CrewBatch @batch -Tasks @(Get-CrewFixtureTasks $fixtures) }
+        'All'      { Invoke-CrewPackageChecks -Alongside @(Get-CrewFixtureTasks $fixtures) }
+    }
+    if ($Slice -ne 'Package') { Write-Output "PASS $($fixtures.Count) fixture scripts" }
+    $changes = git --no-optional-locks status --porcelain
+    if ($LASTEXITCODE -or $changes -or (git rev-parse HEAD) -cne $revision) { throw 'Checkout changed during verification.' }
+} finally {
+    foreach ($key in $before.Keys) { [Environment]::SetEnvironmentVariable($key,$before[$key],'Process') }
+    Pop-Location
+}

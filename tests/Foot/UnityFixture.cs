@@ -21,6 +21,7 @@ namespace UnityEngine
     public static partial class Physics
     {
         public static float Depth;
+        public static float? WallZ;
         public static bool Obstacle,Submerged,MovingFloor;
         public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit,
             float distance, int mask, QueryTriggerInteraction triggers)
@@ -32,7 +33,9 @@ namespace UnityEngine
                 direction.y==-1 && origin.y-point.y>=0 && origin.y-point.y<distance;
         }
         public static bool CheckCapsule(Vector3 from,Vector3 to,float radius,int mask,QueryTriggerInteraction triggers)
-            => mask==16 ? Submerged : Obstacle || from.y<radius || to.y<from.y;
+            => mask==16 ? Submerged : Obstacle || from.y<radius || to.y<from.y ||
+                (WallZ is float z && (mask&1)!=0 && triggers==QueryTriggerInteraction.Ignore &&
+                    from.z+radius>=z && from.z-radius<=z+.4f);
     }
     public class Object
     {
@@ -175,6 +178,26 @@ namespace HillCrew.Foot.Tests
             Gamepad.current.leftStick.Value=new Vector2(.7f,.5f);
             Test(port.ReadAxes()==new WalkAxes(.7f,.5f,90,false),"left stick");
             Gamepad.current=new Gamepad();
+
+            // Observed in Unity: layer 2 ignores Default. Native Move can advance
+            // the full 0.8 m despite a 27 mm gap at a 0.3 m capsule radius.
+            port.SetBody(true,new Vec(0,0,2.223f));
+            Physics.WallZ=2.55f;
+            var before=port.MoveBody(new Vec(0,0,.8f));
+            Test(before.Z==2.223f && before.Z+ExitSolver.Radius<=2.55f,"default wall blocks ignored layer pair");
+            Test(port.MoveBody(new Vec(0,0,.05f))==before,"short forward contact remains blocked");
+            var reverse=port.MoveBody(new Vec(0,.03f,-.07f));
+            Test(MathF.Abs(reverse.Z-2.153f)<.001f && reverse.Y==.03f,"unobstructed uphill step away from wall");
+            port.SetBody(true,default);
+            Physics.WallZ=1;
+            Test(port.CanStand(new Vec(0,0,2),ExitSolver.Radius,ExitSolver.Height),"clear destination beyond wall");
+            var blocked=port.MoveBody(new Vec(1,0,2));
+            Test(blocked.Z>.6f && blocked.Z+ExitSolver.Radius<1 && MathF.Abs(blocked.X*2-blocked.Z)<.001f,
+                "diagonal move stops before intermediate obstruction");
+            Physics.WallZ=null;
+            var free=port.MoveBody(new Vec(0,0,.8f));
+            Test(MathF.Abs(free.Z-blocked.Z-.8f)<.001f,"same long move allowed when clear");
+            port.SetBody(false,default);
 
             var state=Riding with {Player=0};
             using var module=new WalkerModule();

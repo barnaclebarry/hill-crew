@@ -16,7 +16,7 @@ public sealed class CrewSettings
     public string Help { get; set; } = "F9";
     public Dictionary<string, string> Keys { get; set; } = new()
     {
-        ["Exit"] = "Ctrl+E", ["Board"] = "Ctrl+F", ["ReturnHome"] = "Ctrl+Home",
+        ["Exit"] = "Ctrl+E", ["Board"] = "Ctrl+J", ["ReturnHome"] = "Ctrl+Home",
         ["Approve"] = "Ctrl+Y", ["Deny"] = "Ctrl+N",
         ["TakeHook"] = "Ctrl+G", ["CancelHook"] = "Ctrl+B", ["Clip"] = "Ctrl+C", ["Plant"] = "Ctrl+P",
         ["RequestControl"] = "Ctrl+R", ["ReelIn"] = "[", ["PayOut"] = "]", ["Stop"] = "\\",
@@ -31,10 +31,26 @@ public sealed class CrewSettings
         }) ?? throw new InvalidDataException("Empty HillCrew settings.");
         var defaults = new CrewSettings().Keys;
         if (settings.Keys == null) throw new InvalidDataException("Missing Keys.");
+        // In 0.2.1, boarding also opened the stock Feedback screen. Upgrade
+        // that exact old layout in memory. Never rewrite the player's file.
+        bool inheritedBoard = !settings.Keys.ContainsKey("Board") ||
+            (settings.Keys.Count == defaults.Count &&
+             settings.Keys.All(x => defaults.TryGetValue(x.Key, out var stock) &&
+                 (x.Value == stock || (x.Key == "Board" && x.Value == "Ctrl+F"))));
         foreach (var item in settings.Keys)
         {
             if (!defaults.ContainsKey(item.Key)) throw new InvalidDataException("Unknown crew action " + item.Key);
             defaults[item.Key] = item.Value;
+        }
+        if (inheritedBoard)
+        {
+            // Older partial key maps may already bind J. Keep the custom
+            // action and give only the inherited boarding control a free key.
+            var used = defaults.Where(x => x.Key != "Board").Select(x => x.Value).Append(settings.Help)
+                .Select(x => x?.Split('+').Last().Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var key = "JKLMNOPQRSTUVWXYZ".FirstOrDefault(c => !used.Contains(c.ToString()));
+            if (key == default) throw new InvalidDataException("Choose an unused boarding shortcut.");
+            defaults["Board"] = "Ctrl+" + key;
         }
         settings.Keys = defaults;
         return settings;

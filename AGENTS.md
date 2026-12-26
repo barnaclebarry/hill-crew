@@ -2,6 +2,16 @@
 
 Start each change from updated `origin/master` on its own branch or worktree. Do not push to `master` directly. Use a pull request, wait for the required regression check, and merge with GitHub squash merge after authorization.
 
-Run the local CI entry point and add a regression test for changed behavior. Keep the normal Steam installation, other mods, personal saves, credentials and generated game references out of the checkout. Test installers in synthetic directories. Never use a personal token inside a workflow.
+## When the owner says go
+
+For an agreed multi-part change, the coordinator runs the [team workflow](docs/TEAM.md) without asking the owner to create chats or relay messages. Start up to five independent Astra 6.3 workers alongside the coordinator when requested and available. Use the chat tools to start or resume each worker with its generated prompt. Use a separate branch and worktree per worker. A worker receiving a lane prompt does only that assignment and never spawns a second team.
+
+1. Fetch the base. Agree on the shared interfaces first. Give shared code, integration, live trials and publication a single owner. Use `tools/Team/Wave.ps1 Start` for two or more independent assignments. Keep new worker commits off the integration worktree.
+2. Every worker owns relevant regression cases and verifies each small checkpoint with a focused suite. Record the reviewed commit, command, result and local log with `Ready`. Return the SHA, summary and remaining risk. Read only the failed logs when needed.
+3. As soon as one checkpoint is ready, use `Verify -Lane`, inspect its diff and consume the pinned changes once. Do this while other workers continue. A replacement checkpoint needs a new verification. Check the full wave for overlap and stale checkouts before the PR.
+4. Freeze each combined candidate in a clean checkout. Use `./tools/Invoke-CI.ps1` for the offline gate. For a reviewed revision that needs the prepared Unity lab, use `./tools/Test-Candidate.ps1 -RunLab` to run both in parallel and compare plugin hashes. Select any further [live checks](live/README.md) based on the change. A recording never earns a new live pass. Keep co-op and loaded-cable checks outstanding until observed.
+5. Only the coordinator handles signed-in Steam or a public push under the owner's authorization. Never run unreviewed PR code on a signed-in machine. Use a disposable profile, back up first, quit normally, restore staged files and verify changes. If the owner is playing, continue with managed tests and the cached lab.
+
+Keep the normal Steam installation, other mods, personal saves, credentials and generated game references out of the checkout. Test installers in synthetic directories. Never use a personal token inside a workflow.
 
 The public repository is independent of earlier private development checkouts. Only push the intended topic branch. Do not publish private history or unrelated branches.

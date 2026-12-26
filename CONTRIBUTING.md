@@ -18,7 +18,26 @@ gh pr create --base master --fill
 4. A successful branch build publishes a development prerelease. A successful integration build publishes the installer and package in Releases. Share the latest release link with players.
 5. For a regression, revert the offending commit on a fresh `fix/` branch, add a failing test, and repeat the PR process. Avoid rewriting shared history.
 
-Never commit credentials, local absolute paths, game binaries, generated projections, personal mods or saves. Keep setup and testing outside the regular game installation.
+Never commit credentials, local absolute paths, game binaries, generated projections, personal mods or saves. Keep automated setup and testing outside the regular game installation.
+
+## Parallel work and CI
+
+Use [one coordinator and up to five workers](docs/TEAM.md) when changes have independent owners. The coordinator consumes reviewed commits as they arrive. A worker runs the affected suite locally and supplies the result with the commit. Avoid six redundant full builds.
+
+| Need | PowerShell command from the repository root |
+|---|---|
+| Prepare the private compiler cache once | `./tools/Prepare-Build.ps1 -Sdk -LoaderReferences` |
+| One module | `./Build.ps1 -Suite Hooks` |
+| Replay the observed solo route through production code | `./Build.ps1 -Suite Runtime` |
+| Verify the recordings and reader | `./live/Evidence/Test.ps1` |
+| Check every managed suite, the installer and release bundle | `./tools/Invoke-CI.ps1 -Slice Package` |
+| Check test harnesses, evidence, safety and team workflow | `./tools/Invoke-CI.ps1 -Slice Fixtures` |
+| Both jobs in a bounded local worker pool | `./tools/Invoke-CI.ps1` |
+| Full CI and a fresh cached Unity trial together on a prepared developer PC | `./tools/Test-Candidate.ps1 -RunLab` |
+
+Choose a module from Callbacks, Foot, Hooks, Host, Linked, Net, Runtime, Seats or Winch. The local default caps concurrency at eight workers. Set `$env:HILLCREW_JOBS` from 1 to 10 for the current shell. Each invocation writes per-process logs under `artifacts/parallel/`. Use different worktrees for simultaneous builds. Hosted Package and Fixtures start independently on Windows. Either failing or skipping blocks the required PR check and deployment. A push check has a different name so it cannot satisfy PR protection.
+
+Every candidate runs offline regression. Use the [live test guide](live/README.md) to select the next level based on changed behavior. Keep game execution on a trusted development host. Hosted jobs never need a personal account, Steam installation or self-hosted runner.
 
 ## Release policy
 

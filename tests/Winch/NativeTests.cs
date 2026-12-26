@@ -22,6 +22,19 @@ namespace HillCrew.Tests.Winch
             public static implicit operator bool(Flag value) => value.State;
         }
 
+        // A synthetic projection can satisfy Uses<bool>(WinchIsAttached) while exposing
+        // a numeric Value. The implicit conversion is the only Boolean contract here.
+        private readonly record struct ProjectedFlag(int Value)
+        {
+            public static implicit operator bool(ProjectedFlag flag) => flag.Value != 0;
+        }
+
+        private readonly struct NumericOnly
+        {
+            public readonly int Value;
+            public NumericOnly(int value) => Value = value;
+        }
+
         private sealed record Transform(Vector3 position);
         private readonly record struct Compressed(float X, float Y, float Z);
         private sealed record Anchor(Vector3 Position, bool IsRigidbody = false)
@@ -88,6 +101,24 @@ namespace HillCrew.Tests.Winch
             var port = new NativeWinchPort(t => t == T1 ? system : null);
             Check(!port.TryRead(T2, out _), "unresolved truck");
             Check(port.TryRead(T1, out var start) && start == free, "native detached");
+            var parked = new { WinchIsAttached = new ProjectedFlag(0) };
+            var projected = new NativeWinchPort(_ => parked);
+            Check(!parked.WinchIsAttached && projected.TryRead(T1, out var idle) && idle == free,
+                "numeric Value must not hide an implicit false WinchIsAttached on a detached truck");
+            var loadedProjection = new
+            {
+                WinchIsAttached = new ProjectedFlag(1), RopeLength = 8f, NormalizedTension = .4f,
+                IsStalled = (object)new ProjectedFlag(1), IsSlipping = new ProjectedFlag(0)
+            };
+            var typed = new NativeWinchPort(_ => loadedProjection);
+            Check(typed.TryRead(T1, out var flags) && flags.Attached && flags.Stalled && !flags.Slipping,
+                "implicit Boolean conversion applies to attached and motor flags");
+            foreach (int number in new[] { 0, 1 })
+            {
+                var numeric = loadedProjection with { IsStalled = new NumericOnly(number) };
+                Check(!new NativeWinchPort(_ => numeric).TryRead(T1, out _),
+                    "numeric field alone cannot establish a motor flag");
+            }
             Check(!port.TryClip(T1,tree with { Socket = 0 }) && !port.TryClip(T1,tree with { Socket = 3 }),
                 "invalid sockets");
             Check(!port.TryClip(T1,tree with { World = new Vec(float.NaN,0,0) }), "invalid coordinates");
