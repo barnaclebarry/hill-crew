@@ -1,0 +1,155 @@
+#Requires -Version 7.2
+# The fixed cabin route is opt-in. Never issue inputs to an interactive play session.
+function Get-FieldDistanceM($A,$B) {
+    $x=$A.x-$B.x; $z=$A.z-$B.z
+    return [math]::Sqrt($x*$x+$z*$z)
+}
+function Get-FieldPerson($View,[int]$Owner) {
+    return $View.people | Where-Object owner -eq $Owner
+}
+function Test-FieldActor($Pair,[ValidateSet('Walking','Riding','Driving')][string]$Mode,[bool]$Hook=$false) {
+    if (!(Test-FieldRigs $Pair) -or $Pair.Guest.mode -cne $Mode -or $Pair.Host.mode -cne 'Driving') { return $false }
+    $guestId=$Pair.Guest.me
+    $p=Get-FieldPerson $Pair.Guest $guestId
+    $q=Get-FieldPerson $Pair.Host $guestId
+    if ((Get-FieldDistanceM $p $q) -gt 0.4 -or [math]::Abs($p.y-$q.y) -gt 0.4) { return $false }
+    foreach ($person in $p,$q) {
+        if ($person.seated -ne ($Mode -ne 'Walking') -or $person.carrying -ne $Hook) { return $false }
+    }
+    if ($Mode -eq 'Walking') { return $p.visible -and $q.visible }
+    if ($Mode -eq 'Driving') { return $Pair.Host.current -ne $Pair.Guest.current }
+    if ($Pair.Host.current -ne $Pair.Guest.current) { return $false }
+    foreach ($view in $Pair.Host,$Pair.Guest) {
+        $truck=$view.cars | Where-Object owner -eq $Pair.Host.me
+        $driver=Get-FieldPerson $view $Pair.Host.me
+        $rider=Get-FieldPerson $view $guestId
+        $spacing=Get-FieldDistanceM $driver $rider
+        if ($truck.id -ne $Pair.Host.current -or !$driver.seated -or $spacing -lt 0.45 -or $spacing -gt 1.4 -or
+            (Get-FieldDistanceM $truck $rider) -gt 1.5) { return $false }
+    }
+    return $true
+}
+function Test-FieldParked($Pair) {
+    if (!$Pair) { return $false }
+    foreach ($v in $Pair.Host,$Pair.Guest) {
+        if ($v.cars.Count -ne 2 -or $v.cars.Where({$_.speed -gt 0.12}).Count) { return $false }
+    }
+    return $true
+}
+function Test-FieldStill($Before,$After,[int]$Owner) {
+    foreach ($role in 'Host','Guest') {
+        $a=$Before[$role].cars | Where-Object owner -eq $Owner
+        $b=$After[$role].cars | Where-Object owner -eq $Owner
+        if (!$a -or !$b -or $a.id -ne $b.id -or (Get-FieldDistanceM $a $b) -gt 0.25) { return $false }
+    }
+    return $true
+}
+
+function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Timeout=8) {
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        if (Test-Path -LiteralPath "$Dir/stop") { throw 'Live exercise stopped.' }
+        $pair=Get-FieldPair $Dir
+        if ($pair -and (& $Accept $pair)) { return $pair }
+        Start-Sleep -Milliseconds 145
+    } while ($watch.Elapsed.TotalSeconds -lt $Timeout)
+    throw "Live exercise did not confirm $Name."
+}
+function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
+        [ValidateSet('exit','walk-forward','board','approve','drive','pickup','cancel','return')][string]$Action) {
+    if ([IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Exercise' -or
+        (Test-Path -LiteralPath "$Dir/stop") -or !(Get-FieldPair $Dir)) { throw 'Game pair unavailable for automated input.' }
+    $log="$Dir/$Role.log"
+    $before=[IO.FileInfo]::new($log).Length
+    $pending="$Dir/$Role.tmp"
+    [IO.File]::WriteAllText($pending,$Action)
+    [IO.File]::Move($pending,"$Dir/$Role.request")
+    $wait=[Diagnostics.Stopwatch]::StartNew()
+    while ($wait.Elapsed.TotalSeconds -lt 6) {
+        Start-Sleep -Milliseconds 120
+        $stream=[IO.File]::Open($log,'Open','Read','ReadWrite')
+        try {
+            $stream.Position=$before
+            $reader=[IO.StreamReader]::new($stream)
+            try { $lines=$reader.ReadToEnd() } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+        if ($lines -match "check $Action released") { return }
+        if ($lines -match 'check .*missed|check .*cancelled|check rejected') { break }
+    }
+    throw "The $Role game did not complete and release $Action."
+}
+function Invoke-FieldDrive([string]$Dir,[ValidateSet('Host','Guest')][string]$Role) {
+    $before=Wait-FieldFact $Dir 'two stationary vehicles' { param($s) Test-FieldParked $s }
+    foreach ($side in 'Host','Guest') {
+        $before[$side] | ConvertTo-Json -Compress -Depth 8 | Set-Content -LiteralPath "$Dir/$side-before-$Role.json"
+    }
+    Send-FieldAction $Dir $Role drive
+    $after=Wait-FieldFact $Dir "$Role drive and stop" {
+        param($s)
+        $s[$Role].atMs -gt ($before[$Role].atMs + 1750) -and (Test-FieldParked $s)
+    } 18
+    $other=if ($Role -eq 'Host') { 'Guest' } else { 'Host' }
+    if (!(Test-FieldStill $before $after $before[$other].me)) { throw 'The parked vehicle moved too.' }
+    if ($Role -eq 'Host') {
+        if (!(Test-FieldActor $after Riding)) { throw 'Passenger did not stay in the moving truck.' }
+        foreach ($side in 'Host','Guest') {
+            $start=Get-FieldPerson $before[$side] $before.Guest.me
+            $finish=Get-FieldPerson $after[$side] $before.Guest.me
+            if ((Get-FieldDistanceM $start $finish) -lt 2) { throw 'Passenger displacement not confirmed.' }
+        }
+    }
+    return Compare-FieldRun $Dir $Role
+}
+
+function Invoke-FieldExercise([string]$Dir) {
+    $start=Wait-FieldFact $Dir 'parked drivers at the cabin' { param($s)
+        (Test-FieldParked $s) -and (Test-FieldActor $s Driving)
+    }
+    $sw=[Diagnostics.Stopwatch]::StartNew()
+    Send-FieldAction $Dir Guest exit
+    # The unpacked orbit camera rotates to look along the exit direction. A
+    # timed key before that turn finishes would walk toward a different door.
+    $walking=Wait-FieldFact $Dir 'visible guest on foot and settled exit camera' { param($s)
+        (Test-FieldActor $s Walking) -and [math]::Abs($s.Guest.yaw - 274) -lt 9
+    }
+    $from=Get-FieldPerson $walking.Guest $walking.Guest.me
+    Send-FieldAction $Dir Guest walk-forward
+    $walk=Wait-FieldFact $Dir 'replicated walking motion' { param($s)
+        (Test-FieldActor $s Walking) -and (Get-FieldDistanceM $from (Get-FieldPerson $s.Host $s.Guest.me)) -gt 1
+    }
+    $distance=Get-FieldDistanceM $from (Get-FieldPerson $walk.Guest $walk.Guest.me)
+    Send-FieldAction $Dir Guest board
+    $null=Wait-FieldFact $Dir 'seat request on the host' { param($s) $s.Host.prompt -ceq 'Board' }
+    Send-FieldAction $Dir Host approve
+    $seated=Wait-FieldFact $Dir 'guest in the approved host seat' { param($s) Test-FieldActor $s Riding }
+    Send-FieldAction $Dir Guest drive
+    $still=Wait-FieldFact $Dir 'passenger input without driving' { param($s)
+        $s.Guest.atMs -gt $seated.Guest.atMs + 1600 -and $s.Guest.samples -gt $seated.Guest.samples -and
+            (Test-FieldActor $s Riding) -and (Test-FieldParked $s)
+    }
+    foreach ($owner in $start.Host.me,$start.Guest.me) {
+        if (!(Test-FieldStill $start $still $owner)) { throw 'Passenger moved a vehicle.' }
+    }
+    $hostDrive=Invoke-FieldDrive $Dir Host
+    [IO.File]::SetLastWriteTimeUtc("$Dir/watch",[DateTime]::UtcNow)
+    Send-FieldAction $Dir Guest exit
+    $null=Wait-FieldFact $Dir 'passenger exit' { param($s) Test-FieldActor $s Walking }
+    Send-FieldAction $Dir Guest pickup
+    $null=Wait-FieldFact $Dir 'carried hook on both players' { param($s) Test-FieldActor $s Walking $true }
+    Send-FieldAction $Dir Guest cancel
+    $null=Wait-FieldFact $Dir 'hook cancelled on both players' { param($s) Test-FieldActor $s Walking }
+    Send-FieldAction $Dir Guest return
+    $null=Wait-FieldFact $Dir 'return to the original truck' { param($s)
+        (Test-FieldActor $s Driving) -and $s.Guest.current -eq $start.Guest.current
+    }
+    $guestDrive=Invoke-FieldDrive $Dir Guest
+    $end=Wait-FieldFact $Dir 'two independent drivers' { param($s) Test-FieldActor $s Driving }
+    if ($start.Host.pid -ne $end.Host.pid -or $start.Guest.pid -ne $end.Guest.pid) { throw 'Pair changed during verification.' }
+    return [ordered]@{
+        status='PASS'; area=$hostDrive.area; walkM=[math]::Round($distance,2); rideM=$hostDrive.metres
+        guestDriveM=$guestDrive.metres; dynamicBodies=$hostDrive.serverDynamicBodies
+        maxGapM=[math]::Max($hostDrive.maxGapM,$guestDrive.maxGapM)
+        approvedPassenger=$true; passengerCannotDrive=$true; hookPickupCancel=$true; returnHome=$true
+        loadedWinch='UNRUN'; online='UNRUN'; routeSeconds=[int]$sw.Elapsed.TotalSeconds
+    }
+}
