@@ -23,6 +23,11 @@ internal sealed class FieldPanes : IDisposable
     }
 
     public bool Focused { get; private set; }
+    public void SizeChanged()
+    {
+        applied = false;
+        arrangeAt = Environment.TickCount64 + 1200;
+    }
 
     public void Tick() => Update(Environment.TickCount64);
 

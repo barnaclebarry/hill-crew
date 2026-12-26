@@ -99,6 +99,7 @@ public sealed class FieldMod : MelonMod
                 if (Screen.fullScreenMode != FullScreenMode.Windowed)
                 {
                     Screen.SetResolution(960, 540, FullScreenMode.Windowed);
+                    panes.SizeChanged();
                     layoutAt = now + 2000;
                     Note("Restoring local window size after graphics configuration.");
                 }
@@ -115,15 +116,15 @@ public sealed class FieldMod : MelonMod
                     selected = true;
                 }
                 if (selected && !FieldSaves.Selected) { Stop("profile changed"); return; }
-                Write(".json", proof.Sample());
+                if (selected) Write(".json", proof.Sample());
             }
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
-            map.Tick(windowed && selected && running && hostReady);
-            if (host && !announced && link?.Ready == true && proof.InField)
+            if (selected) map.Tick(windowed && running && hostReady);
+            if (host && !announced && link?.Ready == true && proof.CanJoin)
             {
                 announced = true;
                 Write(".open", "ready");
-                Note("Host in field, guest may join.");
+                Note("Host ready for the guest.");
             }
         }
         catch (IOException) { }

@@ -36,6 +36,7 @@ internal sealed class FieldProof
 
     public bool InField { get; private set; }
     public bool Both { get; private set; }
+    public bool CanJoin { get; private set; }
 
     private sealed class Car
     {
@@ -102,6 +103,8 @@ internal sealed class FieldProof
             rescanAt = 0;
             Report("game", e);
         }
+        CanJoin = host && s.running && s.server && s.gameMode == "Host" && s.me > 0 && s.spawned &&
+            s.area == "R1A1_Valley" && (s.state == "StateLobbyMenu" || s.inField);
         InField = s.inField;
         Both = s.both;
         return JsonSerializer.Serialize(s);

@@ -78,7 +78,9 @@ internal sealed class FieldMap
                 visitedLobby = true;
                 if (spawnSent || lobby.isSpawning || now < joinAfter) return;
                 joinAfter = now + 3f;
-                lobby.JoinButtonPressed(default);
+                // The IL2CPP projection of CallbackContext is a class, even though
+                // the game passes a value type. A null argument never reaches Unity.
+                lobby.JoinButtonPressed(new UnityEngine.InputSystem.InputAction.CallbackContext());
                 Report("depart requested");
                 return;
             }
