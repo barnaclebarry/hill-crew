@@ -21,6 +21,9 @@ $fixtures = [ordered]@{
     # Give the longest synthetic Git checks a slot on smaller hosted runners.
     Team     = 'tools/Team/Test.ps1'
     Duo      = 'live/Duo/Test.ps1'
+    Field    = 'live/Local/Proof/Test.ps1'
+    Panes    = 'live/Local/Panes/Test.ps1'
+    Route    = 'live/Local/Proof/Test-Route.ps1'
     Solo     = 'live/Solo/Test.ps1'
     Native   = 'live/Native/Test.ps1'
     Paired   = 'live/Paired/Test.ps1'

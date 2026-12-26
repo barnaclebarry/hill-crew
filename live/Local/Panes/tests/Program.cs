@@ -119,6 +119,16 @@ namespace HillCrew.Local
             second.Dispose();
             Check(Application.runInBackground && InputSystem.settings.backgroundBehavior == Behavior.IgnoreFocus,
                 "preserve other changes");
+            InputSystem.settings.backgroundBehavior = Behavior.ResetAndDisableAllDevices;
+            using (var automated = new FieldPanes(true, log.Add, exercise: true))
+            {
+                Application.isFocused = false;
+                automated.Update(1);
+                Check(!automated.Focused && InputSystem.settings.backgroundBehavior == Behavior.IgnoreFocus,
+                    "explicit route can send in-process inputs without pretending to own focus");
+            }
+            Check(InputSystem.settings.backgroundBehavior == Behavior.ResetAndDisableAllDevices,
+                "restore exercise input policy");
             Console.WriteLine($"PASS {count} pane layout, focus, input policy and disposal checks.");
         }
     }

@@ -9,10 +9,12 @@ function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string
         if ($stream.Length -gt 16384) { return }
         $reader=[IO.StreamReader]::new($stream)
         $row=$reader.ReadToEnd() | ConvertFrom-Json -AsHashtable -Depth 6
+        if ($row -isnot [Collections.IDictionary] -or $row.atMs -isnot [long] -or $row.pid -isnot [long] -or
+            $row.pid -lt 1 -or $row.host -isnot [bool] -or $row.host -ne ($Role -eq 'Host')) { return }
         $age=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$row.atMs
         if ($age -lt -1000 -or $age -gt 5000 -or $row.pid -ne [int][IO.File]::ReadAllText("$Directory/$Role.pid")) { return }
         return $row
-    } catch [IO.IOException] { return }
+    } catch [IO.IOException], [ArgumentException], [FormatException], [System.Management.Automation.PSInvalidCastException] { return }
     finally { if ($reader){$reader.Dispose()};if ($stream){$stream.Dispose()} }
 }
 
@@ -20,9 +22,11 @@ function Get-FieldPair([string]$Directory) {
     $a=Get-FieldSample $Directory Host
     $b=Get-FieldSample $Directory Guest
     if (!$a -or !$b -or [math]::Abs($a.atMs-$b.atMs) -gt 1500 -or
-        !$a.server -or $b.server -or $a.me -eq $b.me -or $a.pid -eq $b.pid) { return }
+        !$a.server -or $b.server -or $a.gameMode -cne 'Host' -or $b.gameMode -cne 'Client' -or
+        $a.me -eq $b.me -or $a.pid -eq $b.pid) { return }
     foreach ($view in $a,$b) {
-        if (!$view.both -or !$view.crew -or !$view.motor -or $view.samples -lt 1 -or
+        if (!$view.running -or !$view.spawned -or !$view.inField -or $view.me -le 0 -or
+            !$view.both -or !$view.crew -or !$view.motor -or $view.samples -lt 1 -or
             $view.state -cne 'StateGame' -or $view.area -cne 'R1A1_Valley' -or
             $view.trucks -ne 2 -or $view.actors -ne 2 -or !$view.hud) { return }
     }
@@ -37,6 +41,24 @@ function Test-FieldRigs($Pair) {
             $person=@($view.people | Where-Object owner -eq $owner)
             if ($person.Count -ne 1 -or !$person[0].mesh -or !$person[0].supported -or !$person[0].drawnLayer) { return $false }
         }
+    }
+    return $true
+}
+
+# The client briefly appears at its previous location before the cabin spawn.
+# Require adjacent, independent trucks only at startup. Players can then separate.
+function Test-FieldSpawn($Pair) {
+    if (!(Test-FieldRigs $Pair)) { return $false }
+    foreach ($view in $Pair.Host,$Pair.Guest) {
+        if ($view.mode -cne 'Driving' -or $view.cars.Count -ne 2 -or
+            $view.people.Where({!$_.visible -or !$_.seated}).Count) { return $false }
+        $a,$b=$view.cars
+        if ($a.owner -eq $b.owner -or $a.id -eq $b.id -or $a.speed -gt 0.5 -or $b.speed -gt 0.5) { return $false }
+        $dx=$a.x-$b.x; $dz=$a.z-$b.z
+        $d2=$dx*$dx+$dz*$dz
+        if ($d2 -lt 4 -or $d2 -gt 144 -or [math]::Abs($a.y-$b.y) -gt 3) { return $false }
+        $mine=@($view.cars | Where-Object owner -eq $view.me)
+        if ($mine.Count -ne 1 -or $mine[0].id -ne $view.current) { return $false }
     }
     return $true
 }

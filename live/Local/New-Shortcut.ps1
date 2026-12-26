@@ -53,7 +53,14 @@ $pin=Join-Path $deploy 'live/Local/revision.txt'
 Assert-LabPath $pin
 [IO.File]::WriteAllText($pin,$sha)
 if ((git -C $source rev-parse HEAD) -cne $sha -or (git -C $source status --porcelain)) { throw 'Source changed during setup.' }
-$shell=Join-Path $PSHOME 'pwsh.exe'
+# Prefer a stable PowerShell installation to an editor's versioned tools directory.
+$current=Join-Path $PSHOME 'pwsh.exe'
+$stable=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PowerShell/7/pwsh.exe'
+$shell=$current
+if (Test-Path -LiteralPath $stable -PathType Leaf) {
+    $version=[Diagnostics.FileVersionInfo]::GetVersionInfo($stable)
+    if ($version.FileMajorPart -eq 7 -and $version.FileMinorPart -ge 2) { $shell=$stable }
+}
 $desktop=[Environment]::GetFolderPath('DesktopDirectory')
 $path=Join-Path $desktop 'Over the Hill - Local Co-op.lnk'
 $cmd='-NoLogo -NoProfile -NonInteractive -STA -WindowStyle Hidden -File "'
@@ -63,7 +70,7 @@ $ws=New-Object -ComObject WScript.Shell
 $link=$ws.CreateShortcut($path)
 if (Test-Path -LiteralPath $path) {
     $allowed='^'+[regex]::Escape($cmd+$folder)+'\\[a-f0-9]{40}\\live\\Local\\Desktop\.ps1"$'
-    if ((Get-Item -LiteralPath $path -Force).LinkType -or $link.TargetPath -ine $shell -or
+    if ((Get-Item -LiteralPath $path -Force).LinkType -or $link.TargetPath -notin $current,$shell -or
         $link.Arguments -notmatch $allowed) { throw 'An unrelated shortcut already uses this name.' }
 }
 $link.TargetPath=$shell

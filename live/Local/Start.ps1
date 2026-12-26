@@ -49,7 +49,7 @@ function Get-RunningField([string]$Directory,$Children) {
                 'Spawning both trucks at the cabin', 'Checking seats, controls and the Hill Crew connection')[$step]
             Write-FieldProgress $note (38+10*$step)
         }
-        if ($step -eq 5 -and (Test-FieldRigs (Get-FieldPair $Directory))) {
+        if ($step -eq 5 -and (Test-FieldSpawn (Get-FieldPair $Directory))) {
             if (++$consecutive -ge 3 -and $nextCheck -le $timer.ElapsedMilliseconds) {
                 $nextCheck=$timer.ElapsedMilliseconds+1000
                 try {
