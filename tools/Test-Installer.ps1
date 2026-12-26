@@ -8,7 +8,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'installer/Install-HillCrew.ps1')
 $package = Join-Path $Assets 'HillCrew-win-x64.zip'
 $cmdFile = Join-Path $Assets 'Install-HillCrew.cmd'
-$frameworkZip = Join-Path $Tools 'JoofOTHFramework-1.2.0-hc1.zip'
+$frameworkZip = Join-Path $Tools 'JoofOTHFramework-1.2.0-hc2.zip'
 $loaderZip = Join-Path $Tools 'MelonLoader-0.7.3-x64.zip'
 $build = [IO.File]::ReadAllText((Join-Path $Assets 'BUILD.json')) | ConvertFrom-Json
 if (![IO.File]::Exists($frameworkZip)) {
@@ -60,6 +60,82 @@ function Receive-HillFile([string]$Url,[string]$OutFile) {
         elseif ($Url -ceq (Get-HillFixtureRelease).assets[0].browser_download_url) { $package }
         else { throw 'Unexpected network address.' }
     [IO.File]::Copy($source,$OutFile)
+}
+function Test-HillFrameworkUpdate {
+    $dllName = 'UserLibs/JoofOTHFramework.dll'
+    $noticeName = 'UserLibs/JoofOTHFramework.NOTICE.txt'
+    $notice = Join-Path $game $noticeName
+    $backupDir = Join-Path $game 'UserData/HillCrew/Backups'
+    $priorBackups = @(Get-ChildItem -LiteralPath $backupDir -Filter '*.bak' | ForEach-Object { $_.Name })
+    $currentDll = [IO.File]::ReadAllBytes($framework)
+    $currentNotice = [IO.File]::ReadAllBytes($notice)
+    $currentPlugin = [IO.File]::ReadAllBytes($plugin)
+    Confirm-HillTest ((Get-HillHash $currentDll) -ceq '96b714eded7e8619a75f1738b516fb77ab0f088294f3a1082ca05d74521d7bd8') 'HC2 DLL installed'
+    Confirm-HillTest ((Get-HillHash $currentNotice) -ceq '9d0614ee23aa14e8a23f1dc5aee79bf5661f086e957a61194a760b3813613acb') 'HC2 notice installed'
+    Confirm-HillTest ($previousFramework[$dllName] -ceq 'd696e2b49bdb2169f39c59aee5121bb61d4c3c55cb7f29fd0840ea1d75234345' -and
+        $previousFramework[$noticeName] -ceq '79f5b4cbe4ed38c71d6b285e7c795eaaeef09308c9faa25fc3c0bc2282397fcb') 'exact HC1 replacement pins'
+
+    # Exercise a compatible custom 1.2.0 binary that has the same assembly identity as our builds.
+    [IO.File]::AppendAllText($framework,'user build')
+    [IO.File]::WriteAllText($notice,'user notice')
+    $custom = Get-HillFileDigest $framework
+    $count = $script:downloads
+    Install-HillCrew
+    Confirm-HillTest ($script:downloads -eq $count+1 -and (Get-HillFileDigest $framework) -ceq $custom -and
+        [IO.File]::ReadAllText($notice) -ceq 'user notice') 'custom framework and notice retained without a dependency download'
+
+    $legacyZip = Join-Path $Tools 'JoofOTHFramework-1.2.0-hc1.zip'
+    if ([IO.File]::Exists($legacyZip)) {
+        $old = Read-HillArchive $legacyZip '350502a052630f73cfc26221edc4ae5a7ba48eda0a62928f730086957e6d2f4c' @('JoofOTHFramework.dll','LICENSE.txt','NOTICE.txt')
+        $oldDll = $old['JoofOTHFramework.dll']
+        $oldNotice = $old['NOTICE.txt']
+        Write-Host 'Testing upgrade from cached HC1.'
+    } else {
+        # A clean CI runner needs only HC2. Shadow the old pins in this fixture scope only.
+        $oldDll = [byte[]]($currentDll + [byte]17)
+        $oldNotice = [Text.Encoding]::UTF8.GetBytes('old fixture notice')
+        $previousFramework = @{ $dllName=(Get-HillHash $oldDll); $noticeName=(Get-HillHash $oldNotice) }
+        Write-Host 'Testing upgrade from an isolated synthetic prior build.'
+    }
+    [IO.File]::WriteAllBytes($framework,$oldDll)
+    Confirm-HillRefusal { Install-HillCrew } 'conflicts with UserLibs/JoofOTHFramework.NOTICE.txt'
+    Confirm-HillTest ((Get-HillFileDigest $framework) -ceq $previousFramework[$dllName] -and
+        [IO.File]::ReadAllText($notice) -ceq 'user notice') 'unknown notice blocks replacement before changing any files'
+    [IO.File]::WriteAllBytes($notice,$oldNotice)
+    [IO.File]::AppendAllText($plugin,'old plugin for framework rollback')
+    $oldPlugin = Get-HillFileDigest $plugin
+
+    # Introduce a blocked parent after all three replacements to exercise actual reverse-order restore.
+    $plan = Get-HillPrerequisites $game $fixture
+    $plan['Mods/HillCrew.dll'] = $currentPlugin
+    $plan['Blocked/fail.bin'] = [byte[]]@(5)
+    [IO.File]::WriteAllText((Join-Path $game 'Blocked'),'leave alone')
+    Confirm-HillRefusal { Install-HillPlan $game $plan } 'blocks'
+    Confirm-HillTest ((Get-HillFileDigest $framework) -ceq (Get-HillHash $oldDll) -and
+        (Get-HillFileDigest $notice) -ceq (Get-HillHash $oldNotice) -and
+        (Get-HillFileDigest $plugin) -ceq $oldPlugin) 'DLL, notice and plugin restored byte for byte'
+    Confirm-HillTest (@(Get-ChildItem -LiteralPath $backupDir -Filter '*.bak').Count -eq $priorBackups.Count) 'rollback leaves earlier backups intact'
+
+    Install-HillCrew
+    Confirm-HillTest ((Get-HillFileDigest $framework) -ceq (Get-HillHash $currentDll) -and
+        (Get-HillFileDigest $notice) -ceq (Get-HillHash $currentNotice) -and
+        (Get-HillFileDigest $plugin) -ceq (Get-HillHash $currentPlugin)) 'known prior framework, notice and plugin upgraded'
+    $saved = @(Get-ChildItem -LiteralPath $backupDir -Filter '*.bak' | Where-Object { $_.Name -cnotin $priorBackups })
+    Confirm-HillTest ($saved.Count -eq 3) 'three upgrade backups'
+    $expected = @{ 'HillCrew'=$oldPlugin; 'JoofOTHFramework.dll'=(Get-HillHash $oldDll); 'JoofOTHFramework.NOTICE.txt'=(Get-HillHash $oldNotice) }
+    foreach ($key in $expected.Keys) {
+        $found = @($saved | Where-Object { $_.Name.StartsWith("$key-") })
+        Confirm-HillTest ($found.Count -eq 1 -and (Get-HillFileDigest $found[0].FullName) -ceq $expected[$key]) "backup for $key"
+    }
+    $count = $script:downloads
+    $times = @{}
+    foreach ($path in $framework,$notice,$plugin) { $times[$path] = [IO.File]::GetLastWriteTimeUtc($path) }
+    Install-HillCrew
+    Confirm-HillTest ($script:downloads -eq $count+1 -and
+        @(Get-ChildItem -LiteralPath $backupDir -Filter '*.bak').Count -eq $priorBackups.Count+3) 'repeat upgrade downloads only package and creates no backups'
+    foreach ($path in $times.Keys) {
+        Confirm-HillTest ([IO.File]::GetLastWriteTimeUtc($path) -eq $times[$path]) 'no rewrites after upgrade'
+    }
 }
 try {
     New-HillFixture $game
@@ -132,6 +208,7 @@ try {
     $backups = @(Get-ChildItem -LiteralPath (Join-Path $game 'UserData/HillCrew/Backups') -Filter '*.bak')
     Confirm-HillTest ($backups.Count -eq 1 -and (Get-FileHash -LiteralPath $backups[0].FullName).Hash -eq $previous) 'recoverable binary backup'
     Confirm-HillTest ((Get-FileHash $plugin).Hash -eq $build.pluginSHA256) 'plugin updated'
+    Test-HillFrameworkUpdate
     Confirm-HillTest ([IO.File]::ReadAllText($config) -ceq '{"ShowHints":false}') 'custom settings preserved'
     foreach ($path in $other,$otherConfig) { Confirm-HillTest ([IO.File]::ReadAllText($path) -ceq 'fixture only') 'other mods untouched' }
     [IO.File]::WriteAllText($plugin,'unrecognized file')

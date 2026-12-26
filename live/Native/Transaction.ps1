@@ -22,13 +22,29 @@ function Get-LabFiles([string]$Root) {
         if (!$entry.PSIsContainer) { $entry }
     }
 }
-function Get-LabInventory($Sources,[string]$Backup) {
+function Assert-LabMelon([string]$Path) {
+    Assert-LabPath $Path
+    if (![IO.File]::Exists($Path) -or
+        [Reflection.AssemblyName]::GetAssemblyName($Path).Version.ToString(3) -ne '0.7.3') {
+        throw 'Expected MelonLoader 0.7.3 for native staging.'
+    }
+}
+function Get-LabInventory($Sources,[string]$Backup,[switch]$AllowMissingMods) {
     $hashes=[ordered]@{}
     foreach ($area in $Sources.Keys) {
         $root=$Sources[$area]
         Assert-LabPath $root
-        $single=[IO.File]::Exists($root)
-        $inputs=if ($single) { Get-Item -LiteralPath $root } else { Get-LabFiles $root }
+        try {
+            $entry=Get-Item -Force -LiteralPath $root -ErrorAction Stop
+        } catch [Management.Automation.ItemNotFoundException] {
+            # An isolated test can use a clean Steam install. Keep every root
+            # in the plan so both snapshot passes and Status see new files.
+            if ($AllowMissingMods -and $area -in 'data','mods','plugins','libraries','loader','melon') { continue }
+            throw 'Expected backup source missing.'
+        }
+        $single=!$entry.PSIsContainer
+        if ($single -ne ($area -in 'loader','melon')) { throw 'Unexpected backup source type.' }
+        $inputs=if ($single) { $entry } else { Get-LabFiles $root }
         foreach ($file in $inputs) {
             $relative=if ($single) {$file.Name} else {[IO.Path]::GetRelativePath($root,$file.FullName)}
             $key=$area+'/'+$relative.Replace('\','/')
@@ -146,14 +162,15 @@ function Get-LabTargets([string]$Game,[bool]$Scripted=$false) {
     }
     return $list
 }
-function Save-LabSnapshot($Sources,[string]$Base,[string]$Run) {
+function Save-LabSnapshot($Sources,[string]$Base,[string]$Run,[switch]$AllowMissingMods) {
     Assert-LabClosed
     $dir=Get-LabRun $Base $Run
     if (Test-Path -LiteralPath $dir) { throw 'Run already exists.' }
     [void][IO.Directory]::CreateDirectory($dir)
-    $original=Get-LabInventory $Sources (Join-Path $dir 'backup')
+    $original=Get-LabInventory $Sources (Join-Path $dir 'backup') -AllowMissingMods:$AllowMissingMods
     Assert-LabClosed
-    if (@(Compare-LabInventory $original (Get-LabInventory $Sources)).Count) { throw 'Game files changed during backup.' }
+    $verified=Get-LabInventory $Sources -AllowMissingMods:$AllowMissingMods
+    if (@(Compare-LabInventory $original $verified).Count) { throw 'Game files changed during backup.' }
     Set-LabFile (Join-Path $dir 'before.json') ($original | ConvertTo-Json -Compress)
     return $original.Count
 }

@@ -118,7 +118,7 @@ namespace UnityEngine
 
 namespace UnityEngine.InputSystem
 {
-    public class Button { public bool isPressed; }
+    public class Button { public bool isPressed; public bool wasPressedThisFrame { get; set; } }
     public class Stick
     {
         public Vector2 Value;
@@ -221,6 +221,7 @@ namespace HillCrew.Foot.Tests
             Test(bus.Last<LocalPose>().Value.Position.Z<Check().Ground.Z,"controller motion");
             var root=GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0");
             var children=root.transform.Children;
+            Test(children.All(item=>item.layer==0),"display pieces are visible on the default world layer");
             Test(root.active && children.Count==seated.Pieces.Length && children.All(item=>
                 item.GetComponent(typeof(Collider)) is Collider col && !col.enabled && col.Dead),
                 "all original meshes, no model collisions");

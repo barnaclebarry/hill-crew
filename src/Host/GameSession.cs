@@ -47,6 +47,16 @@ public sealed class GameSession : IDisposable
     public string Status => status;
     public string InputDescription { get; set; } = "";
     public Func<string> InputMap { get; set; }
+    private Func<bool> PairedWindowFocused { get; set; }
+
+    // Optional local multi-window session. Normal Steam play uses Unity focus.
+    public void SetLocalWindows(Func<bool> foreground, Func<bool> companion)
+    {
+        if (active.Target is not UnityKeys keys) return;
+        keys.Foreground = foreground;
+        PairedWindowFocused = companion;
+    }
+    private bool relaying;
     public int Samples { get; private set; }
 
     public GameSession(CrewSettings settings, GameWorld game, Func<bool, bool> active, Func<string, bool> key,
@@ -157,19 +167,23 @@ public sealed class GameSession : IDisposable
         host.Bus.Emit(input);
     }
 
-    private void Pause()
+    private void Pause(bool keepPeer = false)
     {
-        if (paused) return;
+        if (paused && relaying == keepPeer) return;
         paused = true;
+        // Release any local lever before deciding whether to keep a remote grant.
         router.Suspend();
         walker?.Suspend();
-        winch?.Suspend();
+        relaying = keepPeer;
+        if (keepPeer) winch?.Resume();
+        else winch?.Suspend();
     }
 
     private void Resume()
     {
         if (!paused) return;
         paused = false;
+        relaying = false;
         walker.Resume();
         winch.Resume();
     }
@@ -212,8 +226,10 @@ public sealed class GameSession : IDisposable
         }
         if (host == null) { Begin(now, hostId); elapsed = 0; }
         bool readable = active(seats.SuppressDriving);
-        if (!readable || elapsed >= WinchMotor.TimeoutMs) Pause();
-        else Resume();
+        if (elapsed >= WinchMotor.TimeoutMs) Pause();
+        else if (readable) Resume();
+        else Pause(!world.Solo && MotorBound && InputMap?.Invoke() == "No focus" &&
+            PairedWindowFocused?.Invoke() == true && active.Target is UnityKeys keys && keys.IsGameplay(seats.SuppressDriving));
         var nextFrame = host.Bus.Current with { NowMs = now, DeltaSeconds = Math.Clamp(elapsed * .001f, 0, .1f) };
         host.Bus.Advance(nextFrame, game.Publish);
         if (!world.Host && self.HasValue && !host.Module<NetworkModule>().HasHost)
@@ -244,7 +260,9 @@ public sealed class GameSession : IDisposable
             !Live.Same(Live.Get(owner, "Object"), Live.Get(game.LocalPlayer, "Object"))) return false;
         Samples++;
         if (seats.SuppressDriving) InputCapture.SuppressAxes(sample);
-        if (!paused && MotorBound && now >= last && now - last < WinchMotor.TimeoutMs)
+        bool delegated = relaying && control.TryGetValue(game.LocalTruck, out var permission) &&
+            permission.Operator != world.Me && PairedWindowFocused?.Invoke() == true;
+        if ((!paused || delegated) && MotorBound && now >= last && now - last < WinchMotor.TimeoutMs)
             winch.MergeNative(game.LocalTruck, sample, now);
         return true;
     }

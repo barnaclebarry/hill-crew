@@ -1,0 +1,50 @@
+# Turning live observations into fast regression tests
+
+Start with a question the game can answer. For example, when a player cancels placement, what does the original game do to the item, selection, and existing anchor? Observe that before deciding what a test should expect.
+
+## One case, from play to CI
+
+1. **Establish the reference.** On the approved disposable setup, run the ordinary single-player action with the mod's gameplay overrides inactive. Record the build, equipment, starting state, action, observable outcome and any side effects. Include refusal and cancellation. For behavior unique to Hill Crew, use the agreed co-op rule and observe both players in a real game. Keep the source of a rule explicit.
+2. **Change one thing.** Repeat through Hill Crew on comparable terrain with the same equipment. Identify the first point at which inputs, stock decisions, side effects or the two views disagree. The coordinator owns the signed-in sessions. Other workers can use synthetic ports and the isolated lab while waiting.
+3. **Reduce the failure.** Retain only the necessary inputs, roles, relative times, stock responses and expected observations. Replace identities with roles and positions with relative distances. Record a failing test against the old behavior when fixing a bug. Compare actual observable outputs independently of the method under test.
+4. **Replay and vary it.** Drive the production module with a test port and a simulated clock. Start from the observed case, then change one variable at a time. Try both roles, repeated or delayed messages, a replaced anchor, refusal, an input release and a missing update. Use deterministic seeds and report the failing seed. Label generated variants as synthetic. A trial that has no stock attachment is missing a prerequisite for a pull test.
+5. **Verify at the right level.** Run the fast test on each edit. Use linked mod instances for authority and packets. Use the isolated Unity lab for engine bindings, transforms and input. On a reviewed candidate repeat the original field action, including the failure case, with the same production DLL as the package. Recheck live after an affected change or game update. A changed stock result calls for investigation before updating the fixture.
+6. **Keep the result.** Commit the regression and its smallest reviewed reference together. Include its originating observation, command, remaining live check and evidence status in the PR. Link fresh results in [the verification report](../sprint/VERIFICATION.md). Use [the evidence format](../live/Evidence/README.md) for supported recordings. Keep raw logs, local paths, accounts, room codes, saves and generated game assemblies private.
+
+## Existing example you can run
+
+The [solo recording](../live/Evidence/recorded/Solo.json) on build `27598189` records 11 milestones over 57.724 seconds. The interval from exit to hook pickup was 588 ms. Cancellation followed 444 ms later. These intervals reproduce one trip. They set no timing requirement for the game.
+
+[RecordedTrip.cs](../tests/Runtime/RecordedTrip.cs) uses those offsets with a virtual clock, a child-mounted winch, no nearby target and flat terrain. It feeds the mod inputs for exit, pickup, cancel, walk and return. The [People](../live/Checks/People.cs) and [Rigging](../live/Checks/Rigging.cs) observers check the nine milestones that can occur in this harness. The test also asserts zero attachments and checks that steering returns. The loader and first Unity frame require a real process.
+
+On 26 December 2026, five direct runs of the already-built Runtime suite took 316–321 ms on the development PC, with a median of 319 ms for all 59 checks. One build and test invocation took 3.20 seconds. Those measurements describe iteration time on this PC. They exclude game startup and do not establish an equivalent live pass.
+
+| Question | Run from the repository root | Meaning of success |
+|---|---|---|
+| Is the recording valid? | `./live/Evidence/Replay.ps1 -Suite Solo -Path ./live/Evidence/recorded/Solo.json` | **RECORDED**. The historical format and sequence validate. |
+| Does the current code handle those conditions? | `./Build.ps1 -Suite Runtime` | **Offline**. The current mod passed the replay and other projected runtime checks. |
+| What happens under packet loss and role swaps? | `./Build.ps1 -Suite Linked` | **Synthetic**. Two plugin instances exercised the communication and authority rules. |
+| Would a broken game observation get rejected? | `./live/Local/Proof/Test-Route.ps1` | **Synthetic**. The checker rejected selected missing or inconsistent evidence. |
+| Does the real cabin still work? | `./tools/Test-Candidate.ps1 -RunLab -RunField -Json` | **Fresh**, on an authorized prepared PC. Offline CI, isolated Duo and the signed-in cabin route agree on the DLL. The cabin route checks a free hook. |
+
+These suites cover different questions. The current recorder supports reviewed Engine and Solo exports. The signed-in two-window route has its own proof. A cable or inventory trace needs explicit observations and tests before it can become a reusable recording. Do not relabel an existing cabin report as a rescue trial.
+
+## What to test next
+
+| Case | Fast checks once the reference is known | Remains a game test |
+|---|---|---|
+| Plant an anchor | Given a confirmed stock result, check one request to the correct owner, approval, refusal, duplicate handling and late confirmation. Check replacement and item changes against the observed stock behavior. | Actual preview and terrain validity, which player acts, stock item cost, object identity and replication. |
+| Operate a cable | Feed attached, slack, stalled, changed and detached observations. Check winch buttons, untouched steering, revoke and stop. | Stock target selection, true rope movement, tension and truck displacement under load. |
+| Lose a control message | For the mod's 400 ms rule, use the last accepted refresh at 1,000 ms. With a valid grant and no intervening event, test samples at 1,399, 1,400 and 1,401 ms. Require neutral from the deadline onward, reject a late command on the retired grant and leave the cable attached. | Check actual release at the driver's sample rate. Keep the [observer tolerance](../live/Rigging/README.md) separate from the logical deadline. |
+| Ride and recover | Generate seat contention, blocked exits, stale focus, lost peers, changed trucks and return-home cases. | Character visibility, camera, ground contact, actual input device behavior and terrain streaming at distance. |
+| Play online | Vary ordering, delay and drop patterns for both driver assignments in the linked harness. | Invitations, real inter-PC latency, independently operated controls and actual reconnects on two PCs. |
+
+## Handoff to the next worker
+
+Keep the case description in its test or a short adjacent note. Use one row per case in the handoff. The release reviewer can follow the link to the full case when needed.
+
+| Case and reference | Inputs and invariant | Fast command and failing seed | Fresh proof still needed |
+|---|---|---|---|
+| Solo free hook, 0.2.2 recording | Exit, pickup, cancel with no target, walk, return. No clip. Steering restored. | `./Build.ps1 -Suite Runtime`, deterministic | Current game, actual ground and stock hook |
+
+Store the current commit, plugin SHA-256, game build, scenario, roles, elapsed time, pass/fail/unrun status and first failed checkpoint for a live candidate. Keep the private diagnostic path in local handoffs only. Reproduce the exact failing seed first. Avoid dumping full success logs into worker chats.

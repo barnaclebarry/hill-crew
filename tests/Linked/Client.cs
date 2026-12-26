@@ -38,7 +38,14 @@ namespace JoofOTHFramework
         public static void SendToHost(string channel, object body) => Route(1, channel, JsonSerializer.Serialize(body));
         public static void SendTo(PlayerRef peer, string channel, object body) =>
             Route(peer.RawEncoded, channel, JsonSerializer.Serialize(body));
-        public static void Receive(int sender, string channel, string body) => handlers[channel](sender, body);
+        public static void Receive(int sender, string channel, string body)
+        {
+            var runner = OverlandNetworkRunner.Instance.NetworkRunner;
+            // In the live Windows build the server callback identifies the client,
+            // and the addressed client receives its own PlayerRef for a server send.
+            int slot = !runner.IsServer && sender == 1 ? runner.LocalPlayer.RawEncoded : sender;
+            handlers[channel](slot, body);
+        }
         public static int Channels => handlers.Count;
     }
 }
@@ -87,6 +94,7 @@ public static class Client
     {
         if (name == "channel") { JoofOTHFramework.HillNet.Online = value; return; }
         if (name == "focus") { Application.isFocused = value; return; }
+        if (name == "companion") { Session.SetLocalWindows(() => !value, () => value); return; }
         if (name == "driverLeft")
         {
             Game.NetworkRunner.ActivePlayers = new SplitPlayerList(new PlayerRef(3-driver));

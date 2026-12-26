@@ -1,5 +1,7 @@
 # Hill Crew test yard
 
+For the actual Emerald Lake map and two real game windows, open **Over the Hill - Local Co-op**. See the [one-PC setup guide](../Local/README.md). The separate simulator shortcut is called **Hill Crew - Practice Yard**.
+
 **These are custom views of a simulation.** They show a separate test course while two game processes run the mod in the background. Neither player loads an Over the Hill map or joins a Steam lobby. See [where the actual co-op playtest stands](../../sprint/PLAYTEST.md).
 
 On a prepared Windows development PC, double-click **Play-HillCrew.cmd** at the repository root. For a desktop icon, run `./live/Play/New-Shortcut.ps1` once in PowerShell 7. Keep the checkout in place. The shortcut starts the current code in this folder. Review any new code before running it.

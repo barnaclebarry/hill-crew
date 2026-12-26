@@ -28,11 +28,11 @@ if ($manifest -notmatch '"appid"\s+"2929250"' -or $manifest -notmatch '"buildid"
 }
 $tools=& (Join-Path $PSScriptRoot '../../tools/ToolPath.ps1')
 $loader=Join-Path $tools 'MelonLoader-0.7.3-x64.zip'
-$framework=Join-Path $tools 'JoofOTHFramework-1.2.0-hc1.zip'
+$framework=Join-Path $tools 'JoofOTHFramework-1.2.0-hc2.zip'
 $runtime=Join-Path $tools 'dotnet-sdk-6.0.428-win-x64.zip'
 $archives=[ordered]@{
     $loader='5b2b2f3d1cd42b59ec886c5bdc2663edae87a0097a4f4a8f58c0965a99dda416'
-    $framework='350502a052630f73cfc26221edc4ae5a7ba48eda0a62928f730086957e6d2f4c'
+    $framework='a69fd0d89c3b0af66f0631a1a1870d70d70ccd1989db42ba144ca9ea14da8501'
     $runtime='c027cb47b264a13e529f8c7f3ba33ac91152b56749c8681fede1d6cd48723ae1e5f04a43bac1302ee81e35a5383f3e169654e5bb7c1d331dc11cce5a95052e32'
 }
 foreach($path in $archives.Keys) {

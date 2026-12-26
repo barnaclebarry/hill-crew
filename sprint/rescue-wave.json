@@ -1,0 +1,82 @@
+[
+  {
+    "lane": "course",
+    "paths": [
+      "live/Local/FieldCheck.cs",
+      "live/Local/FieldMod.cs",
+      "live/Local/Proof",
+      "live/Local/Monitor.ps1",
+      "live/Local/Map",
+      "live/Local/Start.ps1",
+      "live/Local/HillCrew.Local.csproj",
+      "live/Checks/Rigging.cs",
+      "live/Rigging"
+    ],
+    "task": "No approval prompts. Update the cabin route to prove direct passenger boarding without a driver action. First obtain a single-player reference trace with passive observation of ordinary player input, selection, placement validation, inventory outcome, world object, rope and load. In the two-window route use the same stock action via the owning player. Compare accept, refuse, cancel and repeat as well as successful use. Log the first divergent step. Never fabricate an anchor, set a rope length or move a truck to satisfy an assertion. Keep synthetic data out of real-game proof. Own the repeatable actual-game test route and its offline proof. First deliver a small passive survey and driver readback at the Emerald Lake cabin. Find an eligible stock target, range, line of sight, socket and stock anchor count. Reuse the existing separate lab and rigging observer. Then implement an opt-in rescue route with separate checkpoints for a stock-attached reference, tree clip, controlled loaded pull, release, portable placement and reversed driver roles. Keep manual play free of injected actions and use the exercise-only Unity keyboard. Bind both clients' reports to this fresh run, vehicle, endpoint and cable and fail missing, stale, simulated, swapped or contradictory evidence. Check movement at the server and agreement after settling. Preserve normal cleanup and display settings. Return route syntax and minimal target prerequisites early. Test ./live/Local/Proof/Test-Route.ps1 and ./live/Rigging/Test.ps1 plus fixture rejects. The coordinator runs all games."
+  },
+  {
+    "lane": "hooks",
+    "paths": [
+      "src/Hooks/HookModule.cs",
+      "src/Hooks/HookPoints.cs",
+      "src/Hooks/HookRenderer.cs",
+      "src/Hooks/NativeHookPort.cs",
+      "src/Winch/NativeWinchPort.cs",
+      "tests/Hooks/Program.cs",
+      "tests/Hooks/RuntimeTests.cs",
+      "tests/Hooks/HookTargetTests.cs",
+      "tests/Winch/NativeTests.cs"
+    ],
+    "task": "Trace normal manual point selection before changing the adapter. Use the game's candidate enumeration, eligibility and confirmation. Review FreeWinchRange, camera direction, fixed-object classification and proximity matching against the reference. Retain only justified hand, identity and co-op checks. Never treat a candidate or issued command as a confirmed connection. Own stock target discovery, carrying, clip, native cable identity and detach. Trace the current NativeHookPort to NativeWinchPort path and fix verified gaps. First prove selection and driver-side confirmation for a real stock tree using the existing socket and accepted Target. Then support pre-placed and newly placed portable objects by stable ID. Recheck reach, range, line of sight, ownership, ambiguity, replacement and stock validity at the driver without approval. Never report a clip before the matching stock cable is observed. Keep cancel and the walking preview safe on rejection and on lost targets. Give motor and course the socket/endpoint and cable turnover rules immediately. Run ./Build.ps1 -Suite Hooks and ./Build.ps1 -Suite Winch with wrong truck, invalid target, duplicate selection and stale detach cases. Preserve public interfaces. No inventory spending here."
+  },
+  {
+    "lane": "ground",
+    "paths": [
+      "src/Hooks/Portable.cs",
+      "src/Hooks/NativePortablePort.cs",
+      "src/Hooks/PortablePlacement.cs",
+      "tests/Hooks/PortableTests.cs",
+      "tests/Hooks/NativePortableTests.cs",
+      "tools/Bindings"
+    ],
+    "task": "Locate the normal portable anchor item action and show how it opens StatePortableWinchAnchorPositioning, derived from StateTerrainObjectPlacement. Inspect the real preview, validity and confirm steps, including PlaceObjectIfValidPoint. Verify the call sequence in play. Prefer the original item action and placement UI, with walking input or an aim adapter. Use the highest verified stock entry point on the actor that the game requires. Never call a placement RPC directly, invent terrain rules, spawn a replacement anchor or edit inventory. Measure success, rejection, cancellation and replacement in solo, including item changes, ownership and object lifetime. Update Portable.cs and its tests to match observed behavior. Verify item costs and object identity changes before enforcing either. No driver permission. Observe the stock result once, with no duplicate execution on both peers. Keep IPortablePort only if it can faithfully wrap the observed flow. If the native UI cannot be driven from foot, keep stock placement available and report the missing link to the coordinator. Test with ./Build.ps1 -Suite Hooks and a binding probe. The coordinator owns wiring, on-screen controls and live trials."
+  },
+  {
+    "lane": "motor",
+    "paths": [
+      "src/Winch/NativeButtons.cs",
+      "src/Winch/WinchModule.cs",
+      "src/Winch/WinchMotor.cs",
+      "src/Host/InputCapture.cs",
+      "tests/Winch/ModuleTests.cs",
+      "tests/Winch/MotorTests.cs",
+      "tests/Winch/NetworkReplay.cs",
+      "tests/Winch/MotorInputTests.cs",
+      "tests/Callbacks",
+      "live/Engine/WinchEngine.cs"
+    ],
+    "task": "Mirror the stock driver's button meanings and timing confirmed in solo. Route commands through the vehicle owner's normal input. Leave forces, friction, tension, spool limits, stall, slip, rope length and attachment to the game. No permission or control request button. The first directional input operates the connected cable. Separate stale input protection from game motor behavior. Own pull, pay out, neutral, release, handoff and loss on the vehicle owner's real outgoing samples. Start with an already attached cable and existing fake IWinchPort so the clip work cannot block this lane. Verify the remote operator can work the cable while the driver retains steering, and that passenger throttle cannot move the truck. Preserve unrelated input bits. Stop on release, reversal, loss of focus to an unrelated app, override, changed cable, lost link or stale command. Require neutral on the first tick at or after the 400 ms deadline, with no implicit detach. Test ./Build.ps1 -Suite Winch and ./Build.ps1 -Suite Callbacks in both driving assignments. Give the coordinator minimal pulse and timeout evidence. Send readback adapter requests to hooks, and authority requests to network."
+  },
+  {
+    "lane": "network",
+    "paths": [
+      "src/Net",
+      "tests/Net",
+      "tests/Linked",
+      "live/Paired"
+    ],
+    "task": "Implement open co-op with no prompts for boarding, attachment, placement, operation or detachment. Validate physical state, player identity and freshness. Track each active operator automatically for concurrent input and clean up on release. Respect native player and vehicle authority. Forward a logical request once and let the game replicate the resulting action and physics. Never spend an item on both peers or synchronize a parallel physical cable. Own session authority, packet regression and the two-PC checklist. Start by running both driver assignments and recording any reproducible failures. Cover direct access without driver input, replayed packet and duplicate placement, seat contention, wrong owner, stale cable or anchor, expired command, operator or driver departure, five seconds of channel silence and rejoin. Confirm paused inactive controls cannot claim authority, and old IDs never unlock a new rig. Exercise simultaneous steering and remote winching in linked tests. Preserve the existing wire format unless a specific incompatibility is shown to the coordinator. Test ./Build.ps1 -Suite Net, ./Build.ps1 -Suite Linked and ./live/Paired/Test.ps1. Provide short same-build host and friend instructions for the real two-PC trial. Do not log in, contact a friend, or claim an online run."
+  },
+  {
+    "lane": "crew",
+    "paths": [
+      "src/Foot",
+      "src/Seats",
+      "tests/Foot",
+      "tests/Seats",
+      "live/People",
+      "live/Checks/People.cs"
+    ],
+    "task": "Use existing game camera, control mapping, parking, collision and vehicle state where they apply. Remove seat permission prompts and test direct access to an empty passenger seat. Reserve custom code for on-foot behavior, character presentation and shared seating that the game lacks. Never replace the vehicle motor, rigidbody or terrain system. Own the playable human and shared cab. Extend the passing one-passenger path. Check both driver roles, exit ground and slope, safe refusal of blocked or moving exits, real camera following, visible occupied seats, hand and carried hook, walking collision, return to own truck and clean restoration of camera, brake and input after loss. Check passenger offset and camera at distance away from the parked truck. Give course precise 50 m and 250 m checks and propose a 1 km soak only after short trips pass. Keep the one-driver plus one-passenger contract. Test ./Build.ps1 -Suite Foot, ./Build.ps1 -Suite Seats and ./live/People/Test.ps1. Report any shared world-streaming or HUD fix to the coordinator. No art redesign or extra seats on the critical path."
+  }
+]

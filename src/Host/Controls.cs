@@ -146,13 +146,31 @@ internal sealed class UnityKeys
     private readonly Dictionary<string, object> controls = new();
     private object current;
     public string ModeName { get; private set; } = "Waiting for input";
+    internal Func<bool> Foreground { get; set; }
 
     public bool Active(bool usingOrbit)
     {
-        if (Live.Get(application, "isFocused") is not true) { ModeName = "No focus"; return false; }
+        // A second Unity process can start with isFocused set until its first
+        // activation change. Optional native focus can veto but never grant it.
+        if (Live.Get(application, "isFocused") is not true || Foreground?.Invoke() == false)
+        { ModeName = "No focus"; return false; }
+        return ReadControls(usingOrbit);
+    }
+
+    private bool ReadControls(bool usingOrbit)
+    {
         object next = Live.Get(keyboard, "current");
         if (!ReferenceEquals(current, next)) { controls.Clear(); current = next; }
         if (current == null) { ModeName = "Keyboard unavailable"; return false; }
+        ModeName = CurrentMap(usingOrbit);
+        return ModeName == "Driving" || (usingOrbit && ModeName == "UIWithCameraZoomAndOrbit");
+    }
+
+    internal bool IsGameplay(bool usingOrbit) =>
+        CurrentMap(usingOrbit) is string name && (name == "Driving" || (usingOrbit && name == "UIWithCameraZoomAndOrbit"));
+
+    private string CurrentMap(bool usingOrbit)
+    {
         // A pause menu can sit above our orbit map. Prefer the top active map over membership.
         object maps = Live.Call(gameInput, "GetActiveMaps");
         object mode = null;
@@ -168,14 +186,16 @@ internal sealed class UnityKeys
             if (Enum.TryParse(map, name, out var candidate) && Live.Call(gameInput, "IsMapActive", candidate) is true)
                 mode = candidate;
         }
-        ModeName = mode?.ToString() ?? "Input map unavailable";
-        return ModeName == "Driving" || (usingOrbit && ModeName == "UIWithCameraZoomAndOrbit");
+        return mode?.ToString() ?? "Input map unavailable";
     }
 
     public bool Pressed(string name)
     {
         if (current == null) return false;
         if (!controls.TryGetValue(name, out var control)) controls[name] = control = Live.Get(current, name);
-        return Live.Get(control, "isPressed") is true;
+        // A complete press and release can occur between two Unity updates.
+        // Retain the edge for this frame only. The router still gates focus,
+        // suppresses held keys on entry and emits exactly one release.
+        return Live.Get(control, "isPressed") is true || Live.Get(control, "wasPressedThisFrame") is true;
     }
 }

@@ -21,6 +21,13 @@ internal static partial class Program
         public string GameMode { get; set; } = "Host";
         public bool IsRunning { get; set; } = true;
         public bool IsServer { get; set; } = true;
+        public Ref[] ActivePlayers { get; set; } = Array.Empty<Ref>();
+        public bool IsPlayerValid(Ref player) => ActivePlayers.Length == 0 || ActivePlayers.Contains(player);
+    }
+    private static class SceneCars
+    {
+        public static Avatar[] Visible = Array.Empty<Avatar>();
+        public static Avatar[] FindObjectsOfType(Type type) => type == typeof(Avatar) ? Visible : Array.Empty<Avatar>();
     }
     private sealed class Overland
     {
@@ -74,6 +81,23 @@ internal static partial class Program
         scanner.Publish(bus);
         Check(views.Count == 2 && views.Single(s => s.Driver == 1) == new TruckView(key, 1, new(3, 4, 5), 5)
             && bus.FindTruck(key) == us.Avatar.vehicleBase, "component discovery, world transform and measured velocity");
+        var guest = new GameWorld(typeof(Overland), typeof(Avatar), typeof(SceneCars), null);
+        runner.ActivePlayers = new Ref[] { new(1), new(2) };
+        runner.IsServer = false;
+        runner.GameMode = "Client";
+        map.SpawnedCharacters.Remove(2);
+        map.SpawnedCharacters.Remove(3);
+        SceneCars.Visible = new[] { other.Avatar, new NetworkCar(runner, 4, 104).Avatar };
+        Check(guest.TryWorld(out var client) && guest.Refresh(client, 0) && guest.Count == 2,
+            "client finds missing active truck even when the character table has only one matching record");
+        runner.ActivePlayers = new Ref[] { new(1) };
+        Check(guest.Refresh(client, 550) && guest.Count == 1, "departed driver is not rediscovered from the scene");
+        runner.ActivePlayers = Array.Empty<Ref>();
+        runner.IsServer = true;
+        runner.GameMode = "Host";
+        SceneCars.Visible = Array.Empty<Avatar>();
+        map.SpawnedCharacters[2] = other;
+        map.SpawnedCharacters[3] = stray;
         other.IsValid = false;
         views.Clear();
         scanner.Publish(bus);

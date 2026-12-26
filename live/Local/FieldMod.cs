@@ -1,0 +1,183 @@
+using System;
+using System.IO;
+using Il2Cpp;
+using MelonLoader;
+using UnityEngine;
+
+[assembly: MelonInfo(typeof(HillCrew.Local.FieldMod), "Hill Crew Local", "0.1.0", "Hill Crew")]
+[assembly: MelonGame("Funselektor", "over the hill")]
+
+namespace HillCrew.Local;
+
+public sealed class FieldMod : MelonMod
+{
+    private string run, name;
+    private bool host, active, quitting, selected, exercise, supervised;
+    private System.Diagnostics.Process partner;
+    private bool PartnerFocused() => selected && proof.Both && partner != null && !partner.HasExited && PaneWindow.IsForeground(partner.Id);
+
+    private void BindPartner()
+    {
+        var other = host ? "Guest" : "Host";
+        string file = Path.Combine(run, other + ".pid");
+        if (!File.Exists(file) || !int.TryParse(File.ReadAllText(file).Trim(), out int id)) return;
+        var expected = Path.Combine(Directory.GetParent(run).Parent.FullName, other, "over the hill.exe");
+        var candidate = System.Diagnostics.Process.GetProcessById(id);
+        if (candidate.Id == Environment.ProcessId ||
+            !string.Equals(candidate.MainModule?.FileName, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            candidate.Dispose();
+            throw new InvalidOperationException("Wrong partner process.");
+        }
+        partner = candidate;
+    }
+    private long next, stopAt;
+    private FieldMap map;
+    private FieldLink link;
+    private bool windowed, announced, running;
+    private long layoutAt;
+    private FieldPanes panes;
+    private FieldProof proof;
+    private FieldCheck check;
+    private string FileFor(string suffix) => Path.Combine(run, name + suffix);
+
+    private void Note(string message)
+    {
+        try { File.AppendAllText(FileFor(".log"), DateTime.UtcNow.ToString("HH:mm:ss.fff") + " " + message + "\n"); }
+        catch (IOException) { }
+        LoggerInstance.Msg(message);
+    }
+
+    private void Write(string suffix, string text)
+    {
+        var path = FileFor(suffix);
+        File.WriteAllText(path + ".new", text);
+        try { File.Move(path + ".new", path, true); }
+        // Windows readers without FileShare.Delete can briefly prevent atomic replacement.
+        // Only skip this telemetry sample. Save and session guards still run on this frame.
+        catch (UnauthorizedAccessException) when (suffix == ".json" && File.Exists(path)) { }
+        catch (IOException) when (suffix == ".json" && File.Exists(path)) { }
+    }
+
+    private void Stop(string why)
+    {
+        if (quitting) return;
+        quitting = true;
+        Note("Leaving private test: " + why);
+        Application.Quit();
+    }
+
+    public override void OnInitializeMelon()
+    {
+        var id = Environment.GetEnvironmentVariable("HILL_FIELD_RUN");
+        name = Environment.GetEnvironmentVariable("HILL_FIELD_ROLE");
+        if (!Guid.TryParseExact(id, "N", out _) || name is not ("Host" or "Guest")) return;
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HillCrew", "Field", "27598189");
+        if (!string.Equals(Environment.ProcessPath, Path.Combine(root, name, "over the hill.exe"), StringComparison.OrdinalIgnoreCase)) return;
+        run = Path.Combine(root, "runs", id);
+        if (!File.Exists(Path.Combine(run, "live"))) return;
+        host = name == "Host";
+        try
+        {
+            FieldSaves.Install(HarmonyInstance);
+            Note("Read-only save guard installed for disposable slot 5.");
+            var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
+            exercise = mode == "Exercise";
+            supervised = File.Exists(Path.Combine(run, "watch"));
+            panes = new FieldPanes(host, Note, exercise);
+            proof = new FieldProof(host, Note, exercise ? null : panes.IsForeground, PartnerFocused);
+            map = new FieldMap(host, "R1A1_Valley", Note);
+            running = mode is "Live" or "Verify" or "Exercise";
+            if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note, exercise);
+            if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
+            if (running)
+            {
+                var port = ushort.Parse(File.ReadAllText(Path.Combine(run, "port.txt")).Trim());
+                link = new FieldLink(host, port, Guid.ParseExact(id, "N"), Note);
+                link.Install();
+            }
+            stopAt = mode == "Live" && supervised ? long.MaxValue : Environment.TickCount64 + (check != null ? 900000 : 240000);
+            active = true;
+            Write(".init", Environment.ProcessId.ToString());
+        }
+        catch (Exception e)
+        {
+            Note("Startup stopped: " + e.GetBaseException().GetType().Name + " " + e.GetBaseException().Message);
+            Stop("setup failed");
+        }
+    }
+
+    public override void OnUpdate()
+    {
+        if (!active || quitting) return;
+        try
+        {
+            var now = Environment.TickCount64;
+            if (link?.Failed == true) { Stop("local transport failed"); return; }
+            if (selected && !windowed && map.Status == "screen StateMainMenu")
+            {
+                windowed = true;
+                Screen.SetResolution(960, 540, FullScreenMode.Windowed);
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                layoutAt = now + 500;
+            }
+            if (windowed && now > layoutAt)
+            {
+                if (Screen.fullScreenMode != FullScreenMode.Windowed)
+                {
+                    Screen.SetResolution(960, 540, FullScreenMode.Windowed);
+                    panes.SizeChanged();
+                    layoutAt = now + 2000;
+                    Note("Restoring local window size after graphics configuration.");
+                }
+                else panes.Tick();
+            }
+            if (now >= next)
+            {
+                next = now + 250;
+                if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
+                    now > stopAt) { Stop("end of run"); return; }
+                if (supervised && DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(run, "watch")) > TimeSpan.FromSeconds(60))
+                { Stop("launcher closed"); return; }
+                if (partner == null && running) BindPartner();
+                if (partner?.HasExited == true) { Stop("partner closed"); return; }
+                if (FieldSaves.Selected && !selected)
+                {
+                    Note("Disposable profile confirmed in memory.");
+                    selected = true;
+                }
+                if (selected && !FieldSaves.Selected) { Stop("profile changed"); return; }
+                if (selected)
+                {
+                    Write(".json", proof.Sample(panes.Focused, check != null));
+                    if (proof.ReturnedToMenu || map.Status == "returned to menu") { Stop("returned to menu"); return; }
+                }
+            }
+            check?.Tick(proof.Both && (exercise || panes.Focused) && selected && link?.Ready == true);
+            bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
+            if (selected) map.Tick(windowed && running && hostReady);
+            if (host && !announced && link?.Ready == true && proof.CanJoin)
+            {
+                announced = true;
+                Write(".open", "ready");
+                Note("Host ready for the guest.");
+            }
+        }
+        catch (IOException) { }
+        catch (Exception e)
+        {
+            Note("Update stopped: " + e.GetBaseException().GetType().Name + " " + e.GetBaseException().Message);
+            Stop("update failed");
+        }
+    }
+
+    public override void OnApplicationQuit()
+    {
+        if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
+        check?.Dispose();
+        panes?.Dispose();
+        partner?.Dispose();
+        active = false;
+    }
+}

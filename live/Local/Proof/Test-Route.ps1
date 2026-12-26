@@ -1,0 +1,120 @@
+#Requires -Version 7.2
+# Synthetic negative cases for the local-game route. Never open Steam or send a key.
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/../Monitor.ps1"
+. "$PSScriptRoot/Exercise.ps1"
+$dir=Join-Path ([IO.Path]::GetTempPath()) ('crew-route-'+[guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($dir)
+function New-TestSide([bool]$Server) {
+    $people=foreach ($owner in 2,3) {
+        @{owner=$owner;mesh=$true;visible=$true;drawnLayer=$true;supported=$true
+          seated=$true;carrying=$false;x=5*($owner-2);y=1;z=0}
+    }
+    $cars=foreach ($owner in 2,3) { @{owner=$owner;id=$owner+500;x=5*($owner-2);y=0;z=0;speed=0} }
+    $who=if ($Server){2}else{3}
+    return @{
+        pid=1000+$who; me=$who; host=$Server; server=$Server; gameMode=if ($Server){'Host'}else{'Client'}
+        atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();running=$true;spawned=$true;inField=$true
+        area='R1A1_Valley';state='StateGame';both=$true;crew=$true;motor=$true;hud=$true;samples=30
+        mode='Driving';current=500+$who;actors=2;trucks=2;people=$people;cars=$cars
+    }
+}
+function Save-TestSide([string]$Side,$Data) {
+    [IO.File]::WriteAllText("$dir/$Side.json",($Data|ConvertTo-Json -Depth 5 -Compress))
+}
+function Assert-Route([bool]$Condition,[string]$Name) {
+    if (!$Condition) { throw "Route check failed for $Name." }
+    $script:count++
+}
+$count=0
+try {
+    [IO.File]::WriteAllText("$dir/Host.pid",'1002')
+    [IO.File]::WriteAllText("$dir/Guest.pid",'1003')
+    [IO.File]::WriteAllText("$dir/mode.txt",'Live')
+    Assert-Route (!(Get-FieldSample $dir Host)) 'no sample yet'
+    [IO.File]::WriteAllText("$dir/Host.json",'{')
+    Assert-Route (!(Get-FieldSample $dir Host)) 'partial JSON'
+    $view=New-TestSide $true
+    $view.atMs-=20000
+    Save-TestSide Host $view
+    Assert-Route (!(Get-FieldSample $dir Host)) 'stale sample'
+    $view=New-TestSide $true
+    $view.pid++
+    Save-TestSide Host $view
+    Assert-Route (!(Get-FieldSample $dir Host)) 'wrong PID'
+    Save-TestSide Host (New-TestSide $true)
+    $view=New-TestSide $false
+    $view.gameMode='Host'
+    Save-TestSide Guest $view
+    Assert-Route (!(Get-FieldPair $dir)) 'two hosts'
+    $view.gameMode='Client'
+    $view.motor=$false
+    Save-TestSide Guest $view
+    Assert-Route (!(Get-FieldPair $dir)) 'missing input'
+    Save-TestSide Guest (New-TestSide $false)
+    $p=Get-FieldPair $dir
+    Assert-Route (Test-FieldSpawn $p) 'two parked drivers'
+    Assert-Route (Test-FieldActor $p Driving) 'both drive'
+    $denied=$false
+    try { Send-FieldAction $dir Guest exit }
+    catch { if ($_.Exception.Message -ne 'Game pair unavailable for automated input.') {throw}; $denied=$true }
+    Assert-Route ($denied -and !(Test-Path -LiteralPath "$dir/Guest.request")) 'manual session rejects inputs'
+    $p.Guest.focus=$true; $p.Guest.paused=$false; $p.Guest.inputMap='Driving'
+    $p.Host.focus=$false; $p.Host.paused=$true; $p.Host.inputMap='No focus'
+    Assert-Route (Test-FieldSelection $p Guest $false) 'guest focused and host paused'
+    Assert-Route (!(Test-FieldFocus $p Host)) 'background controls'
+    $p.Host.paused=$false
+    Assert-Route (!(Test-FieldFocus $p Guest)) 'both active'
+    $p.Host.paused=$true
+    $p.Guest.inputMap='Pause'
+    Assert-Route (!(Test-FieldFocus $p Guest)) 'a menu is open'
+    $p.Guest.inputMap='Driving'
+    $p.Host.cars[1].x=2000
+    Assert-Route (!(Test-FieldSpawn $p)) 'intermediate guest spawn'
+    $p.Host.cars[1].x=5
+    $p.Guest.cars[1].speed=1
+    Assert-Route (!(Test-FieldParked $p)) 'moving passenger truck'
+    $p.Guest.cars[1].speed=0
+    $before=Get-FieldPair $dir
+    Assert-Route ((Test-FieldParked $p) -and (Test-FieldStill $before $p 3)) 'still on both clients'
+    $p.Guest.cars[1].z=1
+    Assert-Route (!(Test-FieldStill $before $p 3)) 'other truck moved'
+    $p.Guest.cars[1].z=0
+    foreach ($flag in 'mesh','drawnLayer','supported') {
+        $p.Guest.people[1][$flag]=$false
+        Assert-Route (!(Test-FieldRigs $p)) "missing $flag"
+        $p.Guest.people[1][$flag]=$true
+    }
+    $p.Guest.people[1].owner=2
+    Assert-Route (!(Test-FieldRigs $p)) 'duplicate driver'
+    $p.Guest.people[1].owner=3
+    $p.Guest.mode='Walking'
+    foreach ($side in $p.Guest,$p.Host) { $side.people[1].seated=$false }
+    Assert-Route (Test-FieldActor $p Walking) 'guest on foot'
+    Assert-Route (Test-FieldSelection $p Guest $true) 'only the selected player exited'
+    $p.Host.people[1].visible=$false
+    Assert-Route (!(Test-FieldActor $p Walking)) 'invisible remote guest'
+    $p.Host.people[1].visible=$true
+    $p.Host.people[1].carrying=$true
+    Assert-Route (!(Test-FieldActor $p Walking $true)) 'hook only on one side'
+    $p.Guest.people[1].carrying=$true
+    Assert-Route (Test-FieldActor $p Walking $true) 'hook in both views'
+    foreach ($side in $p.Guest,$p.Host) {
+        $side.people[1].seated=$true; $side.people[1].carrying=$false; $side.people[1].x=0.8
+    }
+    $p.Guest.mode='Riding'
+    Assert-Route (!(Test-FieldActor $p Riding)) 'wrong truck'
+    $p.Guest.current=502
+    Assert-Route (Test-FieldActor $p Riding) 'passenger in different seat'
+    $p.Host.people[0].seated=$false
+    Assert-Route (!(Test-FieldActor $p Riding)) 'no driver'
+    $p.Host.people[0].seated=$true
+    $p.Guest.people[1].x=9
+    Assert-Route (!(Test-FieldActor $p Riding)) 'passenger missing on client'
+    "PASS $count local route and input isolation checks (synthetic)"
+} finally {
+    foreach ($name in 'Host.pid','Guest.pid','Host.json','Guest.json','mode.txt','Guest.tmp','Guest.request') {
+        [IO.File]::Delete((Join-Path $dir $name))
+    }
+    [IO.Directory]::Delete($dir)
+}

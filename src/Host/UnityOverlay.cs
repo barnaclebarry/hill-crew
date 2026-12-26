@@ -36,7 +36,8 @@ internal sealed class UnityOverlay
     {
         if (!Available || lines.Count == 0) return;
         var evt = Live.Get(Live.Get(events, "current"), "type");
-        if (evt != null && evt.ToString() != "Repaint") return;
+        // Unity declares Repaint and repaint with the same value. Enum.ToString can choose either.
+        if (evt != null && !string.Equals(evt.ToString(), "Repaint", StringComparison.OrdinalIgnoreCase)) return;
         int w = Live.Get(screen, "width") as int? ?? 1280;
         int h = Live.Get(screen, "height") as int? ?? 720;
         int font = Math.Clamp(h / 64, 13, 24);

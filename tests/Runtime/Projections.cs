@@ -77,18 +77,31 @@ namespace UnityEngine
     public static class GUI
     {
         public static readonly List<string> Text = new();
-        public static void Box(Rect rect, string s) { Text.Clear(); }
+        public static Rect Panel { get; private set; }
+        public static void Box(Rect rect, string s) { Panel = rect; Text.Clear(); }
         public static void Label(Rect rect, string s) => Text.Add(s);
     }
     public static partial class Physics
     {
         public static bool Linecast(Vector3 from, Vector3 to, out RaycastHit hit) { hit = default; return false; }
     }
-    public sealed class Shader : Object { public static Shader Find(string name) => new(); }
+    public static class SystemInfo
+    {
+        public static string graphicsDeviceType = "Direct3D11";
+    }
+    public sealed class Shader : Object
+    {
+        public bool isSupported { get; init; }
+        public static Shader Find(string name) => new()
+        {
+            isSupported = SystemInfo.graphicsDeviceType != "Null" && name != "Universal Render Pipeline/Lit"
+        };
+    }
     public partial class Material
     {
+        public Shader shader = new();
         public Material() {}
-        public Material(Shader shader) {}
+        public Material(Shader shader) { this.shader = shader; }
     }
     public sealed class LineRenderer : Renderer
     {

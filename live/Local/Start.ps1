@@ -1,0 +1,168 @@
+#Requires -Version 7.2
+<#
+Runs two private copies of a reviewed Windows build. Default mode is manual
+play. -Check loads and verifies the pair then closes. -Exercise also drives
+the fixed local route. -FocusCheck waits for a tester to select each window.
+None of these modes installs a file in Steam's game folder.
+#>
+[CmdletBinding(DefaultParameterSetName='Play')]
+param(
+    [Parameter(ParameterSetName='Smoke')][switch]$Check,
+    [Parameter(ParameterSetName='Route')][switch]$Exercise,
+    [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
+    [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
+)
+$ErrorActionPreference='Stop'
+if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
+    throw 'Use the signed-in Windows desktop for local game tests.'
+}
+. "$PSScriptRoot/FieldFiles.ps1"
+. "$PSScriptRoot/Monitor.ps1"
+if ($Exercise -or $FocusCheck) { . "$PSScriptRoot/Proof/Exercise.ps1" }
+
+function Write-FieldProgress([string]$Line,[int]$Percent) {
+    if ($ProgressState) {
+        $ProgressState.Label=$Line
+        $ProgressState.Percent=$Percent
+    } else { Write-Host $Line }
+}
+function Get-RunningField([string]$Directory,$Children) {
+    $note='Waiting for the two trucks'
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $nextCheck=0
+    $was=$null
+    $consecutive=0
+    while ($timer.Elapsed.TotalSeconds -lt 240) {
+        if ($ProgressState.Cancelled -or [IO.File]::Exists("$Directory/stop")) { return }
+        foreach ($side in 'Host','Guest') {
+            if ($Children[$side].HasExited) { throw "$side closed before the pair was ready. Check Steam, then retry." }
+        }
+        [IO.File]::SetLastWriteTimeUtc("$Directory/watch",[DateTime]::UtcNow)
+        $a=Get-FieldSample $Directory Host
+        $b=Get-FieldSample $Directory Guest
+        $step = if (!$a -or !$b) { 1 }
+                elseif (!$a.running) { 2 }
+                elseif (!$b.running) { 3 }
+                elseif (!$a.both -or !$b.both) { 4 }
+                else { 5 }
+        if ($step -gt [int]$was) {
+            $was=$step
+            $note=@('', 'Opening both game windows', 'Starting Emerald Lake', 'Connecting the guest on this PC',
+                'Spawning both trucks at the cabin', 'Checking seats, controls and the Hill Crew connection')[$step]
+            Write-FieldProgress $note (38+10*$step)
+        }
+        if ($step -eq 5 -and (Test-FieldSpawn (Get-FieldPair $Directory))) {
+            if (++$consecutive -ge 3 -and $nextCheck -le $timer.ElapsedMilliseconds) {
+                $nextCheck=$timer.ElapsedMilliseconds+1000
+                try {
+                    $sample=Compare-FieldRun $Directory
+                    Confirm-FieldSocket $Directory
+                    return $sample
+                } catch { $note=$_.Exception.Message }
+            }
+        } else { $consecutive=0 }
+        Start-Sleep -Milliseconds 280
+    }
+    throw "The pair took too long to start. Last step was $note."
+}
+
+$guard=[Threading.Mutex]::new($false,'Local\HillCrew.OverTheHill.PrivatePair')
+$owned=$false
+$run=$null
+$launched=@{}
+$started=[Diagnostics.Stopwatch]::StartNew()
+$result=$null
+$issue=$null
+$root=(Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
+$deployed=Test-Path -LiteralPath "$PSScriptRoot/inventory.json" -PathType Leaf
+try {
+    try { $owned=$guard.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned=$true }
+    if (!$owned) { throw 'A local pair is already starting or running. Switch to Host or Guest with Alt+Tab.' }
+    Assert-LabClosed
+    if (!(Get-Process -Name steam -ErrorAction SilentlyContinue)) { throw 'Open Steam with your game account, then retry.' }
+    if (!$deployed) {
+        $sha=git -C $root rev-parse HEAD
+        if ($LASTEXITCODE -or $sha -cnotmatch '^[a-f0-9]{40}$' -or (git -C $root status --porcelain)) {
+            throw 'Use a reviewed, clean local branch or the installed desktop shortcut.'
+        }
+        Write-FieldProgress 'Building the private test mod' 4
+        & "$PSScriptRoot/Build.ps1" | Out-Null
+        if ((git -C $root rev-parse HEAD) -cne $sha -or (git -C $root status --porcelain)) { throw 'Branch changed during the build.' }
+    } else {
+        $sha=[IO.File]::ReadAllText("$PSScriptRoot/revision.txt").Trim()
+        if ($sha -cnotmatch '^[a-f0-9]{40}$') { throw 'Recreate the local launcher.' }
+        foreach ($file in 'crew/HillCrew.dll','local/HillCrew.Local.dll') {
+            $path="$root/artifacts/field/$file"
+            Assert-LabPath $path
+            if ((Get-LabSha $path) -cne [IO.File]::ReadAllText("$path.sha256").Trim()) { throw 'Pinned test build changed. Recreate the shortcut.' }
+        }
+    }
+    Write-FieldProgress 'Verifying both private game copies' 14
+    $base=& "$PSScriptRoot/Prepare.ps1"
+    if (!$ProgressState.Cancelled) {
+        Write-FieldProgress 'Backing up saves and checking slot 5' 29
+        $run=New-FieldTrip $base
+        Install-FieldBuild $base
+        $mode=if ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}else{'Live'}
+        $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
+        if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
+        [IO.File]::WriteAllText("$run/mode.txt",$mode)
+        [IO.File]::WriteAllText("$run/watch",'active')
+        [IO.File]::WriteAllText("$run/revision.txt",$sha)
+        Write-FieldProgress 'Launching Host and Guest' 37
+        foreach ($side in 'Host','Guest') { $launched[$side]=Start-FieldGame $base $run $side }
+        $initial=Get-RunningField $run $launched
+        if ($initial) {
+            $result=[ordered]@{status='CONNECTED';revision=$sha;plugin=$mod;loopback=$true;area=$initial.area;
+                dynamicBodies=$initial.serverDynamicBodies;maxGapM=$initial.maxGapM;crew=$initial.crew;
+                input=$initial.motor;startupSeconds=[int]$started.Elapsed.TotalSeconds}
+            $result|ConvertTo-Json -Compress|Set-Content -LiteralPath "$run/ready.json"
+            Write-FieldProgress 'Ready on Emerald Lake. Click a window or use Alt+Tab.' 100
+            if ($ProgressState) { $ProgressState.Ready=$true }
+            if ($Exercise) {
+                Write-FieldProgress 'Testing walking, boarding, driving and the hook in both games' 100
+                $result.route=Invoke-FieldExercise $run
+            } elseif ($FocusCheck) {
+                $result.switches=Invoke-FieldFocus $run
+            } elseif (!$Check) {
+                while (!$ProgressState.Cancelled -and !$launched.Host.HasExited -and !$launched.Guest.HasExited -and
+                       ![IO.File]::Exists("$run/stop")) {
+                    [IO.File]::SetLastWriteTimeUtc("$run/watch",[DateTime]::UtcNow)
+                    Start-Sleep -Milliseconds 650
+                }
+            }
+        }
+    }
+} catch {
+    $issue=$_.Exception.Message
+} finally {
+    try {
+        if ($run) {
+            Write-FieldProgress 'Closing the pair and checking your saves' 100
+            [IO.File]::WriteAllText("$run/stop","stop")
+            foreach ($child in $launched.Values) {
+                if (!$child.WaitForExit(45000)) { throw 'Close the remaining game window normally, then check the private run log.' }
+            }
+            $after=Complete-FieldTrip $run
+            if ($result -and !$issue) {
+                $result.status=if ($Exercise -or $FocusCheck -or $Check){'PASS'}else{'CLOSED'}
+                $result.savesAndMods='unchanged'
+                $result.cloudCacheChanges=$after.cloudCacheChanges
+                $result.screenSettingsRestored=$after.resolutionRestored
+                $result.seconds=[int]$started.Elapsed.TotalSeconds
+                $summary=$result | ConvertTo-Json -Depth 6 -Compress
+                [IO.File]::WriteAllText("$run/verdict.json",$summary)
+                Write-Output $summary
+            }
+        }
+    } catch { $issue=("$issue "+$_.Exception.Message).Trim() }
+    finally {
+        foreach ($child in $launched.Values) { $child.Dispose() }
+        if ($owned) { $guard.ReleaseMutex() }
+        $guard.Dispose()
+    }
+}
+if ($issue) {
+    if ($run) { $issue+=" Private diagnostics are in $run." }
+    throw $issue
+}

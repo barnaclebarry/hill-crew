@@ -95,6 +95,15 @@ internal static partial class Program
         Frame(); Frame(); Frame();
         Assert(Mod.HarmonyInstance.Patches == 1 && Session.Host?.Complete == true, "one loader entry binds five modules and one input callback");
         Assert(GUI.Text.Any(t => t.Contains("Driving")), "HUD sees the real session mode through the callback");
+        GUI.Text.Clear();
+        Event.current.type = EventType.Layout;
+        Mod.OnGUI();
+        Event.current.type = EventType.KeyDown;
+        Mod.OnGUI();
+        Assert(GUI.Text.Count == 0, "input and layout events do not draw the HUD");
+        Event.current.type = EventType.repaint;
+        Mod.OnGUI();
+        Assert(GUI.Text.Any(t => t.Contains("get out")), "lowercase Unity repaint alias draws the controls at 960x540");
         var sample = Sample(Local);
         Assert(sample.Steering == .73f && sample.Throttle == .4f && sample.Buttons.Mask == 2 && Session.MotorBound,
             "unmodified local input when driving");
@@ -102,6 +111,10 @@ internal static partial class Program
         Tap(K.f9Key);
         Assert(GUI.Text.Any(t => t.Contains("input samples")), "keyboard to diagnostics overlay");
         Assert(GUI.Text.Any(t => t.Contains(CrewMod.ReleaseVersion)), "expanded HUD identifies the exact multiplayer build");
+        var panel = GUI.Panel;
+        Assert(panel.width > 0 && panel.height > 0 && panel.x >= 0 && panel.y >= 0 &&
+            panel.x + panel.width <= Screen.width && panel.y + panel.height <= Screen.height,
+            "compact window keeps all help rows on screen");
         WaterBodyRegistry.Surface = 1.1f;
         Tap(K.eKey);
         Assert(WaterBodyRegistry.Probes > 0 && !Session.Host.Module<SeatModule>().SuppressDriving &&
@@ -116,6 +129,18 @@ internal static partial class Program
             "exit pushes orbit map, parks the home truck and moves the chase target");
         Assert(Session.Host.Module<WalkerModule>().TryGetHuman(1, out var human) && !human.Seated && human.Pieces.Length >= 10 &&
             GameObject.All.Any(o => o.Name == "HillCrew.LocalWalker" && !o.Dead), "live-path doubles create walk body and human pieces");
+        var mesh = GameObject.All.Single(o => !o.Dead && o.Name == "HillCrew.Human.1").transform.Children;
+        Assert(mesh.Count > 0 && mesh.All(p => p.GetComponent(typeof(Renderer)) is Renderer r &&
+            r.sharedMaterial.shader.isSupported && p.layer == 0), "camera-visible meshes replace unsupported primitive shader");
+        SystemInfo.graphicsDeviceType = "Null";
+        try
+        {
+            using var batch = new UnityHumanView();
+            batch.Draw(human);
+            Assert(GameObject.All.Count(o => !o.Dead && o.Name == "HillCrew.Human.1") == 2,
+                "batch-mode rigs keep their geometry and hand even without a graphics device");
+        }
+        finally { SystemInfo.graphicsDeviceType = "Direct3D11"; }
         sample = Sample(Local);
         Assert(sample.Steering == 0 && sample.Throttle == 0 && sample.Buttons.Mask == 2, "copy back a boxed non-driver sample without changing unrelated bits");
         Assert(Sample(new FusionPlayer { Object = new NetworkObject() }).Steering == .73f, "another player's input remains untouched");

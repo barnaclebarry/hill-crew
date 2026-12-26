@@ -167,9 +167,32 @@ try {
     $reverted = Invoke-FixtureGit rev-parse HEAD
     Assert-Refused { Write-FixtureResult two $reverted } 'OutOfScope'
     Set-Location -LiteralPath $main
-    $six = @(1..6 | ForEach-Object { @{lane="dev$_";task="task $_";paths=@("tests/$_")} })
-    Set-FixturePlan $six
-    Assert-Case (@(Start-Fixture large).Count -eq 6) 'six workers'
+    # Exercise the shipped plan in the disposable repository. The prompts are
+    # plain text. No worker, Steam process, game installation or remote is used.
+    $source = Join-Path $PSScriptRoot '../..'
+    $spec = Join-Path $source 'sprint/rescue-wave.json'
+    $six = @(Get-Content -LiteralPath $spec -Raw | ConvertFrom-Json)
+    $expected = 'course','ground','hooks','motor','network','crew'
+    Assert-Case (!(Compare-Object $expected @($six.lane) -CaseSensitive)) 'six rescue assignments'
+    $reserved = 'src/Shared/CrewV1.cs','src/Host/GameSession.cs','src/Host/GameWorld.cs',
+                'src/Host/Controls.cs','tools/Test-Candidate.ps1','tools/Invoke-CI.ps1',
+                'live/Local/New-Shortcut.ps1'
+    foreach ($path in $six.paths) {
+        $collision = @($reserved | Where-Object {
+            $_ -eq $path -or $_.StartsWith("$path/", [StringComparison]::OrdinalIgnoreCase)
+        })
+        Assert-Case (!$collision.Count) "shared integration ownership for $path"
+    }
+    $allocated = @(& $cmd Start -Wave large -Plan $spec -Base $base)
+    Assert-Case ($allocated.Count -eq 6) 'six workers'
+    foreach ($assignment in $six) {
+        $job = @($allocated | Where-Object Lane -ceq $assignment.lane)
+        Assert-Case ($job.Count -eq 1) "unique allocation for $($assignment.lane)"
+        $prompt = Get-Content -Raw -LiteralPath $job[0].Prompt
+        Assert-Case ($prompt.Contains($assignment.task) -and
+                     $prompt.Contains(($assignment.paths -join ', ')) -and
+                     $prompt.Contains($base)) "worker instructions for $($assignment.lane)"
+    }
     Set-FixturePlan ($six + $a)
     Assert-Refused { Start-Fixture extra } '2 to 6'
     Invoke-FixtureGit update-ref refs/remotes/origin/master $first
