@@ -54,6 +54,17 @@ foreach ($file in $files.Keys) {
         $patched=($out -join "`n")+"`n"
         if ($patched -match 'QuitWatchdog|\.Kill\(' -or !$patched.Contains('Patches.DetachNative();')) { throw 'Unexpected upstream shutdown logic.' }
         [IO.File]::WriteAllText((Join-Path $source $file),$patched,$utf)
+    } elseif ($file -eq 'HillNet.cs') {
+        $raw=[IO.File]::ReadAllText($path).Replace("`r`n","`n")
+        $old=@'
+        var key = Il2CppFusion.Sockets.ReliableKey.FromInts(Magic, ProtocolVersion, 0, 0);
+        if (to is { } p) r.SendReliableDataToPlayer(p, key, span.Span);
+        else r.SendReliableDataToServer(key, span.Span);
+'@
+        $old=$old.Replace("`r`n","`n")
+        if (!$raw.Contains($old)) { throw 'Unknown upstream send method.' }
+        $patched=$raw.Replace($old,'        WindowsSend.Send(r, to, Magic, ProtocolVersion, span.Span);')
+        [IO.File]::WriteAllText((Join-Path $source $file),$patched,$utf)
     } else { [IO.File]::Copy($path,(Join-Path $source $file),$true) }
 }
 $project=Join-Path $PSScriptRoot 'Joof/Joof.Dependency.csproj'
@@ -70,11 +81,12 @@ if ($LASTEXITCODE) {throw 'Dependency build failed.'}
 $binary=Join-Path $PSScriptRoot 'Joof/bin/Release/net6.0/JoofOTHFramework.dll'
 if ([Reflection.AssemblyName]::GetAssemblyName($binary).Version.ToString(3) -ne '1.2.0') { throw 'Unexpected dependency version.' }
 $notice=@"
-JoofOTHFramework 1.2.0 for Windows x64, Hill Crew build 1
+JoofOTHFramework 1.2.0 for Windows x64, Hill Crew build 2
 Copyright (c) 2026 Jeff Harrison. MIT license in LICENSE.txt.
 Source https://github.com/Jeffrharr/JoofOTHFramework/tree/$revision
 Build https://github.com/barnaclebarry/rv-over-the-hill-yet/blob/master/tools/New-FrameworkBundle.ps1
 This independent build omits the optional end-process timer for Proton.
+WindowsSend.cs passes the complete 16-byte Fusion message label to the game.
 The upstream project and author have not endorsed this build.
 "@
 $payload=[ordered]@{
@@ -82,7 +94,7 @@ $payload=[ordered]@{
     'LICENSE.txt'=[IO.File]::ReadAllBytes((Join-Path $source 'LICENSE'))
     'NOTICE.txt'=$utf.GetBytes($notice.Replace("`r`n","`n")+"`n")
 }
-$target=Join-Path $root 'artifacts/joof/JoofOTHFramework-1.2.0-hc1.zip'
+$target=Join-Path $root 'artifacts/joof/JoofOTHFramework-1.2.0-hc2.zip'
 $stream=[IO.MemoryStream]::new()
 try {
     $z=[IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create,$true)
