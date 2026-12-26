@@ -9,7 +9,9 @@ namespace HillCrew.Net;
 // Do not serialize local references or local monotonic clock values.
 internal static class Wire
 {
-    public const byte Version = 4;
+    // Direct boarding and first-press winching cannot negotiate with a v4
+    // peer that expects a separate driver response.
+    public const byte Version = 5;
     public const int MaxBytes = 256;
     internal enum Phase : byte { Challenge, Reply, Ready, Probe, KeepAlive }
     internal readonly record struct Hello(Phase Phase, long Token = 0);

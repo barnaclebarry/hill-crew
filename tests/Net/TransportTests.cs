@@ -72,6 +72,36 @@ internal static partial class Program
 {
     static void TransportTests()
     {
+        foreach (bool oldHost in new[] {true,false})
+        {
+            using var s = new Session(false);
+            s.Host.At(0);
+            if (!oldHost) s.Guest.At(0);
+            var inbox = (oldHost ? s.G : s.H).Inbox;
+            var receiver = oldHost ? s.Guest : s.Host;
+            var hello = inbox.Peek();
+            var current = (byte[])hello.Bytes.Clone();
+            Check(current[0] == 5 && Wire.TryDecode(current,out var packet) &&
+                packet.Value is Wire.Hello h && h.Phase == (oldHost ? Wire.Phase.Challenge : Wire.Phase.Reply),
+                "new links use the direct co-op protocol");
+            // A v4 challenge or reply has the same payload layout. Even a
+            // matching session and sequence must not negotiate that behavior.
+            hello.Bytes[0] = 4;
+            inbox.Enqueue(hello);
+            receiver.At(0);
+            Check(!s.Modules[1].HasHost && s.Guest.All<CrewState>().Length == 0 &&
+                !s.Host.All<CrewState>().Any(x => x.Player == 2) &&
+                receiver.All<(string,string)>().Single() ==
+                    ("Network","Different Hill Crew versions. Use the same build on both PCs."),
+                "v4 handshake stays disconnected with one visible mismatch notice");
+            s.Guest.Emit(new Intent(ActionKind.Board,A,1));
+            Check(!s.Guest.Last<Decision>().Accepted && !s.H.Inbox.Any(),
+                "no co-op request crosses a mixed-version link");
+            inbox.Enqueue(hello with {Bytes=current});
+            s.Step(1);
+            Check(s.Modules[1].HasHost && s.Guest.Last<CrewState>().Mode == Mode.Driving,
+                "matching protocol can connect after a mismatched packet");
+        }
         using (var s = new Session(false))
         {
             s.Host.At(0);

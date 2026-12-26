@@ -130,5 +130,9 @@ internal sealed class Bus : ICrew, IServiceProvider
         finally {dispatching=false;}
     }
     public object FindTruck(Truck truck) => null!;
-    public void Report(string component,string message) => Console.WriteLine(component+" "+message);
+    public void Report(string component,string message)
+    {
+        history.Add((component,message));
+        Console.WriteLine(component+" "+message);
+    }
 }
