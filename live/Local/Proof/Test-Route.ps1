@@ -4,6 +4,8 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../Monitor.ps1"
 . "$PSScriptRoot/Exercise.ps1"
 . "$PSScriptRoot/Rescue.ps1"
+. "$PSScriptRoot/StockReference.ps1"
+. "$PSScriptRoot/StockFixtures.ps1"
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('crew-route-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($dir)
 function New-TestSide([bool]$Server) {
@@ -441,6 +443,7 @@ try {
             Assert-Route (!(Test-RescueClip $pair $plan)) "reject $driver clip after $change"
         }
     }
+    Test-StockFixtures $dir
     "PASS $count local route and input isolation checks (synthetic)"
 } finally {
     foreach ($name in 'Host.pid','Guest.pid','Host.json','Guest.json','Host.survey.json','Host.stock.json','Host.stock.ndjson',
