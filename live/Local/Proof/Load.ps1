@@ -56,10 +56,35 @@ function Test-ReleasedPair($Pair,$Plan) {
     return $true
 }
 
+function Test-GuestRepeat($Previous,$View,$Plan,$Control) {
+    if ($View.server -ne $false -or $Previous.samples -le 0 -or $View.samples -le $Previous.samples -or
+        $View.atMs -le $Previous.atMs -or
+        $View.atMs-$Previous.atMs -gt 450 -or $View.tick -ne $Previous.tick) { return $false }
+    $a=Get-RescueCar $Previous $Plan
+    $b=Get-RescueCar $View $Plan
+    if (!$a -or !$b -or $a.Count -ne $b.Count) { return $false }
+    # A client may receive a control message between observations of the
+    # same Fusion tick. Every physical field must still agree exactly.
+    foreach ($key in $a.Keys) {
+        if ($key -ceq 'operation') { continue }
+        if (!$b.Contains($key) -or ($a[$key]|ConvertTo-Json -Depth 8 -Compress) -cne
+            ($b[$key]|ConvertTo-Json -Depth 8 -Compress)) { return $false }
+    }
+    $left=$a.operation
+    $right=$b.operation
+    if ($null -eq $left.id -or $null -eq $right.id) { return $false }
+    if ($left.id -eq $right.id) { return ($left.cable -eq $right.cable -and $left.player -eq $right.player) }
+    return ($Control -and $Control.atMs -ge $Previous.atMs -and $Control.atMs -le $View.atMs -and
+        $Control.tick -eq $View.tick -and $Control.data.Grant -eq $right.id -and
+        $Control.data.Operator -eq $right.player -and ($left.id -eq 0 -or $right.id -eq 0))
+}
+
 function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[switch]$Detached) {
     $first=$Before[$Role].atMs
     $last=$After[$Role].atMs
     $previous=$null
+    $fresh=$null
+    $control=$null
     $retired=$null
     $path="$Dir/$Role.rescue.ndjson"
     if ((Get-Item -LiteralPath $path).Length -gt 64MB) { throw 'Unexpectedly long field trace.' }
@@ -75,8 +100,10 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[swit
         $s=$entry.data
         if ($entry.action -ceq 'control') {
             if ($s.Truck.NetworkId -eq $Plan.truck -and $s.Truck.Generation -eq $Plan.generation -and
-                $s.Cable -eq $Plan.cable -and $s.Grant -eq 0 -and $s.Operator -eq 0 -and
-                $entry.pid -eq $Plan.pids[$Role] -and $entry.run -ceq $Plan.run) { $retired=$entry }
+                $s.Cable -eq $Plan.cable -and $entry.pid -eq $Plan.pids[$Role] -and $entry.run -ceq $Plan.run) {
+                $control=$entry
+                if ($s.Grant -eq 0 -and $s.Operator -eq 0) { $retired=$entry }
+            }
             continue
         }
         if ($s.atMs -lt $first) { continue }
@@ -89,8 +116,8 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[swit
             $entry.owner -ne $s.me -or $entry.tick -ne $s.tick -or !$s.crew -or !$s.running -or !$s.both -or
             $s.server -ne ($Role -ceq 'Host') -or $car.local -ne ($Role -ceq $Plan.driver) -or
             ($s.server -and $car.kinematic -ne $false) -or $s.state -cne 'StateGame' -or
-            ($previous -and ($s.tick -le $previous.tick -or $s.atMs -le $previous.atMs -or
-                $s.atMs-$previous.atMs -gt 450)) -or (!$previous -and $s.atMs -ne $first)) {
+            ($previous -and ($s.tick -lt $previous.tick -or $s.atMs -le $previous.atMs -or
+                $s.atMs-$fresh.atMs -gt 450)) -or (!$previous -and $s.atMs -ne $first)) {
             throw "Missing or mismatched $Role cable samples."
         }
         $valid=if ($Detached) { Test-ReleasedCar $car $Plan } else { Test-CableReading $car $Plan }
@@ -99,7 +126,15 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[swit
             ($car.operation.id -and ($car.operation.cable -ne $Plan.cable -or $car.operation.player -ne $Plan.people[$Plan.walker]))) {
             throw "Cable, operator, or engine changed on $Role."
         }
+        $repeat=$previous -and $s.tick -eq $previous.tick
+        if ($repeat -and ($Role -cne 'Guest' -or !(Test-GuestRepeat $previous $s $Plan $control))) {
+            throw "Conflicting repeated $Role cable tick."
+        }
+        if (!$repeat) { $fresh=$s }
+        $control=$null
         $previous=$s
+        $car=$car.Clone()
+        $car.repeated=$repeat
         $car.atMs=$s.atMs
         $car.tick=$s.tick
         $car.stopMs=$retired.atMs
@@ -122,8 +157,10 @@ function Test-RescueFocusSample($View,$Plan,[string]$Role,$Previous) {
 
 function Measure-Release($Rows,[string]$Direction,[long]$TransitMs=0) {
     $hold=$null
+    $latest=$null
     $retirement=$null
     foreach ($row in $Rows) {
+        if (!$row.repeated) { $latest=$row }
         if (!$row.stopMs) {
             if ($retirement) { throw 'Lost the control retirement.' }
             continue
@@ -145,9 +182,9 @@ function Measure-Release($Rows,[string]$Direction,[long]$TransitMs=0) {
             $row.tick-$row.stopTick -gt 25+[math]::Ceiling($TransitMs/20)) {
             # 400 ms receiver deadline at 50 Hz plus one sampled callback tick window.
             throw 'Motor did not settle within the release deadline.'
-        } elseif ($neutral) { $hold=$row }
+        } elseif ($neutral -and !$row.repeated) { $hold=$row }
     }
-    if (!$hold -or $Rows[-1].atMs-$hold.atMs -lt 250 -or $Rows[-1].tick -le $hold.tick) {
+    if (!$hold -or $latest.atMs-$hold.atMs -lt 250 -or $latest.tick -le $hold.tick) {
         throw 'No stable neutral interval after release.'
     }
     return $hold
@@ -205,7 +242,7 @@ function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift,$Dri
         }
         $taut=$c.taut -eq $true -and $c.tension -gt 0 -and $c.normalized -gt 0
         if ($null -ne $resumeBelow -and $taut -and $c.length -lt $resumeBelow) { $resumeBelow=$null }
-        if ($c.motion -ceq $Direction -and $row.operation.id -gt 0 -and (!$inward -or $taut)) {
+        if (!$row.repeated -and $c.motion -ceq $Direction -and $row.operation.id -gt 0 -and (!$inward -or $taut)) {
             $loaded++
             $peak=[math]::Max($peak,[double]$c.tension)
         }
@@ -273,8 +310,10 @@ function Invoke-LoadedWinch([string]$Dir,$Plan) {
     }
     $summary.releaseSamples=[ordered]@{}
     foreach ($role in 'Host','Guest') {
-        $clear=@(Read-LoadInterval $Dir $Plan $role $firstClear $detached -Detached)
-        if ($clear.Count -lt 5 -or $clear[-1].tick-$clear[0].tick -lt 25) { throw "Stale $role detach." }
+        $clear=@(Read-LoadInterval $Dir $Plan $role $firstClear $detached -Detached | Where-Object { !$_.repeated })
+        if ($clear.Count -lt 5 -or $clear[-1].tick-$clear[0].tick -lt 25 -or $clear[-1].atMs-$clear[0].atMs -lt 1000) {
+            throw "Stale $role detach."
+        }
         $summary.releaseSamples[$role]=$clear.Count
     }
     Save-RescueCheckpoint $Dir 'detached' $detached

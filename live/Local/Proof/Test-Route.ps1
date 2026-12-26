@@ -381,10 +381,49 @@ try {
             $interval=@(Read-LoadInterval $dir $plan Host @{Host=@{atMs=$first}} @{Host=@{atMs=$last-90}})
             Assert-Route ($interval.Count -eq $rows.Count) 'read beside active game writer without reading partial tail'
         } finally { $writer.Dispose(); $file.Dispose() }
+        # A client received a new operation 82 ms after a sample at the same
+        # Fusion tick. Input advanced three times. No physics changed yet.
+        $first=$pair.Guest.Clone()
+        $first.cars=@($rows[0].Clone())
+        $first.cars[0].local=$driver -eq 'Guest'
+        $first.cars[0].kinematic=$true
+        $first.tick=121; $first.atMs=1000; $first.samples=36
+        $repeat=$first|ConvertTo-Json -Depth 9 -Compress|ConvertFrom-Json -AsHashtable
+        $repeat.samples+=3; $repeat.atMs+=82
+        $repeat.cars[0].operation=$rows[1].operation
+        $grant=@{Truck=@{NetworkId=$plan.truck;Generation=$plan.generation};Cable=$plan.cable;Grant=1;Operator=$pair[$walker].me}
+        $events=@(
+            @{action='field';run=$plan.run;owner=$first.me;pid=$first.pid;atMs=1000;tick=121;data=$first}
+            @{action='control';run=$plan.run;owner=$first.me;pid=$first.pid;atMs=1020;tick=121;data=$grant}
+            @{action='field';run=$plan.run;owner=$first.me;pid=$first.pid;atMs=1082;tick=121;data=$repeat}
+        )
+        $duplicate=$events|ConvertTo-Json -Compress -Depth 11
+        function Read-GuestFixture($Entries) {
+            $lines=$Entries | ForEach-Object { $_|ConvertTo-Json -Compress -Depth 10 }
+            [IO.File]::WriteAllLines("$dir/Guest.rescue.ndjson",[string[]]$lines)
+            Read-LoadInterval $dir $plan Guest @{Guest=@{atMs=1000}} @{Guest=@{atMs=$Entries[-1].data.atMs}}
+        }
+        $timeline=@(Read-GuestFixture $events)
+        Assert-Route ($timeline.Count -eq 2 -and !$timeline[0].repeated -and $timeline[1].repeated -and
+            !$timeline[0].operation.id -and $timeline[1].operation.id -eq 1) 'ordered guest messages, one physical tick'
+        foreach ($change in @({$r.cars[0].x++},{$r.cars[0].stock.cable.length+=.01},{$r.samples=36},
+            {$r.tick--; $bad[2].tick--},{$r.atMs=1501},{$r.atMs=999},{$bad[1].data.Grant++},{$bad[1].data.Cable++})) {
+            $bad=$duplicate|ConvertFrom-Json -AsHashtable -Depth 11
+            $r=$bad[2].data
+            & $change
+            $failed=$false
+            try { $null=Read-GuestFixture $bad } catch { $failed=$true }
+            Assert-Route $failed "conflicting guest tick after $change"
+        }
         $good=$rows|ConvertTo-Json -Depth 8 -Compress
         # A client driver receives the release after the host. The earlier
         # confirmed input can remain visible while Fusion settles.
         $remote=$good|ConvertFrom-Json -Depth 8 -AsHashtable
+        $remote[9].repeated=$true
+        $failed=$false
+        try { $null=Measure-Release $remote[0..9] Pulling } catch { $failed=$true }
+        Assert-Route $failed 'a duplicate cannot lengthen the neutral hold'
+        $remote[9].repeated=$false
         foreach ($v in $remote) {
             $v.atMs+=300
             if ($v.stopMs) { $v.stopMs+=300 }
@@ -486,7 +525,7 @@ try {
     "PASS $count local route and input isolation checks (synthetic)"
 } finally {
     foreach ($name in 'Host.pid','Guest.pid','Host.json','Guest.json','Host.survey.json','Host.stock.json','Host.stock.ndjson',
-            'watch','mode.txt','Guest.tmp','Guest.request','Host.rescue.ndjson') {
+            'watch','mode.txt','Guest.tmp','Guest.request','Host.rescue.ndjson','Guest.rescue.ndjson') {
         [IO.File]::Delete((Join-Path $dir $name))
     }
     [IO.Directory]::Delete($dir)
