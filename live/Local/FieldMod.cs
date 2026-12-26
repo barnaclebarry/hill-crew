@@ -86,7 +86,7 @@ public sealed class FieldMod : MelonMod
         {
             var now = Environment.TickCount64;
             if (link?.Failed == true) { Stop("local transport failed"); return; }
-            if (selected && !windowed)
+            if (selected && !windowed && map.Status == "screen StateMainMenu")
             {
                 windowed = true;
                 Screen.SetResolution(960, 540, FullScreenMode.Windowed);
@@ -94,7 +94,16 @@ public sealed class FieldMod : MelonMod
                 Application.targetFrameRate = 60;
                 layoutAt = now + 500;
             }
-            if (windowed && now > layoutAt) panes.Tick();
+            if (windowed && now > layoutAt)
+            {
+                if (Screen.fullScreenMode != FullScreenMode.Windowed)
+                {
+                    Screen.SetResolution(960, 540, FullScreenMode.Windowed);
+                    layoutAt = now + 2000;
+                    Note("Restoring local window size after graphics configuration.");
+                }
+                else panes.Tick();
+            }
             if (now >= next)
             {
                 next = now + 250;
@@ -109,7 +118,7 @@ public sealed class FieldMod : MelonMod
                 Write(".json", proof.Sample());
             }
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
-            map.Tick(selected && running && hostReady);
+            map.Tick(windowed && selected && running && hostReady);
             if (host && !announced && link?.Ready == true && proof.InField)
             {
                 announced = true;

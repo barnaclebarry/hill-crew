@@ -31,6 +31,7 @@ internal sealed class FieldLink
     public bool Ready { get; private set; }
     public bool Failed { get; private set; }
     private IntPtr launchClass, initClass;
+    private LaunchOptions layout;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate IntPtr StartCall(IntPtr instance, IntPtr options, IntPtr method);
@@ -89,6 +90,7 @@ internal sealed class FieldLink
         if (launchClass == IntPtr.Zero || initClass == IntPtr.Zero ||
             !IL2CPP.il2cpp_class_is_valuetype(launchClass) || !IL2CPP.il2cpp_class_is_valuetype(initClass))
             throw new InvalidOperationException("Missing Fusion argument projections.");
+        layout = new LaunchOptions(initClass);
         var t = typeof(NetworkRunner);
         var start = Entry(t, "StartGame_Public_Task_1_StartGameResult_StartGameArgs_0");
         var init = Entry(t, "Initialize_Internal_Task_1_Boolean_NetworkRunnerInitializeArgs_0");
@@ -147,17 +149,12 @@ internal sealed class FieldLink
             var options = new NetworkRunnerInitializeArgs(IL2CPP.il2cpp_value_box(initClass, args));
             var address = NetAddress.LocalhostIPv4(host ? port : (ushort)0);
             var mode = host ? SimulationModes.Host : SimulationModes.Client;
-            options.PlayerCount = new Il2CppSystem.Nullable<int>(Capacity);
-            options.SimulationMode = new Il2CppSystem.Nullable<SimulationModes>(mode);
-            options.Address = new Il2CppSystem.Nullable<NetAddress>(address);
+            layout.Set(options, mode, Capacity, address);
             if (options.Config != null)
             {
                 options.Config.Simulation.Topology = Topologies.ClientServer;
                 options.Config.Simulation.PlayerCount = Capacity;
             }
-            if (!options.Address.HasValue || !options.Address.Value.Equals(address) ||
-                options.PlayerCount.Value != Capacity || options.SimulationMode.Value != mode)
-                throw new InvalidOperationException("Fusion option mismatch.");
             log("Initializing " + mode + " on loopback.");
             IntPtr result;
             choosingSocket = true;
