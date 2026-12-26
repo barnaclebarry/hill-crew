@@ -43,7 +43,7 @@ function Get-RunningField([string]$Directory,$Children) {
                 elseif (!$b.running) { 3 }
                 elseif (!$a.both -or !$b.both) { 4 }
                 else { 5 }
-        if ($was -ne $step) {
+        if ($step -gt [int]$was) {
             $was=$step
             $note=@('', 'Opening both game windows', 'Starting Emerald Lake', 'Connecting the guest on this PC',
                 'Spawning both trucks at the cabin', 'Checking seats, controls and the Hill Crew connection')[$step]

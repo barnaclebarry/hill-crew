@@ -1,12 +1,23 @@
 #Requires -Version 7.2
 # Copy only the verified cache. Never make hard links to a Steam installation.
 [CmdletBinding()]
-param([switch]$BuildOnly)
+param([switch]$BuildOnly,[switch]$Full)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'The local field lab requires Windows.' }
 . "$PSScriptRoot/../Native/Transaction.ps1"
 $pinned=Join-Path $PSScriptRoot 'inventory.json'
+$stamp=Join-Path $PSScriptRoot 'assets.json'
+$checked=@{}
 if ([IO.File]::Exists($pinned)) {
+    $releaseRoot=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'HillCrew/Field/27598189/launcher'))
+    $folder=([IO.DirectoryInfo]$PSScriptRoot).Parent.Parent
+    if ($folder.Parent.FullName -ine $releaseRoot -or $folder.Name -cnotmatch '^[a-f0-9]{40}$') {
+        throw 'Unexpected pinned inventory in a source checkout.'
+    }
+    if (!$Full -and [IO.File]::Exists($stamp)) {
+        Assert-LabPath $stamp
+        $checked=Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json -AsHashtable
+    }
     # A desktop deployment has a private copy of the validated game inventory.
     # It needs neither a mutable development branch nor a currently installed loader.
     Assert-LabPath $pinned
@@ -54,6 +65,11 @@ foreach ($role in 'Host','Guest') {
     foreach ($file in Get-LabFiles $target) {
         $relative = [IO.Path]::GetRelativePath($target,$file.FullName).Replace('\','/')
         if ($pending.Remove($relative)) {
+            # After a full install check, avoid rereading unchanged bulk graphics and audio.
+            # Executables, game metadata, Steam, loader code and plugins always get hashed.
+            $mark=$checked["$role/$relative"]
+            if ($relative -cmatch '^over the hill_Data/.+\.(bundle|resS|bank|resource|assets)$' -and $mark -and
+                $mark -ceq "$($file.Length):$($file.CreationTimeUtc.Ticks):$($file.LastWriteTimeUtc.Ticks)") { continue }
             if ((Get-LabSha $file.FullName) -cne $inventory["game/$relative"]) { throw "Private $role copy changed at $relative." }
             continue
         }

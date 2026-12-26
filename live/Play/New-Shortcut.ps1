@@ -9,7 +9,7 @@ $launcher=(Resolve-Path -LiteralPath "$PSScriptRoot/Start.ps1").Path
 $shell=Join-Path $env:ProgramFiles 'PowerShell/7/pwsh.exe'
 if (!(Test-Path -LiteralPath $shell -PathType Leaf)) { throw 'Install PowerShell 7 for Windows first.' }
 $folder=[Environment]::GetFolderPath('DesktopDirectory')
-$file=Join-Path $folder 'Hill Crew - Two Players.lnk'
+$file=Join-Path $folder 'Hill Crew - Practice Yard.lnk'
 $arguments="-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File """ + $launcher + """"
 $ws=New-Object -ComObject WScript.Shell
 $link=$ws.CreateShortcut($file)
