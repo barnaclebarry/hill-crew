@@ -132,6 +132,15 @@ internal static partial class Program
         var mesh = GameObject.All.Single(o => !o.Dead && o.Name == "HillCrew.Human.1").transform.Children;
         Assert(mesh.Count > 0 && mesh.All(p => p.GetComponent(typeof(Renderer)) is Renderer r &&
             r.sharedMaterial.shader.isSupported && p.layer == 0), "camera-visible meshes replace unsupported primitive shader");
+        SystemInfo.graphicsDeviceType = "Null";
+        try
+        {
+            using var batch = new UnityHumanView();
+            batch.Draw(human);
+            Assert(GameObject.All.Count(o => !o.Dead && o.Name == "HillCrew.Human.1") == 2,
+                "batch-mode rigs keep their geometry and hand even without a graphics device");
+        }
+        finally { SystemInfo.graphicsDeviceType = "Direct3D11"; }
         sample = Sample(Local);
         Assert(sample.Steering == 0 && sample.Throttle == 0 && sample.Buttons.Mask == 2, "copy back a boxed non-driver sample without changing unrelated bits");
         Assert(Sample(new FusionPlayer { Object = new NetworkObject() }).Steering == .73f, "another player's input remains untouched");

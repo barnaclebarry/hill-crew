@@ -85,10 +85,17 @@ namespace UnityEngine
     {
         public static bool Linecast(Vector3 from, Vector3 to, out RaycastHit hit) { hit = default; return false; }
     }
+    public static class SystemInfo
+    {
+        public static string graphicsDeviceType = "Direct3D11";
+    }
     public sealed class Shader : Object
     {
         public bool isSupported { get; init; }
-        public static Shader Find(string name) => new() { isSupported = name != "Universal Render Pipeline/Lit" };
+        public static Shader Find(string name) => new()
+        {
+            isSupported = SystemInfo.graphicsDeviceType != "Null" && name != "Universal Render Pipeline/Lit"
+        };
     }
     public partial class Material
     {

@@ -40,6 +40,10 @@ namespace HillCrew.Foot
         private void ChooseShader(object material)
         {
             if (Live.Get(Live.Get(material,"shader"),"isSupported") is not false) return;
+            // Unity's Null graphics backend has no supported shaders. Keep the
+            // primitive material and the complete physical rig in batch mode.
+            var info=Live.TypeOf("UnityEngine.SystemInfo");
+            if (Live.Get(info,"graphicsDeviceType")?.ToString()=="Null") return;
             if (!Live.Alive(worldShader))
             {
                 var shaders=Live.TypeOf("UnityEngine.Shader");
