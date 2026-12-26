@@ -18,7 +18,7 @@ internal sealed class UnityKey
 
     internal UnityKey(object keyboard) : this(keyboard,"enterKey") {}
 
-    private UnityKey(object keyboard,string field)
+    internal UnityKey(object keyboard,string field)
     {
         if (Live.Get(keyboard,"added") is not true || Live.Get(keyboard,"enabled") is not true ||
             Live.Get(Live.Get(keyboard,"anyKey"),"isPressed") is not false)

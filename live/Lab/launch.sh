@@ -35,6 +35,18 @@ if [ "${HILLCREW_LAB_ENGINE:-0}" = "1" ]; then
     mkdir /lab/runs/engine
     printf %s "$HILLCREW_LAB_RUN" > /lab/runs/engine/armed.txt
 fi
+case "${HILLCREW_LAB_PEER:-0}" in
+    0) ;;
+    1|2)
+        test "$HILLCREW_LAB_ENGINE" = 1
+        # No host network, published port or other player data is needed.
+        test "$(ls /sys/class/net)" = lo
+        cp /fixture/HillCrew.DuoTests.dll Mods/
+        mkdir /lab/runs/duo
+        printf %s "$HILLCREW_LAB_RUN" > /lab/runs/duo/armed.txt
+        ;;
+    *) exit 64 ;;
+esac
 cp /fixture/HillCrew.json UserData/
 printf %s "$HILLCREW_LAB_RUN" > /lab/runs/armed.txt
 export HILLCREW_LAB_DIR='Z:\lab\runs'

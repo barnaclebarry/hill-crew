@@ -28,10 +28,21 @@ function Assert-LabSnapshot([string]$Cache) {
     }
     if ($files.Count) { throw 'Missing snapshot inputs.' }
 }
-function Assert-LabContainer($Info,[string]$Id) {
+function Assert-LabContainer($Info,[string]$Id,[string]$LoopbackOf) {
+    # Only the second player may share the freshly inspected first player's
+    # network namespace. That namespace is created with --network=none.
+    $name = "/hillcrew-lab-$Id"
+    $network = 'none'
+    if ($LoopbackOf) {
+        if ($LoopbackOf -cnotmatch '\A[a-f0-9]{64}\z' -or $Info.Id -ceq $LoopbackOf) {
+            throw 'Missing or invalid isolated partner.'
+        }
+        $name += '-guest'
+        $network = "container:$LoopbackOf"
+    }
     if ($Id -cnotmatch '\A[a-f0-9]{32}\z' -or $Info.Config.Labels.'hillcrew.run' -cne $Id -or
-        $Info.Name -cne "/hillcrew-lab-$Id" -or $Info.Config.User -cne '10001:10001' -or
-        $Info.HostConfig.NetworkMode -cne 'none' -or $Info.HostConfig.Privileged -or
+        $Info.Name -cne $name -or $Info.Config.User -cne '10001:10001' -or
+        $Info.HostConfig.NetworkMode -cne $network -or $Info.HostConfig.Privileged -or
         $Info.HostConfig.CapDrop -notcontains 'ALL' -or $Info.HostConfig.SecurityOpt -notcontains 'no-new-privileges' -or
         $Info.Mounts.Count -ne 2 -or $Info.Mounts.Destination -notcontains '/snapshot' -or
         $Info.Mounts.Destination -notcontains '/fixture' -or @($Info.Mounts|Where-Object {$_.RW -or $_.Type -ne 'bind'}).Count) {
