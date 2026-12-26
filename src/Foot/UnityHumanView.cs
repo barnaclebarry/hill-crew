@@ -34,6 +34,29 @@ namespace HillCrew.Foot
             }
         }
 
+        // Game builds using a scriptable rendering pipeline can leave primitives
+        // with an unsupported shader. Only modify our own cloned material.
+        private object worldShader;
+        private void ChooseShader(object material)
+        {
+            if (Live.Get(Live.Get(material,"shader"),"isSupported") is not false) return;
+            if (!Live.Alive(worldShader))
+            {
+                var shaders=Live.TypeOf("UnityEngine.Shader");
+                foreach (string name in new[] { "Universal Render Pipeline/Lit", "Universal Render Pipeline/Simple Lit",
+                             "Universal Render Pipeline/Unlit", "Unlit/Color", "Sprites/Default" })
+                {
+                    var choice=Live.Call(shaders,"Find",name);
+                    if (!Live.Alive(choice) || Live.Get(choice,"isSupported") is not true) continue;
+                    worldShader=choice;
+                    break;
+                }
+            }
+            Require(Live.Alive(worldShader) && Live.Set(material,"shader",worldShader),"supported character shader");
+            if (Live.Call(material,"HasProperty","_Smoothness") is true)
+                Live.Call(material,"SetFloat","_Smoothness",.16f);
+        }
+
         private object Tint(Model model,object render,uint rgb)
         {
             if (!model.Swatches.TryGetValue(rgb,out var material))
@@ -42,8 +65,11 @@ namespace HillCrew.Foot
                 material=Live.Get(render,"material");
                 Require(material!=null,"Renderer.material");
                 model.Swatches.Add(rgb,material);
+                ChooseShader(material);
                 var tint=Activator.CreateInstance(color,(rgb>>16 & 255)/255f,(rgb>>8 & 255)/255f,(rgb & 255)/255f,1f);
                 Require(Live.Set(material,"color",tint),"Material.color");
+                if (Live.Call(material,"HasProperty","_BaseColor") is true)
+                    Live.Call(material,"SetColor","_BaseColor",tint);
             }
             return material;
         }

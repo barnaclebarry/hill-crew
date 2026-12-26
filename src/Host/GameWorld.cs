@@ -91,7 +91,9 @@ public sealed class GameWorld
         if (!Live.Alive(obj) || Live.Get(obj, "IsValid") is false) return false;
         var runner = Live.Get(obj, "Runner");
         if (runner != null && !Live.Same(runner, world.Runner)) return false;
-        driver = Id(Live.Get(obj, "InputAuthority"));
+        var owner = Live.Get(obj, "InputAuthority");
+        if (!world.Solo && Live.Call(world.Runner, "IsPlayerValid", owner) is false) return false;
+        driver = Id(owner);
         if (driver <= 0 || (driver == world.Me && Live.Get(obj, "HasInputAuthority") is false)) return false;
         var id = Raw(Live.Get(obj, "Id"));
         if (id == 0) return false;
@@ -122,7 +124,13 @@ public sealed class GameWorld
             Include(values != null ? entry : Live.Get(entry, "Value") ?? entry);
         Include(Live.Get(manager, "LocalPlayerNetworkObject") ?? Live.Get(overland, "LocalPlayerNetworkObject"));
         var count = Live.Get(spawned, "Count") as int?;
-        if (!found.ContainsKey(world.Me) || (!world.Solo && (!count.HasValue || found.Count < count)))
+        // A client may have a complete-looking SpawnedCharacters table containing just
+        // itself. Reconcile it against Fusion before trusting its count. Recheck every
+        // component's runner and input authority, and prefer existing character entries.
+        bool incomplete = !world.Solo && (!count.HasValue || found.Count < count ||
+            Live.Elements(Live.Get(world.Runner, "ActivePlayers"), 64)
+                .Select(Id).Any(id => id > 0 && !found.ContainsKey(id)));
+        if (!found.ContainsKey(world.Me) || incomplete)
         {
             var type = Live.Call(Live.TypeOf("Il2CppInterop.Runtime.Il2CppType"), "From", fusion) ?? fusion;
             foreach (var item in Live.Elements(Live.Call(objects, "FindObjectsOfType", type), 128)) Include(item);

@@ -85,11 +85,16 @@ namespace UnityEngine
     {
         public static bool Linecast(Vector3 from, Vector3 to, out RaycastHit hit) { hit = default; return false; }
     }
-    public sealed class Shader : Object { public static Shader Find(string name) => new(); }
+    public sealed class Shader : Object
+    {
+        public bool isSupported { get; init; }
+        public static Shader Find(string name) => new() { isSupported = name != "Universal Render Pipeline/Lit" };
+    }
     public partial class Material
     {
+        public Shader shader = new();
         public Material() {}
-        public Material(Shader shader) {}
+        public Material(Shader shader) { this.shader = shader; }
     }
     public sealed class LineRenderer : Renderer
     {

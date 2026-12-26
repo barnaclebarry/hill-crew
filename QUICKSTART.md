@@ -1,8 +1,8 @@
-# Hill Crew 0.2.2 alpha
+# Hill Crew 0.2.3 alpha
 
 **Both players should use the same build.** Press F9 to compare versions. Earlier 0.1.0 copies use a different message format. Your existing 0.1.0 settings still work.
 
-**Board with Ctrl+J.** The old Ctrl+F shortcut opens the game's Feedback screen. Version 0.2.2 switches the original default layout in memory and leaves your settings file intact. If you customized the layout and still have Ctrl+F under `Keys.Board`, change it to a free key with the game closed. Check F9 for the active shortcut.
+**Board with Ctrl+J.** The old Ctrl+F shortcut opens the game's Feedback screen. Version 0.2.2 switched the original default layout in memory and leaves your settings file intact. If you customized the layout and still have Ctrl+F under `Keys.Board`, change it to a free key with the game closed. Check F9 for the active shortcut.
 
 This build also detects the starter truck's child-mounted winch and stops the walker at solid walls even when Unity ignores contacts on the character layer.
 

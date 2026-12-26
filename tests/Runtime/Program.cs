@@ -129,6 +129,9 @@ internal static partial class Program
             "exit pushes orbit map, parks the home truck and moves the chase target");
         Assert(Session.Host.Module<WalkerModule>().TryGetHuman(1, out var human) && !human.Seated && human.Pieces.Length >= 10 &&
             GameObject.All.Any(o => o.Name == "HillCrew.LocalWalker" && !o.Dead), "live-path doubles create walk body and human pieces");
+        var mesh = GameObject.All.Single(o => !o.Dead && o.Name == "HillCrew.Human.1").transform.Children;
+        Assert(mesh.Count > 0 && mesh.All(p => p.GetComponent(typeof(Renderer)) is Renderer r &&
+            r.sharedMaterial.shader.isSupported && p.layer == 0), "camera-visible meshes replace unsupported primitive shader");
         sample = Sample(Local);
         Assert(sample.Steering == 0 && sample.Throttle == 0 && sample.Buttons.Mask == 2, "copy back a boxed non-driver sample without changing unrelated bits");
         Assert(Sample(new FusionPlayer { Object = new NetworkObject() }).Steering == .73f, "another player's input remains untouched");

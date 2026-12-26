@@ -65,6 +65,7 @@ internal sealed class FieldProof
         public bool mesh { get; set; }
         public bool visible { get; set; }
         public bool drawnLayer { get; set; }
+        public bool supported { get; set; }
     }
 
     private sealed class Snapshot
@@ -92,6 +93,8 @@ internal sealed class FieldProof
         public List<Car> cars { get; } = new(2);
         public List<Person> people { get; } = new(2);
         public string prompt { get; set; } = "";
+        public int trucks { get; set; }
+        public int actors { get; set; }
         public bool hud { get; set; }
         public float yaw { get; set; }
     }
@@ -252,6 +255,8 @@ internal sealed class FieldProof
         s.prompt = crew.Module<SeatModule>()?.Prompt?.Request.Intent.Kind.ToString() ?? "";
         s.hud = Live.Get(Live.Get(mod, "overlay"), "priorFont") is int font && font > 0;
         if (!s.both || crew.Module<WalkerModule>() is not WalkerModule walkers) return;
+        s.trucks = (Live.Get(active, "game") as GameWorld)?.Count ?? 0;
+        s.actors = (Live.Get(walkers, "actors") as System.Collections.IDictionary)?.Count ?? 0;
         var camera = Camera.main;
         if (camera != null) s.yaw = camera.transform.eulerAngles.y;
         foreach (var car in s.cars)
@@ -269,11 +274,10 @@ internal sealed class FieldProof
             person.mesh = true;
             person.visible = render.isVisible;
             person.drawnLayer = camera != null && (camera.cullingMask & (1 << piece.gameObject.layer)) != 0;
+            var shade = render.sharedMaterial?.shader;
+            person.supported = shade != null && shade.isSupported;
             if (reported.Add("renderer" + car.owner))
-            {
-                var shade = render.sharedMaterial?.shader;
-                log($"Avatar renderer layer {piece.gameObject.layer} mask {camera?.cullingMask} shader {Asset(shade?.name)} supported {shade?.isSupported}");
-            }
+                log($"Avatar renderer layer {piece.gameObject.layer} shader {Asset(shade?.name?.Replace('/', '-'))} supported {person.supported}");
         }
     }
 }
