@@ -4,9 +4,9 @@ For real co-op on one PC, use the [Emerald Lake launcher](Local/README.md). It s
 
 **Manual play** uses **Over the Hill - Local Co-op** or [Play-OverTheHill.cmd](../Play-OverTheHill.cmd). Click a window or press Alt+Tab. [Play-HillCrew.cmd](../Play-HillCrew.cmd) opens the separate [practice yard](Play/README.md) with simulated vehicles and Tab switching.
 
-**Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. When the coordinator has approval for signed-in testing and a prepared PC, add `-RunField` to launch the actual game route alongside them and compare all three DLL hashes. Reserve the Windows desktop and both private game copies for that run. The field launcher handles normal shutdown even when other tests fail. GitHub Actions only runs synthetic checks of these rules.
+**Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. When the coordinator has approval for signed-in testing and a prepared PC, add `-RunField` to launch the actual game route alongside them and compare all three DLL hashes. For a complete release check, use `-RunRescue` in its place. It includes the cabin run, then a tree-to-ride test and a portable-anchor test for both driver assignments. The [stock comparison](Local/Proof/README.md) is separate. Reserve the Windows desktop and both private game copies for that run. The field launcher handles normal shutdown even when other tests fail. GitHub Actions only runs synthetic checks of these rules.
 
-Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what to capture, replay, vary and recheck in the game. The [recovery plan](../sprint/RESCUE.md) lists the remaining real-vehicle and inventory observations.
+Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what to capture, replay, vary and recheck in the game. The [verification record](../sprint/VERIFICATION.md) lists measured results and remaining playtests.
 
 ## Choose the smallest useful test
 
