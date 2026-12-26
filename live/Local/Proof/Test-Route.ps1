@@ -33,6 +33,29 @@ try {
     [IO.File]::WriteAllText("$dir/Guest.pid",'1003')
     [IO.File]::WriteAllText("$dir/mode.txt",'Live')
     Assert-Route (!(Get-FieldSample $dir Host)) 'no sample yet'
+    $solo=@{run=Split-Path -Leaf $dir; pid=1002; atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        mode='Single'; gameplayDisabled=$true; area='R1A1_Valley'; owner=2; truck=502; firstTick=11; tick=30}
+    $game=@{Id=1002;HasExited=$false}
+    [IO.File]::WriteAllText("$dir/watch",'active')
+    [IO.File]::WriteAllText("$dir/Host.stock.ndjson",'{}')
+    Save-TestSide Host.stock $solo
+    $failed=$false
+    try { $null=Wait-StockRun $dir $game } catch { $failed=$true }
+    Assert-Route $failed 'stock trace cannot include second game'
+    [IO.File]::Delete("$dir/Guest.pid")
+    Assert-Route ((Wait-StockRun $dir $game).truck -eq 502) 'solo-only observation'
+    foreach ($change in @({$solo.tick=11},{$solo.pid=1003},{$solo.run='other'},{$solo.mode='Host'},
+            {$solo.gameplayDisabled=$false},{$solo.atMs-=30000},{$solo.owner=0},{$solo.truck=0})) {
+        $solo=Get-Content -LiteralPath "$dir/Host.stock.json" -Raw | ConvertFrom-Json -AsHashtable
+        $good=($solo | ConvertTo-Json -Compress -Depth 5)
+        & $change
+        Save-TestSide Host.stock $solo
+        $failed=$false
+        try { $null=Wait-StockRun $dir $game } catch { $failed=$true }
+        Assert-Route $failed "reject mixed solo trace $change"
+        [IO.File]::WriteAllText("$dir/Host.stock.json",$good)
+    }
+    [IO.File]::WriteAllText("$dir/Guest.pid",'1003')
     [IO.File]::WriteAllText("$dir/Host.json",'{')
     Assert-Route (!(Get-FieldSample $dir Host)) 'partial JSON'
     $view=New-TestSide $true
@@ -133,7 +156,8 @@ try {
     Assert-Route (!(Test-FieldActor $p Riding)) 'passenger missing on client'
     "PASS $count local route and input isolation checks (synthetic)"
 } finally {
-    foreach ($name in 'Host.pid','Guest.pid','Host.json','Guest.json','Host.survey.json','mode.txt','Guest.tmp','Guest.request') {
+    foreach ($name in 'Host.pid','Guest.pid','Host.json','Guest.json','Host.survey.json','Host.stock.json','Host.stock.ndjson',
+            'watch','mode.txt','Guest.tmp','Guest.request') {
         [IO.File]::Delete((Join-Path $dir $name))
     }
     [IO.Directory]::Delete($dir)

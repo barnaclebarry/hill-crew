@@ -39,6 +39,8 @@ public sealed class FieldMod : MelonMod
     private FieldPanes panes;
     private FieldProof proof;
     private FieldCheck check;
+    private StockExercise stock;
+    private StockTrace trace;
     private string FileFor(string suffix) => Path.Combine(run, name + suffix);
 
     private void Note(string message)
@@ -82,15 +84,22 @@ public sealed class FieldMod : MelonMod
             FieldSaves.Install(HarmonyInstance);
             Note("Read-only save guard installed for disposable slot 5.");
             var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
+            bool single = mode == "Stock";
             exercise = mode == "Exercise";
             supervised = File.Exists(Path.Combine(run, "watch"));
-            panes = new FieldPanes(host, Note, exercise);
+            panes = new FieldPanes(host, Note, exercise || single);
             proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused);
-            map = new FieldMap(host, "R1A1_Valley", Note);
+            map = new FieldMap(host, "R1A1_Valley", Note, single);
             survey = mode == "Survey";
             running = survey || mode is "Live" or "Verify" or "Exercise";
             if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note, exercise);
             if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
+            if (single)
+            {
+                if (!host || !supervised) throw new InvalidOperationException("Stock exercise requires one supervised game.");
+                trace = new StockTrace(id, FileFor(".stock.ndjson"), HarmonyInstance);
+                stock = new StockExercise(id, trace, row => Write(".stock.json", row), Note);
+            }
             if (running)
             {
                 var port = ushort.Parse(File.ReadAllText(Path.Combine(run, "port.txt")).Trim());
@@ -149,7 +158,7 @@ public sealed class FieldMod : MelonMod
                     selected = true;
                 }
                 if (selected && !FieldSaves.Selected) { Stop("profile changed"); return; }
-                if (selected)
+                if (selected && stock == null)
                 {
                     Write(".json", proof.Sample(panes.Focused, check != null));
                     if (survey && proof.Both && File.Exists(Path.Combine(run, "survey")))
@@ -165,6 +174,16 @@ public sealed class FieldMod : MelonMod
                     }
                     if (proof.ReturnedToMenu || map.Status == "returned to menu") { Stop("returned to menu"); return; }
                 }
+            }
+            if (stock != null)
+            {
+                if (selected)
+                {
+                    map.Tick(windowed);
+                    if (map.Status == "returned to menu") { Stop("returned to menu"); return; }
+                    if (map.Started) stock.Tick();
+                }
+                return;
             }
             check?.Tick(proof.Both && (exercise || panes.Focused) && selected && link?.Ready == true);
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
@@ -188,6 +207,8 @@ public sealed class FieldMod : MelonMod
     {
         if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
         check?.Dispose();
+        stock?.Dispose();
+        trace?.Dispose();
         panes?.Dispose();
         partner?.Dispose();
         active = false;

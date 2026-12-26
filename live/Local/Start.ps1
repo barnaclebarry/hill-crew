@@ -2,7 +2,8 @@
 <#
 Runs two private copies of a reviewed Windows build. Default mode is manual
 play. -Check loads and verifies the pair then closes. -Survey reads stock
-targets and equipment from the parked drivers. -Exercise also drives
+targets and equipment from the parked drivers. -Stock runs a single private
+game with Hill Crew disabled for a stock trace. -Exercise also drives
 the fixed local route. -FocusCheck waits for a tester to select each window.
 None of these modes installs a file in Steam's game folder.
 #>
@@ -10,6 +11,7 @@ None of these modes installs a file in Steam's game folder.
 param(
     [Parameter(ParameterSetName='Smoke')][switch]$Check,
     [Parameter(ParameterSetName='Survey')][switch]$Survey,
+    [Parameter(ParameterSetName='Stock')][switch]$Stock,
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
     [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
@@ -104,16 +106,25 @@ try {
     if (!$ProgressState.Cancelled) {
         Write-FieldProgress 'Backing up saves and checking slot 5' 29
         $run=New-FieldTrip $base
-        Install-FieldBuild $base
-        $mode=if ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}else{'Live'}
+        if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base }
+        $mode=if ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}elseif ($Stock){'Stock'}else{'Live'}
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
         [IO.File]::WriteAllText("$run/watch",'active')
         [IO.File]::WriteAllText("$run/revision.txt",$sha)
-        Write-FieldProgress 'Launching Host and Guest' 37
-        foreach ($side in 'Host','Guest') { $launched[$side]=Start-FieldGame $base $run $side }
-        $initial=Get-RunningField $run $launched
+        $initial=$null
+        if ($Stock) {
+            Write-FieldProgress 'Observing the solo stock winch and tool UI on Emerald Lake' 37
+            $launched.Host=Start-FieldGame $base $run Host
+            $observation=Wait-StockRun $run $launched.Host
+            $result=[ordered]@{status='OBSERVED'; revision=$sha; plugin=$mod; loopback=$false
+                area=$observation.area; stock=$observation}
+        } else {
+            Write-FieldProgress 'Launching Host and Guest' 37
+            foreach ($side in 'Host','Guest') { $launched[$side]=Start-FieldGame $base $run $side }
+            $initial=Get-RunningField $run $launched
+        }
         if ($initial) {
             $result=[ordered]@{status='CONNECTED';revision=$sha;plugin=$mod;loopback=$true;area=$initial.area;
                 dynamicBodies=$initial.serverDynamicBodies;maxGapM=$initial.maxGapM;crew=$initial.crew;
@@ -150,7 +161,8 @@ try {
             }
             $after=Complete-FieldTrip $run
             if ($result -and !$issue) {
-                $result.status=if ($Survey){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check){'PASS'}else{'CLOSED'}
+                $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
+                    elseif ($Survey -or $Stock){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check){'PASS'}else{'CLOSED'}
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges
                 $result.screenSettingsRestored=$after.resolutionRestored

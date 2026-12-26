@@ -14,6 +14,7 @@ namespace HillCrew.Local;
 // select a point, consume an item or submit input here. Keep Unity objects on this thread.
 internal static class FieldSurvey
 {
+    internal readonly record struct Tree(int Socket, Vector3 End, float Distance, bool Clear);
     internal readonly record struct Point(float x, float y, float z);
     internal static Point At(Vector3 p) => new(p.x, p.y, p.z);
     internal static Point At(Vector3Compressed p) => new(p.X, p.Y, p.Z);
@@ -100,7 +101,7 @@ internal static class FieldSurvey
         return new { point = At(hit.point), normal = At(hit.normal), layer = hit.collider.gameObject.layer };
     }
 
-    private static object Socket(VehicleWinchSystem winch, Transform socket, int index, Vector3 forward)
+    private static object Socket(VehicleWinchSystem winch, Transform socket, int index, Vector3 forward, List<Tree> choices)
     {
         var from = socket.position;
         var trees = TerrainTreeManager.Instance;
@@ -122,6 +123,7 @@ internal static class FieldSurvey
             bool inRange = winch.IsAnchorInRange(point, from);
             bool clear = !Physics.Linecast(from, end, out var hit) || (collider != null && hit.collider == collider);
             float distance = Vector3.Distance(from, end);
+            if (inRange && !point.IsRigidbody) choices?.Add(new(index, end, distance, clear));
             var approach = Vector3.MoveTowards(end, from, .9f);
             targets.Add((inRange && clear && !point.IsRigidbody, distance, new
             {
@@ -139,7 +141,7 @@ internal static class FieldSurvey
         };
     }
 
-    internal static object Driver(FusionPlayer player)
+    internal static object Driver(FusionPlayer player, List<Tree> choices = null)
     {
         if (player?.Object?.HasInputAuthority != true || !player.Object.IsValid) return null;
         var winch = Live.VehicleWinch(player.vehicleBase) as VehicleWinchSystem;
@@ -157,7 +159,7 @@ internal static class FieldSurvey
         var slots = winch.CarWinchPoints;
         if (slots != null && slots.Length <= 128)
             for (int i = 0; i < slots.Length; ++i)
-                if (slots[i] != null) sockets.Add(Socket(winch, slots[i], i + 1, forward));
+                if (slots[i] != null) sockets.Add(Socket(winch, slots[i], i + 1, forward, choices));
         return new
         {
             owner = player.Object.InputAuthority.RawEncoded, truck = player.Object.Id.Raw,

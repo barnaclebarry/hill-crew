@@ -97,6 +97,28 @@ function Confirm-FieldSocket([string]$Directory) {
     }
 }
 
+function Wait-StockRun([string]$Directory,$Game) {
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while ($clock.Elapsed.TotalSeconds -lt 240) {
+        if ($Game.HasExited -or [IO.File]::Exists("$Directory/stop")) { throw 'Stock exercise closed before completion.' }
+        [IO.File]::SetLastWriteTimeUtc("$Directory/watch",[DateTime]::UtcNow)
+        if ([IO.File]::Exists("$Directory/Host.stock.json")) {
+            $result=Get-Content -LiteralPath "$Directory/Host.stock.json" -Raw | ConvertFrom-Json -AsHashtable -Depth 4
+            $age=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$result.atMs
+            if ($result.run -cne (Split-Path -Leaf $Directory) -or $result.pid -ne $Game.Id -or $age -lt 0 -or $age -gt 5000 -or
+                $result.mode -cne 'Single' -or $result.gameplayDisabled -isnot [bool] -or !$result.gameplayDisabled -or
+                $result.area -cne 'R1A1_Valley' -or [IO.File]::Exists("$Directory/Guest.pid") -or
+                ![IO.File]::Exists("$Directory/Host.stock.ndjson")) { throw 'Invalid solo observation.' }
+            if (!$result.issue -and ($result.truck -lt 1 -or $result.owner -lt 1 -or $result.tick -le $result.firstTick)) {
+                throw 'No active solo truck.'
+            }
+            return $result
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    throw 'Stock exercise timed out.'
+}
+
 function Compare-FieldRun([string]$Directory,[string]$Driver) {
     $argsMap=@{
         HostPath="$Directory/Host.json"; GuestPath="$Directory/Guest.json"

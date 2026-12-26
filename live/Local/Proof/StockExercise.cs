@@ -1,0 +1,366 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using HillCrew.Host;
+using HillCrew.Lab;
+using Il2Cpp;
+using Il2CppFunCore.Managers;
+using Il2CppFusion;
+using MelonLoader;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
+using Button = Il2Cpp.NetworkInputData.VehicleButtons;
+using static HillCrew.Local.FieldSurvey;
+
+namespace HillCrew.Local;
+
+// One disposable solo game. The stock menus, active buttons and bound Unity
+// keyboard controls are the only entry points. Every step is single-shot.
+internal sealed class StockExercise : IDisposable
+{
+    private readonly record struct Wait(string Step, long Until, Func<bool> Ready);
+    private readonly List<FieldSurvey.Tree> trees = new();
+    private readonly StockTrace trace;
+    private readonly string run;
+    private readonly Action<string> finish, log;
+    private IEnumerator<Wait> route;
+    private FusionPlayer player;
+    private NetworkRunner runner;
+    private VehicleWinchSystem winch;
+    private UnityKey key;
+    private long sampleAt;
+    private uint truck;
+    private int firstTick, owner, socket;
+    private string screen, step, recovery = "UNRUN", equipment = "UNRUN";
+    private readonly HashSet<string> diagnostics = new();
+    private bool ended;
+    private PlayerInputActions Keys => GameInput.PlayerInputActions;
+    private static T Top<T>() where T : Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase =>
+        HybridSingleton<GameStateManager>.Instance?.PeekState()?.TryCast<T>();
+    private static long Now => Environment.TickCount64;
+
+    internal StockExercise(string run, StockTrace trace, Action<string> finish, Action<string> log)
+    {
+        this.run = run;
+        this.trace = trace;
+        this.finish = finish;
+        this.log = log;
+    }
+
+    public void Tick()
+    {
+        if (ended) return;
+        try
+        {
+            var game = OverlandNetworkRunner.Instance;
+            var network = game?.NetworkRunner;
+            if (network == null || !network.IsRunning || network.IsShutdown || !OverlandNetworkRunner.IsLocalPlayerSpawned)
+            {
+                if (route != null) End("lost runner");
+                return;
+            }
+            var crew = Melon<CrewMod>.Instance;
+            if (!FieldSaves.Selected || crew == null || Live.Get(crew, "settings") is not CrewSettings { Enabled: false } ||
+                Live.Get(crew, "session") != null || !network.IsSinglePlayer || network.GameMode != GameMode.Single ||
+                game.GameSetupContext?.AreaInfo?.name != "R1A1_Valley")
+                throw new InvalidOperationException("Not an isolated stock game.");
+            if (network.IsResimulation || !HybridSingleton<GameStateManager>.Initialised()) return;
+            if (route == null)
+            {
+                if (Top<StateGame>() == null || StateLobbyMenu.IsInLobby || StateMapScreen.IsOpen || !GameInput.IsReady) return;
+                var local = game.LocalPlayerNetworkObject;
+                if (local == null || !local.IsValid || !local.HasInputAuthority || local.Id.Raw == 0) return;
+                player = Live.Component(local, typeof(FusionPlayer)) as FusionPlayer;
+                if (player == null || player.vehicleBase == null) return;
+                winch = Live.VehicleWinch(player.vehicleBase) as VehicleWinchSystem;
+                if (winch == null || winch.carRigidbody == null) return;
+                runner = network;
+                owner = network.LocalPlayer.RawEncoded;
+                truck = local.Id.Raw;
+                firstTick = network.Tick.Raw;
+                route = Run().GetEnumerator();
+            }
+            var obj = player?.Object;
+            if (!Live.Same(network, runner) || obj == null || !obj.IsValid || !obj.HasInputAuthority ||
+                obj.Id.Raw != truck || obj.InputAuthority.RawEncoded != owner || !Live.Same(obj.Runner, runner) ||
+                !Live.Same(player.vehicleBase, winch.fusionPlayer?.vehicleBase))
+            { End("changed driver or vehicle"); return; }
+            trace.Frame(runner, player);
+            if (Now >= sampleAt)
+            {
+                sampleAt = Now + 65;
+                Sample();
+            }
+            if (step != null)
+            {
+                if (!route.Current.Ready())
+                {
+                    if (Now > route.Current.Until) End("missing " + step);
+                    return;
+                }
+            }
+            if (!route.MoveNext()) { End(""); return; }
+            step = route.Current.Step;
+            trace.Record("waiting", new { step });
+            trace.Flush();
+        }
+        catch (Exception e)
+        {
+            var error = e.GetBaseException();
+            trace.Record("error", new { step, type = error.GetType().Name, method = FieldProof.Asset(error.TargetSite?.Name) });
+            End((step ?? "startup") + " " + error.GetType().Name);
+        }
+    }
+
+    private void Sample()
+    {
+        string current = FieldProof.Asset(HybridSingleton<GameStateManager>.Instance?.PeekState()?.GetIl2CppType()?.Name);
+        if (current != screen)
+        {
+            screen = current;
+            trace.Record("screen", new { screen });
+        }
+        var data = player.lastConfirmedInput;
+        var body = winch.carRigidbody;
+        trace.Record("sample", new
+        {
+            step, position = At(body.position), speed = body.linearVelocity.magnitude, dynamicBody = !body.isKinematic,
+            throttle = data.Throttle, brake = data.Brake, handbrake = winch.vehicleInput.handbrakeState.ToString(),
+            pull = data.Buttons.IsSet((int)Button.AttachAndPullWinch), extend = data.Buttons.IsSet((int)Button.ExtendWinch),
+            release = data.Buttons.IsSet((int)Button.ReleaseWinch), cable = Cable(winch)
+        });
+    }
+
+    private void End(string issue)
+    {
+        if (ended) return;
+        ended = true;
+        key?.Release();
+        key = null;
+        trace.Record("finished", new { issue, recovery, equipment });
+        trace.Flush();
+        finish(JsonSerializer.Serialize(new
+        {
+            run, pid = Environment.ProcessId, atMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            mode = "Single", gameplayDisabled = true, area = "R1A1_Valley", firstTick, tick = runner?.Tick.Raw,
+            truck, owner, issue, recovery, equipment, completeTrace = trace.Complete
+        }));
+        log("Stock observation ended " + (issue == "" ? "normally" : issue));
+    }
+
+    private static Wait Until(string stage, Func<bool> ready, int ms = 5000) => new(stage, Now + ms, ready);
+    private static Wait Delay(string stage, int ms)
+    {
+        long ready = Now + ms;
+        return Until(stage, () => Now >= ready, ms + 1000);
+    }
+
+    private string Binding(InputAction action)
+    {
+        if (action == null || !action.enabled) return null;
+        var controls = action.controls;
+        for (int i = 0; i < controls.Count; i++)
+        {
+            var control = controls[i].TryCast<KeyControl>();
+            if (control == null || !Live.Same(Keyboard.current, control.device)) continue;
+            string name = control.keyCode.ToString();
+            string field = char.ToLowerInvariant(name[0]) + name[1..] + "Key";
+            if (Live.Same(control, Live.Get(Keyboard.current, field))) return field;
+        }
+        return null;
+    }
+
+    private IEnumerable<Wait> Press(InputAction action, string purpose, int duration)
+    {
+        var field = Binding(action);
+        trace.Record("control", new { purpose, binding = field });
+        if (field == null) throw new MissingMemberException();
+        key = new UnityKey(UnityKey.Keyboard, field);
+        key.Press();
+        yield return Until(purpose + " key down", () => key.Down, 700);
+        yield return Delay(purpose, duration);
+        key.Release();
+        yield return Until(purpose + " key up", () => key.Up, 700);
+        key = null;
+        trace.Record("released", new { purpose });
+    }
+
+    private IEnumerable<Wait> OpenMenu(bool tools)
+    {
+        var action = tools ? Keys.m_RadialMenu_ToolsMenuAction : Keys.m_RadialMenu_WinchAction;
+        if (Binding(action) != null)
+        {
+            foreach (var wait in Press(action, tools ? "tools menu" : "winch menu", 100)) yield return wait;
+            yield break;
+        }
+        // Some layouts expose no shortcut outside the radial menu. Use its own
+        // normal action on this truck rather than constructing a selection state.
+        var menu = UnityEngine.Object.FindObjectsOfType<RadialMenu>().SingleOrDefault(m =>
+            m != null && m.isActiveAndEnabled && Live.Same(m.localPlayerCarWinchSystem, winch));
+        if (menu == null || menu.tutorialRestrictsMenuToWinch || menu.isOpen) throw new InvalidOperationException();
+        trace.Record("radial action", new { tools });
+        if (tools) menu.PerformToolsMenuAction();
+        else menu.PerformWinchAction();
+    }
+
+    private static IEnumerable<ContextUIWinchPointButton> Choices(ContextUIWinchPointSelection panel)
+    {
+        var buttons = panel?.WinchPointsButtons;
+        if (buttons == null) yield break;
+        for (int i = 0; i < buttons.Count; i++)
+        {
+            var item = buttons[i];
+            if (item != null && item.worldTrackingRectTransform != null && item.button != null &&
+                item.button.isActiveAndEnabled && item.button.IsInteractable()) yield return item;
+        }
+    }
+
+    private FunButton PickSocket()
+    {
+        var selection = Top<StateCarWinchPointSelection>();
+        if (selection == null || !Live.Same(selection.vehicleWinchSystem, winch)) return null;
+        var buttons = Choices(selection.contextUIWinchPointSelection).ToList();
+        Describe("car", buttons);
+        var slots = winch.CarWinchPoints;
+        foreach (var tree in trees.OrderByDescending(t => t.Clear).ThenBy(t => t.Distance))
+        {
+            var point = slots[tree.Socket - 1];
+            var ui = buttons.SingleOrDefault(b => b.worldTrackingRectTransform.transformToTrack == point);
+            if (ui == null) continue;
+            socket = tree.Socket;
+            return ui.button;
+        }
+        return null;
+    }
+
+    private FunButton PickTree()
+    {
+        var selection = Top<StateWorldWinchPointSelection>();
+        if (selection == null || selection.tutorialActionsLocked ||
+            !Live.Same(selection.vehicleWinchSystem, winch) ||
+            selection.carWinchPointTransform != winch.CarWinchPoints[socket - 1]) return null;
+        var buttons = Choices(selection.contextUIWinchPointSelection).ToList();
+        Describe("world", buttons);
+        foreach (var tree in trees.Where(t => t.Socket == socket).OrderByDescending(t => t.Clear).ThenBy(t => t.Distance))
+        {
+            var matching = buttons.Where(b => Vector3.Distance(b.worldTrackingRectTransform.worldPositionToTrack, tree.End) <= .2f).ToArray();
+            if (matching.Length == 1) return matching[0].button;
+        }
+        return null;
+    }
+
+    private void Describe(string kind, List<ContextUIWinchPointButton> buttons)
+    {
+        if (!diagnostics.Add(kind + buttons.Count)) return;
+        trace.Record("buttons", new
+        {
+            kind, count = buttons.Count, points = buttons.Take(24).Select(b =>
+            {
+                var tracking = b.worldTrackingRectTransform;
+                var target = tracking.transformToTrack;
+                return new { world = At(tracking.worldPositionToTrack), at = target == null ? (Point?)null : At(target.position) };
+            }).ToArray()
+        });
+    }
+
+    private UIButtonSelector ToolButton()
+    {
+        var panels = Top<StateSelectTool>()?.contextUISelectTool?.AvailableToolsPanels;
+        if (panels == null) return null;
+        for (int index = 0; index < panels.Count; index++)
+        {
+            var ui = panels[index];
+            if (ui == null || ui.currentPlayerRef.RawEncoded != owner || !Live.Same(ui.carInventory, player.CarInventory)) continue;
+            var ops = ui.usableItemOperations;
+            for (int i = 0; i < ops.Count; i++)
+            {
+                var entry = ops[i];
+                if (entry == null || entry.Operation != ContextUIAvailableToolsPanel.UsableItemsOperation.OpenPortableWinchAnchorUI ||
+                    entry.ScriptableObject == null) continue;
+                var icons = ui.AvailableToolIcons;
+                for (int j = 0; j < icons.Count; j++)
+                {
+                    var button = icons[j]?.Button;
+                    if (button != null && button.isActiveAndEnabled && button.IsInteractable() &&
+                        ui.buttonSelectorToScriptableObject.TryGetValue(button, out var item) &&
+                        item != null && item.ItemId == entry.ScriptableObject.ItemId) return button;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void StockItems(string phase) => trace.Record("tools", new
+    {
+        phase, inventory = Inventory(player), portable = Portable(player.Object.InputAuthority)
+    });
+
+    private IEnumerable<Wait> Run()
+    {
+        yield return Until("parked solo truck", () => winch.carRigidbody.linearVelocity.magnitude <= .12f &&
+            !winch.carRigidbody.isKinematic && Top<StateGame>() != null, 12000);
+        yield return Delay("stationary control", 1500);
+        trace.Record("survey", trace.Survey(player, trees));
+        trace.Record("keyboard", new
+        {
+            winch = Binding(Keys.m_RadialMenu_WinchAction), tools = Binding(Keys.m_RadialMenu_ToolsMenuAction),
+            pull = Binding(Keys.m_Driving_AttachWinch), extend = Binding(Keys.m_Driving_ExtendWinch),
+            detach = Binding(Keys.m_Driving_ReleaseWinch)
+        });
+        StockItems("before");
+        if (winch.WinchIsAttached || winch.WinchPointsDisabled || trees.Count == 0)
+            recovery = "BLOCKED at cabin";
+        else
+        {
+            foreach (var wait in OpenMenu(false)) yield return wait;
+            yield return Until("selectable vehicle socket", () => PickSocket() != null);
+            PickSocket().OnSubmit(new BaseEventData(EventSystem.current));
+            yield return Until("selectable stock tree", () => PickTree() != null);
+            PickTree().OnSubmit(new BaseEventData(EventSystem.current));
+            yield return Until("fixed stock attachment", () => Top<StateGame>() != null && winch.WinchIsAttached && winch.IsStaticAnchor);
+            yield return Delay("attached control", 1200);
+            foreach (var wait in Press(Keys.m_Driving_AttachWinch, "stock reel", 1350)) yield return wait;
+            yield return Delay("stock hold", 1400);
+            foreach (var wait in Press(Keys.m_Driving_ExtendWinch, "stock payout", 850)) yield return wait;
+            yield return Delay("stock hold after payout", 1000);
+            foreach (var wait in Press(Keys.m_Driving_ReleaseWinch, "stock detach", 175)) yield return wait;
+            yield return Until("detached truck", () => !winch.WinchIsAttached && winch.carRigidbody.linearVelocity.magnitude <= .12f, 12000);
+            recovery = "OBSERVED";
+        }
+
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            foreach (var wait in OpenMenu(true)) yield return wait;
+            yield return Until("stock tool menu", () => Top<StateSelectTool>() != null);
+            yield return Delay("tool UI", 650);
+            StockItems("tool menu");
+            var button = ToolButton();
+            if (button == null) { equipment = "BLOCKED no usable tool"; yield break; }
+            button.OnSubmit(new BaseEventData(EventSystem.current));
+            yield return Until("portable preview", () => Top<StatePortableWinchAnchorPositioning>() != null);
+            yield return Delay("preview", 900);
+            if (attempt > 0)
+            {
+                foreach (var wait in Press(Keys.m_UI_Submit, "confirm placement", 125)) yield return wait;
+                yield return Delay("placement result", 950);
+            }
+            if (Top<StatePortableWinchAnchorPositioning>() != null)
+                foreach (var wait in Press(Keys.m_UI_Cancel, "cancel placement", 125)) yield return wait;
+            yield return Delay("close preview", 650);
+            if (Top<StateSelectTool>() != null)
+                foreach (var wait in Press(Keys.m_UI_Cancel, "close tools", 125)) yield return wait;
+            yield return Until("driving after tools", () => Top<StateGame>() != null);
+            StockItems(attempt == 0 ? "cancel" : attempt == 1 ? "first attempt" : "repeat");
+        }
+        equipment = "OBSERVED";
+    }
+
+    public void Dispose()
+    {
+        key?.Release();
+        route?.Dispose();
+    }
+}
