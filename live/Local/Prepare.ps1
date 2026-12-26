@@ -26,7 +26,17 @@ if ([IO.File]::Exists($pinned)) {
 } else {
     . "$PSScriptRoot/../Lab/Support.ps1"
     $cache = & "$PSScriptRoot/../Lab/Prepare.ps1"
-    Assert-LabSnapshot $cache
+    # Reuse only the non-executable assets already verified for this snapshot.
+    # Do not read or write the deployed launcher's own stamp file here.
+    $stamp=Join-Path $env:LOCALAPPDATA ("HillCrew/Field/27598189/assets-"+[IO.Path]::GetFileName($cache)+".json")
+    Assert-LabPath $stamp
+    if (!$Full -and [IO.File]::Exists($stamp) -and [IO.FileInfo]::new($stamp).Length -lt 8388608) {
+        try {
+            $known=Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json -AsHashtable -Depth 2
+            if ($known -is [Collections.IDictionary]) { $checked=$known }
+        } catch { $checked=@{} }
+    }
+    Assert-LabSnapshot $cache -FieldAssets $checked
     $inventory = Get-Content -LiteralPath "$cache/inventory.json" -Raw | ConvertFrom-Json -AsHashtable
 }
 if ($inventory['game/UserLibs/JoofOTHFramework.dll'] -cne '96B714EDED7E8619A75F1738B516FB77AB0F088294F3A1082CA05D74521D7BD8') {
@@ -68,9 +78,12 @@ foreach ($role in 'Host','Guest') {
             # After a full install check, avoid rereading unchanged bulk graphics and audio.
             # Executables, game metadata, Steam, loader code and plugins always get hashed.
             $mark=$checked["$role/$relative"]
-            if ($relative -cmatch '^over the hill_Data/.+\.(bundle|resS|bank|resource|assets)$' -and $mark -and
-                $mark -ceq "$($file.Length):$($file.CreationTimeUtc.Ticks):$($file.LastWriteTimeUtc.Ticks)") { continue }
+            $bulk=$relative -cmatch '^over the hill_Data/.+\.(bundle|resS|bank|resource|assets)$'
+            $actual="$($file.Length):$($file.CreationTimeUtc.Ticks):$($file.LastWriteTimeUtc.Ticks)"
+            if ($cache) { $actual=$inventory["game/$relative"]+":"+$actual }
+            if ($bulk -and $mark -is [string] -and $mark -ceq $actual) { continue }
             if ((Get-LabSha $file.FullName) -cne $inventory["game/$relative"]) { throw "Private $role copy changed at $relative." }
+            if ($bulk -and $cache) { $checked["$role/$relative"]=$actual }
             continue
         }
         if ($relative -ceq 'steam_appid.txt' -and [IO.File]::ReadAllText($file.FullName) -ceq '2929250') { continue }
@@ -80,5 +93,10 @@ foreach ($role in 'Host','Guest') {
         }
     }
     if ($pending.Count -or ![IO.File]::Exists("$target/steam_appid.txt")) { throw "Incomplete private $role directory." }
+}
+if ($cache) {
+    $temporary=$stamp+'.'+[guid]::NewGuid().ToString('N')
+    [IO.File]::WriteAllText($temporary,($checked | ConvertTo-Json -Compress))
+    [IO.File]::Move($temporary,$stamp,$true)
 }
 $root

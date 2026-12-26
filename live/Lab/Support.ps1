@@ -5,7 +5,7 @@ function Assert-LabEndpoint([string]$Endpoint) {
         throw 'Select a local Docker Desktop Linux engine before running this lab.'
     }
 }
-function Assert-LabSnapshot([string]$Cache) {
+function Assert-LabSnapshot([string]$Cache,[Collections.IDictionary]$FieldAssets) {
     Assert-LabPath $Cache
     $key=[IO.Path]::GetFileName($Cache)
     $manifest=Join-Path $Cache 'inventory.json'
@@ -23,7 +23,14 @@ function Assert-LabSnapshot([string]$Cache) {
         $name=[IO.Path]::GetRelativePath($Cache,$f.FullName).Replace('\','/')
         if ($name -ceq 'inventory.json') { continue }
         if ($name -match '^game/(userdata|mods|plugins|saves)/|wheeltuning' -or
-            !$files.Contains($name) -or (Get-LabSha $f.FullName) -cne $files[$name]) { throw 'Unverified lab file. Prepare a fresh private copy.' }
+            !$files.Contains($name)) { throw 'Unverified lab file. Prepare a fresh private copy.' }
+        # Only the field launcher opts in. The Docker lab always hashes all inputs.
+        $bulk = $null -ne $FieldAssets -and $name -cmatch '^game/over the hill_Data/.+\.(bundle|resS|bank|resource|assets)$'
+        $mark = "$($files[$name]):$($f.Length):$($f.CreationTimeUtc.Ticks):$($f.LastWriteTimeUtc.Ticks)"
+        if (!$bulk -or $FieldAssets[$name] -cne $mark) {
+            if ((Get-LabSha $f.FullName) -cne $files[$name]) { throw 'Unverified lab file. Prepare a fresh private copy.' }
+            if ($bulk) { $FieldAssets[$name]=$mark }
+        }
         $files.Remove($name)
     }
     if ($files.Count) { throw 'Missing snapshot inputs.' }

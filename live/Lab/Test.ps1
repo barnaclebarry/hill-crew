@@ -65,7 +65,7 @@ Assert-Denied { Assert-LabContainer $guest $id $partner }
 $inventory=[ordered]@{}
 $inputs='game/over the hill.exe','game/GameAssembly.dll','game/version.dll','dotnet/dotnet.exe',
     'game/MelonLoader/Il2CppAssemblies/Assembly-CSharp.dll','game/UserLibs/JoofOTHFramework.dll',
-    'game/over the hill_Data/Plugins/x86_64/fixture.dll'
+    'game/over the hill_Data/test.bundle','game/over the hill_Data/Plugins/x86_64/fixture.dll'
 $stub=Join-Path $dir 'stub'
 Set-LabFile $stub 'synthetic'
 foreach ($name in $inputs) { $inventory[$name]=Get-LabSha $stub }
@@ -81,7 +81,17 @@ foreach ($name in $inputs) {
     [IO.File]::Copy($stub,$path)
 }
 Assert-LabSnapshot $cache
+$checked=@{}
+Assert-LabSnapshot $cache -FieldAssets $checked
+$bulkName='game/over the hill_Data/test.bundle'
+if ($checked.Count -ne 1 -or !$checked.Contains($bulkName)) { throw 'Field cache must contain only bulk assets.' }
+Assert-LabSnapshot $cache -FieldAssets $checked
+[IO.File]::WriteAllText("$cache/$bulkName",'changed size')
+Assert-Denied { Assert-LabSnapshot $cache -FieldAssets $checked }
+[IO.File]::WriteAllText("$cache/$bulkName",'synthetic')
+Assert-LabSnapshot $cache -FieldAssets $checked
 [IO.File]::WriteAllText($path,'changed')
+Assert-Denied { Assert-LabSnapshot $cache -FieldAssets $checked }
 Assert-Denied { Assert-LabSnapshot $cache }
 [IO.File]::WriteAllText($path,'synthetic')
 Set-LabFile "$cache/other.txt" 'extra'
