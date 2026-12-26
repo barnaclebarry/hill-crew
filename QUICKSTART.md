@@ -44,7 +44,7 @@ For an older or development ZIP, copy the two mod files manually. The included i
 Park two trucks side by side on level, dry ground near a stock winch tree. Leave room at the passenger door.
 
 1. Get out with **Ctrl+E**. Walk to the other truck’s right door and press **Ctrl+J**. The passenger boards immediately and the driver keeps steering.
-2. At rest, get out again. Approach a free socket on either truck. Take the hook with **Ctrl+G**, walk to a tree and press **Ctrl+C** when the preview says you can clip. Look for the cable length.
+2. At rest, get out again. Approach a free socket on either truck. Take the hook with **Ctrl+G**, walk toward a tree and stop as soon as the preview says you can clip. Press **Ctrl+C**. Leave room to step back from the trunk. Look for the cable length.
 3. Hold **[** to pull, release to hold and use **]** to pay out. A friend can work the line while the driver steers. Stop with **backslash** or detach with **Ctrl+X**.
 4. Board again and take a short drive. Stop to get out. Use **Ctrl+Home** to return to your original truck where you left it.
 
