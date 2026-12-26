@@ -1,0 +1,173 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using HillCrew.V1;
+using HillCrew.Host;
+using HillCrew.Hooks;
+using UnityEngine;
+
+internal static partial class Program
+{
+    private static void TestRuntime()
+    {
+        var outgoing = new List<Intent>();
+        var messages = new List<string>();
+        using var bus = new CrewBus(new Frame(1, 2, false, 0, .016f), (_, s) => messages.Add(s));
+        var winch = new Il2Cpp.VehicleWinchSystem();
+        var socket = new Transform { position = new Vector3(0, 1, 0) };
+        winch.CarWinchPoints = new Transform?[] { null, socket };
+        var anchor = new Il2Cpp.AnchorPoint { Position = new Vector3(8, 1, 1) };
+        winch.WorldAnchorPoints.Add(anchor);
+        bus.Track(T1, winch);
+        using var module = new HookModule();
+        module.Bind(bus);
+        bus.On<Intent>(outgoing.Add);
+        void Press(ActionKind k)
+        {
+            bus.Emit(new Input(k, true));
+            bus.Emit(new Input(k, false));
+        }
+        bus.Emit(new TruckView(T1, 1, default, 0));
+        bus.Emit(new CrewState(2, Mode.Walking, T2, default, -1, default));
+        bus.Emit(NearSocket);
+        bus.Advance(bus.Current with { NowMs = 1 });
+        Check(module.Pickup?.Index == 2 && module.Pickup?.MaxRange == 10 && GameObject.All.Count == 1, "unfiltered index and marker");
+        Press(ActionKind.TakeHook);
+        Check(outgoing.Count == 1 && outgoing[0].Target.Socket == 2, "native pickup intent");
+        bus.Emit(new Decision(new Request(1, 2, 1, outgoing[0]), true, ""));
+        Check(module.Pickup == null && module.Preview?.CanClip == false && winch.Updates == 1, "stock query");
+        Check(GameObject.All.Count == 1 && GameObject.All[0].Line?.Positions.Length == 13, "one slack line");
+        bus.Emit(NearTree);
+        Check(module.Preview?.CanClip == true && GameObject.All.Count == 2, "green stock marker");
+        var rope = GameObject.All[0].Line!;
+        Check(rope.Positions[0] == socket.position && rope.Positions[^1] == new Vector3(7.5f, 1, 1), "line follows rendered hand");
+        Physics.Blocker = new Collider();
+        Press(ActionKind.Clip);
+        Check(outgoing.Count == 1 && module.Preview?.Problem == HookProblem.Obstructed && GameObject.All.Count == 1, "obstruction");
+        Physics.Blocker = anchor.Collider;
+        winch.InRange = false;
+        Press(ActionKind.Clip);
+        Check(outgoing.Count == 1 && module.Preview?.Problem == HookProblem.BeyondCable, "native range");
+        winch.InRange = true;
+        anchor.IsRigidbody = true;
+        Press(ActionKind.Clip);
+        Check(outgoing.Count == 1 && module.Preview?.Problem == HookProblem.NoAnchor, "dynamic target excluded");
+        anchor.IsRigidbody = false;
+        bus.Advance(bus.Current with { NowMs = 150 });
+        Check(winch.Updates == 2 && module.Preview?.CanClip == true, "throttled refresh");
+        winch.CanRefresh = false;
+        bus.Advance(bus.Current with { NowMs = 300 });
+        Press(ActionKind.Clip);
+        Check(outgoing.Count == 1 && module.Preview?.CanClip == false, "failed refresh rejects stale anchor list");
+        winch.CanRefresh = true;
+        Press(ActionKind.Clip);
+        Check(outgoing.Count == 2 && outgoing[1].Target == A1.At(2), "hitting tree collider allowed");
+        bus.Emit(new Decision(new Request(1, 2, 2, outgoing[1]), true, ""));
+        winch.WinchIsAttached = true;
+        bus.Emit(NearTree);
+        Check(outgoing.Count == 2 && module.Preview != null, "busy socket cannot cancel a pending confirmation");
+        bus.Emit(new WinchReadback(T1, 1, true, 8, 0, false, false));
+        Check(module.Preview == null && GameObject.All.Count == 0, "stock cable replaces all temporary lines");
+        bus.Restart(bus.Current with { Epoch = 2 }, "scene");
+        Check(Material.Alive == 0 && GameObject.All.Count == 0, "scene cleanup");
+        Check(messages.Count == 0, "no binding errors");
+        Physics.Blocker = null;
+    }
+}
+
+// Small API doubles in the test executable only. The shipping project only includes src/.
+namespace Il2Cpp
+{
+    public readonly record struct NetworkFlag(bool Value)
+    {
+        public static implicit operator NetworkFlag(bool value) => new(value);
+    }
+    public sealed class VehicleWinchSystem
+    {
+        public NetworkFlag WinchIsAttached { get; set; }
+        public float MaxWinchRange => 12;
+        public float MaxRopeLength => 10;
+        public Transform?[] CarWinchPoints { get; set; } = Array.Empty<Transform?>();
+        public List<AnchorPoint> WorldAnchorPoints { get; } = new();
+        internal int Updates;
+        internal bool CanRefresh = true;
+        internal bool InRange = true;
+        public bool IsAnchorInRange(AnchorPoint candidate, Vector3 point) =>
+            candidate == WorldAnchorPoints[0] && point == CarWinchPoints[1]!.position && InRange;
+        public int UpdatePotentialAnchorPoints(Transform point, bool flag, Vector3 forward)
+        {
+            if (point != CarWinchPoints[1] || flag || forward != new Vector3(1,0,0)) throw new InvalidOperationException();
+            ++Updates;
+            return CanRefresh ? 0 : -1;
+        }
+    }
+    public sealed class AnchorPoint
+    {
+        public Vector3 Position { get; set; }
+        public Collider Collider { get; } = new();
+        public bool IsRigidbody { get; set; }
+    }
+}
+
+namespace UnityEngine
+{
+    public readonly record struct Vector3(float x, float y, float z);
+    public readonly record struct Color(float r, float g, float b, float a);
+    public class Object
+    {
+        public static void Destroy(Object o)
+        {
+            if (o is GameObject go) GameObject.All.Remove(go);
+            if (o is Material) Material.Alive--;
+        }
+    }
+    public sealed class Transform : Object
+    {
+        public Vector3 position { get; set; }
+        public Vector3 forward => new(3,0,0);
+    }
+    public sealed class Camera
+    {
+        public static Camera main { get; } = new();
+        public Transform transform { get; } = new();
+    }
+    public sealed class Collider : Object { }
+    public readonly record struct RaycastHit(Collider? collider);
+    public static class Physics
+    {
+        internal static Collider? Blocker;
+        public static bool Linecast(Vector3 a, Vector3 b, out RaycastHit hit)
+        {
+            hit = new RaycastHit(Blocker);
+            return Blocker != null;
+        }
+    }
+    public sealed class Shader : Object
+    {
+        public static Shader Find(string name) => new();
+    }
+    public sealed class Material : Object
+    {
+        internal static int Alive;
+        public Material(Shader shader) => ++Alive;
+    }
+    public sealed class GameObject : Object
+    {
+        internal static readonly List<GameObject> All = new();
+        internal LineRenderer? Line;
+        public GameObject(string name) => All.Add(this);
+        public object AddComponent(Type type) => Line = new LineRenderer();
+    }
+    public sealed class LineRenderer : Object
+    {
+        internal Vector3[] Positions = Array.Empty<Vector3>();
+        public bool useWorldSpace { get; set; }
+        public int positionCount { set => Positions = new Vector3[value]; }
+        public float startWidth { get; set; }
+        public float endWidth { get; set; }
+        public Color startColor { get; set; }
+        public Color endColor { get; set; }
+        public Material? sharedMaterial { get; set; }
+        public void SetPosition(int index, Vector3 value) => Positions[index] = value;
+    }
+}

@@ -1,0 +1,224 @@
+using System;
+using HillCrew.Host;
+using HillCrew.V1;
+
+namespace HillCrew.Foot
+{
+    // Optional override for rivers represented by game-specific volumes or shaders.
+    public interface IWaterProbe
+    {
+        bool TryDepth(Vec ground, out float metres);
+    }
+
+    // Resolve only the Unity projections already loaded by the host. No game files required.
+    public sealed class UnityFootPort : IFootPort
+    {
+        private readonly ICrew bus;
+        private readonly IWaterProbe water;
+        private readonly UnityHumanView view = new();
+        private readonly Type physics=Live.TypeOf("UnityEngine.Physics");
+        private readonly Type character=Live.TypeOf("UnityEngine.CharacterController");
+        private readonly Type keyboard=InputType("Keyboard"), gamepad=InputType("Gamepad");
+        private readonly Type camera=Live.TypeOf("UnityEngine.Camera");
+        private readonly Type hitType=Live.TypeOf("UnityEngine.RaycastHit");
+        private readonly Type layers=Live.TypeOf("UnityEngine.LayerMask");
+        private readonly Type waterRegistry=Live.TypeOf("Il2Cpp.WaterBodyRegistry");
+        private readonly object ignore=EnumValue("QueryTriggerInteraction","Ignore");
+        private readonly object collide=EnumValue("QueryTriggerInteraction","Collide");
+        private int waterMask, floorMask;
+        private object body, transform, controller;
+        private bool inputWarning;
+
+#if HILLCREW_MELON
+        internal static bool InGame => true;
+#else
+        internal static bool InGame => Live.TypeOf("UnityEngine.Object") != null ||
+            Live.TypeOf("MelonLoader.MelonMod") != null;
+#endif
+        private static Type InputType(string name) =>
+            Live.TypeOf("UnityEngine.InputSystem."+name) ?? Live.TypeOf("Il2CppUnityEngine.InputSystem."+name);
+
+        public UnityFootPort(ICrew bus)
+        {
+            this.bus=bus;
+            water=(bus as IServiceProvider)?.GetService(typeof(IWaterProbe)) as IWaterProbe;
+        }
+
+        internal static object EnumValue(string typeName,string member)
+        {
+            var type=Live.TypeOf("UnityEngine."+typeName);
+            return type != null && type.IsEnum && Enum.TryParse(type,member,false,out var item) ? item : null;
+        }
+
+        internal static object Create(string name) =>
+            Activator.CreateInstance(Live.TypeOf("UnityEngine.GameObject") ??
+                throw new MissingMemberException("UnityEngine.GameObject"),name);
+        internal static void Require(bool success,string member)
+        {
+            if (!success) throw new MissingMemberException("Missing Unity binding for "+member);
+        }
+
+        internal static void Destroy(object item)
+        {
+            if (!Live.Alive(item)) return;
+            Live.Invoke(item,"SetActive",out _,false);
+            var unity=Live.TypeOf("UnityEngine.Object");
+            Require(Live.Invoke(unity,"Destroy",out _,item) || Live.Invoke(unity,"Destroy",out _,item,0f),"Object.Destroy");
+        }
+
+        private bool Masks()
+        {
+            if (floorMask!=0) return true;
+            int layer=Live.Call(layers,"NameToLayer","Water") is int w ? w : -1;
+            if (layer<0 && water==null && waterRegistry==null) return false;
+            waterMask=layer<0 ? 0 : 1<<layer;
+            // Our capsule and all display pieces use Unity's Ignore Raycast layer.
+            floorMask=~((1<<2)|waterMask);
+            return true;
+        }
+
+        public bool TryLayout(TruckView truck,out ExitLayout layout)
+        {
+            layout=default;
+            var vehicle=bus.FindTruck(truck.Truck);
+            if (!Live.Alive(vehicle)) return false;
+            Require(character!=null && hitType!=null && ignore!=null && physics!=null && Masks(),
+                "CharacterController, Physics, RaycastHit or Water layer");
+            var tr=Live.Get(vehicle,"transform");
+            if (!Live.TryPosition(Live.Get(tr,"position"),out var position) ||
+                !Live.TryPosition(Live.Get(tr,"eulerAngles"),out var angles) ||
+                FootMath.DistanceSquared(position,truck.Position)>4) return false;
+            layout=new ExitLayout(position,angles.Y);
+            return true;
+        }
+
+        private bool Ray(Vec top,float distance,int mask,object triggers,out object hit)
+        {
+            hit=null;
+            if (physics==null || hitType==null || triggers==null) return false;
+            object[] args={Live.Vector(top),Live.Vector(new Vec(0,-1,0)),Activator.CreateInstance(hitType),
+                distance,mask,triggers};
+            Require(Live.Invoke(physics,"Raycast",out var result,args) && result is bool,"Physics.Raycast");
+            hit=args[2];
+            return result is true;
+        }
+
+        private bool WaterDepth(Vec feet,out float depth)
+        {
+            depth=0;
+            if (water!=null) return water.TryDepth(feet,out depth);
+            if (waterRegistry!=null)
+            {
+                object[] query={Live.Vector(feet),0f};
+                if (Live.Invoke(waterRegistry,"TryGetWaterSurface",out var result,query))
+                {
+                    if (result is false) return true;
+                    if (result is not true || query[1] is not float y || !float.IsFinite(y)) return false;
+                    depth=MathF.Max(0,y-feet.Y);
+                    return float.IsFinite(depth);
+                }
+            }
+            if (waterMask==0 || collide==null) return false;
+            // A ray catches surface meshes. A short overlap also catches fully submerged volumes.
+            if (Ray(feet with {Y=feet.Y+3},3.01f,waterMask,collide,out var hit))
+            {
+                if (!Live.TryPosition(Live.Get(hit,"point"),out var surface)) return false;
+                depth=MathF.Max(0,surface.Y-feet.Y);
+            }
+            var start=feet with {Y=feet.Y+ExitSolver.MaxWaterDepth+.021f};
+            var end=feet with {Y=feet.Y+ExitSolver.Height};
+            return Live.Call(physics,"CheckCapsule",Live.Vector(start),Live.Vector(end),.02f,waterMask,collide) is false;
+        }
+
+        public bool TryFloor(Vec near,out Floor floor)
+        {
+            floor=default;
+            if (!Masks() || !Ray(near with {Y=near.Y+.48f},1.94f,floorMask,ignore,out var hit) ||
+                Live.Alive(Live.Get(hit,"rigidbody")) ||
+                !Live.TryPosition(Live.Get(hit,"point"),out var point) ||
+                !Live.TryPosition(Live.Get(hit,"normal"),out var normal) ||
+                !WaterDepth(point,out float depth)) return false;
+            floor=new Floor(point.Y,normal.Y,depth);
+            return true;
+        }
+
+        public bool CanStand(Vec feet,float radius,float height)
+        {
+            if (!Masks() || physics==null || ignore==null) return false;
+            // Lift the lower sphere just enough to clear a supporting 42 degree slope.
+            var bottom=Live.Vector(feet with {Y=feet.Y+radius+.115f});
+            var top=Live.Vector(feet with {Y=feet.Y+height-radius});
+            return Live.Call(physics,"CheckCapsule",bottom,top,radius,floorMask,ignore) is false;
+        }
+
+        public WalkAxes ReadAxes()
+        {
+            var keys=Live.Get(keyboard,"current");
+            var pad=Live.Get(gamepad,"current");
+            if (keys==null && pad==null && !inputWarning)
+            {
+                bus.Report("Foot","No movement device. Check the Input System or supply IWalkingInput.");
+                inputWarning=true;
+            }
+            bool Press(object device,string binding) => Live.Get(Live.Get(device,binding),"isPressed") is true;
+            float x=(Press(keys,"dKey") ? 1 : 0)-(Press(keys,"aKey") ? 1 : 0);
+            float y=(Press(keys,"wKey") ? 1 : 0)-(Press(keys,"sKey") ? 1 : 0);
+            if (x==0 && y==0 && pad!=null)
+            {
+                var stick=Live.Call(Live.Get(pad,"leftStick"),"ReadValue");
+                if (Live.Get(stick,"x") is float sx && Live.Get(stick,"y") is float sy) { x=sx; y=sy; }
+            }
+            var tr=Live.Get(Live.Get(camera,"main"),"transform");
+            float yaw=Live.Position(Live.Get(tr,"eulerAngles")).Y;
+            return new WalkAxes(x,y,yaw,Press(keys,"leftShiftKey") || Press(pad,"leftStickButton"));
+        }
+
+        public void SetBody(bool active,Vec feet)
+        {
+            var prior=body;
+            body=transform=controller=null;
+            Destroy(prior);
+            if (!active) return;
+            try
+            {
+                body=Create("HillCrew.LocalWalker");
+                transform=Live.Get(body,"transform");
+                Require(Live.Invoke(body,"SetActive",out _,false) && Live.Set(body,"layer",2) &&
+                    Live.Set(transform,"position",Live.Vector(feet)),"walker transform");
+                var type=Live.Call(Live.TypeOf("Il2CppInterop.Runtime.Il2CppType"),"From",character) ?? character;
+                var added=Live.Call(body,"AddComponent",type);
+                controller=character.IsInstanceOfType(added) ? added : Live.Component(body,character);
+                Require(Live.Alive(controller) &&
+                    Live.Set(controller,"height",ExitSolver.Height) &&
+                    Live.Set(controller,"center",Live.Vector(new Vec(0,ExitSolver.Height/2,0))) &&
+                    Live.Set(controller,"radius",ExitSolver.Radius) &&
+                    Live.Set(controller,"stepOffset",ExitSolver.MaxStep) &&
+                    Live.Set(controller,"slopeLimit",ExitSolver.SlopeLimitDegrees) &&
+                    Live.Set(controller,"skinWidth",.03f) &&
+                    Live.Set(controller,"minMoveDistance",0f) &&
+                    Live.Invoke(body,"SetActive",out _,true),"CharacterController");
+            }
+            catch
+            {
+                SetBody(false,default);
+                throw;
+            }
+        }
+
+        public Vec MoveBody(Vec delta)
+        {
+            Require(Live.Alive(controller) && Live.Invoke(controller,"Move",out _,Live.Vector(delta)),
+                "CharacterController.Move");
+            Require(Live.TryPosition(Live.Get(transform,"position"),out var feet),"controller position");
+            return feet;
+        }
+
+        public void Show(HumanRig human) => view.Draw(human);
+        public void Hide(int player) => view.Remove(player);
+        public void Dispose()
+        {
+            try { SetBody(false,default); }
+            finally { view.Dispose(); }
+        }
+    }
+}

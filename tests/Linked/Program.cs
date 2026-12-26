@@ -1,0 +1,178 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.Loader;
+
+internal static partial class Program
+{
+    private static int count;
+    private sealed class Instance : IDisposable
+    {
+        private readonly AssemblyLoadContext scope;
+        public readonly Action<int> Step;
+        public readonly Action<string, bool> Key;
+        public readonly Func<string, string> Read;
+        public readonly Action<int,string,string> Receive;
+        private readonly Action end;
+        public Instance(int user, int driver, Action<int,string,string> send)
+        {
+            scope = new AssemblyLoadContext("Player" + user, isCollectible: true);
+            var code = scope.LoadFromAssemblyPath(typeof(Program).Assembly.Location);
+            var endpoint = code.GetType("Client");
+            T Entry<T>(string name) where T : Delegate => endpoint.GetMethod(name).CreateDelegate<T>();
+            Step = Entry<Action<int>>("Step");
+            Key = Entry<Action<string, bool>>("Key");
+            Read = Entry<Func<string, string>>("Read");
+            end = Entry<Action>("End");
+            Receive = code.GetType("JoofOTHFramework.HillNet").GetMethod("Receive").CreateDelegate<Action<int,string,string>>();
+            Entry<Action<int,int,Action<int,string,string>>>("Init")(user, driver, send);
+        }
+        public void Quit() => end();
+        public void Dispose() { end(); scope.Unload(); }
+    }
+
+    public static int Main(string[] args)
+    {
+        try
+        {
+            int trips = 3, seed = 1063;
+            if (args.Length != 0 && (args.Length != 3 || args[0] != "--stress" ||
+                !int.TryParse(args[1], out trips) || trips is < 3 or > 10000 ||
+                !int.TryParse(args[2], out seed)))
+                throw new ArgumentException("Use --stress <trips per driver from 3 to 10000> <seed>");
+            Scenario(1);
+            Scenario(2);
+            RunStress(1,seed,trips);
+            RunStress(2,unchecked(seed+1426),trips);
+        }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        Console.WriteLine($"PASS {count} linked plugin checks (two isolated assembly contexts, simulated framework)");
+        return 0;
+    }
+
+    private static void Scenario(int driver)
+    {
+        int tick = 0;
+        bool blackout = false;
+        var queue = new Queue<(int id,int sender,string channel,string payload)>();
+        using var one = new Instance(1, driver, (id, channel, data) => queue.Enqueue((id,1,channel,data)));
+        using var two = new Instance(2, driver, (id, channel, data) => queue.Enqueue((id,2,channel,data)));
+        var d = driver == 1 ? one : two;
+        var p = driver == 1 ? two : one;
+        void Advance(int frames = 5)
+        {
+            for (int f = 0; f < frames; f++)
+            {
+                if (blackout) queue.Clear();
+                while (queue.TryDequeue(out var item))
+                {
+                    if (item.id == item.sender || item.id is < 1 or > 2) throw new Exception("Wrong channel destination");
+                    (item.id == 1 ? one : two).Receive(item.sender, item.channel, item.payload);
+                }
+                ++tick;
+                one.Step(tick);
+                two.Step(tick);
+            }
+        }
+        void Check(bool ok, string name)
+        {
+            if (!ok) throw new Exception($"{name}, tick {tick}. P1: {one.Read("hud")} P2: {two.Read("hud")}\n" +
+                one.Read("log") + "\n" + two.Read("log"));
+            Console.WriteLine($"PASS P{driver} driving | {name}");
+            count++;
+        }
+        void Tap(Instance endpoint, string key)
+        {
+            endpoint.Key("leftCtrlKey", true);
+            endpoint.Key(key + "Key", true);
+            Advance(1);
+            endpoint.Key(key + "Key", false);
+            endpoint.Key("leftCtrlKey", false);
+            Advance();
+        }
+
+        Advance(12);
+        Check(d.Read("channels") == "2" && p.Read("channels") == "2" &&
+            d.Read("rider") == "seat" && p.Read("rider") == "seat", "co-op negotiation and initial snapshots");
+        Tap(p, "e");
+        Check(p.Read("rider") == "walk" && d.Read("rider") == "walk" && p.Read("parked") == "ExternallyEngaged",
+            "both projected players see the walking passenger");
+        Tap(p, "f");
+        Check(d.Read("hud").Contains("ride with you"), "driver HUD offers board request");
+        Tap(d, "n");
+        Check(p.Read("rider") == "walk" && p.Read("hud").Contains("declined"), "decline reaches guest overlay");
+        Tap(p, "f"); Tap(d, "y");
+        Check(p.Read("rider") == "seat" && d.Read("rider") == "seat" && d.Read("steering") == "yes" &&
+            p.Read("steering") == "no", "only driver steers during ride");
+        Tap(p, "e"); Tap(p, "g"); Advance(8);
+        Check(p.Read("rider") == "hook" && d.Read("rider") == "hook" && p.Read("preview") == "no", "carry pose is shared");
+        p.Key("wKey", true); Advance(52); p.Key("wKey", false); Advance(8);
+        string marker = driver == 1 ? "clip tree" : "clip ground anchor";
+        Check(p.Read("preview") == "clip" && p.Read("hud").Contains(marker), "mapped walking input reaches " + marker);
+        Tap(p, "c"); Advance(6);
+        Check(d.Read("clip") == "1" && p.Read("clip") == "0" && p.Read("hud").Contains("Cable"), "only input owner commits clip and reports cable");
+        Tap(p, "r");
+        Check(d.Read("hud").Contains("operate your winch"), "operator prompt reaches driver");
+        Tap(d, "y");
+        p.Key("leftBracketKey", true); Advance(25);
+        Check(d.Read("bits") == "10" && d.Read("steering") == "yes" && p.Read("bits") == "2",
+            "delegated pull persists across network refreshes without steering loss");
+        blackout = true;
+        Advance(16);
+        Check(d.Read("bits") == "2" && d.Read("release") == "0", "blackout stops the motor within 400 ms without detaching");
+        Advance(32);
+        queue.Clear();
+        blackout = false;
+        Advance(32);
+        Check(d.Read("bits") == "2" && p.Read("hud").Contains("request winch control"),
+            "lost expiry or revoke reconciles after reconnect even with the button held");
+        Tap(p, "r");
+        Check(d.Read("hud").Contains("operate your winch"), "new control request reaches the driver after an outage");
+        Tap(d, "y"); Advance(10);
+        Check(d.Read("bits") == "2", "a new approval cannot reactivate a held input");
+        p.Key("leftBracketKey", false); Advance();
+        p.Key("leftBracketKey", true); Advance(10);
+        Check(d.Read("bits") == "10", "fresh button press operates only the reapproved grant");
+        p.Key("leftBracketKey", false); Advance();
+        Check(d.Read("bits") == "2" && d.Read("release") == "0", "neutral preserves stock cable");
+        p.Key("rightBracketKey", true); Advance();
+        Check(d.Read("bits") == "34", "operator extends from outside");
+        p.Key("rightBracketKey", false); Advance();
+        Tap(p, "x");
+        Check(d.Read("release") == "1" && p.Read("release") == "0", "manual detach stays with driver");
+        Tap(p, "home");
+        Check(p.Read("mode") == "drive" && p.Read("parked") == "AutoHandbrake", "return-home restores map and parking state");
+        Tap(p, "e"); Tap(p, "f"); Tap(d, "y");
+        Check(p.Read("rider") == "seat" && p.Read("steering") == "no", "passenger boards before connection loss");
+        one.Key("channel", false);
+        two.Key("channel", false);
+        Advance(25);
+        Check(p.Read("parked") == "AutoHandbrake" && p.Read("steering") == "yes",
+            "loss of the shared channel restores the passenger controls");
+        Check(one.Read("rider") == (driver == 1 ? "missing" : "seat"),
+            "withdrawn mod participant leaves no orphaned passenger visual");
+        one.Key("channel", true);
+        two.Key("channel", true);
+        Advance(55);
+        Check(p.Read("mode") == "drive" && p.Read("rider") == "seat" && d.Read("rider") == "seat",
+            "same roster can rejoin in a fresh state");
+        Tap(p, "e"); Tap(p, "f"); Tap(d, "y");
+        Advance(260);
+        Check(p.Read("rider") == "seat" && p.Read("steering") == "no" && d.Read("steering") == "yes",
+            "a quiet ride stays connected on a healthy link");
+        blackout = true;
+        Advance(260);
+        Check(p.Read("parked") == "AutoHandbrake" && p.Read("steering") == "yes" && p.Read("mode") == "drive",
+            "a silent peer with a visible lobby entry cannot strand the passenger");
+        queue.Clear();
+        blackout = false;
+        Advance(115);
+        Check(p.Read("mode") == "drive" && d.Read("rider") == "seat", "a recovered connection starts at home");
+        Tap(p, "e"); Tap(p, "f"); Tap(d, "y");
+        Check(p.Read("rider") == "seat" && p.Read("steering") == "no", "new board request works after a silent link timeout");
+        one.Quit(); two.Quit();
+        Check(one.Read("iterators") == "ok" && two.Read("iterators") == "ok", "split IL2CPP player iterators advance and dispose on both sides");
+        Check(one.Read("clean") == "yes" && two.Read("clean") == "yes", "both instances release controls, hooks and rendered objects");
+        Check(one.Read("restart") == "ok" && two.Read("restart") == "ok", "framework without unregister reuses handlers with no stale messages");
+    }
+}

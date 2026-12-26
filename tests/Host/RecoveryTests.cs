@@ -1,0 +1,115 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using HillCrew.Host;
+using HillCrew.V1;
+using HillCrew.Winch;
+
+namespace HillCrew.Tests;
+
+internal static partial class Program
+{
+    static partial void MoreScenarios()
+    {
+        InputTests();
+        Recovery(1);
+        Recovery(2);
+        GameTests();
+    }
+
+    static partial void GameTests();
+
+    private static void InputTests()
+    {
+        var packaged = CrewSettings.Read(AppContext.BaseDirectory);
+        var builtIn = new CrewSettings();
+        Check(File.Exists(Path.Combine(AppContext.BaseDirectory, "HillCrew.json")) &&
+              packaged.Keys.OrderBy(x => x.Key).SequenceEqual(builtIn.Keys.OrderBy(x => x.Key)) &&
+              packaged.Help == builtIn.Help && packaged.Multiplayer && packaged.Enabled &&
+              packaged.ShowHints && !packaged.Diagnostics, "packaged controls and defaults match");
+        var keys = new HashSet<string>();
+        var events = new List<Input>();
+        int help = 0;
+        var config = CrewSettings.Parse("{\"Keys\":{\"Exit\":\"Ctrl+J\"}}");
+        var router = new ControlRouter(config, events.Add, () => help++);
+        void Poll() => router.Sample(true, keys.Contains);
+        Poll();
+        keys.Add("jKey");
+        Poll();
+        keys.Add("leftCtrlKey");
+        Poll();
+        Check(events.Count == 0, "an already held movement key cannot trigger a modifier action");
+        keys.Remove("jKey");
+        Poll();
+        keys.Add("jKey");
+        Poll(); Poll(); Poll();
+        keys.Clear();
+        Poll();
+        Check(events.SequenceEqual(new[] { new Input(ActionKind.Exit, true), new Input(ActionKind.Exit, false) }),
+            "rebound one-shot actions fire on edges only");
+        keys.Add("leftBracketKey");
+        Poll();
+        router.Sample(false, keys.Contains);
+        Poll();
+        Check(events.Count == 4 && events[^1] == new Input(ActionKind.ReelIn, false), "focus loss releases motor and requires fresh input");
+        keys.Clear(); Poll();
+        keys.Add("leftBracketKey"); Poll();
+        Check(events.Count == 5 && events[^1].Held, "fresh pull after focus return");
+        keys.Add("f9Key"); Poll(); Poll();
+        Check(help == 1, "one help toggle per press");
+        config.Keys["Clip"] = "Ctrl+J";
+        Expect<InvalidDataException>(() => new ControlRouter(config, events.Add, () => {}));
+        Expect<InvalidDataException>(() => CrewSettings.Parse("{\"Keys\":{\"Wrong\":\"L\"}}"));
+        Check(true, "invalid or conflicting actions fail before gameplay");
+    }
+
+    private static void Recovery(int driver)
+    {
+        using var trip = new Convoy(driver);
+        var p = trip.Rider;
+        var d = trip.Driver;
+        d.Cable = 77;
+        p.Tap(ActionKind.Exit);
+        trip.Advance(8);
+        trip.Board(false);
+        trip.Access();
+        p.Key(ActionKind.ReelIn, true);
+        trip.Advance(6);
+        var first = d.Drives.Last(x => x.Direction == Direction.In);
+        p.Mute = true;
+        p.Key(ActionKind.ReelIn, false);
+        trip.Assert(d.Buttons(first.ExpiresLocalMs - 1).AttachAndPullWinch &&
+            d.Buttons(first.ExpiresLocalMs) == default && d.Cable == 77, "lost Stop expires at exactly 400 ms and leaves cable attached");
+        d.Bus.Emit(first with { ExpiresLocalMs = first.ExpiresLocalMs + 400 });
+        trip.Assert(d.Buttons(first.ExpiresLocalMs + 1) == default, "late pulse cannot revive the expired grant");
+        p.Mute = false;
+        trip.Advance(24);
+        trip.Access();
+        p.Key(ActionKind.PayOut, true);
+        trip.Advance();
+        d.Winch.Suspend();
+        trip.Advance();
+        trip.Assert(d.Buttons(d.Bus.Current.NowMs) == default && d.Cable == 77, "driver menu disables remote motion");
+        p.Key(ActionKind.PayOut, false);
+        d.Winch.Resume();
+        trip.Advance();
+        trip.Access();
+        p.Key(ActionKind.ReelIn, true);
+        trip.Advance();
+        var stock = new WinchButtons(false, false, true);
+        trip.Assert(d.Buttons(d.Bus.Current.NowMs, stock) == stock, "stock driver release always wins");
+        p.Key(ActionKind.ReelIn, false);
+        trip.Advance();
+        trip.Access();
+        p.Key(ActionKind.PayOut, true);
+        trip.Advance();
+        p.Linked = d.Linked = false;
+        trip.Advance(24);
+        trip.Assert(d.Buttons(d.Bus.Current.NowMs) == default && d.Cable == 77, "operator loss stops the driver-side motor");
+        p.Bus.Restart(p.Bus.Current with { Epoch = 2 }, "map replacement");
+        d.Bus.Restart(d.Bus.Current with { Epoch = 2 }, "map replacement");
+        trip.Assert(p.MapsPushed == p.MapsPopped && !p.Parked && !p.Body && !p.Seats.SuppressDriving &&
+            p.Humans.Count == 0 && d.Humans.Count == 0 && p.Lines.Count == 0, "scene reset releases control leases and human objects");
+    }
+}

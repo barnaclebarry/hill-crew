@@ -1,0 +1,163 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using HillCrew.V1;
+
+namespace HillCrew.Net;
+
+public sealed partial class NetworkModule : IModule
+{
+    private readonly List<IDisposable> subscriptions = new();
+    private ICrew crew = null!;
+    private CrewAuthority? authority;
+    private INetworkTransport? transport;
+    private readonly Dictionary<Truck, TruckView> views = new();
+    private readonly Dictionary<Truck, WinchReadback> latest = new();
+    private readonly Dictionary<Truck, long> nextReading = new();
+    private uint epoch, sequence;
+    private int me;
+    private bool host, started;
+
+    public void Bind(ICrew instance)
+    {
+        if (subscriptions.Count != 0) throw new InvalidOperationException("NetworkModule already bound");
+        crew = instance;
+        transport = (instance as IServiceProvider)?.GetService(typeof(INetworkTransport)) as INetworkTransport;
+        subscriptions.Add(crew.On<Frame>(FrameChanged));
+        subscriptions.Add(crew.On<Reset>(_ => Clear()));
+        subscriptions.Add(crew.On<TruckView>(View));
+        subscriptions.Add(crew.On<TruckLost>(lost =>
+        {
+            if (!views.Remove(lost.Truck, out var view)) return;
+            latest.Remove(lost.Truck);
+            nextReading.Remove(lost.Truck);
+            authority?.Leave(view.Driver, lost.Truck);
+        }));
+        subscriptions.Add(crew.On<ExitCheck>(e => authority?.Observe(e)));
+        subscriptions.Add(crew.On<WinchReadback>(Readback));
+        subscriptions.Add(crew.On<Intent>(LocalIntent));
+        subscriptions.Add(crew.On<LocalPose>(LocalWalk));
+    }
+
+    private void EnsureStarted()
+    {
+        var frame = crew.Current;
+        int leader = transport?.HostId ?? frame.Me;
+        if (started && frame.Epoch == epoch && frame.Me == me && frame.IsHost == host && leader == hostId) return;
+        Clear();
+        epoch = frame.Epoch;
+        me = frame.Me;
+        host = frame.IsHost;
+        hostId = leader;
+        if (host) authority = new CrewAuthority(epoch, Publish);
+        started = true;
+    }
+
+    private void FrameChanged(Frame frame)
+    {
+        EnsureStarted();
+        authority?.Tick(frame.NowMs);
+        ExpireMotors(frame.NowMs);
+        if (transport != null)
+        {
+            Pump(transport,frame.NowMs);
+            VerifyPermissions(frame.NowMs);
+        }
+    }
+
+    private void View(TruckView view)
+    {
+        EnsureStarted();
+        if (view.Truck.Generation == 0) return;
+        views[view.Truck] = view;
+        if (view.Driver == me || Paired(view.Driver)) authority?.Observe(view);
+    }
+
+    private void Readback(WinchReadback value)
+    {
+        if (!views.TryGetValue(value.Truck,out var view) || view.Driver != me) return;
+        var old = latest.GetValueOrDefault(value.Truck);
+        latest[value.Truck] = value;
+        if (host && !authority!.Observe(value)) return;
+        if (value.Cable == old.Cable && value.Attached == old.Attached &&
+            crew.Current.NowMs < nextReading.GetValueOrDefault(value.Truck)) return;
+        nextReading[value.Truck] = crew.Current.NowMs + 125;
+        if (host) Broadcast(value);
+        else Send(hostId,value);
+    }
+
+    private void LocalIntent(Intent intent)
+    {
+        EnsureStarted();
+        var request = new Request(epoch,me,checked(++sequence),intent);
+        if (host) authority!.Submit(me,request,crew.Current.NowMs);
+        else if (Paired(hostId))
+        {
+            if (intent.Kind is ActionKind.Revoke or ActionKind.Detach &&
+                permissions.TryGetValue(intent.Truck, out var c) && intent.Ref == c.Grant && intent.Cable == c.Cable &&
+                (me == c.Operator || views.TryGetValue(intent.Truck, out var v) && v.Driver == me))
+                Deliver(new Control(c.Truck,c.Cable,0,0));
+            Send(hostId,request);
+        }
+        else crew.Emit(new Decision(request,false,"No compatible host"));
+    }
+
+    private void Publish(int? destination, object value)
+    {
+        if (!destination.HasValue || destination == me) Deliver(value);
+        if (!destination.HasValue) Broadcast(value,value is Pose pose ? pose.Player : null);
+        else if (destination != me) Send(destination.Value,value);
+    }
+
+    private void Deliver(object value)
+    {
+        switch (value)
+        {
+            case CrewState s: crew.Emit(s); break;
+            case MemberLeft left: crew.Emit(left); break;
+            case Pending p: crew.Emit(p); break;
+            case Decision d: crew.Emit(d); break;
+            case DriveWinch w: Motor(w); break;
+            case Control c:
+                if (running.TryGetValue(c.Truck,out var old) && (c.Grant != old.Grant || c.Cable != old.Cable))
+                {
+                    running.Remove(c.Truck);
+                    crew.Emit(old with { Direction=Direction.Neutral, ExpiresLocalMs=crew.Current.NowMs });
+                }
+                if (c.Grant != 0) permissions[c.Truck] = c;
+                else permissions.Remove(c.Truck);
+                crew.Emit(c);
+                break;
+            case WinchReadback w: crew.Emit(w); break;
+            case Pose pose when pose.Player != me: crew.Emit(new RemotePose(pose)); break;
+        }
+    }
+
+    private void Clear()
+    {
+        if (started)
+        {
+            StopAll();
+            if (transport is HillNetTransport bridge) bridge.ClearInbox();
+        }
+        links.Clear();
+        views.Clear();
+        latest.Clear();
+        nextReading.Clear();
+        nextPose = 0;
+        nextAudit = 0;
+        permissions.Clear();
+        running.Clear();
+        authority = null;
+        started = false;
+        sequence = 0;
+    }
+
+    public void Dispose()
+    {
+        foreach (var s in subscriptions) s.Dispose();
+        subscriptions.Clear();
+        Clear();
+        transport = null;
+    }
+}

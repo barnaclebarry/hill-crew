@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- This project is for compiler diagnostics only. It never runs or ships. -->
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>10</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <DebugType>none</DebugType>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Probes.cs" />
+    <Reference Include="$(Snapshot)/MelonLoader/Il2CppAssemblies/*.dll" Private="false" />
+    <Reference Include="Il2CppInterop.Runtime" HintPath="$(Snapshot)/MelonLoader/net6/Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="Il2CppInterop.Common" HintPath="$(Snapshot)/MelonLoader/net6/Il2CppInterop.Common.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="RequireCache" BeforeTargets="ResolveReferences" Condition="'$(Snapshot)' == ''">
+    <Error Text="Use tools/Test-Bindings.ps1 with a verified private snapshot." />
+  </Target>
+</Project>

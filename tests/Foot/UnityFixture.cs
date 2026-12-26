@@ -1,0 +1,228 @@
+// Minimal reflection fixtures shared by the foot and loader-callback suites.
+// This is simulated geometry. It tests calls and cleanup, not real Unity or IL2CPP.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HillCrew.V1;
+
+namespace UnityEngine
+{
+    public enum PrimitiveType { Cube, Sphere }
+    public enum QueryTriggerInteraction { Ignore, Collide }
+    public readonly record struct Vector3(float x,float y,float z);
+    public readonly record struct Vector2(float x,float y);
+    public readonly record struct Quaternion(float x,float y,float z,float w);
+    public readonly record struct Color(float r,float g,float b,float a);
+    public readonly record struct RaycastHit(Vector3 point, Vector3 normal,object rigidbody);
+    public static class LayerMask
+    {
+        public static int NameToLayer(string name) => name=="Water" ? 4 : -1;
+    }
+    public static partial class Physics
+    {
+        public static float Depth;
+        public static bool Obstacle,Submerged,MovingFloor;
+        public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit,
+            float distance, int mask, QueryTriggerInteraction triggers)
+        {
+            bool river=mask==16 && triggers==QueryTriggerInteraction.Collide;
+            var point=new Vector3(origin.x,river ? Depth : 0,origin.z);
+            hit=new RaycastHit(point,new Vector3(0,1,0),MovingFloor ? new object() : null);
+            return (river ? Depth>0 : triggers==QueryTriggerInteraction.Ignore && (mask&20)==0) &&
+                direction.y==-1 && origin.y-point.y>=0 && origin.y-point.y<distance;
+        }
+        public static bool CheckCapsule(Vector3 from,Vector3 to,float radius,int mask,QueryTriggerInteraction triggers)
+            => mask==16 ? Submerged : Obstacle || from.y<radius || to.y<from.y;
+    }
+    public class Object
+    {
+        public bool Dead;
+        public static implicit operator bool(Object obj) => obj!=null && !obj.Dead;
+        public static void Destroy(Object obj)
+        {
+            if (obj is GameObject go)
+                foreach (var child in go.transform.Children) Destroy(child);
+            obj.Dead=true;
+        }
+    }
+    public class Component : Object { public GameObject owner; }
+    public class Collider : Component { public bool enabled=true; }
+    public class Renderer : Component
+    {
+        public Material material=new();
+        public Material sharedMaterial;
+    }
+    public partial class Material : Object { public Color color; }
+    public class Transform
+    {
+        public GameObject owner;
+        public Vector3 position,localScale,eulerAngles;
+        public Quaternion rotation;
+        public readonly List<GameObject> Children=new();
+        public void SetParent(Transform parent,bool world) => parent.Children.Add(owner);
+        public void SetPositionAndRotation(Vector3 point,Quaternion turn) { position=point; rotation=turn; }
+    }
+    public class CharacterController : Component
+    {
+        public float height,radius,skinWidth,stepOffset,slopeLimit,minMoveDistance;
+        public Vector3 center;
+        public void Move(Vector3 delta)
+        {
+            var p=owner.transform.position;
+            owner.transform.position=new Vector3(p.x+delta.x,p.y+delta.y,p.z+delta.z);
+        }
+    }
+    public class GameObject : Object
+    {
+        public static readonly List<GameObject> All=new();
+        public static bool FailRender;
+        public int layer;
+        public readonly string Name;
+        public bool active=true;
+        public Transform transform=new();
+        public List<Component> Components=new();
+        public GameObject(string name)
+        {
+            Name=name;
+            transform.owner=this;
+            All.Add(this);
+        }
+        public static GameObject CreatePrimitive(PrimitiveType kind)
+        {
+            var item=new GameObject(kind.ToString());
+            item.AddComponent(typeof(Collider));
+            if(!FailRender) item.AddComponent(typeof(Renderer));
+            return item;
+        }
+        public Component AddComponent(Type type)
+        {
+            var c=(Component)Activator.CreateInstance(type);
+            c.owner=this;
+            Components.Add(c);
+            return c;
+        }
+        public Component GetComponent(Type type) => Components.FirstOrDefault(c=>type.IsInstanceOfType(c));
+        public void SetActive(bool value) => active=value;
+    }
+    public class Camera
+    {
+        public static Camera main=new();
+        public Transform transform=new();
+    }
+}
+
+namespace UnityEngine.InputSystem
+{
+    public class Button { public bool isPressed; }
+    public class Stick
+    {
+        public Vector2 Value;
+        public Vector2 ReadValue() => Value;
+    }
+    public partial class Keyboard
+    {
+        public static Keyboard current=new();
+        public Button aKey=new(),dKey=new(),sKey=new(),wKey=new(),leftShiftKey=new();
+    }
+    public class Gamepad
+    {
+        public static Gamepad current=new();
+        public Button leftStickButton=new();
+        public Stick leftStick=new();
+    }
+}
+
+#if !CREW_LOADER_TEST
+namespace HillCrew.Foot.Tests
+{
+    using UnityEngine;
+    using UnityEngine.InputSystem;
+
+    public static partial class Program
+    {
+        private static void AdapterTests()
+        {
+            var bus=new Bus();
+            bus.SetPlayer(0,true);
+            var vehicle=new GameObject("fixture");
+            vehicle.transform.position=new Vector3(0,.55f,0);
+            vehicle.transform.eulerAngles=new Vector3(0,90,0);
+            bus.Lookup=truck=>truck==T1 ? vehicle : null;
+            using var port=new UnityFootPort(bus);
+            Test(port.TryLayout(View,out var layout) && layout.Yaw==90,"read vehicle heading");
+            Test(!port.TryLayout(View with {Truck=T2},out _),"unresolved truck");
+            ExitCheck Check() => ExitSolver.Find(View,1,layout,port,out _);
+            Test(Check().Safe && Check().Ground.Z<-1,"reflection ground");
+            Physics.Obstacle=true;
+            Test(!Check().Safe,"reflection capsule blocked");
+            Physics.Obstacle=false;
+            Physics.MovingFloor=true;
+            Test(!Check().Safe,"no standing on vehicles or moving debris");
+            Physics.MovingFloor=false;
+            Physics.Depth=.2f;
+            Test(Check().Safe,"shallow water");
+            Physics.Depth=.8f;
+            Test(!Check().Safe,"deep water");
+            Physics.Depth=0;
+            Physics.Submerged=true;
+            Test(!Check().Safe,"beneath volume");
+            Physics.Submerged=false;
+            Camera.main.transform.eulerAngles=new Vector3(0,90,0);
+            Keyboard.current.wKey.isPressed=true;
+            Keyboard.current.leftShiftKey.isPressed=true;
+            Test(port.ReadAxes()==new WalkAxes(0,1,90,true),"WASD, Shift and camera yaw");
+            Keyboard.current=new Keyboard();
+            Gamepad.current.leftStick.Value=new Vector2(.7f,.5f);
+            Test(port.ReadAxes()==new WalkAxes(.7f,.5f,90,false),"left stick");
+            Gamepad.current=new Gamepad();
+
+            var state=Riding with {Player=0};
+            using var module=new WalkerModule();
+            module.Bind(bus);
+            bus.Emit(View);
+            bus.Emit(state);
+            bus.Emit(new SeatPose(T1,1,View.Position,default));
+            bus.Tick();
+            Test(module.TryGetHuman(0,out var seated) && seated.Seated,"zero player seated");
+            bus.Emit(new V1.Input(ActionKind.Exit,true));
+            Test(bus.Last<ExitCheck>().Safe,"host check");
+            bus.Emit(state with {Mode=Mode.Walking,Seat=-1,Position=bus.Last<ExitCheck>().Ground});
+            Keyboard.current.dKey.isPressed=true;
+            bus.Tick(50);
+            var body=GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.LocalWalker");
+            var control=(CharacterController)body.GetComponent(typeof(CharacterController));
+            Test(control.height==ExitSolver.Height && control.slopeLimit==42 && body.active &&
+                control.radius==ExitSolver.Radius && body.layer==2,"capsule live and configured");
+            Test(bus.Last<LocalPose>().Value.Position.Z<Check().Ground.Z,"controller motion");
+            var root=GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0");
+            var children=root.transform.Children;
+            Test(root.active && children.Count==seated.Pieces.Length && children.All(item=>
+                item.GetComponent(typeof(Collider)) is Collider col && !col.enabled && col.Dead),
+                "all original meshes, no model collisions");
+            var colors=children.Select(c=>((Renderer)c.GetComponent(typeof(Renderer))).sharedMaterial).Distinct().ToArray();
+            Test(colors.Length>=6 && colors.Length<children.Count,"materials shared");
+            var glove=children.Last().transform.position;
+            Test(bus.Last<Hand>().World==new Vec(glove.x,glove.y,glove.z),"rendered glove matches bus");
+            int allocated=GameObject.All.Count;
+            bus.Tick();
+            Test(GameObject.All.Count==allocated,"render reuse");
+            bus.Emit(state);
+            Test(!body.active && body.Dead && root.Dead && colors.All(c=>c.Dead),"boarding cleanup");
+            bus.Tick();
+            module.Dispose();
+            Test(GameObject.All.All(o=>o==vehicle || o.Dead),"no remaining display objects");
+
+            var rig=new HumanRig(2);
+            rig.Walk(new Pose(2,default,0,0,false),.1f);
+            GameObject.FailRender=true;
+            bool fault=false;
+            try { port.Show(rig); } catch (MissingMemberException) { fault=true; }
+            GameObject.FailRender=false;
+            Test(fault && GameObject.All.All(o=>o==vehicle || o.Dead),"failed spawn rolls back pieces");
+            port.Show(rig);
+            port.Dispose();
+            Test(GameObject.All.All(o=>o==vehicle || o.Dead),"recovery and final cleanup");
+        }
+    }
+}
+#endif

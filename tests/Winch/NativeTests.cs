@@ -1,0 +1,201 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HillCrew.Host;
+using HillCrew.Net;
+using HillCrew.V1;
+using HillCrew.Winch;
+using UnityEngine;
+
+// Type name only. The adapter builds a fresh aim vector via Host.Live at runtime.
+namespace UnityEngine
+{
+    internal readonly record struct Vector3(float x, float y, float z);
+}
+
+namespace HillCrew.Tests.Winch
+{
+    internal static partial class Program
+    {
+        private readonly record struct Flag(bool State)
+        {
+            public static implicit operator bool(Flag value) => value.State;
+        }
+
+        private sealed record Transform(Vector3 position);
+        private readonly record struct Compressed(float X, float Y, float Z);
+        private sealed record Anchor(Vector3 Position, bool IsRigidbody = false)
+        {
+            public object? Collider { get; set; } = new();
+        }
+
+        private sealed class SystemProjection
+        {
+            public bool WinchIsAttached;
+            public float RopeLength = 10;
+            public float MaxRopeLength = 20;
+            public float MaxWinchRange = 30;
+            public float NormalizedTension { get; set; } = .3f;
+            public Flag IsStalled = new(false), IsSlipping = new(true);
+            public Compressed WinchAttachPointInCar = new(0,1,0), WinchAnchorPoint = new(0,1,8);
+            public Transform[] CarWinchPoints = { new(new(0,1,0)), new(new(0,1,-2)) };
+            public List<Anchor> WorldAnchorPoints = new() { new(new(0,1,8)) };
+            public bool InRange = true;
+            public int Refreshes, Selected, Committed, Detached;
+            public int UpdatePotentialAnchorPoints(Transform socket, bool stock, Vector3 forward)
+            {
+                if (socket == CarWinchPoints[0] && !stock && forward == new Vector3(0,0,1)) Refreshes++;
+                return 0;
+            }
+            public bool IsAnchorInRange(Anchor anchor, Vector3 origin) =>
+                InRange && WorldAnchorPoints.Contains(anchor) && origin == CarWinchPoints[0].position;
+            public void SelectCarWinchPoint(Transform socket)
+            {
+                Check(socket == CarWinchPoints[0], "one-based stock slot");
+                Selected++;
+            }
+            public void SelectWorldWinchPoint(Anchor anchor, Transform socket)
+            {
+                Check(Selected == Committed + 1 && socket == CarWinchPoints[0] &&
+                    ReferenceEquals(anchor,WorldAnchorPoints[0]), "owner-local transform and exact native candidate");
+                Committed++;
+            }
+            public void DetachOwnWinch() => Detached++;
+        }
+
+        private struct Bits
+        {
+            public int Word;
+            public bool IsSet(int bit) => (Word & 1 << bit) != 0;
+            public void Set(int bit, bool value)
+            {
+                if (value) Word |= 1 << bit;
+                else Word &= ~(1 << bit);
+            }
+        }
+
+        // Synthetic non-contiguous enum values exercise name-based mapping.
+        private struct NetworkInputData
+        {
+            public enum VehicleButtons { AttachAndPullWinch = 13, ExtendWinch = 24, ReleaseWinch = 2 }
+            public Bits Buttons;
+            public float Steering, Throttle;
+        }
+
+        private static void NativeTests()
+        {
+            var system = new SystemProjection();
+            var port = new NativeWinchPort(t => t == T1 ? system : null);
+            Check(!port.TryRead(T2, out _), "unresolved truck");
+            Check(port.TryRead(T1, out var start) && start == free, "native detached");
+            Check(!port.TryClip(T1,tree with { Socket = 0 }) && !port.TryClip(T1,tree with { Socket = 3 }),
+                "invalid sockets");
+            Check(!port.TryClip(T1,tree with { World = new Vec(float.NaN,0,0) }), "invalid coordinates");
+            Check(!port.TryClip(T1,tree with { World = new Vec(0,1,9) }), "no tree substitution");
+            system.WorldAnchorPoints.Add(new(new(0,1,8.15f)));
+            Check(!port.TryClip(T1,tree),"ambiguous trees");
+            system.WorldAnchorPoints.RemoveAt(1);
+            system.WorldAnchorPoints[0] = new(new(0,1,8),true);
+            Check(!port.TryClip(T1,tree), "dynamic body refused");
+            system.WorldAnchorPoints[0] = new(new(0,1,8));
+            system.WorldAnchorPoints[0].Collider = null;
+            Check(!port.TryClip(T1,tree), "despawned tree collider");
+            system.WorldAnchorPoints[0].Collider = new();
+            system.InRange = false;
+            Check(!port.TryClip(T1,tree), "stock range rejected");
+            system.InRange = true;
+            system.MaxRopeLength = 6;
+            Check(!port.TryClip(T1,tree),"rope limit rejected");
+            system.MaxRopeLength = float.NaN;
+            Check(!port.TryClip(T1,tree),"invalid rope limit cannot fall through to vehicle range");
+            system.MaxRopeLength = 0;
+            system.MaxWinchRange = 0;
+            Check(!port.TryClip(T1,tree),"zero range without other limits");
+            system.MaxWinchRange = 30;
+            Check(Live.FreeWinchRange(system) == 30, "unspooled rope uses configured stock range");
+            system.MaxRopeLength = 20;
+            var ground = tree with { Kind = TargetKind.Portable, ObjectId = 15 };
+            Check(!port.TryClip(T1,ground), "unknown portable identity");
+            var other = new NativeWinchPort(_ => system, _ => 16);
+            Check(!other.TryClip(T1,ground) && !other.TryClip(T1,tree), "portable cannot impersonate tree or another anchor");
+            Check(system.Selected == 0 && system.Committed == 0, "rejections made no selections");
+            system.MaxRopeLength = 0;
+            Check(port.TryClip(T1,tree) && system.Refreshes > 0 && system.Committed == 1, "ordered selection with unit fallback and zero new entries");
+            system.MaxRopeLength = 20;
+            Check(port.TryRead(T1,out var stillFree) && stillFree == free, "no invented confirmation");
+            system.WinchIsAttached = true;
+            Check(port.TryRead(T1,out var loaded) && loaded.Cable != 0 && loaded.Attached && loaded.Slipping &&
+                !loaded.Stalled && loaded.LengthM == 10 && loaded.NormalizedTension == .3f, "native readback including flags");
+            Check(!port.TryClip(T1,tree), "no double clip");
+            system.RopeLength = 9;
+            Check(port.TryRead(T1,out var moving) && moving == loaded with { LengthM = 9 }, "motion retains identity");
+            system.WinchAnchorPoint = new(0,1,10);
+            Check(!port.TryDetach(T1,loaded.Cable) && system.Detached == 0, "changed endpoint prevents stale release");
+            Check(port.TryRead(T1,out var replaced) && replaced.Cable != loaded.Cable, "changed endpoint new identity");
+            Check(port.TryDetach(T1,replaced.Cable) && system.Detached == 1, "release requested");
+            Check(port.TryRead(T1,out var pending) && pending == replaced, "await stock release");
+            system.WinchIsAttached = false;
+            Check(port.TryRead(T1,out var detached) && detached == free, "real detached state");
+            system.WinchIsAttached = true;
+            Check(port.TryRead(T1,out var later) && later.Cable != replaced.Cable, "same endpoint after detach new ID");
+            system.NormalizedTension = float.PositiveInfinity;
+            Check(!port.TryRead(T1,out _), "invalid load refused");
+            system.NormalizedTension = .4f;
+            Check(port.TryRead(T1,out var recovered) && recovered.Cable != later.Cable, "read gap retires cable identity");
+
+            using var driver = new Peer(1,port);
+            Control ctrl = new(T1,recovered.Cable,13,2);
+            driver.Bus.Emit(ctrl);
+            driver.Bus.Emit(new DriveWinch(T1,recovered.Cable,13,Direction.In,1400));
+            var input = new NetworkInputData { Steering = -.7f, Throttle = .9f, Buttons = new Bits { Word = 0x201 } };
+            NetworkInputData Merge(NetworkInputData sample)
+            {
+                object boxed = sample;
+                driver.D.MergeNative(T1,boxed,1050);
+                return (NetworkInputData)boxed;
+            }
+            var merged = Merge(input);
+            Check(merged.Buttons.Word == (0x201 | 1 << 13) && merged.Steering == -.7f && merged.Throttle == .9f,
+                "native struct retains driver axes and unrelated bits");
+            driver.Bus.Emit(new DriveWinch(T1,recovered.Cable,13,Direction.Out,1500));
+            Check(Merge(input).Buttons.Word == (0x201 | 1 << 24), "extend projected by name");
+            var releaseSample = input;
+            releaseSample.Buttons.Set(2,true);
+            Check(Merge(releaseSample).Buttons.Word == 0x205 && driver.Sent.Last().Kind == ActionKind.Revoke,
+                "stock ReleaseWinch overrides");
+            driver.Bus.Emit(ctrl with { Grant = 14 });
+            driver.Bus.Emit(new DriveWinch(T1,recovered.Cable,14,Direction.In,1500));
+            driver.D.MergeNative(T1,new object(),1100);
+            Check(driver.Sent.Last().Ref == 14 && Merge(input).Buttons.Word == 0x201, "unknown buttons revert to driver");
+            driver.Bus.Emit(ctrl with { Grant = 15 });
+            driver.Bus.Emit(new DriveWinch(T1,recovered.Cable,15,Direction.In,1500));
+            system.WinchIsAttached = false;
+            Check(Merge(input).Buttons.Word == 0x201 && driver.Sent.Last().Ref == 15, "loss between frame and tick");
+            SoloReturn();
+        }
+
+        private static void SoloReturn()
+        {
+            var port = new Port();
+            using var bus = new CrewBus(new Frame(1,1,true,1000,0));
+            bus.Register<IWinchPort>(port);
+            using var net = new NetworkModule();
+            using var d = new WinchModule();
+            net.Bind(bus);
+            d.Bind(bus);
+            CrewState current = default;
+            bus.On<CrewState>(s => current = s);
+            bus.Emit(new TruckView(T1,1,default,0));
+            bus.Advance(bus.Current);
+            bus.Emit(new ExitCheck(T1,0,true,new Vec(1,0,0)));
+            bus.Emit(new Intent(ActionKind.Exit,T1));
+            Check(current.Mode == Mode.Walking, "solo on foot");
+            bus.Emit(new Input(ActionKind.RequestControl,true));
+            bus.Emit(new Input(ActionKind.ReelIn,true));
+            Check(d.MergeInput(T1,7,default,1001) == pull, "solo operation");
+            bus.Emit(new Intent(ActionKind.ReturnHome,T1));
+            Check(current.Mode == Mode.Driving && d.MergeInput(T1,7,default,1002) == default &&
+                d.MergeInput(T1,7,pay,1003) == pay && port.Releases == 0, "solo re-entry, attached and stock controls restored");
+        }
+    }
+}

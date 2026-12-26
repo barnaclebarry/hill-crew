@@ -1,0 +1,42 @@
+# Winch control and verification
+
+## Offline replay
+
+From a checkout with the shared .NET 6 SDK, run the following in PowerShell.
+
+```powershell
+$sdk = Join-Path (git rev-parse --path-format=absolute --git-common-dir) 'crew-tools/dotnet/dotnet.exe'
+$env:DOTNET_CLI_HOME = Join-Path $PWD 'artifacts/cli'
+$env:NUGET_PACKAGES = Join-Path $PWD 'artifacts/packages'
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+& $sdk run --project tests/Winch/WinchTests.csproj -c Release -p:UseSharedCompilation=false
+```
+
+A local `dotnet` with the .NET 6 SDK also works. The project has no external package dependencies. The combined `./Build.ps1 -Mode All` includes this replay and also requires the pinned loader references.
+
+The winch suite runs with simulated driver and operator roles. See the release record for the current counts.
+
+| Test | Observed result |
+| --- | --- |
+| NetworkReplay, P1 host driving, P2 operating | Last command at driver time 1000 ms. The dropped stop left pull active at 1399 ms and neutral at 1400 ms. The cable stayed attached. |
+| NetworkReplay, P2 guest driving, P1 operating | Last command at driver time 71000 ms. Pull remained active at 71399 ms and went neutral at 71400 ms. The cable stayed attached. |
+| Both paired runs | A new grant and fresh press sustained payout for 625 ms via 125 ms refreshes. Explicit stop retained the line. The operator saw stall and load, then the driver issued one release and both observed detachment. |
+| MotorTests and ModuleTests | Opposed controls, a held button across detach, driver override, focus, timeout, disconnect revocation, invalid truck generations, a missing port read, stale grants, rejected clips, reset and disposal. |
+| NativeTests | Managed stand-ins for stock selection, rope length, load, stall and slip. A boxed input sample retained independent steering, throttle and unrelated button bits. Solo re-entry restored driver input with the cable attached. |
+
+## Integration
+
+1. The coordinator registers the fresh outgoing input callback. Call `WinchModule.MergeNative(Truck truck, object networkInputData, long nowMs)` on the local driver only. For a value type, box the sample once and copy the modified box back before submitting it. Skip resimulation. Do not feed a previous merged sample back as the next original.
+2. `WinchModule.Bind` looks up an optional `IWinchPort` through `IServiceProvider`. The default uses `Host.Live` and `crew.FindTruck` to resolve `Il2Cpp.VehicleWinchSystem`. Custom input adapters can project the three button bits through `MergeInput(truck, liveCable, original, nowMs)` using a current owner read. Use the same local monotonic clock as `Frame.NowMs`.
+3. Send semantic press and release events. Request control on the occupied truck or, when walking, the last rigged truck or nearest attached cable. The network module handles permission and relays commands. The winch module refreshes held directions every 125 ms. Opposite directions stop movement until both controls are released. A separate Detach press requests unclipping. A stock winch action takes precedence and revokes delegation. A conflicting combined attach/pull input must be released before a fresh press.
+4. Call `Suspend()` on menu or focus loss and `Resume()` after recovery. A reset clears session state. Set `WinchModule.Diagnostics = true` during a short isolated test for per-sample button projection and owner readback logs. The module reports an unconfirmed selection or release after two seconds. It never retries an operation automatically.
+
+## Live verification still open
+
+The [offline API check](../../sprint/VERIFICATION.md) now covers build `27598189`. The remaining checks need an [isolated playtest](../../sprint/PLAYTEST.md).
+
+- Verify the game reaches the outgoing callback for both keyboard/controller and wheel. Compare a stock run with an approved operator. Log driver tick, original buttons, merged buttons, rope length, load, stall and slip. Verify the input owner and state authority agree.
+- Verify socket numbering, the range test, stock selection order and whether the game requires the manual selection UI. The third argument to `UpdatePotentialAnchorPoints` is the camera direction. Owner matching uses a 0.2 m tolerance and the driver's current candidate list.
+- Verify endpoint projection for the local socket and fixed anchor. An observable endpoint change, detachment or read failure invalidates the cable identity. A detach and reattach to identical endpoints entirely between samples can be indistinguishable. Moving vehicle targets are outside this first loop.
+- Confirm `DetachOwnWinch` under load stays released on both machines. Test driver override, dropped stop, interrupted menus, re-entry and disconnection. Confirm the stock attach/pull action never grabs another target on release.
+- Test an existing stock portable anchor. Both peers must observe the same network ID before attachment. Verify driver refusal after replacement or invalidation. Leave direct placement disabled. If stock selection or delegated input fails, use normal driver winching and record the result.

@@ -1,0 +1,207 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HillCrew.Host;
+using HillCrew.V1;
+using HillCrew.Seats;
+using Il2Cpp;
+using UnityEngine;
+
+// Projections represent the adapter's assumptions. No loader or game references are used here.
+namespace UnityEngine
+{
+    public class Object
+    {
+        public bool Destroyed { get; private set; }
+        public static implicit operator bool(Object? value) => value is { Destroyed: false };
+        public static void Destroy(Object value) => value.Destroyed = true;
+    }
+
+    public readonly record struct Vector3(float x, float y, float z);
+
+    public sealed class Transform : Object
+    {
+        public Vector3 position { get; set; }
+        public Vector3 eulerAngles { get; set; }
+    }
+
+    public sealed class GameObject : Object
+    {
+        public Transform transform { get; } = new();
+        public static GameObject? Last { get; private set; }
+        public GameObject(string name) => Last = this;
+    }
+}
+
+namespace Il2Cpp
+{
+    public sealed class VehicleInput : UnityEngine.Object
+    {
+        public enum Brake { Disengaged, AutoHandbrake, Engaged, ExternallyEngaged, Unknown }
+        public Brake handbrakeState { get; set; } = Brake.AutoHandbrake;
+        public bool Fail;
+        public int Parks;
+        private void EngageExternalHandbrake()
+        {
+            Parks++;
+            if (!Fail) handbrakeState = Brake.ExternallyEngaged;
+        }
+    }
+
+    public sealed class CameraFollowUpdater : UnityEngine.Object
+    {
+        public static CameraFollowUpdater? ActiveCameraUpdater { get; set; }
+        public Transform? parent { get; set; } = new();
+        public int Overrides;
+        public void Debug_OverrideVehicleToTrack(Transform value)
+        {
+            parent = value;
+            Overrides++;
+        }
+    }
+
+    public static class GameInput
+    {
+        public sealed class NativeToken { }
+        public enum Map { Default, UIWithCameraZoomAndOrbit }
+        public static HashSet<NativeToken> Maps { get; } = new();
+        public static bool Active = true;
+        public static bool IsMapActive(Map map) => Active && map == Map.UIWithCameraZoomAndOrbit;
+        public static NativeToken PushMap(Map map, int priority = 17)
+        {
+            if (map != Map.UIWithCameraZoomAndOrbit || priority != 0) throw new Exception("Map or priority");
+            var token = new NativeToken();
+            Maps.Add(token);
+            return token;
+        }
+        public static bool PopMap(NativeToken token) => Maps.Remove(token);
+    }
+
+    public sealed class Player
+    {
+        public VehicleInput vehicleInput { get; } = new();
+        public CameraFollowUpdater cameraFollowUpdater { get; } = new();
+    }
+
+    public sealed class Vehicle : UnityEngine.Object
+    {
+        public Player CachedFusionPlayer { get; } = new();
+        public Transform transform { get; } = new();
+    }
+}
+
+internal static partial class Spec
+{
+    private static void Projection()
+    {
+        using var bus = new CrewBus(new(3, 2, false, 0, .02f));
+        var target = new Vehicle();
+        var home = new Vehicle();
+        var original = home.CachedFusionPlayer;
+        var camera = original.cameraFollowUpdater;
+        CameraFollowUpdater.ActiveCameraUpdater = camera;
+        var savedCamera = camera.parent;
+        var brakes = original.vehicleInput;
+        var baseline = new GameInput.NativeToken();
+        GameInput.Maps.Add(baseline);
+        using var module = new SeatModule();
+        module.Bind(bus); // No explicit ISeatPort registration.
+        bus.Track(T1, target);
+        bus.Track(T2, home);
+        bus.Emit(Truck1);
+        bus.Emit(Truck2);
+        bus.Emit(Drive);
+        var poses = new List<SeatPose>();
+        var requests = new List<Intent>();
+        bus.On<SeatPose>(poses.Add);
+        bus.On<Intent>(requests.Add);
+        bus.Emit(Walk);
+        var anchor = GameObject.Last;
+        Check(anchor != null && camera.parent == anchor.transform &&
+            GameInput.Maps.Count == 2 && brakes.handbrakeState == VehicleInput.Brake.ExternallyEngaged,
+            "Late-bound exit retargets and parks the home car");
+        bus.Emit(new CameraTarget(new(2, 3, 4), 70));
+        Check(camera.parent!.position == new Vector3(2, 3, 4) &&
+            camera.parent.eulerAngles == new Vector3(0, 70, 0) && camera.Overrides == 1,
+            "Move the same walker anchor without reapplying the override");
+        bus.Emit(Ride);
+        target.transform.position = new Vector3(88, 4, 7);
+        target.transform.eulerAngles = new Vector3(0, 90, 0);
+        bus.Advance(bus.Current with { NowMs = 50 });
+        var pose = poses.Single(s => s.Seat == 1);
+        Check(camera.parent == target.transform && MathF.Abs(pose.World.X - 88.25f) < .001f &&
+            MathF.Abs(pose.World.Z - 6.57f) < .001f, "Live projection reads rendered pose");
+        Check(brakes.Parks == 1 && target.CachedFusionPlayer.vehicleInput.Parks == 0 &&
+            target.CachedFusionPlayer.cameraFollowUpdater.Overrides == 0, "Never change remote input or camera");
+        brakes.handbrakeState = VehicleInput.Brake.Disengaged;
+        bus.Advance(bus.Current with { NowMs = 249 });
+        Check(brakes.Parks == 1, "Limit native brake checks");
+        GameInput.Active = false;
+        bus.Advance(bus.Current with { NowMs = 250 });
+        Check(brakes.Parks == 2 && brakes.handbrakeState == VehicleInput.Brake.ExternallyEngaged &&
+            GameInput.Maps.Count == 2 && requests.Count == 0, "Repark only home without replacing a covered map");
+        GameInput.Active = true;
+        bus.Emit(Walk);
+        Check(GameObject.Last == anchor && camera.parent == anchor!.transform, "Reuse walker target across a trip");
+        bus.Emit(Drive);
+        Check(anchor!.Destroyed && camera.parent == savedCamera && brakes.handbrakeState == VehicleInput.Brake.AutoHandbrake &&
+            GameInput.Maps.SetEquals(new[] { baseline }), "Restore native target, map identity and exact brake");
+
+        camera.parent = null;
+        bus.Emit(Walk);
+        Check(requests.Count == 1 && GameInput.Maps.Count == 1 && brakes.Parks == 2,
+            "Missing original camera cannot activate any native input changes");
+        bus.Emit(Drive);
+        camera.parent = savedCamera;
+        brakes.handbrakeState = VehicleInput.Brake.Unknown;
+        bus.Emit(Walk);
+        Check(requests.Count == 2 && GameInput.Maps.Count == 1 && brakes.Parks == 2, "Reject unknown brake mode");
+        bus.Emit(Drive);
+        brakes.handbrakeState = VehicleInput.Brake.Engaged;
+        brakes.Fail = true;
+        bus.Emit(Ride);
+        Check(requests.Count == 3 && GameInput.Maps.Count == 1 && camera.parent == savedCamera &&
+            brakes.handbrakeState == VehicleInput.Brake.Engaged, "Unconfirmed brake rolls back the native map");
+        bus.Emit(Drive);
+        brakes.Fail = false;
+        bus.Emit(Ride with { Home = T1, Current = T2 });
+        Check(requests.Count == 4 && target.CachedFusionPlayer.vehicleInput.Parks == 0,
+            "Mismatched local home cannot brake the other player's vehicle");
+        bus.Emit(Drive);
+        GameInput.Active = false;
+        bus.Emit(Ride);
+        Check(requests.Count == 5 && GameInput.Maps.Count == 1 && camera.parent == savedCamera,
+            "Inactive orbit map blocks boarding and pops the exact token");
+        GameInput.Active = true;
+        bus.Emit(Drive);
+        bus.Emit(Ride);
+        UnityEngine.Object.Destroy(target);
+        bus.Advance(bus.Current with { NowMs = 500 });
+        bus.Advance(bus.Current with { NowMs = 750 });
+        Check(requests.Count == 6 && requests.Last() == new Intent(ActionKind.ReturnHome, T2) &&
+            GameInput.Maps.Count == 1 && camera.parent == savedCamera,
+            "Destroyed truck still in roster triggers one recovery and releases native controls");
+        bus.Emit(Drive);
+        target = new Vehicle();
+        bus.Track(T1, target);
+        bus.Emit(Ride);
+        brakes.Fail = true;
+        brakes.handbrakeState = VehicleInput.Brake.Disengaged;
+        bus.Advance(bus.Current with { NowMs = 1000 });
+        Check(requests.Count == 7 && GameInput.Maps.Count == 1 && brakes.handbrakeState == VehicleInput.Brake.Engaged,
+            "Losing the parking brake during travel cancels the ride when re-engagement fails");
+        brakes.Fail = false;
+        bus.Emit(Drive);
+        bus.Emit(Ride);
+        var replacement = new Vehicle();
+        replacement.CachedFusionPlayer.vehicleInput.handbrakeState = VehicleInput.Brake.Disengaged;
+        bus.Track(T2, replacement);
+        bus.Emit(Drive);
+        Check(replacement.CachedFusionPlayer.vehicleInput.handbrakeState == VehicleInput.Brake.Disengaged &&
+            GameInput.Maps.SetEquals(new[] { baseline }) && camera.parent == savedCamera,
+            "Even same-key replacement is protected and other resources released");
+        GameInput.Maps.Remove(baseline);
+        CameraFollowUpdater.ActiveCameraUpdater = null;
+    }
+}

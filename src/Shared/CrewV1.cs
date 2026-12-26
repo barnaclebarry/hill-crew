@@ -1,0 +1,67 @@
+// Shared boundary for parallel branches. Data only. No game, loader or network dependencies.
+// Compile into the single plugin. A owns changes. B chooses the wire encoding separately.
+using System;
+
+namespace HillCrew.V1
+{
+    public enum Mode { Driving, Walking, Riding }
+    public enum ActionKind
+    {
+        Exit, Board, Approve, Deny, ReturnHome, TakeHook, CancelHook, Clip, Plant,
+        RequestControl, ReelIn, PayOut, Stop, Detach, Revoke
+    }
+    public enum TargetKind { None, Tree, Portable, Ground }
+    public enum Direction { Neutral, In, Out }
+
+    // IDs are per session. Zero generation is invalid. Never send Unity references.
+    public readonly record struct Truck(uint NetworkId, uint Generation);
+    public readonly record struct Vec(float X, float Y, float Z);
+    public readonly record struct Target(int Socket, TargetKind Kind, Vec World, uint ObjectId = 0);
+
+    // A publishes local frame/reset events. Never transmit these objects.
+    public readonly record struct Frame(uint Epoch, int Me, bool IsHost, long NowMs, float DeltaSeconds);
+    public readonly record struct Reset(uint Epoch, string Reason);
+    public readonly record struct Input(ActionKind Kind, bool Held);
+    public readonly record struct TruckView(Truck Truck, int Driver, Vec Position, float SpeedMps);
+    public readonly record struct TruckLost(Truck Truck);
+    public readonly record struct Hand(int Player, Vec World);
+    public readonly record struct CameraTarget(Vec World, float Yaw);
+    public readonly record struct SeatPose(Truck Truck, int Seat, Vec World, Vec EulerDegrees);
+    public readonly record struct ExitCheck(Truck Truck, int Seat, bool Safe, Vec Ground);
+
+    // Caller submits an intent. B assigns sender and sequence from the local context / transport.
+    // Ref is the pending request ID for Approve/Deny or current grant ID for motor commands.
+    public readonly record struct Intent(ActionKind Kind, Truck Truck, int Seat = 0,
+        Target Target = default, uint Ref = 0, uint Cable = 0);
+    public readonly record struct Request(uint Epoch, int Sender, uint Sequence, Intent Intent);
+    public readonly record struct Pending(uint Id, Request Request);
+    public readonly record struct Decision(Request Request, bool Accepted, string Reason);
+
+    // Host-approved state, delivered locally by B. Seat 0 = driver, 1 = passenger, -1 = on foot.
+    public readonly record struct CrewState(int Player, Mode Mode, Truck Home, Truck Current,
+        int Seat, Vec Position);
+    public readonly record struct MemberLeft(int Player, Truck Home);
+    public readonly record struct Control(Truck Truck, uint Cable, uint Grant, int Operator);
+    public readonly record struct DriveWinch(Truck Truck, uint Cable, uint Grant, Direction Direction,
+        long ExpiresLocalMs);
+    public readonly record struct Pose(int Player, Vec Position, float Yaw, float SpeedMps, bool Carrying);
+    public readonly record struct LocalPose(Pose Value);
+    public readonly record struct RemotePose(Pose Value);
+    public readonly record struct WinchReadback(Truck Truck, uint Cable, bool Attached, float LengthM,
+        float NormalizedTension, bool Stalled, bool Slipping);
+
+    // One in-process bus per plugin instance. Subscribe in Bind, dispose on plugin unload.
+    // A queues callbacks onto the game thread. Unity objects are resolved locally by Truck key.
+    public interface ICrew
+    {
+        Frame Current { get; }
+        IDisposable On<T>(Action<T> callback);
+        void Emit<T>(T message);
+        object FindTruck(Truck truck); // Local VehicleBase or null when missing
+        void Report(string component, string message);
+    }
+    public interface IModule : IDisposable
+    {
+        void Bind(ICrew crew);
+    }
+}

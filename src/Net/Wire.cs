@@ -1,0 +1,107 @@
+#nullable enable
+using System;
+using System.IO;
+using HillCrew.V1;
+
+namespace HillCrew.Net;
+
+// Fixed message whitelist. All lengths and reads are bounded before decoding.
+// Do not serialize local references or local monotonic clock values.
+internal static class Wire
+{
+    public const byte Version = 4;
+    public const int MaxBytes = 256;
+    internal enum Phase : byte { Challenge, Reply, Ready, Probe, KeepAlive }
+    internal readonly record struct Hello(Phase Phase, long Token = 0);
+    // A consistency check can retire an exact grant. It never grants or renews control.
+    internal readonly record struct Audit(Control Expected, bool Retired = false);
+    private enum Tag : byte { Hello, Request, Pending, Decision, State, Control, Motor, Cable, Pose, Left, Audit }
+    internal readonly record struct Packet(uint Epoch, long Session, uint Sequence, object Value);
+
+    public static byte[] Encode(Packet packet)
+    {
+        using var stream = new MemoryStream(96);
+        using var w = new BinaryWriter(stream);
+        void TruckId(Truck key) { w.Write(key.NetworkId); w.Write(key.Generation); }
+        void Point(Vec p) { w.Write(p.X); w.Write(p.Y); w.Write(p.Z); }
+        void Permission(Control c)
+        {
+            TruckId(c.Truck); w.Write(c.Cable); w.Write(c.Grant); w.Write(c.Operator);
+        }
+        void RequestData(Request r)
+        {
+            var i = r.Intent;
+            w.Write(r.Sender); w.Write(r.Sequence); w.Write((byte)i.Kind);
+            TruckId(i.Truck); w.Write(i.Seat); w.Write(i.Target.Socket); w.Write((byte)i.Target.Kind);
+            Point(i.Target.World); w.Write(i.Target.ObjectId); w.Write(i.Ref); w.Write(i.Cable);
+        }
+
+        w.Write(Version); w.Write(packet.Epoch); w.Write(packet.Session); w.Write(packet.Sequence);
+        switch (packet.Value)
+        {
+            case Hello hello: w.Write((byte)Tag.Hello); w.Write((byte)hello.Phase); w.Write(hello.Token); break;
+            case Request r: w.Write((byte)Tag.Request); RequestData(r); break;
+            case Pending p: w.Write((byte)Tag.Pending); w.Write(p.Id); RequestData(p.Request); break;
+            case Decision d:
+                w.Write((byte)Tag.Decision); RequestData(d.Request); w.Write(d.Accepted); w.Write(d.Reason); break;
+            case CrewState s:
+                w.Write((byte)Tag.State); w.Write(s.Player); w.Write((byte)s.Mode); TruckId(s.Home);
+                TruckId(s.Current); w.Write(s.Seat); Point(s.Position); break;
+            case MemberLeft left: w.Write((byte)Tag.Left); w.Write(left.Player); TruckId(left.Home); break;
+            case Control c: w.Write((byte)Tag.Control); Permission(c); break;
+            case Audit a: w.Write((byte)Tag.Audit); Permission(a.Expected); w.Write(a.Retired); break;
+            case DriveWinch m:
+                w.Write((byte)Tag.Motor); TruckId(m.Truck); w.Write(m.Cable); w.Write(m.Grant); w.Write((byte)m.Direction); break;
+            case WinchReadback a:
+                w.Write((byte)Tag.Cable); TruckId(a.Truck); w.Write(a.Cable); w.Write(a.Attached);
+                w.Write(a.LengthM); w.Write(a.NormalizedTension); w.Write(a.Stalled); w.Write(a.Slipping); break;
+            case Pose p:
+                w.Write((byte)Tag.Pose); w.Write(p.Player); Point(p.Position);
+                w.Write(p.Yaw); w.Write(p.SpeedMps); w.Write(p.Carrying); break;
+            default: throw new ArgumentException("Unsupported network message");
+        }
+        if (stream.Length > MaxBytes) throw new ArgumentException("Oversized network message");
+        return stream.ToArray();
+    }
+
+    public static bool TryDecode(byte[] bytes, out Packet packet)
+    {
+        packet = default;
+        if (bytes is not { Length: >= 18 and <= MaxBytes } || bytes[0] != Version) return false;
+        using var rd = new BinaryReader(new MemoryStream(bytes, false));
+        uint UInt() => rd.ReadUInt32();
+        int Int() => rd.ReadInt32();
+        float Float() => rd.ReadSingle();
+        Truck TruckId() => new(UInt(),UInt());
+        Vec Point() => new(Float(),Float(),Float());
+        try
+        {
+            rd.ReadByte();
+            uint epoch = UInt();
+            long session = rd.ReadInt64();
+            uint sequence = UInt();
+            Request RequestData() => new(epoch, Int(), UInt(), new Intent((ActionKind)rd.ReadByte(), TruckId(),
+                Int(), new Target(Int(),(TargetKind)rd.ReadByte(),Point(),UInt()), UInt(), UInt()));
+            Control Permission() => new(TruckId(),UInt(),UInt(),Int());
+            object? value = (Tag)rd.ReadByte() switch
+            {
+                Tag.Hello => new Hello((Phase)rd.ReadByte(),rd.ReadInt64()),
+                Tag.Request => RequestData(),
+                Tag.Pending => new Pending(UInt(), RequestData()),
+                Tag.Decision => new Decision(RequestData(),rd.ReadBoolean(),rd.ReadString()),
+                Tag.State => new CrewState(Int(),(Mode)rd.ReadByte(),TruckId(),TruckId(),Int(),Point()),
+                Tag.Left => new MemberLeft(Int(),TruckId()),
+                Tag.Control => Permission(),
+                Tag.Audit => new Audit(Permission(),rd.ReadBoolean()),
+                Tag.Motor => new DriveWinch(TruckId(),UInt(),UInt(),(Direction)rd.ReadByte(),0),
+                Tag.Cable => new WinchReadback(TruckId(),UInt(),rd.ReadBoolean(),Float(),Float(),rd.ReadBoolean(),rd.ReadBoolean()),
+                Tag.Pose => new Pose(Int(),Point(),Float(),Float(),rd.ReadBoolean()),
+                _ => null
+            };
+            if (value == null || rd.BaseStream.Position != bytes.Length || session == 0 || sequence == 0) return false;
+            packet = new Packet(epoch, session, sequence, value);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or FormatException or ArgumentException) { return false; }
+    }
+}

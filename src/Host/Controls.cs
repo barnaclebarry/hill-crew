@@ -1,0 +1,165 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using HillCrew.V1;
+
+namespace HillCrew.Host;
+
+public sealed class CrewSettings
+{
+    public bool Enabled { get; set; } = true;
+    public bool Multiplayer { get; set; } = true;
+    public bool ShowHints { get; set; } = true;
+    public bool Diagnostics { get; set; }
+    public string Help { get; set; } = "F9";
+    public Dictionary<string, string> Keys { get; set; } = new()
+    {
+        ["Exit"] = "Ctrl+E", ["Board"] = "Ctrl+F", ["ReturnHome"] = "Ctrl+Home",
+        ["Approve"] = "Ctrl+Y", ["Deny"] = "Ctrl+N",
+        ["TakeHook"] = "Ctrl+G", ["CancelHook"] = "Ctrl+B", ["Clip"] = "Ctrl+C", ["Plant"] = "Ctrl+P",
+        ["RequestControl"] = "Ctrl+R", ["ReelIn"] = "[", ["PayOut"] = "]", ["Stop"] = "\\",
+        ["Detach"] = "Ctrl+X", ["Revoke"] = "Ctrl+V"
+    };
+
+    public static CrewSettings Parse(string json)
+    {
+        var settings = JsonSerializer.Deserialize<CrewSettings>(json, new JsonSerializerOptions
+        {
+            ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true, PropertyNameCaseInsensitive = true
+        }) ?? throw new InvalidDataException("Empty HillCrew settings.");
+        var defaults = new CrewSettings().Keys;
+        if (settings.Keys == null) throw new InvalidDataException("Missing Keys.");
+        foreach (var item in settings.Keys)
+        {
+            if (!defaults.ContainsKey(item.Key)) throw new InvalidDataException("Unknown crew action " + item.Key);
+            defaults[item.Key] = item.Value;
+        }
+        settings.Keys = defaults;
+        return settings;
+    }
+
+    public static CrewSettings Read(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory)) return new CrewSettings();
+        var path = Path.Combine(directory, "HillCrew.json");
+        if (!File.Exists(path)) return new CrewSettings();
+        if (new FileInfo(path).Length > 32768) throw new InvalidDataException("HillCrew.json exceeds 32 KiB.");
+        return Parse(File.ReadAllText(path));
+    }
+}
+
+/// <summary>Only edge events leave this class. A held key across focus or menu changes stays inhibited until released.</summary>
+public sealed class ControlRouter
+{
+    private readonly record struct Binding(ActionKind? Action, string Key, bool Ctrl);
+    private readonly Binding[] bindings;
+    private readonly HashSet<Binding> down = new(), inhibited = new();
+    private readonly Action<Input> send;
+    private readonly Action toggle;
+    private bool inactive = true;
+
+    public ControlRouter(CrewSettings settings, Action<Input> send, Action toggle)
+    {
+        this.send = send;
+        this.toggle = toggle;
+        bindings = Enum.GetValues<ActionKind>().Select(a => Resolve(a, settings.Keys[a.ToString()]))
+            .Append(Resolve(null, settings.Help)).ToArray();
+        if (bindings.Select(v => v.Key).Distinct().Count() != bindings.Length)
+            throw new InvalidDataException("Use distinct base keys for Hill Crew actions and help.");
+    }
+
+    private static Binding Resolve(ActionKind? action, string text)
+    {
+        text = text?.Trim() ?? "";
+        bool ctrl = text.StartsWith("Ctrl+", StringComparison.OrdinalIgnoreCase);
+        string token = (ctrl ? text[5..] : text).Trim().ToLowerInvariant();
+        string key = token switch
+        {
+            "[" => "leftBracketKey", "]" => "rightBracketKey", "\\" => "backslashKey",
+            "," => "commaKey", "." => "periodKey", "/" => "slashKey", "-" => "minusKey", "=" => "equalsKey",
+            "home" or "end" or "insert" or "delete" or "space" or "tab" or "enter" or "backspace" => token + "Key",
+            "pageup" => "pageUpKey", "pagedown" => "pageDownKey",
+            _ when token.Length == 1 && token[0] is >= 'a' and <= 'z' => token + "Key",
+            _ when token.Length == 1 && token[0] is >= '0' and <= '9' => "digit" + token + "Key",
+            _ when token.StartsWith('f') && int.TryParse(token[1..], out var n) && n is >= 1 and <= 12 => "f" + n + "Key",
+            _ => throw new InvalidDataException($"Invalid Hill Crew key '{text}' for {action?.ToString() ?? "help"}.")
+        };
+        return new Binding(action, key, ctrl);
+    }
+
+    public void Suspend()
+    {
+        if (inactive) return;
+        inactive = true;
+        foreach (var item in bindings)
+            if (down.Remove(item) && item.Action is ActionKind a) send(new Input(a, false));
+        inhibited.Clear();
+    }
+
+    public void Sample(bool allow, Func<string, bool> pressed)
+    {
+        if (!allow) { Suspend(); return; }
+        bool ctrl = pressed("leftCtrlKey") || pressed("rightCtrlKey");
+        foreach (var item in bindings)
+        {
+            bool raw = pressed(item.Key);
+            bool held = raw && (!item.Ctrl || ctrl);
+            if (!raw) inhibited.Remove(item);
+            else if (inactive || !held) inhibited.Add(item);
+            if (held && !inhibited.Contains(item))
+            {
+                if (!down.Add(item)) continue;
+                if (item.Action is ActionKind a) send(new Input(a, true));
+                else toggle();
+            }
+            else if (down.Remove(item) && item.Action is ActionKind a) send(new Input(a, false));
+        }
+        inactive = false;
+    }
+}
+
+internal sealed class UnityKeys
+{
+    private readonly Type keyboard = Live.TypeOf("UnityEngine.InputSystem.Keyboard")
+        ?? Live.TypeOf("Il2CppUnityEngine.InputSystem.Keyboard");
+    private readonly Type application = Live.TypeOf("UnityEngine.Application");
+    private readonly Type gameInput = Live.TypeOf("Il2Cpp.GameInput");
+    private readonly Type map = Live.TypeOf("Il2Cpp.GameInput+Map");
+    private readonly Dictionary<string, object> controls = new();
+    private object current;
+    public string ModeName { get; private set; } = "Waiting for input";
+
+    public bool Active(bool usingOrbit)
+    {
+        if (Live.Get(application, "isFocused") is not true) { ModeName = "No focus"; return false; }
+        object next = Live.Get(keyboard, "current");
+        if (!ReferenceEquals(current, next)) { controls.Clear(); current = next; }
+        if (current == null) { ModeName = "Keyboard unavailable"; return false; }
+        // A pause menu can sit above our orbit map. Prefer the top active map over membership.
+        object maps = Live.Call(gameInput, "GetActiveMaps");
+        object mode = null;
+        if (Live.Get(maps, "Length") is > 0 or > 0L)
+            mode = maps is Array values ? values.GetValue(0) :
+                Live.Call(maps, "get_Item", 0) ?? Live.Call(maps, "get_Item", 0L);
+        mode ??= Live.Get(gameInput, "CurrentMap");
+        if (mode != null && !mode.GetType().IsEnum)
+            mode = Live.Get(mode, "HasValue") is false ? null : Live.Get(mode, "Value") ?? Live.Get(mode, "value");
+        if (mode == null && map?.IsEnum == true)
+        {
+            string name = usingOrbit ? "UIWithCameraZoomAndOrbit" : "Driving";
+            if (Enum.TryParse(map, name, out var candidate) && Live.Call(gameInput, "IsMapActive", candidate) is true)
+                mode = candidate;
+        }
+        ModeName = mode?.ToString() ?? "Input map unavailable";
+        return ModeName == "Driving" || (usingOrbit && ModeName == "UIWithCameraZoomAndOrbit");
+    }
+
+    public bool Pressed(string name)
+    {
+        if (current == null) return false;
+        if (!controls.TryGetValue(name, out var control)) controls[name] = control = Live.Get(current, name);
+        return Live.Get(control, "isPressed") is true;
+    }
+}
