@@ -92,9 +92,9 @@ internal sealed class FieldProof
         if (reported.Add(issue)) log?.Invoke("Field observation unavailable: " + issue);
     }
 
-    public string Sample()
+    public string Sample(bool focused, bool verify)
     {
-        var s = new Snapshot { host = host };
+        var s = new Snapshot { host = host, focus = focused };
         try { Observe(s); }
         catch (Exception e)
         {
@@ -105,14 +105,49 @@ internal sealed class FieldProof
         }
         CanJoin = host && s.running && s.server && s.gameMode == "Host" && s.me > 0 && s.spawned &&
             s.area == "R1A1_Valley" && (s.state == "StateLobbyMenu" || s.inField);
+        if (verify && s.both && !s.crew && Environment.TickCount64 >= inspectAt)
+        {
+            inspectAt = Environment.TickCount64 + 5000;
+            try { Inspect(); } catch (Exception e) { Report("peers", e); }
+        }
         InField = s.inField;
         Both = s.both;
         return JsonSerializer.Serialize(s);
     }
 
+    private long inspectAt;
+
+    // Diagnostics for supervised two-player checks. Never record payloads or account identifiers.
+    private void Inspect()
+    {
+        if (Session?.GetValue(Melon<CrewMod>.Instance) is not GameSession active) return;
+        var bus = active.Network;
+        var mod = active.Host?.Module<NetworkModule>();
+        var api = Live.Get(bus, "api");
+        string peers = "";
+        if (Live.Get(bus, "players") is System.Collections.IDictionary table)
+            foreach (int id in table.Keys) peers += " " + id;
+        string links = "";
+        if (Live.Get(mod, "links") is System.Collections.IDictionary channels)
+            foreach (int id in channels.Keys)
+            {
+                var link = channels[id];
+                links += $" {id}(sent={Live.Get(link,"Out")} received={Live.Get(link,"In")} ready={Live.Get(link,"Ready")})";
+            }
+        string roster = "";
+        var list = Live.Get(active.Runner, "ActivePlayers");
+        foreach (var p in Live.Elements(list, 8))
+        {
+            var id = Live.Get(p,"PlayerId");
+            roster += $" {Live.Get(p,"RawEncoded")}/{id}/{Live.Call(api, "PlayerHas",id,"HillCrew.v1")}";
+        }
+        log($"crew host {Live.Get(bus,"leader")} local {Live.Get(bus,"local")} hostChannel {Live.Call(api,"HostHas","HillCrew.v1")}" +
+            $" roster {list?.GetType().Name}[{roster}] peers [{peers}] links [{links}]");
+    }
+
     private void Observe(Snapshot s)
     {
-        s.focus = Application.isFocused;
+        // The player may keep Unity focus when running in background. Use the actual foreground window.
         s.scene = Asset(SceneManager.GetActiveScene().name);
         if (!HybridSingleton<GameStateManager>.Initialised()) return;
         var top = HybridSingleton<GameStateManager>.Instance?.PeekState();

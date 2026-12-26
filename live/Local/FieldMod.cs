@@ -34,7 +34,11 @@ public sealed class FieldMod : MelonMod
     {
         var path = FileFor(suffix);
         File.WriteAllText(path + ".new", text);
-        File.Move(path + ".new", path, true);
+        try { File.Move(path + ".new", path, true); }
+        // Windows readers without FileShare.Delete can briefly prevent atomic replacement.
+        // Only skip this telemetry sample. Save and session guards still run on this frame.
+        catch (UnauthorizedAccessException) when (suffix == ".json" && File.Exists(path)) { }
+        catch (IOException) when (suffix == ".json" && File.Exists(path)) { }
     }
 
     private void Stop(string why)
@@ -119,7 +123,7 @@ public sealed class FieldMod : MelonMod
                     selected = true;
                 }
                 if (selected && !FieldSaves.Selected) { Stop("profile changed"); return; }
-                if (selected) Write(".json", proof.Sample());
+                if (selected) Write(".json", proof.Sample(panes.Focused, check != null));
             }
             check?.Tick(proof.Both && panes.Focused && selected && link?.Ready == true);
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
