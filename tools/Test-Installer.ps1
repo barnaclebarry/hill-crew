@@ -86,6 +86,8 @@ try {
     $bad.assets += $bad.assets[0]
     Confirm-HillRefusal { Get-HillAsset $bad } 'valid Windows'
     Confirm-HillRefusal { Read-HillArchive $package ('0'*64) $packageFiles } 'checksum mismatch'
+    Confirm-HillTest ((Get-HillFileDigest $package) -eq (Get-FileHash -LiteralPath $package).Hash) 'independent streaming SHA-256'
+    Confirm-HillTest (![IO.File]::ReadAllText($cmdFile).Contains('Get-FileHash')) 'wrapper works without legacy utility function'
     $badZip = Join-Path $fixture 'bad.zip'
     $zip = [IO.Compression.ZipFile]::Open($badZip,'Create')
     try { [void]$zip.CreateEntry('../outside.dll') } finally { $zip.Dispose() }

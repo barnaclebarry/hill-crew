@@ -27,6 +27,9 @@ Never commit credentials, local absolute paths, game binaries, generated project
 - The publisher runs on a separate Linux runner with a temporary repository write token. It downloads the verified artifact, checks the commit and all file digests, then compares all six uploaded assets with GitHub's recorded SHA-256 digests before publishing the immutable release. It never runs the downloaded content. Only the current master revision can replace Latest.
 - Tags use `dev-VERSION-RUN.ATTEMPT` for development and `vVERSION-build.RUN.ATTEMPT` for integration. Rerun the entire workflow for a new attempt. To recover a bad deployment, submit a revert through a new PR. Use the older ZIP manually while the fix runs.
 - A package carries the same installer as the standalone asset. Increment `installerProtocol` for incompatible package changes and make existing launchers fail with a clear upgrade message. Keep the stable asset names and test the downloaded script using a synthetic `HILLCREW_GAME_DIR`.
+- After a master release becomes Latest, a separate Windows job checks the six public digests against the build, downloads the same public installer as players, compares it with the reviewed launcher, and runs it twice against a temporary game folder. A failed check after publication needs investigation. The immutable release stays published. Ship a fix or revert through another PR.
+
+To reproduce that last check locally, check out the released commit, run `./tools/Invoke-CI.ps1` and then `./tools/Test-Published.ps1 -Tag <latest-tag>`. ZIP timestamps use the UTC commit time so a rebuild in another time zone can compare the same bytes.
 
 ## Optional game-specific verification
 
