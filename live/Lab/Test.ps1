@@ -103,10 +103,17 @@ Assert-Check ((Get-LabOutcome 'FAIL' $false $ended).State -ceq 'FAIL')
 $waiting=Get-LabOutcome 'UNRUN' $false $running
 $failed=Get-LabOutcome 'FAIL' $true $running
 $good=Get-LabOutcome 'PASS' $true $running
-Assert-Check ((Get-LabSummaryOutcome @($waiting,$early)).Reason -ceq 'player-exited')
-Assert-Check ((Get-LabSummaryOutcome @($good,$early,$failed)).State -ceq 'FAIL')
-Assert-Check ((Get-LabSummaryOutcome @($good,$waiting)).State -ceq 'UNRUN')
-Assert-Check ((Get-LabSummaryOutcome @($good,$good)).State -ceq 'PASS')
+Assert-Check ((Get-LabSummaryOutcome @($waiting,$early) UNRUN).Reason -ceq 'player-exited')
+$broken=Get-LabSummaryOutcome @($waiting,$early) FAIL
+Assert-Check ($broken.State -ceq 'FAIL' -and $broken.ExitedPlayer -eq 2 -and
+    $broken.ExitCode -eq 9 -and $broken.Reason -ceq 'player-exited')
+Assert-Check ((Get-LabSummaryOutcome @($good,$failed) UNRUN).State -ceq 'FAIL')
+Assert-Check ((Get-LabSummaryOutcome @($good,$waiting) UNRUN).State -ceq 'UNRUN')
+Assert-Check ((Get-LabSummaryOutcome @($good,$good) PASS).State -ceq 'PASS')
+Assert-Check ((Get-LabSummaryOutcome @($good,$good) FAIL).State -ceq 'FAIL')
+Assert-Check ((Get-LabSummaryOutcome @($good)).State -ceq 'PASS')
+Assert-Denied { Get-LabSummaryOutcome @($good,$good) }
+Assert-Denied { Get-LabSummaryOutcome @($good,$good) 'unknown' }
 $ended.OOMKilled=$true
 Assert-Check ((Get-LabOutcome 'UNRUN' $false $ended).Reason -ceq 'out-of-memory')
 Assert-Denied { Get-LabOutcome 'PASS' $true @{} }

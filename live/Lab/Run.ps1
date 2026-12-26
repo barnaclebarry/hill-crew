@@ -170,16 +170,17 @@ foreach ($player in $players) {
     $reports+=$checks
     $outcomes+=Get-LabOutcome $checks.Status $player.Terminal $player.Runtime
 }
+$pairStatus=''
 if ($duo) {
     $pair=Get-LabResult $id $dir Duo
     $reports+=$pair
-    $outcomes+=Get-LabOutcome @($pair.Status) ($players.Terminal -notcontains $false) $players[0].Runtime
+    $pairStatus=$pair.Status
 }
-$outcome=Get-LabSummaryOutcome $outcomes
+$outcome=Get-LabSummaryOutcome $outcomes $pairStatus
 $state=$outcome.State
 $summary=[ordered]@{
     run=$id; state=$state; mode=$Mode; suite=$Suite; players=$players.Count; build='27598189'; elapsedSeconds=[math]::Round($timer.Elapsed.TotalSeconds,2)
-    reason=$outcome.Reason; playerExit=$outcome.ExitCode
+    reason=$outcome.Reason; playerExit=$outcome.ExitCode; exitedPlayer=$outcome.ExitedPlayer
     startupSeconds=[math]::Round($startup,2); image=$imageId; files=$digests; evidence=$reports
     signedIn='UNRUN'; twoPC='UNRUN'; online='UNRUN'; stockCable='UNRUN'
 }
@@ -199,7 +200,7 @@ else {
         "Duo | both drivers | $($pair.Packets) exchanged | $($pair.Poses) poses | $($pair.Dropped) deliberately dropped | online and stock cable UNRUN"
     }
     if ($state -ne 'PASS') {
-        $code=if ($null -ne $outcome.ExitCode) { " exit=$($outcome.ExitCode)" } else { '' }
+        $code=if ($null -ne $outcome.ExitCode) { " P$($outcome.ExitedPlayer) exit=$($outcome.ExitCode)" } else { '' }
         "Lab reason=$($outcome.Reason)$code"
     }
     "$state in $($summary.elapsedSeconds)s. Private diagnostics in artifacts/live/$id/"

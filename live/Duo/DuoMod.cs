@@ -88,6 +88,7 @@ public sealed class DuoMod : MelonMod
                 keyboard = new DuoKeyboard();
                 trip = new DuoTrip(me, link, keyboard.Set, keyboard.Pressed, log.Report);
                 route = trip.Run().GetEnumerator();
+                phase = "trip";
                 return;
             }
             if (route.MoveNext()) return;

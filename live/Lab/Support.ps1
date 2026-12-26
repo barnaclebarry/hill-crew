@@ -85,8 +85,8 @@ function Get-LabOutcome([string[]]$Results,[bool]$Terminal,$Runtime) {
     }
     $reason = if ($Runtime.OOMKilled) { 'out-of-memory' }
         elseif (!$Runtime.Running) { 'player-exited' }
-        elseif (!$Terminal) { 'timeout' }
         elseif ($Results -ccontains 'FAIL') { 'check-failed' }
+        elseif (!$Terminal) { 'timeout' }
         elseif ($Results -ccontains 'UNRUN') { 'missing-evidence' }
         else { 'complete' }
     $state = if ($Results -ccontains 'FAIL') { 'FAIL' }
@@ -97,16 +97,25 @@ function Get-LabOutcome([string[]]$Results,[bool]$Terminal,$Runtime) {
     [pscustomobject]@{ State=$state; Reason=$reason; ExitCode=$code }
 }
 
-# Prefer an explicit check failure, then a player exit over its waiting partner's timeout.
-function Get-LabSummaryOutcome([object[]]$Outcomes) {
-    if (!$Outcomes.Count) { throw 'No player results.' }
-    foreach ($state in 'FAIL','UNRUN','PASS') {
-        $same=@($Outcomes | Where-Object State -ceq $state)
-        if (!$same.Count) { continue }
-        foreach ($row in $same) {
-            if ($row.Reason -in 'out-of-memory','player-exited') { return $row }
+# Keep the strictest verdict. An exited player explains a peer's socket failure or timeout.
+function Get-LabSummaryOutcome([object[]]$Outcomes,[string]$PairStatus) {
+    if ($Outcomes.Count -notin 1,2 -or ($Outcomes.Count -eq 1 -and $PairStatus) -or
+        ($Outcomes.Count -eq 2 -and $PairStatus -cnotin 'PASS','FAIL','UNRUN')) { throw 'Invalid player results.' }
+    $states=@($Outcomes.State)
+    if ($PairStatus) { $states+=$PairStatus }
+    if (@($states | Where-Object { $_ -cnotin 'PASS','FAIL','UNRUN' }).Count) { throw 'Invalid player verdict.' }
+    $state=if ($states -ccontains 'FAIL') { 'FAIL' } elseif ($states -ccontains 'UNRUN') { 'UNRUN' } else { 'PASS' }
+    $reason=if ($state -ceq 'FAIL') { 'check-failed' } elseif ($state -ceq 'UNRUN') { 'missing-evidence' } else { 'complete' }
+    $summary=[pscustomobject]@{ State=$state; Reason=$reason; ExitCode=$null; ExitedPlayer=$null }
+    for ($i=0; $i -lt $Outcomes.Count; $i++) {
+        $row=$Outcomes[$i]
+        if ($row.Reason -cin 'out-of-memory','player-exited') {
+            $summary.Reason=$row.Reason
+            $summary.ExitCode=$row.ExitCode
+            $summary.ExitedPlayer=$i+1
+            break
         }
-        return $same[0]
+        if ($row.Reason -ceq 'timeout' -and $state -ceq 'UNRUN') { $summary.Reason='timeout' }
     }
-    throw 'Invalid lab outcomes.'
+    return $summary
 }
