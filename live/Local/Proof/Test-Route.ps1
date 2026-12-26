@@ -185,6 +185,14 @@ try {
     Assert-Route ((Get-RescueStep $origin @{x=2;z=0} 0) -eq 'walk-right') 'walk right'
     Assert-Route ((Get-RescueStep $origin @{x=-2;z=0} 270) -eq 'walk-forward') 'rotate to exit camera'
     Assert-Route ((Get-RescueStep $origin @{x=-.4;z=0} 90) -eq 'step-back') 'fine approach'
+    # Focused Guest at the cabin. At 1.75 m from the intended tree the
+    # old 700 ms stride passed the first matching hook and lost support.
+    $approach=@{x=.4375;z=-1.16}
+    $trunk=@{x=1.3363;z=-1.1311}
+    Assert-Route ((Get-RescueStep $origin $approach 127.77) -eq 'walk-forward') 'unladen stride unchanged'
+    Assert-Route ((Get-RescueStep $origin $approach 127.77 $trunk) -eq 'step-forward') 'close tree short step'
+    Assert-Route ((Get-RescueStep $origin $approach 127.77 @{x=2.49;z=0}) -eq 'step-forward') 'inside short step radius'
+    Assert-Route ((Get-RescueStep $origin $approach 127.77 @{x=2.5;z=0}) -eq 'walk-forward') 'outside short step radius'
     Assert-Route (!(Test-RescuePoint @{x=2;y=[double]::NaN;z=5})) 'nonfinite socket'
     foreach ($driver in 'Host','Guest') {
         $pair=@{Host=New-TestSide $true; Guest=New-TestSide $false}

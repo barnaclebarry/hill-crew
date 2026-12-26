@@ -52,13 +52,16 @@ function Test-RescueWalker($Pair,$Plan,[bool]$Holding) {
         $hook.generation -eq $Plan.generation))
 }
 
-function Get-RescueStep($Position,$Goal,[double]$Yaw) {
+function Get-RescueStep($Position,$Goal,[double]$Yaw,$Tree=$null) {
     $angle=[math]::PI*$Yaw/180
     $dx=$Goal.x-$Position.x
     $dz=$Goal.z-$Position.z
     $right=$dx*[math]::Cos($angle)-$dz*[math]::Sin($angle)
     $forward=$dx*[math]::Sin($angle)+$dz*[math]::Cos($angle)
     $size=if ([math]::Max([math]::Abs($right),[math]::Abs($forward)) -gt 1.05) { 'walk' } else { 'step' }
+    # Two nearby trunks can swap selection during a single long stride.
+    # Sample the hand again after a short step before getting boxed in.
+    if ($Tree -and (Get-FieldDistanceM $Position $Tree) -lt 2.5) { $size='step' }
     $direction=if ([math]::Abs($right) -gt [math]::Abs($forward)) {
         if ($right -gt 0) { 'right' } else { 'left' }
     } elseif ($forward -gt 0) { 'forward' } else { 'back' }
@@ -77,6 +80,7 @@ function Test-TargetInReach($View,$Plan) {
 
 function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holding,[switch]$Aim,[switch]$Board) {
     $role=$Plan.walker
+    $tree=if ($Holding -and !$Plan.anchor) { $Plan.end }
     $stuck=0
     $pair=Wait-FieldFact $Dir 'matching walker' { param($s) Test-RescueWalker $s $Plan $Holding }
     for ($i=0; $i -lt 24; $i++) {
@@ -90,7 +94,7 @@ function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holdi
         # surveyed approach, use short steps toward the actual endpoint.
         $action=if ($near) {
             (Get-RescueStep $person $Plan.end $view.yaw).Replace('walk-','step-')
-        } else { Get-RescueStep $person $Goal $view.yaw }
+        } else { Get-RescueStep $person $Goal $view.yaw $tree }
         if ($Board) {
             $truck=Get-RescueCar $view $Plan
             if (Test-FrontTree $truck $Plan.end) { $action=Get-BoardStep $truck $person $Goal $view.yaw $stuck }
