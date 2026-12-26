@@ -18,7 +18,7 @@ namespace HillCrew.Local;
 
 internal sealed class FieldLink
 {
-    private const int ServerIndex = 1, ClientIndex = 2, Capacity = 3;
+    private const int ServerIndex = 2, ClientIndex = 1, Capacity = 3;
     private readonly ushort port;
     private readonly bool host;
     private readonly Action<string> log;
