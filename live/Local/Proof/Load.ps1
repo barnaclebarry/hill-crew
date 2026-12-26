@@ -29,7 +29,9 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After) {
     $previous=$null
     $path="$Dir/$Role.rescue.ndjson"
     if ((Get-Item -LiteralPath $path).Length -gt 64MB) { throw 'Unexpectedly long field trace.' }
-    foreach ($line in [IO.File]::ReadLines($path)) {
+    # The game is still writing to this stream. Use a shared reader and stop
+    # at the last fully flushed sample referenced by the atomic snapshot.
+    foreach ($line in (Get-Content -LiteralPath $path -ReadCount 0)) {
         if (!$line.Contains('"action":"field"') -or $line -notmatch '"atMs":(\d+)') { continue }
         if ([long]$Matches[1] -lt $first) { continue }
         $entry=$line | ConvertFrom-Json -AsHashtable -Depth 11

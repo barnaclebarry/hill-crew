@@ -244,6 +244,7 @@ try {
             $row=$server|ConvertTo-Json -Depth 8 -Compress|ConvertFrom-Json -AsHashtable
             $row.x=.04*$i
             $row.throttle=0
+            $row.stock.release=$false
             $row.operation=@{id=0}
             $c=$row.stock.cable
             $c.motion='Still'; $c.slipping=$false; $c.stalled=$false; $c.taut=$true; $c.tension=500; $c.normalized=.4
@@ -256,6 +257,24 @@ try {
         }
         $result=Measure-LoadedStroke $rows $plan Pulling .01
         Assert-Route ($result.activeSamples -eq 5 -and $result.towardAnchorM -gt .1) "$driver loaded server stroke"
+        $file=[IO.File]::Open("$dir/Host.rescue.ndjson",'Create','Write','Read')
+        $writer=[IO.StreamWriter]::new($file)
+        try {
+            $first=$pair.Host.atMs
+            $last=$first
+            foreach ($row in $rows) {
+                $view=$pair.Host.Clone()
+                $view.cars=@($row)
+                $view.atMs=$last; $view.tick=$last
+                $entry=@{action='field';run=$plan.run;owner=$view.me;pid=$view.pid;atMs=$last;tick=$last;data=$view}
+                $writer.WriteLine(($entry | ConvertTo-Json -Compress -Depth 10))
+                $last+=90
+            }
+            $writer.Write('{"unfinished":')
+            $writer.Flush()
+            $interval=@(Read-LoadInterval $dir $plan Host @{Host=@{atMs=$first}} @{Host=@{atMs=$last-90}})
+            Assert-Route ($interval.Count -eq $rows.Count) 'read beside active game writer without reading partial tail'
+        } finally { $writer.Dispose(); $file.Dispose() }
         $good=$rows|ConvertTo-Json -Depth 8 -Compress
         foreach ($change in @({$rows[3].throttle=.1},{$rows[3].kinematic=$true},{$rows[3].stock.cable.slipping=$true},
             {$rows[3].operation.id++},{$rows[2].operation.cable++},{$rows[1].operation.player=12},
@@ -290,7 +309,7 @@ try {
     "PASS $count local route and input isolation checks (synthetic)"
 } finally {
     foreach ($name in 'Host.pid','Guest.pid','Host.json','Guest.json','Host.survey.json','Host.stock.json','Host.stock.ndjson',
-            'watch','mode.txt','Guest.tmp','Guest.request') {
+            'watch','mode.txt','Guest.tmp','Guest.request','Host.rescue.ndjson') {
         [IO.File]::Delete((Join-Path $dir $name))
     }
     [IO.Directory]::Delete($dir)
