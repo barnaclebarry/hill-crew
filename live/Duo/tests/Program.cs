@@ -122,7 +122,19 @@ static class Program
         return string.Join(" ",checks);
     }
 
-    private static void Pair(int me,string run,bool route = false)
+    private static string Evaluate(DuoLink link, int me, string run, string mode)
+    {
+        if (mode == "route") return Route(link, me);
+        if (mode == "manual")
+        {
+            Wait(link);
+            return ManualTests.Run(link, me, run);
+        }
+        Play(link, me);
+        return "";
+    }
+
+    private static void Pair(int me,string run,string mode = "wire")
     {
         using var link = new DuoLink(me,run,port);
         link.Poll();
@@ -132,17 +144,16 @@ static class Program
         start.ArgumentList.Add((3 - me).ToString());
         start.ArgumentList.Add(run);
         start.ArgumentList.Add(port.ToString());
-        start.ArgumentList.Add(route ? "route" : "wire");
+        start.ArgumentList.Add(mode);
         using var child = Process.Start(start)!;
         try
         {
             var output = child.StandardOutput.ReadToEndAsync();
-            string checks = route ? Route(link,me) : "";
-            if (!route) Play(link,me);
+            string checks = Evaluate(link, me, run, mode);
             Check(child.WaitForExit(8000) && child.ExitCode == 0);
             Check(output.GetAwaiter().GetResult().Trim() ==
                 $"{link.PeerId} {link.LocalId} {link.ReceivedDigest} {link.SentDigest} {checks}".TrimEnd());
-            if (route) Console.WriteLine("ROUTE " + checks);
+            if (mode == "route") Console.WriteLine("ROUTE " + checks);
         }
         finally
         {
@@ -179,9 +190,7 @@ static class Program
         {
             int me = int.Parse(args[0]);
             using var link = new DuoLink(me,args[1],int.Parse(args[2]));
-            string checks = "";
-            if (args[3] == "route") checks = Route(link,me);
-            else Play(link,me);
+            string checks = Evaluate(link, me, args[1], args[3]);
             Console.WriteLine($"{link.LocalId} {link.PeerId} {link.SentDigest} {link.ReceivedDigest} {checks}");
             return;
         }
@@ -204,7 +213,10 @@ static class Program
         WorldTests.Run();
         DriveTests.Run();
         PlayRigTests.Run();
-        Pair(1,Guid.NewGuid().ToString("N"),true);
+        Pair(1,Guid.NewGuid().ToString("N"),"route");
+        ManualTests.Inputs();
+        Pair(1,Guid.NewGuid().ToString("N"),"manual");
+        Console.WriteLine("PASS manual pair, control validation, cab travel, seats, clip, motor, detach and round resets");
         Console.WriteLine("PASS Duo loopback subprocesses, launch orders, traffic, drops, digests and malformed frames");
     }
 }

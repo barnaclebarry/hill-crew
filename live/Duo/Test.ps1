@@ -28,4 +28,7 @@ if ($name.Name -cne 'HillCrew.DuoTests') { throw 'Missing isolated Duo assembly.
     $result | Where-Object { $_ -cmatch '^PASS ' }
 }
 & "$PSScriptRoot/Test-Evidence.ps1" -Directory $dir
+# Compile the interactive WPF client without launching any windows or games in CI.
+& "$PSScriptRoot/../Play/Build.ps1" -OutDir "$dir/viewer"
+if (!(Test-Path -LiteralPath "$dir/viewer/bin/HillCrew.Play.dll")) { throw 'Missing interactive client.' }
 "PASS 980 simulated Duo steps on two managed processes and both driver assignments"

@@ -63,18 +63,38 @@ if ($LASTEXITCODE -or $imageId -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'No l
 $capture=@{Refresh=$Refresh}
 if ($GameDir) { $capture.GameDir=$GameDir }
 $cache=& (Join-Path $PSScriptRoot 'Prepare.ps1') @capture
-Assert-LabSnapshot $cache
+if (!$play) { Assert-LabSnapshot $cache }
 if ($cache.Contains(',') -or $fixture.Contains(',')) { throw 'Choose local paths without commas for Docker bind mounts.' }
 
 if ($play) {
     if (Test-PracticeExit) { return }
-    "STAGE|Building Hill Crew and practice controls"
+    # The build reads only the checkout and pinned SDK. Check every cached game
+    # file concurrently, and join the verifier before creating either container.
+    "STAGE|Checking the game copy and building Hill Crew"
+    $inventory=Start-ThreadJob -ArgumentList $PSScriptRoot,$cache -ScriptBlock {
+        param($lab,$folder)
+        $ErrorActionPreference='Stop'
+        . (Join-Path $lab '../Native/Transaction.ps1')
+        . (Join-Path $lab 'Support.ps1')
+        Assert-LabSnapshot $folder
+        'verified'
+    }
 }
 # Separate output directories allow simultaneous builds of other revisions.
 $build=Join-Path $dir 'build'
-& (Join-Path $PSScriptRoot '../Engine/Build.ps1') -OutDir $build -Duo:$duo *>> $diag
-$plugin=Join-Path $build 'plugin/HillCrew.dll'
-& (Join-Path $root 'tools/Build-LiveProbe.ps1') -PluginPath $plugin -OutDir "$build/probe" *>> $diag
+try {
+    & (Join-Path $PSScriptRoot '../Engine/Build.ps1') -OutDir $build -Duo:$duo *>> $diag
+    $plugin=Join-Path $build 'plugin/HillCrew.dll'
+    & (Join-Path $root 'tools/Build-LiveProbe.ps1') -PluginPath $plugin -OutDir "$build/probe" *>> $diag
+    if ($play) {
+        $checked=@(Receive-Job -Job $inventory -Wait -ErrorAction Stop)
+        if ($inventory.State -ne 'Completed' -or $checked.Count -ne 1 -or $checked[0] -cne 'verified') {
+            throw 'The private snapshot verification did not finish successfully.'
+        }
+    }
+} finally {
+    if ($play) { Remove-Job -Job $inventory -Force }
+}
 $files=@($plugin,"$build/probe/HillCrew.LiveProbe.dll","$root/config/HillCrew.json","$PSScriptRoot/launch.sh")
 if ($Suite -ne 'Boot') { $files+="$build/HillCrew.EngineTests.dll" }
 if ($duo) { $files+="$build/HillCrew.DuoTests.dll" }

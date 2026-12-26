@@ -24,7 +24,7 @@ internal sealed class PlayPort : IDisposable
     private TcpClient? client;
     private Task? write;
     private long last, blocked;
-    private Pad latest, held;
+    private Pad latest;
 
     internal PlayPort(string id, int me)
     {
@@ -57,7 +57,7 @@ internal sealed class PlayPort : IDisposable
             {
                 // Drop all stale edges immediately on loss of focus or overload.
                 changes.Clear();
-                held = latest = default;
+                latest = default;
                 continue;
             }
             if (next.Keys != latest.Keys) changes.Enqueue(next);
@@ -66,11 +66,10 @@ internal sealed class PlayPort : IDisposable
         if (now - last > 320)
         {
             changes.Clear();
-            held = latest = default;
+            latest = default;
         }
         // Retain short chords even if both key edges arrive in the same Unity frame.
-        held = changes.Count > 0 ? changes.Dequeue() : latest;
-        return held;
+        return changes.Count > 0 ? changes.Dequeue() : latest;
     }
 
     internal void Publish(Panel frame)

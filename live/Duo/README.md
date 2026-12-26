@@ -2,6 +2,8 @@
 
 Run the cooperative regression on one Windows development PC. No player input, Steam login, lobby, network account or friend is needed. The test uses the real game executable twice with the same Hill Crew DLL and a separate Wine profile, Unity keyboard and X display for each player. Both processes exit with their disposable containers.
 
+For interactive control, use the [two local practice windows](../Play/README.md). The software-rendered mode below stays on virtual displays and runs the scripted route.
+
 ## Run
 
 Prepare the [private Windows lab](../README.md#isolated-real-unity-player) once with the supported Steam build and Docker Desktop in Linux container mode. Keep the image and verified snapshot for later runs. Release users do not need these tools.

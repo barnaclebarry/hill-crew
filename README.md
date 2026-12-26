@@ -26,6 +26,8 @@ The command builds the plugin, runs the regression suites and writes the six rel
 
 For a quick local check run `./Build.ps1 -Suite Runtime` after preparation. This drives the plugin through the observed solo trip with simulated game inputs. The same observers check the result in Unity and offline.
 
+**Try both players on one PC.** On a prepared development machine, double-click [Play-HillCrew.cmd](Play-HillCrew.cmd) for two linked [practice windows](live/Play/README.md). Press Tab to switch and F5 to reset. The views show a local test yard with simulated trucks and cable lengths. The two game processes run the real mod without a Steam lobby.
+
 On a prepared development PC, `./tools/Test-Candidate.ps1 -RunLab` runs CI and the two-player Unity test together. The test needs no Steam login or second tester.
 
 See [parallel development](docs/TEAM.md), [live test setup](live/README.md) and [protected releases](CONTRIBUTING.md). This repository excludes game libraries, personal mods and saves.
