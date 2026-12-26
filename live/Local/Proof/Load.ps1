@@ -81,11 +81,13 @@ function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift) {
     $distance=(Get-RescueDistance $start $Plan.end)-(Get-RescueDistance $finish $Plan.end)
     $peak=0.0
     $loaded=0
+    $stalled=0
+    $resumeBelow=$null
     $operation=0
     foreach ($row in $Rows) {
         $c=$row.stock.cable
         if (!(Test-CableReading $row $Plan) -or $row.throttle -ne 0 -or $row.kinematic -ne $false -or
-            $c.motion -cnotin 'Still',$Direction -or $c.stalled -ne $false -or $c.slipping -ne $false) {
+            $c.motion -cnotin 'Still',$Direction -or $c.stalled -isnot [bool] -or $c.slipping -ne $false) {
             throw 'Conflicting server input, body, endpoint, or motor state.'
         }
         if ($row.operation.id -gt 0) {
@@ -93,17 +95,28 @@ function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift) {
                 $row.operation.player -ne $Plan.people[$Plan.walker]) { throw 'Wrong operator or multiple operations.' }
             $operation=$row.operation.id
         }
+        # The stock motor may briefly stall under load. Count no work while
+        # stalled. Require a later taut, shorter sample in that same stroke.
+        if ($c.stalled) {
+            if (!$inward -or $c.motion -cne 'Pulling' -or $row.operation.id -le 0) {
+                throw 'Stall outside an active pull.'
+            }
+            $stalled++
+            $resumeBelow=$c.length
+            continue
+        }
         if ($c.motion -ceq $Direction -and $row.operation.id -gt 0 -and
             (!$inward -or ($c.taut -eq $true -and $c.tension -gt 0 -and $c.normalized -gt 0))) {
+            if ($null -ne $resumeBelow -and $c.length -lt $resumeBelow) { $resumeBelow=$null }
             $loaded++
             $peak=[math]::Max($peak,[double]$c.tension)
         }
     }
-    if (!$operation -or $loaded -lt 2 -or $start.operation.id -ne 0 -or $finish.operation.id -ne 0 -or
+    if (!$operation -or $null -ne $resumeBelow -or $loaded -lt 2 -or $start.operation.id -ne 0 -or $finish.operation.id -ne 0 -or
         $start.stock.cable.motion -cne 'Still' -or $finish.stock.cable.motion -cne 'Still' -or
         ($inward -and ($lengthChange -lt .02 -or $distance -lt [math]::Max(.1,$Drift+.05))) -or
         (!$inward -and $lengthChange -gt -.02)) { throw "Missing $Direction motion, load, release or displacement." }
-    return [ordered]@{direction=$Direction; operation=$operation; activeSamples=$loaded; peakTension=$peak
+    return [ordered]@{direction=$Direction; operation=$operation; activeSamples=$loaded; peakTension=$peak; stalledSamples=$stalled
         fromM=$start.stock.cable.length; toM=$finish.stock.cable.length; towardAnchorM=[math]::Round($distance,4)}
 }
 

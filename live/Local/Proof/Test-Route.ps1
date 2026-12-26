@@ -292,6 +292,12 @@ try {
         }
         $result=Measure-LoadedStroke $rows $plan Pulling .01
         Assert-Route ($result.activeSamples -eq 5 -and $result.towardAnchorM -gt .1) "$driver loaded server stroke"
+        # Build 27598189, paired front-socket trial. One transient stock stall
+        # was followed by actual shortening and renewed tension on the same hook.
+        $rows[3].stock.cable.stalled=$true
+        $recovered=Measure-LoadedStroke $rows $plan Pulling .01
+        Assert-Route ($recovered.activeSamples -eq 4 -and $recovered.stalledSamples -eq 1) 'resumed loaded pull after stall'
+        $rows[3].stock.cable.stalled=$false
         $file=[IO.File]::Open("$dir/Host.rescue.ndjson",'Create','Write','Read')
         $writer=[IO.StreamWriter]::new($file)
         try {
@@ -312,6 +318,8 @@ try {
         } finally { $writer.Dispose(); $file.Dispose() }
         $good=$rows|ConvertTo-Json -Depth 8 -Compress
         foreach ($change in @({$rows[3].throttle=.1},{$rows[3].kinematic=$true},{$rows[3].stock.cable.slipping=$true},
+            {$rows[5].stock.cable.stalled=$true},{$rows[3].stock.cable.stalled=$true; $rows[3].stock.cable.length=1},
+            {$rows | ForEach-Object {$_.stock.cable.stalled=$true}},
             {$rows[3].operation.id++},{$rows[2].operation.cable++},{$rows[1].operation.player=12},
             {$rows[3].stock.cable.motion='Extending'},{$rows[-1].stock.cable.length=6},{$rows[-1].x=0},
             {$rows[-1].x=-.4},{$rows[3].stock.cable.end.z++},{$rows[-1].operation.id=1},
