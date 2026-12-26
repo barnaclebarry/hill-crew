@@ -15,6 +15,9 @@ public sealed class FieldMod : MelonMod
     private bool host, active, quitting, selected;
     private long next, stopAt;
     private FieldMap map;
+    private FieldLink link;
+    private bool windowed, announced, running;
+    private long layoutAt;
     private FieldPanes panes;
     private FieldProof proof;
     private string FileFor(string suffix) => Path.Combine(run, name + suffix);
@@ -58,7 +61,14 @@ public sealed class FieldMod : MelonMod
             panes = new FieldPanes(host, Note);
             proof = new FieldProof(host, Note);
             map = new FieldMap(host, "R1A1_Valley", Note);
-            stopAt = Environment.TickCount64 + 180000;
+            running = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim() != "Menu";
+            if (running)
+            {
+                var port = ushort.Parse(File.ReadAllText(Path.Combine(run, "port.txt")).Trim());
+                link = new FieldLink(host, port, Guid.ParseExact(id, "N"), Note);
+                link.Install();
+            }
+            stopAt = Environment.TickCount64 + 240000;
             active = true;
             Write(".init", Environment.ProcessId.ToString());
         }
@@ -75,7 +85,16 @@ public sealed class FieldMod : MelonMod
         try
         {
             var now = Environment.TickCount64;
-            panes.Tick();
+            if (link?.Failed == true) { Stop("local transport failed"); return; }
+            if (selected && !windowed)
+            {
+                windowed = true;
+                Screen.SetResolution(960, 540, FullScreenMode.Windowed);
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = 60;
+                layoutAt = now + 500;
+            }
+            if (windowed && now > layoutAt) panes.Tick();
             if (now >= next)
             {
                 next = now + 250;
@@ -89,7 +108,14 @@ public sealed class FieldMod : MelonMod
                 if (selected && !FieldSaves.Selected) { Stop("profile changed"); return; }
                 Write(".json", proof.Sample());
             }
-            map.Tick(false);
+            bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
+            map.Tick(selected && running && hostReady);
+            if (host && !announced && link?.Ready == true && proof.InField)
+            {
+                announced = true;
+                Write(".open", "ready");
+                Note("Host in field, guest may join.");
+            }
         }
         catch (IOException) { }
         catch (Exception e)

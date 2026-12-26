@@ -17,7 +17,10 @@ function Restore-FieldScreen([string]$Directory) {
     $current=Get-FieldScreen
     $restored=0
     foreach ($key in $current.Keys) {
-        if ($before.Contains($key) -and $before[$key] -ne $current[$key]) {
+        if (!$before.Contains($key) -and $key -cmatch '^Screenmanager Resolution Window (Width_h2524650974|Height_h1684712807)$') {
+            Remove-ItemProperty -LiteralPath 'HKCU:\Software\Funselektor\over the hill' -Name $key
+            $restored++
+        } elseif ($before.Contains($key) -and $before[$key] -ne $current[$key]) {
             Set-ItemProperty -LiteralPath 'HKCU:\Software\Funselektor\over the hill' -Name $key -Type DWord -Value ([int]$before[$key])
             $restored++
         }
@@ -85,7 +88,7 @@ function Start-FieldGame([string]$Base,[string]$Directory,[ValidateSet('Host','G
     }
     $start.Environment['HILL_FIELD_RUN']=Split-Path -Leaf $Directory
     $start.Environment['HILL_FIELD_ROLE']=$Role
-    foreach ($arg in '-screen-fullscreen','0','-screen-width','960','-screen-height','540','-monitor','1','-logFile',"$Directory/$Role-player.log",'--melonloader.hideconsole') {
+    foreach ($arg in '-screen-fullscreen','0','-screen-width','960','-screen-height','540','-monitor','1','-logFile',"$Directory/$Role-player.log",'--melonloader.hideconsole','--melonloader.agfoffline','--melonloader.disablestartscreen') {
         $start.ArgumentList.Add($arg)
     }
     $child=[Diagnostics.Process]::Start($start)
