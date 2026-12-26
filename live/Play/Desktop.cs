@@ -53,7 +53,9 @@ internal sealed class Desktop
             int index = n;
             var view = new PlayerWindow(n + 1, Switch, pad =>
             {
-                if (linked && !closing) practice.Players[index].Send(pad);
+                // The stream check owns input exclusively. A repaint or focus
+                // event must never inject a second controller into a pipe.
+                if (linked && !closing && !smoke) practice.Players[index].Send(pad);
             });
             windows[n] = view;
             view.Closing += (_, e) => { if (!finished) { e.Cancel = true; End(null); } };
@@ -108,7 +110,7 @@ internal sealed class Desktop
                 practice.Note($"Linked both windows in {elapsed.Elapsed.TotalSeconds:0.0}s");
                 if (smoke || verify) Check();
             }
-            if ((!smoke || verify) && elapsed.ElapsedMilliseconds >= pulse)
+            if (!smoke && elapsed.ElapsedMilliseconds >= pulse)
             {
                 foreach (var window in windows) window.Heartbeat();
                 pulse = elapsed.ElapsedMilliseconds + 85;
@@ -140,7 +142,7 @@ internal sealed class Desktop
         try
         {
             if (verify) await InspectWindows();
-            if (smoke && !verify) await Task.Run(() => PlayChecks.Run(practice.Players[0], practice.Players[1], practice.Note, stop.Token));
+            if (smoke) await Task.Run(() => PlayChecks.Run(practice.Players[0], practice.Players[1], practice.Note, stop.Token));
             practice.Note("PASS interactive desktop checks");
             End(null);
         }

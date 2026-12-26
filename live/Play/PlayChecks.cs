@@ -81,5 +81,26 @@ internal static class PlayChecks
         Wait("detach", (l,r) => l.View.Trucks[0].Anchor == 0 && r.View.Trucks[0].Anchor == 0);
         Tap(2, Button.Reset);
         Wait("guest reset", (l,r) => l.Round == 3 && r.Round == 3 && Home(l) && Home(r));
+        // Send the first key immediately on receipt of the reset state. A late
+        // desktop repaint must not cancel it. Alternate which side initiates reset.
+        for (int round = 4; round <= 6; round++)
+        {
+            Tap(2, Button.E);
+            Wait("first tap after reset", (l,r) => Rider(l) == 1 && Rider(r) == 1 && r.Pickup == 1);
+            Tap(1 + round % 2, Button.Reset);
+            Wait("repeated reset", (l,r) => l.Round == round && r.Round == round && Home(l) && Home(r));
+        }
+        Wait("drive before missing heartbeat", (l,r) => l.View.Trucks[0].Speed > 0, first:Button.W);
+        // No sends during the check. A later neutral heartbeat cannot earn credit.
+        int previous = a.Latest!.Tick;
+        var watch = Stopwatch.StartNew();
+        while (watch.ElapsedMilliseconds < 3000 && a.Latest!.View.Trucks[0].Speed != 0)
+        {
+            stop.ThrowIfCancellationRequested();
+            Thread.Sleep(20);
+        }
+        if (a.Latest!.Tick <= previous || a.Latest.View.Trucks[0].Speed != 0)
+            throw new InvalidOperationException("Stale heartbeat did not stop the truck");
+        note("PASS stale heartbeat released throttle");
     }
 }

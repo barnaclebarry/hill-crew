@@ -93,11 +93,16 @@ public partial class PlayerWindow : Window
     private void ToggleGuide()
     {
         Clear();
-        guide = !guide;
+        SetGuide(!guide);
+        if (live) Tap(Button.Help);
+    }
+
+    private void SetGuide(bool visible)
+    {
+        guide = visible;
         Actions.IsEnabled = !guide;
         Actions.Opacity = guide ? .5 : 1;
         Help.Visibility = guide ? Visibility.Visible : Visibility.Collapsed;
-        if (live) Tap(Button.Help);
     }
 
     private void Restart()
@@ -209,9 +214,11 @@ public partial class PlayerWindow : Window
         }
         if (seen?.Round != now.Round)
         {
-            Clear();
+            // A new round is already neutral. Do not flush controls from a
+            // render callback, which may run after the next real keypress.
+            held = mouse = 0;
+            SetGuide(false);
             course.ResetCamera();
-            if (guide) ToggleGuide();
         }
         if (seen?.Tick != now.Tick) course.Update(now.View);
         seen = now;
