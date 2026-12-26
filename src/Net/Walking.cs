@@ -47,17 +47,6 @@ internal sealed partial class CrewAuthority
         var cancel = new Request(epoch,player,NextSequence(player),
             new Intent(ActionKind.CancelHook,carry.Intent.Truck));
         Decide(cancel,true);
-        CancelPlant(player);
-    }
-
-    private void CancelPlant(int player)
-    {
-        foreach (var pair in prompts.ToArray())
-        {
-            var r = pair.Value.value.Request;
-            if (r.Sender == player && r.Intent.Kind is ActionKind.Plant or ActionKind.Clip)
-                CancelPrompt(pair.Key,"Hook released");
-        }
     }
 
     private void DropTruck(Truck key)
@@ -83,8 +72,6 @@ internal sealed partial class CrewAuthority
         }
         if (!carries.TryGetValue(r.Sender,out var carry) || carry.Intent.Truck != i.Truck ||
             carry.Intent.Target.Socket != t.Socket) return "Pick up this hook first";
-        if (i.Kind == ActionKind.Plant)
-            return t.Kind == TargetKind.Ground && t.ObjectId == 0 ? null : "Invalid placement";
         return (t.Kind == TargetKind.Tree && t.ObjectId == 0) ||
             (t.Kind == TargetKind.Portable && t.ObjectId != 0) ? null : "Invalid anchor";
     }

@@ -11,7 +11,6 @@ namespace HillCrew.Net;
 internal sealed partial class CrewAuthority
 {
     public const int DeadmanMs = 400;
-    private const int PromptMs = 10000, IdleGrantMs = 30000;
     private const float ParkedMps = .5f, BoardingM = 5, ExitM = 6;
     private readonly uint epoch;
     private readonly Action<int?, object> send;
@@ -19,7 +18,6 @@ internal sealed partial class CrewAuthority
     private readonly Dictionary<int, CrewState> members = new();
     private readonly Dictionary<Truck, TruckView> trucks = new();
     private readonly Dictionary<(Truck, int), (ExitCheck check, long time)> exits = new();
-    private readonly Dictionary<int, (Pending value, long until)> prompts = new();
     private readonly Dictionary<Truck, WinchReadback> cables = new();
     private readonly Dictionary<Truck, (Control control, Direction direction, long until)> grants = new();
     private uint serial;
@@ -39,8 +37,6 @@ internal sealed partial class CrewAuthority
             if (time >= pair.Value.until || !InRange(pair.Value.control.Operator,pair.Key)) Revoke(pair.Key);
         foreach (var pickup in carries.Values.ToArray())
             if (!InRange(pickup.Sender,pickup.Intent.Truck)) Drop(pickup.Sender);
-        foreach (var pair in prompts.ToArray())
-            if (time >= pair.Value.until) CancelPrompt(pair.Key, "Approval timed out");
     }
 
     private static bool Finite(Vec p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z);
@@ -105,17 +101,11 @@ internal sealed partial class CrewAuthority
     private void Decide(Request r, bool ok, string why = "")
         => send(ok ? (int?)null : r.Sender, new Decision(r, ok, why));
 
-    private void CancelPrompt(int driver, string why)
-    {
-        if (prompts.Remove(driver, out var pending)) Decide(pending.value.Request, false, why);
-    }
-
     public void Leave(int player, Truck expected = default)
     {
         if (expected != default && (!members.TryGetValue(player, out var previous) || previous.Home != expected)) return;
         if (!members.Remove(player, out var member)) return;
         var truck = member.Home;
-        CancelPrompt(player, "Driver left");
         ClearAssignments(player);
         DropTruck(truck);
         Revoke(truck);
@@ -138,8 +128,6 @@ internal sealed partial class CrewAuthority
         travel.Remove(player);
         poses.Remove(player);
         Drop(player);
-        foreach (var pair in prompts.ToArray())
-            if (pair.Value.value.Request.Sender == player) CancelPrompt(pair.Key, "Requester moved");
         foreach (var pair in grants.ToArray())
             if (pair.Value.control.Operator == player) Revoke(pair.Key);
     }
@@ -162,24 +150,10 @@ internal sealed partial class CrewAuthority
         highWater[sender] = r.Sequence;
         // Preserve unique IDs for D and F even after a peer rejoins and starts again at 1.
         r = r with { Sequence = NextSequence(sender) };
-        if (r.Intent.Kind is ActionKind.Approve or ActionKind.Deny)
-        {
-            if (!prompts.TryGetValue(sender, out var pending) || pending.value.Id != r.Intent.Ref ||
-                r.Intent.Truck != pending.value.Request.Intent.Truck)
-            {
-                Decide(r, false, "No matching request");
-                return false;
-            }
-            prompts.Remove(sender);
-            Decide(r, true);
-            if (r.Intent.Kind == ActionKind.Deny) Decide(pending.value.Request, false, "Driver declined");
-            else Apply(pending.value.Request, true); // recheck location, seat, target and cable now
-            return true;
-        }
-        return Apply(r, false);
+        return Apply(r);
     }
 
-    private bool Apply(Request r, bool approved)
+    private bool Apply(Request r)
     {
         bool Reject(string reason) { Decide(r, false, reason); return false; }
         int player = r.Sender;
@@ -195,16 +169,6 @@ internal sealed partial class CrewAuthority
         uint cable = readback.Attached ? readback.Cable : 0;
         var c = grants.GetValueOrDefault(key).control;
         bool validGrant = c.Grant != 0 && c.Operator == player && c.Grant == i.Ref && c.Cable == i.Cable;
-        bool Prompt()
-        {
-            if (prompts.ContainsKey(driver) || prompts.Values.Any(x => x.value.Request.Sender == player))
-                return Reject("Approval already pending");
-            var p = new Pending(checked(++serial), r);
-            prompts[driver] = (p, time+PromptMs);
-            send(driver,p);
-            return true;
-        }
-
         switch (i.Kind)
         {
             case ActionKind.Board:
@@ -221,7 +185,6 @@ internal sealed partial class CrewAuthority
                 if (i.Seat != 1 || members[driver].Mode != Mode.Driving ||
                     members.Values.Any(x => x.Current == key && x.Mode == Mode.Riding))
                     return Reject("Passenger seat unavailable");
-                if (!approved) return Prompt();
                 ClearAssignments(player);
                 Set(new CrewState(player, Mode.Riding, m.Home, key, 1, truck.Position));
                 break;
@@ -241,42 +204,41 @@ internal sealed partial class CrewAuthority
                 break;
             case ActionKind.TakeHook:
             case ActionKind.Clip:
-            case ActionKind.Plant:
                 if (!parked) return Reject("Park before rigging");
                 var problem = InvalidHook(r,m,truck);
                 if (problem != null) return Reject(problem);
-                if (!owner && !approved && (i.Kind == ActionKind.Plant ||
-                    (i.Kind == ActionKind.Clip && m.Current != key))) return Prompt();
                 if (i.Kind == ActionKind.TakeHook) carries.Add(player,r);
                 break;
             case ActionKind.CancelHook:
                 if (!carries.TryGetValue(player,out var carry) || carry.Intent.Truck != key)
                     return Reject("No matching hook");
                 carries.Remove(player);
-                CancelPlant(player);
-                break;
-            case ActionKind.RequestControl:
-                if (cable == 0 || cable != i.Cable) return Reject("Cable changed");
-                if (c.Grant != 0 && !owner) return Reject("Winch in use");
-                if (!InRange(player,key)) return Reject("Operator too far away");
-                if (grants.Any(x => x.Key != key && x.Value.control.Operator == player))
-                    return Reject("Release the other winch first");
-                if (!owner && !approved) return Prompt();
-                Revoke(key);
-                var control = new Control(key,cable,checked(++serial),player);
-                grants[key] = (control,Direction.Neutral,time+IdleGrantMs);
-                send(null,control);
                 break;
             case ActionKind.ReelIn:
             case ActionKind.PayOut:
-            case ActionKind.Stop:
-                if (i.Kind == ActionKind.Stop && owner && !validGrant &&
-                    (i.Ref == 0 || i.Ref == c.Grant) && i.Cable == cable) { Revoke(key); break; }
-                if (!validGrant) return Reject("Control expired");
-                var direction = i.Kind == ActionKind.ReelIn ? Direction.In :
-                    i.Kind == ActionKind.PayOut ? Direction.Out : Direction.Neutral;
-                grants[key] = (c,direction,time+(direction == Direction.Neutral ? IdleGrantMs : DeadmanMs));
+                if (cable == 0 || i.Cable != cable) return Reject("Cable changed");
+                if (!InRange(player,key)) return Reject("Move closer to the truck");
+                // The key-down itself starts a stroke. Only subsequent pulses
+                // use its ID. Dropped or delayed pulses cannot restart a stroke.
+                if (i.Ref == 0)
+                {
+                    if (c.Grant != 0) return Reject("Winch already moving");
+                    if (grants.Values.Any(x => x.control.Operator == player))
+                        return Reject("Release the other winch first");
+                    c = new Control(key,cable,checked(++serial),player);
+                    grants[key] = (c,Direction.Neutral,time+DeadmanMs);
+                    send(null,c);
+                }
+                else if (!validGrant) return Reject("Winch command expired");
+                var direction = i.Kind == ActionKind.ReelIn ? Direction.In : Direction.Out;
+                grants[key] = (c,direction,time+DeadmanMs);
                 send(driver,new DriveWinch(key,cable,c.Grant,direction,time+DeadmanMs));
+                break;
+            case ActionKind.Stop:
+                if (cable == 0 || i.Cable != cable) return Reject("Cable changed");
+                if (!validGrant && !(i.Ref == 0 && (owner || c.Operator == player)))
+                    return Reject("Winch command expired");
+                Revoke(key);
                 break;
             case ActionKind.Revoke:
                 if (!validGrant && (!owner || (i.Cable != 0 && i.Cable != cable) ||
@@ -285,7 +247,8 @@ internal sealed partial class CrewAuthority
                 Revoke(key);
                 break;
             case ActionKind.Detach:
-                if (cable == 0 || cable != i.Cable || (!owner && !validGrant)) return Reject("No control");
+                if (cable == 0 || cable != i.Cable || !InRange(player,key) ||
+                    (i.Ref != 0 && i.Ref != c.Grant)) return Reject("Cable changed or out of reach");
                 Revoke(key);
                 break;
             default:
