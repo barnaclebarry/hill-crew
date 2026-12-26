@@ -8,6 +8,7 @@ internal static partial class Program
 {
     private static void MotorInputTests()
     {
+        ReleaseInputTests();
         var press = new Intent(ActionKind.ReelIn,T1,Cable:7);
         var stop = press with { Kind = ActionKind.Stop };
         using var busy = new Peer(1,new Port());
@@ -107,5 +108,84 @@ internal static partial class Program
         driver.Bus.Emit(new TruckLost(T1));
         Check(driver.Merge(1054) == default && driver.Merge(1054,pay) == pay,
             "a lost truck cannot retain Hill Crew motion");
+    }
+
+    private static void ReleaseInputTests()
+    {
+        const int lights = 0x201;
+        const int releaseBit = 1 << (int)NetworkInputData.VehicleButtons.ReleaseWinch;
+        const int pullBit = 1 << (int)NetworkInputData.VehicleButtons.AttachAndPullWinch;
+        static NetworkInputData Sample(Peer driver, long now, int word = lights)
+        {
+            object sample = new NetworkInputData { Steering = -.7f, Throttle = .9f, Buttons = new Bits { Word = word } };
+            driver.D.MergeNative(T1,sample,now);
+            return (NetworkInputData)sample;
+        }
+        static Decision Detach(Peer driver, int sender) => new(new Request(1,sender,1,
+            new Intent(ActionKind.Detach,T1,Cable:driver.Seen.Single().Cable)),true,"ok");
+
+        foreach (int owner in new[] { 1, 2 })
+        {
+            var native = new SystemProjection { WinchIsAttached = true };
+            using var driver = new Peer(owner,new NativeWinchPort(t => t == T1 ? native : null),owner);
+            var command = Detach(driver,3-owner);
+            driver.Bus.Emit(command);
+            driver.Bus.Emit(command);
+            Check(driver.D.HasPendingPeerRelease(T1) && !driver.D.HasPendingPeerRelease(T2) &&
+                native.Detached == 0 && driver.Seen.Single().Attached, "reserve only the live driver's cable");
+            var first = Sample(driver,1399);
+            Check(first.Buttons.Word == (lights | releaseBit) && first.Steering == -.7f && first.Throttle == .9f,
+                "release once on the fresh owner sample with unrelated bits and axes intact");
+            driver.Bus.Emit(command);
+            Check(!driver.D.HasPendingPeerRelease(T1) && Sample(driver,1399).Buttons.Word == lights &&
+                Sample(driver,1400).Buttons.Word == lights && driver.Seen.Single().Attached && native.Detached == 0,
+                "same tick, replay and subsequent samples cannot retrigger or predict detach");
+            native.WinchIsAttached = false;
+            driver.Tick(1410);
+            Check(driver.Seen.Last() == free && driver.Reports.Any(m => m.Contains("Detach readback")),
+                "only native readback confirms the cable left");
+        }
+
+        void Cancel(string reason, System.Action<Peer,SystemProjection> interrupt, long now = 1050)
+        {
+            var system = new SystemProjection { WinchIsAttached = true };
+            using var owner = new Peer(1,new NativeWinchPort(_ => system));
+            owner.Bus.Emit(Detach(owner,2));
+            interrupt(owner,system);
+            Check(Sample(owner,now).Buttons.Word == lights && !owner.D.HasPendingPeerRelease(T1) &&
+                Sample(owner,now + 1).Buttons.Word == lights && system.Detached == 0, reason);
+        }
+        Cancel("exact 400 ms release deadline", (_,_) => { },1400);
+        Cancel("discard an input stamped before the request", (_,_) => { },999);
+        Cancel("frame expiry removes the passive relay even without a sample", (d,_) =>
+        {
+            d.Tick(1400);
+            Check(!d.D.HasPendingPeerRelease(T1), "the pending request expired before the next input");
+        },1401);
+        Cancel("a queued edge cannot outlive focus", (d,_) => { d.D.Suspend(); d.D.Resume(); });
+        Cancel("requesting peer departed", (d,_) => d.Bus.Emit(new MemberLeft(2,T2)));
+        Cancel("removed vehicle", (d,_) => d.Bus.Emit(new TruckLost(T1)));
+        Cancel("a missing owner readback invalidates the edge", (d,s) =>
+        {
+            s.NormalizedTension = float.NaN;
+            d.Tick(1030);
+            s.NormalizedTension = .1f;
+        });
+        Cancel("a seat change cancels an unsent edge", (d,_) =>
+            d.Bus.Emit(new CrewState(1,Mode.Walking,T1,default,-1,default)));
+        Cancel("a replaced endpoint cannot inherit the release", (_,s) => s.WinchAnchorPoint = new(0,1,9));
+        Cancel("failed input projection cannot replay", (d,_) => d.D.MergeNative(T1,new object(),1040));
+        Cancel("a real pull overrides queued release", (d,_) =>
+            Check(Sample(d,1040,lights | pullBit).Buttons.Word == (lights | pullBit), "stock pull unchanged"));
+        Cancel("coalesce an existing stock release", (d,_) =>
+            Check(Sample(d,1040,lights | releaseBit).Buttons.Word == (lights | releaseBit), "stock release unchanged"));
+        var local = new SystemProjection { WinchIsAttached = true };
+        using var self = new Peer(1,new NativeWinchPort(_ => local));
+        self.Bus.Emit(Detach(self,2) with { Accepted = false });
+        Check(!self.D.HasPendingPeerRelease(T1) && Sample(self,1005).Buttons.Word == lights,
+            "a rejected request cannot queue a detach");
+        self.Bus.Emit(Detach(self,1));
+        Check(!self.D.HasPendingPeerRelease(T1) && Sample(self,1010).Buttons.Word == (lights | releaseBit),
+            "a local detach does not enable passive peer input");
     }
 }
