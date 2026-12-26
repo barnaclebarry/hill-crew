@@ -106,6 +106,8 @@ public sealed class GameSession : IDisposable
         bus.Register<Func<object>>(() => world.Runner);
         if (!world.Solo) bus.Register<INetworkTransport>(Network);
         services?.Invoke(bus);
+        if (bus.GetService(typeof(IPortablePort)) == null && NativePortablePort.TryCreate(bus) is { } tools)
+            bus.Register<IPortablePort>(tools);
         bus.On<CrewState>(s => { if (s.Player == world.Me) self = s; });
         bus.On<MemberLeft>(left =>
         {
@@ -145,7 +147,7 @@ public sealed class GameSession : IDisposable
         if (input.Held && input.Kind == ActionKind.Plant &&
             host.Bus.GetService(typeof(IPortablePort)) == null)
         {
-            Inform("Place ground anchors through the game first, or use a tree.");
+            Inform("Tools unavailable here. Use the game menu or a tree.");
             return;
         }
         if (input.Held && !MotorBound && input.Kind is ActionKind.ReelIn or ActionKind.PayOut)
@@ -215,7 +217,9 @@ public sealed class GameSession : IDisposable
         }
         if (host == null) { Begin(now, hostId); elapsed = 0; }
         bool readable = active(seats.SuppressDriving);
-        if (elapsed >= WinchMotor.TimeoutMs) Pause();
+        // The game's placement camera can reuse the orbit map used for walking.
+        // Keep stock input and inventory in the native menu until it closes.
+        if (elapsed >= WinchMotor.TimeoutMs || hooks.PortableUiActive) Pause();
         else if (readable) Resume();
         else Pause(!world.Solo && MotorBound && InputMap?.Invoke() == "No focus" &&
             PairedWindowFocused?.Invoke() == true && active.Target is UnityKeys keys && keys.IsGameplay(seats.SuppressDriving));
@@ -272,6 +276,13 @@ public sealed class GameSession : IDisposable
         var actor = self.Value;
         string Key(ActionKind kind) => settings.Keys[kind.ToString()];
         lines.Add($"HILL CREW   /   {status}   /   P{world.Me}   /   {actor.Mode}     {settings.Help} help");
+        if (hooks.PortableUiActive)
+        {
+            lines.Add(hooks.PortablePreview?.Screen == PortableScreen.Anchor
+                ? "Place or cancel with the game's anchor controls"
+                : "Choose a tool in the game menu");
+            return lines;
+        }
         if (paused)
         {
             lines.Add(InputMap == null ? "Controls paused" : $"Controls paused   /   {InputMap()}");
@@ -279,6 +290,8 @@ public sealed class GameSession : IDisposable
         }
         if (actor.Mode == Mode.Walking)
         {
+            if (host.Bus.GetService(typeof(IPortablePort)) != null)
+                lines.Add($"{Key(ActionKind.Plant)} tools and portable anchor");
             if (hooks.Preview is { } line)
             {
                 string hint = line.CanClip ? Key(ActionKind.Clip) + (line.Target.Kind == TargetKind.Portable ?

@@ -110,7 +110,7 @@ foreach ($case in $mutations) {
 $fieldData=@{
     status='PASS'; revision=$revision; plugin=$hash; loopback=$true; area='R1A1_Valley'
     dynamicBodies=2; crew=$true; input=$true; savesAndMods='unchanged'; cloudCacheChanges=0; screenSettingsRestored=8
-    route=@{ status='PASS'; area='R1A1_Valley'; dynamicBodies=2; approvedPassenger=$true; passengerCannotDrive=$true
+    route=@{ status='PASS'; area='R1A1_Valley'; dynamicBodies=2; directBoarding=$true; passengerCannotDrive=$true
         hookPickupCancel=$true; returnHome=$true; online='UNRUN'; loadedWinch='UNRUN'; walkM=1.5; maxGapM=0.01
         rideM=@{Host=4.8;Guest=4.8};guestDriveM=@{Host=3;Guest=3} }
 }

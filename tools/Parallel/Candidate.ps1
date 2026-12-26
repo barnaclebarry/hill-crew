@@ -15,7 +15,7 @@ function Assert-CrewFieldResult($Field,$Revision,$FixtureHash) {
         $Field.area -cne 'R1A1_Valley' -or $Field.dynamicBodies -ne 2 -or $Field.savesAndMods -cne 'unchanged' -or
         $Field.cloudCacheChanges -ne 0 -or $Field.screenSettingsRestored -lt 1) { throw 'Field run or cleanup mismatch.' }
     $route=$Field.route
-    foreach ($flag in $Field.loopback,$Field.crew,$Field.input,$route.approvedPassenger,
+    foreach ($flag in $Field.loopback,$Field.crew,$Field.input,$route.directBoarding,
              $route.passengerCannotDrive,$route.hookPickupCancel,$route.returnHome) {
         if ($flag -isnot [bool] -or !$flag) { throw 'Missing field checkpoint.' }
     }
