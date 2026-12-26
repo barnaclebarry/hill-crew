@@ -1,0 +1,370 @@
+using System;
+using System.Collections.Generic;
+using HillCrew.V1;
+
+namespace HillCrew.Foot
+{
+    // Synthetic ground for the shared offline fixture only.
+    public sealed class FlatGround : IFootGround
+    {
+        public bool TryFloor(Vec near, out Floor floor)
+        {
+            floor = new Floor(near.Y, 1);
+            return true;
+        }
+        public bool CanStand(Vec feet, float radius, float height) => true;
+    }
+
+    public sealed class WalkerModule : IModule
+    {
+        private sealed class Actor
+        {
+            public CrewState State;
+            public readonly HumanRig Rig;
+            public readonly RemoteMotion Remote = new();
+            public bool Visible;
+            public Truck? Hook;
+            public bool Recovering;
+            public long LastCheck = -1000;
+            public long LastPose;
+            public long RetryVisual;
+
+            public Actor(int player) => Rig = new HumanRig(player);
+        }
+        private readonly List<IDisposable> subscriptions = new();
+        private readonly Dictionary<Truck, TruckView> trucks = new();
+        private readonly Dictionary<int, Actor> actors = new();
+        private readonly Dictionary<(Truck, int), SeatPose> seats = new();
+        private readonly FootMotor motor = new();
+        private readonly IFootGround configured;
+        private IFootGround ground;
+        private IWalkingInput input;
+        private IFootPort port;
+        private ICrew crew;
+        private bool ownsPort, suspended;
+        private int? bodyOwner;
+        private long pendingUntil;
+        private string lastError;
+
+        public WalkerModule() { }
+        public WalkerModule(IFootGround ground) => configured = ground;
+
+        public void Bind(ICrew bus)
+        {
+            if (crew != null) throw new InvalidOperationException("Walker already bound.");
+            crew = bus ?? throw new ArgumentNullException(nameof(bus));
+            var services = bus as IServiceProvider;
+            ground = configured ?? services?.GetService(typeof(IFootPort)) as IFootPort ??
+                services?.GetService(typeof(IFootGround)) as IFootGround;
+            if (ground == null)
+            {
+                if (UnityFootPort.InGame)
+                {
+                    ground = new UnityFootPort(bus);
+                    ownsPort = true;
+                }
+                else ground = new FlatGround();
+            }
+            port = ground as IFootPort;
+            input = services?.GetService(typeof(IWalkingInput)) as IWalkingInput ?? port;
+            subscriptions.Add(bus.On<Reset>(_ => Clear()));
+            subscriptions.Add(bus.On<TruckView>(Track));
+            subscriptions.Add(bus.On<SeatPose>(PlaceSeat));
+            subscriptions.Add(bus.On<CrewState>(UpdateState));
+            subscriptions.Add(bus.On<MemberLeft>(left =>
+            {
+                if (!actors.TryGetValue(left.Player, out var actor) || actor.State.Home != left.Home) return;
+                if (bodyOwner == left.Player) ReleaseBody();
+                Hide(actor);
+                actors.Remove(left.Player);
+                seats.Remove((left.Home, 0));
+                seats.Remove((left.Home, 1));
+            }));
+            subscriptions.Add(bus.On<RemotePose>(Receive));
+            subscriptions.Add(bus.On<Decision>(Decide));
+            subscriptions.Add(bus.On<WinchReadback>(Cable));
+            subscriptions.Add(bus.On<Input>(Handle));
+            subscriptions.Add(bus.On<Frame>(Tick));
+        }
+
+        public void Suspend() => suspended = true;
+        public void Resume() => suspended = false;
+
+        public bool TryGetHuman(int player, out HumanRig rig)
+        {
+            rig = actors.TryGetValue(player,out var actor) && actor.Visible ? actor.Rig : null;
+            return rig != null;
+        }
+
+        private void Track(TruckView view)
+        {
+            if (view.Truck.Generation == 0) return;
+            // A replaced vehicle must not provide a stale exit or seat transform.
+            foreach (var key in trucks.Keys)
+                if (key.NetworkId == view.Truck.NetworkId && key != view.Truck)
+                {
+                    trucks.Remove(key);
+                    for (int seat=0; seat<=3; seat++) seats.Remove((key,seat));
+                }
+            trucks[view.Truck]=view;
+        }
+
+        private void UpdateState(CrewState state)
+        {
+            if (state.Player < 0 || state.Home.Generation == 0 || !FootMath.Valid(state.Position) ||
+                (state.Mode switch
+                {
+                    Mode.Driving => state.Seat!=0 || state.Home!=state.Current,
+                    Mode.Riding => state.Seat!=1 || state.Current.Generation==0 || state.Home==state.Current,
+                    Mode.Walking => state.Seat!=-1,
+                    _ => true
+                })) return;
+            if (!actors.TryGetValue(state.Player,out var actor)) actors[state.Player]=actor=new Actor(state.Player);
+            var prior=actor.State;
+            actor.State=state;
+            if (prior.Player == state.Player && prior.Mode == state.Mode && prior.Seat == state.Seat &&
+                prior.Current == state.Current && prior.Home == state.Home) return;
+            if (state.Player == crew.Current.Me) pendingUntil=0;
+            if (state.Player == bodyOwner) ReleaseBody();
+            Hide(actor);
+            actor.Recovering=false;
+            actor.LastCheck=-1000;
+            actor.LastPose=crew.Current.NowMs;
+            actor.Hook=null;
+            if (state.Mode == Mode.Walking)
+                actor.Remote.Start(new Pose(state.Player,state.Position,0,0,false));
+        }
+
+        private void Receive(RemotePose packet)
+        {
+            var pose=packet.Value;
+            if (pose.Player == crew.Current.Me || !actors.TryGetValue(pose.Player,out var actor) ||
+                actor.State.Mode != Mode.Walking) return;
+            if (actor.Remote.Accept(pose,crew.Current.NowMs)) actor.LastPose=crew.Current.NowMs;
+        }
+
+        // E emits seat transforms during Frame. Nested messages dispatch after Frame, so
+        // waiting until the next Tick would visibly trail a moving truck by one frame.
+        private void PlaceSeat(SeatPose seat)
+        {
+            bool valid=FootMath.Valid(seat.World) && FootMath.Valid(seat.EulerDegrees);
+            if (valid) seats[(seat.Truck,seat.Seat)]=seat;
+            else seats.Remove((seat.Truck,seat.Seat));
+            foreach (var actor in actors.Values)
+            {
+                var state=actor.State;
+                if (state.Mode==Mode.Walking || state.Current!=seat.Truck || state.Seat!=seat.Seat) continue;
+                if (!valid || !trucks.ContainsKey(seat.Truck)) { Hide(actor); continue; }
+                actor.Rig.Sit(seat,crew.Current.DeltaSeconds);
+                Show(actor);
+            }
+        }
+
+        private void Decide(Decision decision)
+        {
+            var request=decision.Request;
+            if (request.Epoch != crew.Current.Epoch || !actors.TryGetValue(request.Sender,out var actor)) return;
+            var intent=request.Intent;
+            if (request.Sender == crew.Current.Me && intent.Kind is ActionKind.Exit or ActionKind.ReturnHome)
+                pendingUntil=0;
+            if (!decision.Accepted || actor.State.Mode != Mode.Walking) return;
+            if (intent.Kind == ActionKind.TakeHook)
+            {
+                actor.Hook=intent.Truck;
+                actor.Rig.Reach();
+            }
+            else if (intent.Kind == ActionKind.CancelHook && actor.Hook == intent.Truck)
+                actor.Hook=null;
+            else if (intent.Kind is ActionKind.Clip or ActionKind.Plant)
+                actor.Rig.Reach();
+        }
+
+        private void Cable(WinchReadback cable)
+        {
+            if (!cable.Attached) return;
+            foreach (var actor in actors.Values)
+                if (actor.Hook == cable.Truck) actor.Hook=null;
+        }
+
+        private ExitCheck Check(Actor actor)
+        {
+            var state=actor.State;
+            var result = new ExitCheck(state.Current, state.Seat, false, default);
+            actor.LastCheck=crew.Current.NowMs;
+            try
+            {
+                if (trucks.TryGetValue(state.Current, out var truck))
+                {
+                    var yaw = seats.TryGetValue((state.Current, state.Seat), out var seat) ? seat.EulerDegrees.Y : 0;
+                    var layout=new ExitLayout(truck.Position,yaw);
+                    if (port == null || port.TryLayout(truck,out layout))
+                        result = ExitSolver.Find(truck, state.Seat, layout, ground, out _);
+                }
+            }
+            catch (Exception error) { Report(error); }
+            crew.Emit(result);
+            return result;
+        }
+
+        private void Handle(Input action)
+        {
+            if (!action.Held || suspended || crew.Current.NowMs < pendingUntil ||
+                !actors.TryGetValue(crew.Current.Me, out var actor)) return;
+            var self=actor.State;
+            if (action.Kind == ActionKind.Exit && self.Mode != Mode.Walking)
+            {
+                var check = Check(actor);
+                if (check.Safe)
+                {
+                    pendingUntil=crew.Current.NowMs+1200;
+                    crew.Emit(new Intent(ActionKind.Exit, self.Current, self.Seat, new Target(0, TargetKind.None, check.Ground)));
+                }
+                else crew.Report("Foot", "Stop the truck and leave a clear door or rear exit.");
+            }
+            else if (action.Kind == ActionKind.ReturnHome && self.Mode != Mode.Driving && trucks.ContainsKey(self.Home))
+            {
+                pendingUntil=crew.Current.NowMs+1200;
+                crew.Emit(new Intent(ActionKind.ReturnHome, self.Home));
+            }
+        }
+
+        private void Tick(Frame frame)
+        {
+            if (bodyOwner.HasValue && bodyOwner != frame.Me) ReleaseBody();
+            foreach (var actor in actors.Values)
+            {
+                var state = actor.State;
+                if (state.Mode != Mode.Walking)
+                {
+                    if ((frame.IsHost || frame.Me == state.Player) && frame.NowMs-actor.LastCheck>=100)
+                        Check(actor);
+                    if (!trucks.ContainsKey(state.Current) || !seats.TryGetValue((state.Current,state.Seat),out var seat))
+                    {
+                        Hide(actor);
+                        continue;
+                    }
+                    if (actor.Visible) continue;
+                    actor.Rig.Sit(seat,frame.DeltaSeconds);
+                }
+                else if (state.Player == frame.Me)
+                {
+                    if (actor.Recovering) continue;
+                    try
+                    {
+                        var pose=Advance(actor,frame);
+                        actor.Rig.Walk(pose,frame.DeltaSeconds);
+                        crew.Emit(new LocalPose(pose));
+                        crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + 1.55f }, pose.Yaw));
+                    }
+                    catch (Exception error)
+                    {
+                        ReleaseBody();
+                        Hide(actor);
+                        Report(error);
+                        actor.Recovering=true;
+                        crew.Emit(new Intent(ActionKind.ReturnHome,state.Home));
+                        continue;
+                    }
+                }
+                else
+                {
+                    // B sends even stationary poses every 100 ms. Retire a missing peer
+                    // after a generous grace interval. The next valid pose restores it.
+                    if (frame.NowMs-actor.LastPose>3000) { Hide(actor); continue; }
+                    var pose=actor.Remote.Sample(frame.NowMs);
+                    if (!FootMath.Valid(pose.Position)) continue;
+                    actor.Rig.Walk(pose,frame.DeltaSeconds);
+                }
+                Show(actor);
+            }
+        }
+
+        private void Show(Actor actor)
+        {
+            if (crew.Current.NowMs<actor.RetryVisual) return;
+            try
+            {
+                port?.Show(actor.Rig);
+                actor.Visible=true;
+                crew.Emit(new Hand(actor.State.Player,actor.Rig.Hand));
+            }
+            catch (Exception error)
+            {
+                actor.RetryVisual=crew.Current.NowMs+1000;
+                Report(error);
+                Hide(actor);
+            }
+        }
+
+        private Pose Advance(Actor actor,Frame frame)
+        {
+            var state=actor.State;
+            if (bodyOwner != frame.Me)
+            {
+                var feet=state.Position;
+                if (!FootMath.Valid(feet) || !ground.TryFloor(feet,out var floor) ||
+                    !ExitSolver.Walkable(floor) || MathF.Abs(feet.Y-floor.Height)>ExitSolver.MaxStep ||
+                    !ExitSolver.Supported(ground,feet with {Y=floor.Height}) ||
+                    !ground.CanStand(feet,ExitSolver.Radius,ExitSolver.Height))
+                    throw new InvalidOperationException("Approved ground is unavailable here. Returning home.");
+                float yaw=0;
+                if (trucks.TryGetValue(state.Current,out var truck))
+                    yaw=MathF.Atan2(feet.X-truck.Position.X,feet.Z-truck.Position.Z)*180/MathF.PI;
+                feet=feet with { Y=floor.Height };
+                motor.Start(frame.Me,feet,yaw);
+                bodyOwner=frame.Me;
+                port?.SetBody(true,feet);
+            }
+            var axes=suspended ? default : input?.ReadAxes() ?? default;
+            return motor.Step(frame.DeltaSeconds,axes,actor.Hook.HasValue,ground,port);
+        }
+
+        private void Report(Exception error)
+        {
+            if (lastError==error.Message) return;
+            lastError=error.Message;
+            crew.Report("Foot",lastError);
+        }
+
+        private void Hide(Actor actor)
+        {
+            if (!actor.Visible) return;
+            actor.Visible=false;
+            try { port?.Hide(actor.State.Player); }
+            catch (Exception error) { Report(error); }
+        }
+
+        private void ReleaseBody()
+        {
+            if (!bodyOwner.HasValue) return;
+            bodyOwner=null;
+            try { port?.SetBody(false,default); }
+            catch (Exception error) { Report(error); }
+        }
+
+        private void Clear()
+        {
+            ReleaseBody();
+            foreach (var actor in actors.Values) Hide(actor);
+            actors.Clear();
+            trucks.Clear();
+            seats.Clear();
+            pendingUntil=0;
+            lastError=null;
+        }
+
+        public void Dispose()
+        {
+            foreach (var s in subscriptions) s.Dispose();
+            subscriptions.Clear();
+            Clear();
+            if (ownsPort) port?.Dispose();
+            ownsPort=false;
+            suspended=false;
+            ground=null;
+            port=null;
+            input=null;
+            crew=null;
+        }
+    }
+}

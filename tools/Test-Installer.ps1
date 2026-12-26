@@ -1,0 +1,159 @@
+#Requires -Version 5.1
+# Runs only against purpose-built fixtures. Never ask Steam to select a game.
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Assets,[Parameter(Mandatory)][string]$Tools)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $root 'installer/Install-HillCrew.ps1')
+$package = Join-Path $Assets 'HillCrew-win-x64.zip'
+$cmdFile = Join-Path $Assets 'Install-HillCrew.cmd'
+$frameworkZip = Join-Path $Tools 'JoofOTHFramework-1.2.0-hc1.zip'
+$loaderZip = Join-Path $Tools 'MelonLoader-0.7.3-x64.zip'
+$build = [IO.File]::ReadAllText((Join-Path $Assets 'BUILD.json')) | ConvertFrom-Json
+if (![IO.File]::Exists($frameworkZip)) {
+    $pending = "$frameworkZip.$([guid]::NewGuid().ToString('N')).part"
+    try {
+        Receive-HillFile $frameworkUrl $pending
+        if ((Get-FileHash -LiteralPath $pending).Hash -ne $frameworkHash) { throw 'Invalid download of JoofOTHFramework.' }
+        [IO.File]::Move($pending,$frameworkZip)
+    } finally { if ([IO.File]::Exists($pending)) { [IO.File]::Delete($pending) } }
+}
+$fixture = Join-Path ([IO.Path]::GetTempPath()) ('HillCrew-test-' + [guid]::NewGuid().ToString('N'))
+$library = Join-Path $fixture "Player's Games & Steam"
+$game = Join-Path $library 'steamapps/common/over the hill'
+$missing = Join-Path $fixture 'missing'
+$env:HILLCREW_GAME_DIR = $missing
+$env:HILLCREW_NOPAUSE = '1'
+$script:checks = 0
+$script:downloads = 0
+$script:running = $false
+
+function Confirm-HillTest([bool]$Condition,[string]$Label) {
+    if (!$Condition) { throw "Failed installer check - $Label" }
+    $script:checks++
+}
+function Confirm-HillRefusal([scriptblock]$Call,[string]$Pattern) {
+    $message = $null
+    try { & $Call | Out-Null } catch { $message = $_.Exception.Message }
+    Confirm-HillTest ($message -and $message -match $Pattern) "Expected refusal '$Pattern', got '$message'."
+}
+function New-HillFixture([string]$Folder) {
+    [void][IO.Directory]::CreateDirectory((Join-Path $Folder 'over the hill_Data'))
+    foreach ($leaf in 'over the hill.exe','GameAssembly.dll') { [IO.File]::WriteAllText((Join-Path $Folder $leaf),'Synthetic') }
+}
+function Get-HillFixtureRelease {
+    $tag = "v$($build.version)-build.10.1"
+    $hash = (Get-FileHash -LiteralPath $package).Hash.ToLowerInvariant()
+    return [pscustomobject]@{ tag_name=$tag; draft=$false; prerelease=$false; assets=@(
+        [pscustomobject]@{ name='HillCrew-win-x64.zip'; state='uploaded'; size=(Get-Item -LiteralPath $package).Length
+            digest="sha256:$hash"; browser_download_url="https://github.com/$repository/releases/download/$tag/HillCrew-win-x64.zip" }
+    ) }
+}
+# Override only the two network operations and the running-game query, in this test process.
+function Get-HillRelease { return Get-HillFixtureRelease }
+function Get-Process { if ($script:running) { return 'fixture process' } }
+function Receive-HillFile([string]$Url,[string]$OutFile) {
+    $script:downloads++
+    $source = if ($Url -ceq $frameworkUrl) { $frameworkZip }
+        elseif ($Url -ceq $loaderUrl) { $loaderZip }
+        elseif ($Url -ceq (Get-HillFixtureRelease).assets[0].browser_download_url) { $package }
+        else { throw 'Unexpected network address.' }
+    [IO.File]::Copy($source,$OutFile)
+}
+try {
+    New-HillFixture $game
+    [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'steamapps'))
+    [IO.File]::WriteAllText((Join-Path $fixture 'steamapps/libraryfolders.vdf'),('"path" "' + $library.Replace('\','\\') + '"'))
+    [IO.File]::WriteAllText((Join-Path $library 'steamapps/appmanifest_2929250.acf'),'"appid" "2929250" "installdir" "over the hill"')
+    Confirm-HillTest ((Find-HillSteamGame $fixture) -ceq $game) 'secondary Steam library with punctuation'
+    Confirm-HillRefusal { Select-HillGame } 'Could not verify'
+    $output = & $cmdFile
+    $wrapperExit = $LASTEXITCODE
+    Confirm-HillTest ($wrapperExit -ne 0 -and ($output -join ' ') -match 'Could not verify|close over the hill') 'real CMD wrapper stops on invalid explicit path'
+    Confirm-HillRefusal { Get-HillSafePath $game '../evil.dll' } 'Unsafe'
+    Confirm-HillRefusal { Get-HillSafePath $game 'Mods/plugin.dll:alternate' } 'Unsafe'
+    $bad = Get-HillFixtureRelease
+    $bad.prerelease = $true
+    Confirm-HillRefusal { Get-HillAsset $bad } 'published master'
+    $bad = Get-HillFixtureRelease
+    $bad.assets[0].browser_download_url = 'https://example.invalid/payload.zip'
+    Confirm-HillRefusal { Get-HillAsset $bad } 'valid Windows'
+    $bad = Get-HillFixtureRelease
+    $bad.assets[0].digest = ''
+    Confirm-HillRefusal { Get-HillAsset $bad } 'valid Windows'
+    $bad = Get-HillFixtureRelease
+    $bad.assets += $bad.assets[0]
+    Confirm-HillRefusal { Get-HillAsset $bad } 'valid Windows'
+    Confirm-HillRefusal { Read-HillArchive $package ('0'*64) $packageFiles } 'checksum mismatch'
+    $badZip = Join-Path $fixture 'bad.zip'
+    $zip = [IO.Compression.ZipFile]::Open($badZip,'Create')
+    try { [void]$zip.CreateEntry('../outside.dll') } finally { $zip.Dispose() }
+    Confirm-HillRefusal { Read-HillArchive $badZip (Get-FileHash $badZip).Hash $packageFiles } 'Unexpected package'
+    $valid = Read-HillArchive $package (Get-FileHash $package).Hash $packageFiles
+    Confirm-HillTest ((Get-HillHash $valid['Install-HillCrew.cmd']) -eq (Get-FileHash $cmdFile).Hash) 'wrapper bytes match ZIP'
+    $valid['Mods/HillCrew.dll'][0] = $valid['Mods/HillCrew.dll'][0] -bxor 1
+    Confirm-HillRefusal { Test-HillPackage $valid (Get-HillFixtureRelease).tag_name } 'Invalid package digest'
+
+    $env:HILLCREW_GAME_DIR = $game
+    $script:running = $true
+    Confirm-HillRefusal { Install-HillCrew } 'close over the hill'
+    Confirm-HillTest ($script:downloads -eq 0) 'running game rejected before downloads'
+    $script:running = $false
+    $other = Join-Path $game 'Mods/WheelTuning.dll'
+    $otherConfig = Join-Path $game 'UserData/Friend.cfg'
+    foreach ($path in $other,$otherConfig) {
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+        [IO.File]::WriteAllText($path,'fixture only')
+    }
+    Install-HillCrew
+    $plugin = Join-Path $game 'Mods/HillCrew.dll'
+    $config = Join-Path $game 'UserData/HillCrew.json'
+    $framework = Join-Path $game 'UserLibs/JoofOTHFramework.dll'
+    $loader = Join-Path $game 'MelonLoader/net6/MelonLoader.dll'
+    Confirm-HillTest ($script:downloads -eq 3) 'fresh install downloads dependencies'
+    Confirm-HillTest ((Get-FileHash -LiteralPath $plugin).Hash -eq $build.pluginSHA256) 'plugin digest'
+    Confirm-HillTest (([IO.File]::ReadAllText($config) | ConvertFrom-Json).Multiplayer) 'fresh multiplayer settings'
+    Confirm-HillTest ((Get-HillAssembly $framework 'JoofOTHFramework').ToString(3) -eq '1.2.0') 'framework install'
+    Confirm-HillTest ([IO.File]::Exists((Join-Path $game 'UserLibs/JoofOTHFramework.LICENSE.txt'))) 'framework license'
+    Confirm-HillTest ((Get-HillAssembly $loader 'MelonLoader').ToString(3) -eq '0.7.3') 'loader install'
+    Confirm-HillTest ([IO.File]::Exists((Join-Path $game 'version.dll'))) 'loader proxy'
+    $times = @{}
+    foreach ($path in $loader,$framework,$plugin) { $times[$path] = [IO.File]::GetLastWriteTimeUtc($path) }
+    [IO.File]::WriteAllText($config,'{"ShowHints":false}')
+    Install-HillCrew
+    Confirm-HillTest ($script:downloads -eq 4) 'repeat downloads only current package'
+    foreach ($path in $times.Keys) { Confirm-HillTest ([IO.File]::GetLastWriteTimeUtc($path) -eq $times[$path]) 'no rewrites on repeat' }
+    [IO.File]::AppendAllText($plugin,'simulated older assembly')
+    $previous = (Get-FileHash $plugin).Hash
+    Install-HillCrew
+    $backups = @(Get-ChildItem -LiteralPath (Join-Path $game 'UserData/HillCrew/Backups') -Filter '*.bak')
+    Confirm-HillTest ($backups.Count -eq 1 -and (Get-FileHash -LiteralPath $backups[0].FullName).Hash -eq $previous) 'recoverable binary backup'
+    Confirm-HillTest ((Get-FileHash $plugin).Hash -eq $build.pluginSHA256) 'plugin updated'
+    Confirm-HillTest ([IO.File]::ReadAllText($config) -ceq '{"ShowHints":false}') 'custom settings preserved'
+    foreach ($path in $other,$otherConfig) { Confirm-HillTest ([IO.File]::ReadAllText($path) -ceq 'fixture only') 'other mods untouched' }
+    [IO.File]::WriteAllText($plugin,'unrecognized file')
+    Confirm-HillRefusal { Install-HillCrew } 'Cannot verify HillCrew'
+    Confirm-HillTest ([IO.File]::ReadAllText($plugin) -ceq 'unrecognized file') 'foreign binary preserved'
+    $conflict = Join-Path $fixture 'different loader'
+    New-HillFixture $conflict
+    $env:HILLCREW_GAME_DIR = $conflict
+    [IO.File]::WriteAllText((Join-Path $conflict 'version.dll'),'another loader')
+    Confirm-HillRefusal { Install-HillCrew } 'partial or different loader'
+    Confirm-HillTest (![IO.Directory]::Exists((Join-Path $conflict 'Mods'))) 'no changes on conflict'
+    $broken = Join-Path $fixture 'rollback'
+    New-HillFixture $broken
+    [IO.File]::WriteAllText((Join-Path $broken 'Blocked'),'existing file')
+    $plan = [ordered]@{'UserLibs/fixture.txt'=[byte[]]@(1,2,3); 'Blocked/fail.bin'=[byte[]]@(4)}
+    Confirm-HillRefusal { Install-HillPlan $broken $plan } 'blocks'
+    Confirm-HillTest (![IO.Directory]::Exists((Join-Path $broken 'UserLibs'))) 'partial write rolled back'
+    Confirm-HillTest ([IO.File]::ReadAllText((Join-Path $broken 'Blocked')) -ceq 'existing file') 'rollback keeps original content'
+    Write-Output "PASS $script:checks Windows installer checks"
+} finally {
+    $base = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+    if ([IO.Directory]::Exists($fixture) -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($fixture)) -eq $base -and
+        [IO.Path]::GetFileName($fixture) -cmatch '^HillCrew-test-[0-9a-f]{32}$' -and
+        !([IO.File]::GetAttributes($fixture) -band [IO.FileAttributes]::ReparsePoint)) {
+        [IO.Directory]::Delete($fixture,$true)
+    }
+}

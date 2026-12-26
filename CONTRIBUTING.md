@@ -6,7 +6,8 @@
 git switch master
 git pull --ff-only origin master
 git switch -c feature/my-change
-# Edit and run the local checks.
+# Edit the project, add regression coverage and commit your work.
+pwsh -NoProfile -File ./tools/Invoke-CI.ps1
 git push -u origin HEAD
 gh pr create --base master --fill
 ```
@@ -18,3 +19,17 @@ gh pr create --base master --fill
 5. For a regression, revert the offending commit on a fresh `fix/` branch, add a failing test, and repeat the PR process. Avoid rewriting shared history.
 
 Never commit credentials, local absolute paths, game binaries, generated projections, personal mods or saves. Keep setup and testing outside the regular game installation.
+
+## Release policy
+
+- Every branch push runs the Windows build and publishes its successful output to [Releases](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases). Topic branches produce prereleases. A pull request checks the proposed merge separately with a read-only token. Synthetic merge commits are never released.
+- The protected `master` requires an up-to-date **PR regression** result from GitHub Actions and resolved conversations. Solo maintainers can merge passing pull requests. Use squash merge for a linear history. Direct pushes, force pushes and deletion are blocked for administrators too.
+- The publisher runs on a separate Linux runner with a temporary repository write token. It downloads the verified artifact, checks the commit and all file digests, then compares all six uploaded assets with GitHub's recorded SHA-256 digests before publishing the immutable release. It never runs the downloaded content. Only the current master revision can replace Latest.
+- Tags use `dev-VERSION-RUN.ATTEMPT` for development and `vVERSION-build.RUN.ATTEMPT` for integration. Rerun the entire workflow for a new attempt. To recover a bad deployment, submit a revert through a new PR. Use the older ZIP manually while the fix runs.
+- A package carries the same installer as the standalone asset. Increment `installerProtocol` for incompatible package changes and make existing launchers fail with a clear upgrade message. Keep the stable asset names and test the downloaded script using a synthetic `HILLCREW_GAME_DIR`.
+
+## Optional game-specific verification
+
+Public CI uses synthetic game bindings. From a separate, closed development copy, a maintainer on `master` can run `./sprint/DevRefs.ps1 -GameDir <path> -Capture`. The generated references stay under the local Git directory, shared by worktrees. See [verification](sprint/VERIFICATION.md) to check that snapshot later, even with the loader removed.
+
+The [Windows framework builder](tools/New-FrameworkBundle.ps1) takes `-SnapshotRoot` for build 27598189. It verifies the pinned [upstream MIT sources](https://github.com/Jeffrharr/JoofOTHFramework/tree/eabe5bdf42b7f93972bce20293c052843a78c357) and compiles only the dependency. It removes the optional Proton shutdown watchdog for Windows. A dependency update needs its own versioned asset, license, notice, reviewed digest and installer tests. Never include the reference snapshot in a release.

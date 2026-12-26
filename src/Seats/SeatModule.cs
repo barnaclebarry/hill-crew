@@ -1,0 +1,297 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using HillCrew.Host;
+using HillCrew.V1;
+using static HillCrew.Seats.SeatLayout;
+
+namespace HillCrew.Seats;
+
+/// <summary>Local presentation and requests only. A seat changes owner only via a CrewState.</summary>
+public sealed class SeatModule : IModule
+{
+    private const float Parked = .5f;
+    private const long PromptMs = 10000;
+    private static readonly int[] Ranges = { 50, 250, 1000 };
+    private readonly Dictionary<Truck, TruckView> trucks = new();
+    private readonly HashSet<Truck> tracked = new();
+    private readonly Dictionary<int, CrewState> actors = new();
+    private readonly List<IDisposable> subscriptions = new();
+    private ICrew bus = null!;
+    private SeatControls? controls;
+    private ISeatVisual? visual;
+    private UnitySeatPort? runtime;
+    private long nextTripCheck;
+    private bool disposed, recovering;
+    private Vec? feet;
+    private long promptTime;
+    private uint lastPrompt;
+    private int nextRange;
+
+    public SeatLayout Layout { get; init; } = Standard;
+    public Pending? Prompt { get; private set; }
+    public bool? CanExit { get; private set; }
+    public bool SuppressDriving => !disposed && bus != null && Local(out var s) && s.Mode != Mode.Driving;
+    private bool Local(out CrewState s) => actors.TryGetValue(bus.Current.Me, out s);
+    private void Log(string reason) => bus.Report("Seats", reason);
+
+    public void Bind(ICrew crew)
+    {
+        if (disposed || bus != null) throw new InvalidOperationException("SeatModule cannot bind twice.");
+        bus = crew ?? throw new ArgumentNullException(nameof(crew));
+        var services = bus as IServiceProvider;
+        var port = services?.GetService(typeof(ISeatPort)) as ISeatPort;
+#if HILLCREW_MELON
+        // A plugin must never silently use the synthetic view-only mode when a projection is missing.
+        port ??= new UnitySeatPort(bus);
+#else
+        if (port == null && Live.TypeOf("UnityEngine.GameObject") != null) port = new UnitySeatPort(bus);
+#endif
+        if (port != null) controls = new SeatControls(port, Log);
+        runtime = port as UnitySeatPort;
+        visual = services?.GetService(typeof(ISeatVisual)) as ISeatVisual ?? port as ISeatVisual;
+        subscriptions.Add(bus.On<TruckView>(Observe));
+        subscriptions.Add(bus.On<MemberLeft>(left => ForgetTruck(left.Home)));
+        subscriptions.Add(bus.On<CrewState>(Apply));
+        subscriptions.Add(bus.On<LocalPose>(p =>
+        {
+            if (p.Value.Player == bus.Current.Me && Local(out var s) && s.Mode == Mode.Walking)
+                feet = p.Value.Position;
+        }));
+        subscriptions.Add(bus.On<CameraTarget>(c =>
+        {
+            if (Valid(c.World) && float.IsFinite(c.Yaw) && controls?.MoveCamera(c) == false)
+                Recover("Lost walker camera");
+        }));
+        subscriptions.Add(bus.On<Pending>(Invite));
+        subscriptions.Add(bus.On<Decision>(Resolve));
+        subscriptions.Add(bus.On<ExitCheck>(e =>
+        {
+            if (Local(out var s) && s.Mode != Mode.Walking && s.Current == e.Truck && s.Seat == e.Seat)
+                CanExit = e.Safe && Valid(e.Ground);
+        }));
+        subscriptions.Add(bus.On<Input>(Press));
+        subscriptions.Add(bus.On<Frame>(Tick));
+        subscriptions.Add(bus.On<Reset>(_ => Clear()));
+    }
+
+    private void Observe(TruckView v)
+    {
+        if (v.Truck.Generation == 0 || !Valid(v.Position) || !float.IsFinite(v.SpeedMps)) return;
+        // A new incarnation must never inherit the old seat or its brake snapshot.
+        Truck old = default;
+        foreach (var prev in trucks.Values)
+        {
+            if (prev.Truck == v.Truck && prev.Driver != v.Driver) return;
+            if (prev.Truck == v.Truck || (prev.Driver != v.Driver &&
+                prev.Truck.NetworkId != v.Truck.NetworkId)) continue;
+            if (prev.Truck.Generation > v.Truck.Generation) return;
+            old = prev.Truck;
+            break;
+        }
+        if (old.Generation != 0) ForgetTruck(old);
+        trucks[v.Truck] = v;
+        if (bus.FindTruck(v.Truck) != null) tracked.Add(v.Truck);
+    }
+
+    private void Apply(CrewState state)
+    {
+        if (state.Home.Generation == 0 || !Valid(state.Position)) return;
+        if (state.Mode switch
+        {
+            Mode.Walking => state.Seat != -1,
+            Mode.Driving => state.Current != state.Home || state.Seat != 0,
+            Mode.Riding => state.Current == state.Home || state.Current.Generation == 0 || state.Seat != 1,
+            _ => true
+        }) return;
+
+        bool changed = !actors.TryGetValue(state.Player, out var prev) || prev.Mode != state.Mode ||
+            prev.Current != state.Current || prev.Home != state.Home;
+        actors[state.Player] = state;
+        if (state.Player != bus.Current.Me || !changed) return;
+
+        CanExit = null;
+        nextRange = 0;
+        feet = state.Mode == Mode.Walking ? state.Position : null;
+        if (Prompt is Pending p && p.Request.Intent.Truck != state.Home) Prompt = null;
+        if (state.Mode == Mode.Driving) recovering = false;
+        if (recovering) return;
+        nextTripCheck = bus.Current.NowMs + 250;
+        if (controls != null && state.Mode != Mode.Driving &&
+            (!trucks.TryGetValue(state.Home, out var home) || home.Driver != state.Player ||
+            (state.Mode == Mode.Riding && (!trucks.TryGetValue(state.Current, out var ride) || ride.Driver == state.Player))))
+        {
+            Recover("Invalid truck ownership");
+            return;
+        }
+        if (controls?.Apply(state) == false)
+        {
+            Recover("Could not apply local controls");
+            return;
+        }
+        Log($"{state.Mode} home={state.Home.NetworkId} current={state.Current.NetworkId} seat={state.Seat}");
+    }
+
+    private bool Transform(TruckView truck, out Vec world, out Vec angles)
+    {
+        if (visual != null)
+        {
+            try { return visual.TryTransform(truck.Truck, out world, out angles) && Valid(world) && Valid(angles); }
+            catch (Exception e)
+            {
+                world = angles = default;
+                if (Local(out var s) && s.Mode == Mode.Riding && s.Current == truck.Truck)
+                    Recover("Seat transform failed. " + e.GetBaseException().Message);
+                return false;
+            }
+        }
+        world = truck.Position;
+        angles = default; // Synthetic fixture without an interpolated transform.
+        return true;
+    }
+
+    private void Tick(Frame frame)
+    {
+        if (Prompt.HasValue && frame.NowMs - promptTime >= PromptMs) Prompt = null;
+        foreach (var key in tracked)
+            if (bus.FindTruck(key) == null) ForgetTruck(key);
+
+        if (runtime != null && !recovering && controls?.HasLease == true &&
+            frame.NowMs >= nextTripCheck && Local(out var local))
+        {
+            nextTripCheck = frame.NowMs + 250;
+            try { runtime.CheckTrip(local); }
+            catch (Exception e) { Recover(e.GetBaseException().Message); }
+        }
+
+        foreach (var s in actors.Values)
+        {
+            if (s.Mode == Mode.Walking || (s.Player == frame.Me && recovering) ||
+                !trucks.TryGetValue(s.Current, out var v) ||
+                !Transform(v, out var origin, out var angles)) continue;
+            var position = World(origin, angles, Layout.Seat(s.Seat));
+            if (Valid(position)) bus.Emit(new SeatPose(v.Truck, s.Seat, position, angles));
+
+            if (s.Player != frame.Me || s.Mode != Mode.Riding || !trucks.TryGetValue(s.Home, out var home))
+                continue;
+            float distance = Distance(home.Position, v.Position);
+            while (nextRange < Ranges.Length && distance >= Ranges[nextRange])
+                Log($"Crossed {Ranges[nextRange++]} m from home. Separation {distance:F1} m. Check terrain, collision and visibility.");
+        }
+    }
+
+    private void Invite(Pending pending)
+    {
+        var req = pending.Request;
+        if (req.Epoch != bus.Current.Epoch || pending.Id <= lastPrompt || req.Sender == bus.Current.Me ||
+            !trucks.TryGetValue(req.Intent.Truck, out var truck) || truck.Driver != bus.Current.Me ||
+            req.Intent.Kind is not (ActionKind.Board or ActionKind.RequestControl or ActionKind.Plant or ActionKind.Clip))
+            return;
+        lastPrompt = pending.Id;
+        promptTime = bus.Current.NowMs;
+        Prompt = pending;
+        Log($"P{req.Sender} requests {req.Intent.Kind}. Approve or deny.");
+    }
+
+    private void Resolve(Decision result)
+    {
+        var req = result.Request;
+        if (req.Epoch != bus.Current.Epoch) return;
+        if (Prompt is Pending prompt && prompt.Request == req) Prompt = null;
+        if (req.Sender == bus.Current.Me && !result.Accepted &&
+            req.Intent.Kind is ActionKind.Board or ActionKind.Approve or ActionKind.Deny)
+            Log(result.Reason);
+    }
+
+    private void Press(Input input)
+    {
+        if (!input.Held || recovering || !Local(out var s)) return;
+        if (input.Kind == ActionKind.Board && s.Mode != Mode.Riding) Board(s);
+        if (input.Kind is not (ActionKind.Approve or ActionKind.Deny) || Prompt is not Pending p) return;
+        Prompt = null;
+        if (bus.Current.NowMs - promptTime < PromptMs && s.Home == p.Request.Intent.Truck)
+            bus.Emit(new Intent(input.Kind, s.Home, Ref: p.Id));
+    }
+
+    private void Board(CrewState self)
+    {
+        if (!trucks.TryGetValue(self.Home, out var home) || home.Driver != self.Player) return;
+        bool driving = self.Mode == Mode.Driving;
+        if (driving && MathF.Abs(home.SpeedMps) > Parked) { Log("Park before boarding."); return; }
+        var source = driving ? home.Position : feet ?? self.Position;
+        if (!Valid(source)) return;
+        Truck best = default;
+        float closest = float.PositiveInfinity;
+        foreach (var v in trucks.Values)
+        {
+            bool own = v.Truck == self.Home;
+            if ((own && driving) || MathF.Abs(v.SpeedMps) > Parked || Distance(source, v.Position) > 5 ||
+                (!own && !FreeSeat(v)) || !Transform(v, out var world, out var angles)) continue;
+            var door = World(world, angles, own ? Layout.LeftDoor : Layout.RightDoor);
+            // Allow the parked-truck camera probe from the adjacent driver seat as well.
+            float d = Distance(source, door);
+            if (d > Layout.Reach || d > closest || (d == closest && v.Truck.NetworkId >= best.NetworkId)) continue;
+            closest = d;
+            best = v.Truck;
+        }
+        if (best.Generation == 0) { Log("Move closer to an available door on a parked truck."); return; }
+        bus.Emit(new Intent(ActionKind.Board, best, best == self.Home ? 0 : 1));
+    }
+
+    private bool FreeSeat(TruckView v)
+    {
+        if (actors.TryGetValue(v.Driver, out var driver) &&
+            (driver.Mode != Mode.Driving || driver.Home != v.Truck)) return false;
+        foreach (var actor in actors.Values)
+            if (actor.Mode == Mode.Riding && actor.Current == v.Truck) return false;
+        return true;
+    }
+
+    public void ForgetTruck(Truck key)
+    {
+        tracked.Remove(key);
+        if (!trucks.Remove(key, out var truck)) return;
+        if (Prompt?.Request.Intent.Truck == key || Prompt?.Request.Sender == truck.Driver) Prompt = null;
+        actors.Remove(truck.Driver);
+        if (bus.Current.Me == truck.Driver)
+        {
+            controls?.Restore();
+            recovering = false;
+            CanExit = null;
+        }
+        else if (Local(out var s) && s.Mode == Mode.Riding && s.Current == key)
+            Recover("Passenger truck despawned");
+    }
+
+    private void Recover(string reason)
+    {
+        if (recovering || !Local(out var s) || s.Mode == Mode.Driving) return;
+        recovering = true;
+        controls?.Restore();
+        Log(reason + ". Requesting return home.");
+        bus.Emit(new Intent(ActionKind.ReturnHome, s.Home));
+    }
+
+    private void Clear()
+    {
+        controls?.Restore();
+        actors.Clear();
+        trucks.Clear();
+        tracked.Clear();
+        feet = null;
+        lastPrompt = 0;
+        Prompt = null;
+        CanExit = null;
+        recovering = false;
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        foreach (var sub in subscriptions) sub.Dispose();
+        subscriptions.Clear();
+        Clear();
+        controls?.Dispose();
+    }
+}

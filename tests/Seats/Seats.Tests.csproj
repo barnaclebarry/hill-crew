@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>10.0</LangVersion>
+    <DefineConstants>$(DefineConstants);HILLCREW_MELON</DefineConstants>
+    <Nullable>disable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <UseAppHost>false</UseAppHost>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Shared/CrewV1.cs" />
+    <Compile Include="../../src/Host/CrewBus.cs" />
+    <Compile Include="../../src/Host/Live.cs" />
+    <Compile Include="../../src/Seats/**/*.cs" />
+  </ItemGroup>
+</Project>

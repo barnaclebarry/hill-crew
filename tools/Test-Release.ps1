@@ -1,0 +1,34 @@
+#Requires -Version 7.2
+# Read-only check of a staged test build. No extraction, loader or game execution.
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Path,[string]$ExpectedRevision)
+$ErrorActionPreference='Stop'
+$allowed = 'Mods/HillCrew.dll','UserData/HillCrew.json','QUICKSTART.md','BUILD.json','Install-HillCrew.cmd','SHA256SUMS.txt'
+$zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Path).Path)
+try {
+    $files = @{}
+    foreach ($entry in $zip.Entries) {
+        if ($entry.FullName -cnotin $allowed -or $entry.Length -le 0 -or $entry.Length -gt 2MB) {
+            throw "Unexpected package entry $($entry.FullName)"
+        }
+        $bytes = [IO.MemoryStream]::new()
+        $stream = $entry.Open()
+        try { $stream.CopyTo($bytes); $files.Add($entry.FullName,$bytes.ToArray()) }
+        finally { $stream.Dispose(); $bytes.Dispose() }
+    }
+    if ($files.Count -ne $allowed.Count) { throw 'Incomplete archive.' }
+    $build = [Text.Encoding]::UTF8.GetString($files['BUILD.json']) | ConvertFrom-Json
+    if ($ExpectedRevision -and $ExpectedRevision -cne $build.sourceRevision) { throw 'Wrong source revision.' }
+    $settings = [Text.Encoding]::UTF8.GetString($files['UserData/HillCrew.json']) | ConvertFrom-Json
+    if (!$settings.Help -or !$settings.Keys.ReelIn -or !$settings.Keys.PayOut) { throw 'Missing controls.' }
+    $sums = [Text.Encoding]::UTF8.GetString($files['SHA256SUMS.txt']).Trim() -split '\r?\n'
+    if ($sums.Count -ne $allowed.Count-1) { throw 'Invalid manifest count.' }
+    if ($build.installerProtocol -ne 1 -or $build.version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Invalid installer metadata.' }
+    if ([Text.Encoding]::ASCII.GetString($files['Install-HillCrew.cmd']) -cne (& "$PSScriptRoot/New-Installer.ps1")) { throw 'Wrong installer source.' }
+    foreach ($name in $allowed[0..($allowed.Count-2)]) {
+        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($files[$name])).ToLowerInvariant()
+        if ($sums -cnotcontains "$hash  $name") { throw "Digest mismatch for $name." }
+        if ($name -eq 'Mods/HillCrew.dll' -and $hash -cne $build.pluginSHA256) { throw 'Plugin does not match build record.' }
+    }
+    $build
+} finally { $zip.Dispose() }
