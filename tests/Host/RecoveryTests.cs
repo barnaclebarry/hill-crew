@@ -36,6 +36,10 @@ internal static partial class Program
             "legacy partial maps keep a custom J key");
         var old = new CrewSettings { Diagnostics = true };
         old.Keys["Board"] = "Ctrl+F";
+        old.Keys["Approve"] = "Ctrl+E"; // may duplicate active keys after migration
+        old.Keys["Deny"] = "Ctrl+N";
+        old.Keys["RequestControl"] = "Ctrl+R";
+        old.Keys["Revoke"] = "Ctrl+V";
         var upgraded = CrewSettings.Parse(System.Text.Json.JsonSerializer.Serialize(old));
         Check(upgraded.Diagnostics && upgraded.Keys["Board"] == "Ctrl+J",
             "legacy default no longer opens stock feedback");
@@ -43,6 +47,14 @@ internal static partial class Program
             "explicit boarding key retained");
         Check(CrewSettings.Parse("{\"Help\":\"Ctrl+j\"}").Keys["Board"] == "Ctrl+K",
             "custom help wins over inherited shortcut");
+        Check(upgraded.Keys.Count == 11 && !upgraded.Keys.Keys.Any(x =>
+            x is "Approve" or "Deny" or "RequestControl" or "Revoke"),
+            "existing control files drop retired bindings without rewriting them");
+        var legacy = new ControlRouter(upgraded, events.Add, () => help++);
+        legacy.Sample(true, _ => false);
+        legacy.Sample(true, key => key is "leftCtrlKey" or "rKey" or "yKey" or "nKey" or "vKey");
+        legacy.Sample(true, _ => false);
+        Check(events.Count == 0, "previous sharing keys never send an action");
         var router = new ControlRouter(config, events.Add, () => help++);
         void Poll() => router.Sample(true, keys.Contains);
         Poll();

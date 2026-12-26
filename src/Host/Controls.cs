@@ -17,10 +17,9 @@ public sealed class CrewSettings
     public Dictionary<string, string> Keys { get; set; } = new()
     {
         ["Exit"] = "Ctrl+E", ["Board"] = "Ctrl+J", ["ReturnHome"] = "Ctrl+Home",
-        ["Approve"] = "Ctrl+Y", ["Deny"] = "Ctrl+N",
         ["TakeHook"] = "Ctrl+G", ["CancelHook"] = "Ctrl+B", ["Clip"] = "Ctrl+C", ["Plant"] = "Ctrl+P",
-        ["RequestControl"] = "Ctrl+R", ["ReelIn"] = "[", ["PayOut"] = "]", ["Stop"] = "\\",
-        ["Detach"] = "Ctrl+X", ["Revoke"] = "Ctrl+V"
+        ["ReelIn"] = "[", ["PayOut"] = "]", ["Stop"] = "\\",
+        ["Detach"] = "Ctrl+X"
     };
 
     public static CrewSettings Parse(string json)
@@ -31,6 +30,10 @@ public sealed class CrewSettings
         }) ?? throw new InvalidDataException("Empty HillCrew settings.");
         var defaults = new CrewSettings().Keys;
         if (settings.Keys == null) throw new InvalidDataException("Missing Keys.");
+        // Ignore retired actions in an existing user map, including keys that
+        // now duplicate a live binding. Keep all other validation strict.
+        foreach (var action in new[] { "Approve", "Deny", "RequestControl", "Revoke" })
+            settings.Keys.Remove(action);
         // In 0.2.1, boarding also opened the stock Feedback screen. Upgrade
         // that exact old layout in memory. Never rewrite the player's file.
         bool inheritedBoard = !settings.Keys.ContainsKey("Board") ||
@@ -80,7 +83,7 @@ public sealed class ControlRouter
     {
         this.send = send;
         this.toggle = toggle;
-        bindings = Enum.GetValues<ActionKind>().Select(a => Resolve(a, settings.Keys[a.ToString()]))
+        bindings = settings.Keys.Select(pair => Resolve(Enum.Parse<ActionKind>(pair.Key), pair.Value))
             .Append(Resolve(null, settings.Help)).ToArray();
         if (bindings.Select(v => v.Key).Distinct().Count() != bindings.Length)
             throw new InvalidDataException("Use distinct base keys for Hill Crew actions and help.");
