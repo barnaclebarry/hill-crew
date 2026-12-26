@@ -324,8 +324,8 @@ internal sealed class FieldProof : IDisposable
         s.motor = active.MotorBound;
         s.inputMap = Asset(active.InputMap?.Invoke());
         s.paused = active.Paused;
-        s.relaying = trace != null && Live.Get(active, "relaying") is true;
-        if (trace != null && foreground != null && s.paused)
+        s.relaying = foreground != null && Live.Get(active, "relaying") is true;
+        if (foreground != null && s.paused)
         {
             // The visible "No focus" label masks Unity's top map. Preserve the
             // underlying reason a background driver may not accept a stroke.

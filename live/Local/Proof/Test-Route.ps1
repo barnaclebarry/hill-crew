@@ -107,7 +107,16 @@ try {
     Assert-Route ($denied -and !(Test-Path -LiteralPath "$dir/Guest.request")) 'manual session rejects inputs'
     $p.Guest.focus=$true; $p.Guest.paused=$false; $p.Guest.inputMap='Driving'
     $p.Host.focus=$false; $p.Host.paused=$true; $p.Host.inputMap='No focus'
+    $p.Host.underlyingMap='Driving'; $p.Host.peerWindow=$true; $p.Host.toolsActive=$false
+    $p.Host.relaying=$false
+    Assert-Route (!(Test-FieldSelection $p Guest $false)) 'parked background driver must be able to relay a peer stroke'
+    $p.Host.relaying=$true
     Assert-Route (Test-FieldSelection $p Guest $false) 'guest focused and host paused'
+    foreach ($change in @{underlyingMap='Pause';peerWindow=$false;toolsActive=$true;relaying='false'}.GetEnumerator()) {
+        $old=$p.Host[$change.Key]; $p.Host[$change.Key]=$change.Value
+        Assert-Route (!(Test-FieldSelection $p Guest $false)) "invalid background state $($change.Key)"
+        $p.Host[$change.Key]=$old
+    }
     Assert-Route (!(Test-FieldFocus $p Host)) 'background controls'
     $p.Host.paused=$false
     Assert-Route (!(Test-FieldFocus $p Guest)) 'both active'

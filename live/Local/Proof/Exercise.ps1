@@ -88,6 +88,10 @@ function Test-FieldFocus($Pair,[ValidateSet('Host','Guest')][string]$Role) {
 }
 function Test-FieldSelection($Pair,[string]$Role,[bool]$Walking) {
     if (!(Test-FieldRigs $Pair) -or !(Test-FieldFocus $Pair $Role) -or !(Test-FieldParked $Pair)) { return $false }
+    $other=if ($Role -eq 'Guest') { 'Host' } else { 'Guest' }
+    if ($Pair[$other].relaying -isnot [bool] -or !$Pair[$other].relaying -or
+        $Pair[$other].peerWindow -isnot [bool] -or !$Pair[$other].peerWindow -or
+        $Pair[$other].underlyingMap -cne 'Driving' -or $Pair[$other].toolsActive -ne $false) { return $false }
     $owner=$Pair[$Role].me
     foreach ($view in $Pair.Host,$Pair.Guest) {
         $onFoot=$Walking -and $view.me -eq $owner
@@ -117,7 +121,7 @@ function Invoke-FieldFocus([string]$Dir) {
         }
         Write-Host "$role controls verified."
     }
-    return @{status='PASS';switchOrder='Guest,Host';pausedPeer=$true;input='focused Unity keyboard'}
+    return @{status='PASS';switchOrder='Guest,Host';pausedPeer=$true;peerRelayReady=$true;input='focused Unity keyboard'}
 }
 
 function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Timeout=8,[string]$ToolUser='') {
