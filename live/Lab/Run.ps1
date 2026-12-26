@@ -22,6 +22,9 @@ $timer=[Diagnostics.Stopwatch]::StartNew()
 $root=(Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
 $id=[guid]::NewGuid().ToString('N')
 $duo=$Suite -eq 'Duo'
+if ($duo -and $Mode -eq 'window' -and !$PSBoundParameters.ContainsKey('TimeoutSeconds')) {
+    $TimeoutSeconds=480  # software rendering two displays is much slower than batch
+}
 $dir=Get-LabRun (Join-Path $root 'artifacts/live') $id
 $fixture=Join-Path $dir 'fixture'
 [void][IO.Directory]::CreateDirectory($fixture)

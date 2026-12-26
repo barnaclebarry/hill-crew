@@ -32,7 +32,7 @@ internal sealed class DuoLink : INetworkTransport, IDisposable
     private Task? connecting;
     private Task<int>? hello;
     private long retry;
-    private int step, size = Header, pending, pendingPoses;
+    private int step, lastCab, size = Header, pending, pendingPoses;
     private bool disposed;
 
     public int HostId => 1;
@@ -182,6 +182,25 @@ internal sealed class DuoLink : INetworkTransport, IDisposable
             pending = pendingPoses = 0;
             size = Header;
             this.step = step;
+        }
+        catch { Dispose(); throw; }
+    }
+
+    // Substitute just the cab displacement normally supplied by vehicle replication.
+    // Negative barrier numbers keep this fixture data out of Hill Crew traffic.
+    public float Cab(int driver, float? metres)
+    {
+        if (!Ready || step <= lastCab || size != Header || driver is not (1 or 2) ||
+            metres.HasValue != (me == driver)) throw new InvalidOperationException("Unexpected cab source");
+        try
+        {
+            if (metres is float value) BinaryPrimitives.WriteSingleLittleEndian(outgoing.AsSpan(Header),value);
+            int end = Transfer(-step,Header + (me == driver ? 4 : 0)).GetAwaiter().GetResult();
+            if (end != Header + (me == driver ? 0 : 4)) throw new InvalidDataException("Wrong cab payload");
+            float result = metres ?? BinaryPrimitives.ReadSingleLittleEndian(incoming.AsSpan(Header));
+            if (!float.IsFinite(result) || result < 0 || result > 6) throw new InvalidDataException("Cab out of range");
+            lastCab = step;
+            return result;
         }
         catch { Dispose(); throw; }
     }

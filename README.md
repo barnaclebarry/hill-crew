@@ -12,7 +12,7 @@
 
 The installer adds the pinned loader and multiplayer framework when missing, checks download digests, preserves compatible installations and settings, and backs up a replaced Hill Crew DLL. It leaves Wheel Tuning and other mods in place. See the [installer source](installer/Install-HillCrew.ps1), [controls and recovery](QUICKSTART.md) or [latest package](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest).
 
-**Test status for 0.2.2.** On Steam build `27598189`, the starter truck at Emerald Lake passed a solo exit, hook pickup and cancel, two-metre walk and driver return with Wheel Tuning 1.5.0 loaded. The isolated Unity suite also exercised collisions, the moving passenger pose and winch input. Both co-op roles passed in simulation. A real two-PC ride, a stock cable under load and portable anchor attachment still need field tests. See the [verification report](sprint/VERIFICATION.md) and [playtest steps](sprint/PLAYTEST.md).
+**Test status for 0.2.2.** On Steam build `27598189`, the starter truck at Emerald Lake passed a solo exit, hook pickup and cancel, two-metre walk and driver return with Wheel Tuning 1.5.0 loaded. The isolated Unity suite also exercised collisions, the moving passenger pose and winch input. Two isolated copies of the game passed the [Duo route](live/Duo/README.md) over local loopback with both driving assignments and a simulated cable. Online co-op, a stock cable under load and physical anchor attachment still need field tests. See the [verification report](sprint/VERIFICATION.md) and [playtest steps](sprint/PLAYTEST.md).
 
 ## Build from a clean checkout
 
@@ -25,5 +25,7 @@ pwsh -NoProfile -File ./tools/Invoke-CI.ps1
 The command builds the plugin, runs the regression suites and writes the six release assets to `artifacts/publish/`. A source ZIP can also run `./tools/Prepare-Build.ps1 -Sdk -LoaderReferences` followed by `./Build.ps1 -Mode All`. Use a Git checkout for packaging.
 
 For a quick local check run `./Build.ps1 -Suite Runtime` after preparation. This drives the plugin through the observed solo trip with simulated game inputs. The same observers check the result in Unity and offline.
+
+On a prepared development PC, `./tools/Test-Candidate.ps1 -RunLab` runs CI and the two-player Unity test together. The test needs no Steam login or second tester.
 
 See [parallel development](docs/TEAM.md), [live test setup](live/README.md) and [protected releases](CONTRIBUTING.md). This repository excludes game libraries, personal mods and saves.

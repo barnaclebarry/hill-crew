@@ -155,6 +155,14 @@ internal sealed class DuoTrip
         foreach (var n in Tap(driver, "yKey")) yield return n;
     }
 
+    private void Travel(float target)
+    {
+        if (Driving) world.Move(target);
+        float offset = link.Cab(driver, Driving ? world.CabOffset : null);
+        if (!Driving) world.Move(offset);
+        rig.Move(offset);
+    }
+
     private IEnumerable<int> Route()
     {
         yield return 12;
@@ -172,14 +180,12 @@ internal sealed class DuoTrip
         float start = Human.Hand.Z;
         for (int i = 1; i <= 12; i++)
         {
-            world.Move(i * .5f);
-            rig.Move(i * .5f);
+            Travel(i * .5f);
             yield return 1;
             if (!Riding) throw new InvalidOperationException("Lost rider");
         }
         Check("travel", MathF.Abs(Human.Hand.Z - start - 6) < .15f);
-        world.Move(0);
-        rig.Move(0);
+        Travel(0);
         yield return 7;
         foreach (var n in Tap(rider, "eKey")) yield return n;
         Check("dismount", OnFoot && actor.Value.Current == Car);

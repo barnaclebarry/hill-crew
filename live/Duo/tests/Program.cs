@@ -95,6 +95,12 @@ static class Program
         string digest = link.SentDigest;
         link.Exchange(5);
         Check(digest.Length == 64 && digest == link.SentDigest && digest != link.ReceivedDigest);
+        Reject<InvalidOperationException>(() => link.Cab(me,null));
+        Reject<InvalidOperationException>(() => link.Cab(other,3f));
+        Check(link.Cab(1,me == 1 ? 2.5f : null) == 2.5f);
+        Reject<InvalidOperationException>(() => link.Cab(1,me == 1 ? 2.5f : null));
+        link.Exchange(6);
+        Check(link.Cab(2,me == 2 ? 5.5f : null) == 5.5f && digest == link.SentDigest);
     }
 
     private static string Route(DuoLink link,int me)

@@ -55,7 +55,11 @@ echo fixture-ready
 case "$1" in
     window)
         export LP_NUM_THREADS=4
-        set -- -force-d3d11 -screen-width 960 -screen-height 540 -screen-fullscreen 0
+        if [ "${HILLCREW_LAB_PEER:-0}" = 0 ]; then
+            set -- -force-d3d11 -screen-width 960 -screen-height 540 -screen-fullscreen 0
+        else
+            set -- -force-d3d11 -screen-width 640 -screen-height 360 -screen-fullscreen 0
+        fi
         ;;
     batch) set -- -batchmode -nographics ;;
     *) exit 64 ;;

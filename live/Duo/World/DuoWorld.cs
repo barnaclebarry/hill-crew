@@ -98,6 +98,9 @@ internal sealed class DuoWorld : IDisposable, IWalkingInput, IWaterProbe
         return item;
     }
 
+    public float CabOffset => Live.TryPosition(Live.Get(Live.Get(driverCab, "transform"), "position"), out var pos)
+        ? pos.Z - Origin.Z : throw new InvalidOperationException("Missing cab position");
+
     public void Move(float metres)
     {
         if (disposed) throw new ObjectDisposedException(nameof(DuoWorld));
