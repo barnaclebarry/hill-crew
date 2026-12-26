@@ -42,7 +42,9 @@ function New-FieldTrip([string]$Base) {
     Assert-LabPath $run
     if (Test-Path -LiteralPath $run) { throw 'Duplicate field trial.' }
     [void][IO.Directory]::CreateDirectory($run)
-    (Get-FieldScreen) | ConvertTo-Json -Compress | Set-Content -LiteralPath "$run/screen.json"
+    $screen=Get-FieldScreen
+    if (!$screen.Count) { throw 'Unable to preserve the existing screen settings.' }
+    $screen | ConvertTo-Json -Compress | Set-Content -LiteralPath "$run/screen.json"
     $socket=[Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback,0))
     try { $port=$socket.Client.LocalEndPoint.Port } finally { $socket.Dispose() }
     $port | Set-Content -LiteralPath "$run/port.txt"
@@ -73,6 +75,7 @@ function Install-FieldBuild([string]$Base) {
         }
         $settings=Get-Content -LiteralPath "$root/config/HillCrew.json" -Raw | ConvertFrom-Json
         $settings.Diagnostics=$true
+        $settings.ShowHints=$true
         $settings.Multiplayer=$true
         $settings | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$folder/UserData/HillCrew.json"
     }
@@ -97,6 +100,11 @@ function Start-FieldGame([string]$Base,[string]$Directory,[ValidateSet('Host','G
     return $child
 }
 function Complete-FieldTrip([string]$Directory) {
+    # WaitForExit can return slightly before the game's entry disappears from
+    # the system process list. Never touch shared settings while a game is open.
+    for ($i=0; $i -lt 20 -and (Get-Process -Name 'over the hill' -ErrorAction SilentlyContinue); $i++) {
+        Start-Sleep -Milliseconds 250
+    }
     Assert-LabClosed
     $run=Split-Path -Leaf $Directory
     $screen=Restore-FieldScreen $Directory

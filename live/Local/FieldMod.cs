@@ -12,7 +12,25 @@ namespace HillCrew.Local;
 public sealed class FieldMod : MelonMod
 {
     private string run, name;
-    private bool host, active, quitting, selected;
+    private bool host, active, quitting, selected, exercise, supervised;
+    private System.Diagnostics.Process partner;
+    private bool PartnerFocused() => selected && proof.Both && partner != null && !partner.HasExited && PaneWindow.IsForeground(partner.Id);
+
+    private void BindPartner()
+    {
+        var other = host ? "Guest" : "Host";
+        string file = Path.Combine(run, other + ".pid");
+        if (!File.Exists(file) || !int.TryParse(File.ReadAllText(file).Trim(), out int id)) return;
+        var expected = Path.Combine(Directory.GetParent(run).Parent.FullName, other, "over the hill.exe");
+        var candidate = System.Diagnostics.Process.GetProcessById(id);
+        if (candidate.Id == Environment.ProcessId ||
+            !string.Equals(candidate.MainModule?.FileName, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            candidate.Dispose();
+            throw new InvalidOperationException("Wrong partner process.");
+        }
+        partner = candidate;
+    }
     private long next, stopAt;
     private FieldMap map;
     private FieldLink link;
@@ -63,19 +81,22 @@ public sealed class FieldMod : MelonMod
         {
             FieldSaves.Install(HarmonyInstance);
             Note("Read-only save guard installed for disposable slot 5.");
-            panes = new FieldPanes(host, Note);
-            proof = new FieldProof(host, Note);
-            map = new FieldMap(host, "R1A1_Valley", Note);
             var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
-            running = mode is "Live" or "Verify";
-            if (mode == "Verify") check = new FieldCheck(FileFor(".request"), Note);
+            exercise = mode == "Exercise";
+            supervised = File.Exists(Path.Combine(run, "watch"));
+            panes = new FieldPanes(host, Note, exercise);
+            proof = new FieldProof(host, Note, PartnerFocused);
+            map = new FieldMap(host, "R1A1_Valley", Note);
+            running = mode is "Live" or "Verify" or "Exercise";
+            if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note);
+            if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
             if (running)
             {
                 var port = ushort.Parse(File.ReadAllText(Path.Combine(run, "port.txt")).Trim());
                 link = new FieldLink(host, port, Guid.ParseExact(id, "N"), Note);
                 link.Install();
             }
-            stopAt = mode == "Live" ? long.MaxValue : Environment.TickCount64 + (mode == "Verify" ? 900000 : 240000);
+            stopAt = mode == "Live" && supervised ? long.MaxValue : Environment.TickCount64 + (check != null ? 900000 : 240000);
             active = true;
             Write(".init", Environment.ProcessId.ToString());
         }
@@ -117,15 +138,23 @@ public sealed class FieldMod : MelonMod
                 next = now + 250;
                 if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
                     now > stopAt) { Stop("end of run"); return; }
+                if (supervised && DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(run, "watch")) > TimeSpan.FromSeconds(60))
+                { Stop("launcher closed"); return; }
+                if (partner == null && running) BindPartner();
+                if (partner?.HasExited == true) { Stop("partner closed"); return; }
                 if (FieldSaves.Selected && !selected)
                 {
                     Note("Disposable profile confirmed in memory.");
                     selected = true;
                 }
                 if (selected && !FieldSaves.Selected) { Stop("profile changed"); return; }
-                if (selected) Write(".json", proof.Sample(panes.Focused, check != null));
+                if (selected)
+                {
+                    Write(".json", proof.Sample(panes.Focused, check != null));
+                    if (proof.ReturnedToMenu || map.Status == "returned to menu") { Stop("returned to menu"); return; }
+                }
             }
-            check?.Tick(proof.Both && panes.Focused && selected && link?.Ready == true);
+            check?.Tick(proof.Both && (exercise || panes.Focused) && selected && link?.Ready == true);
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
             if (selected) map.Tick(windowed && running && hostReady);
             if (host && !announced && link?.Ready == true && proof.CanJoin)
@@ -148,6 +177,7 @@ public sealed class FieldMod : MelonMod
         if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
         check?.Dispose();
         panes?.Dispose();
+        partner?.Dispose();
         active = false;
     }
 }

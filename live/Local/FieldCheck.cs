@@ -21,6 +21,22 @@ internal sealed class FieldCheck : IDisposable
         command = file;
     }
 
+    // Only installed for the explicit automated run. The real Unity keyboard,
+    // gameplay map checks, hotkey router and game controls still receive each event.
+    // This has no effect on OS focus, Steam or another process.
+    internal static void UseLocalKeyboard(HarmonyLib.Harmony harmony)
+    {
+        var keys = typeof(HillCrew.Host.GameSession).Assembly.GetType("HillCrew.Host.UnityKeys", true);
+        var target = HarmonyLib.AccessTools.Method(keys, "Active");
+        harmony.Patch(target, prefix: new HarmonyLib.HarmonyMethod(typeof(FieldCheck), nameof(LocalKeyboard)));
+    }
+
+    private static bool LocalKeyboard(object __instance, bool usingOrbit, ref bool __result)
+    {
+        __result = HillCrew.Host.Live.Call(__instance, "ReadControls", usingOrbit) is true;
+        return false;
+    }
+
     public void Tick(bool allowed)
     {
         var now = Environment.TickCount64;

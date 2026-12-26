@@ -94,6 +94,7 @@ public static class Client
     {
         if (name == "channel") { JoofOTHFramework.HillNet.Online = value; return; }
         if (name == "focus") { Application.isFocused = value; return; }
+        if (name == "companion") { Session.PairedWindowFocused = () => value; return; }
         if (name == "driverLeft")
         {
             Game.NetworkRunner.ActivePlayers = new SplitPlayerList(new PlayerRef(3-driver));

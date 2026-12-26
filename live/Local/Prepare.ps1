@@ -5,10 +5,22 @@ param([switch]$BuildOnly)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'The local field lab requires Windows.' }
 . "$PSScriptRoot/../Native/Transaction.ps1"
-. "$PSScriptRoot/../Lab/Support.ps1"
-$cache = & "$PSScriptRoot/../Lab/Prepare.ps1"
-Assert-LabSnapshot $cache
-$inventory = Get-Content -LiteralPath "$cache/inventory.json" -Raw | ConvertFrom-Json -AsHashtable
+$pinned=Join-Path $PSScriptRoot 'inventory.json'
+if ([IO.File]::Exists($pinned)) {
+    # A desktop deployment has a private copy of the validated game inventory.
+    # It needs neither a mutable development branch nor a currently installed loader.
+    Assert-LabPath $pinned
+    $inventory = Get-Content -LiteralPath $pinned -Raw | ConvertFrom-Json -AsHashtable
+    $cache = $null
+} else {
+    . "$PSScriptRoot/../Lab/Support.ps1"
+    $cache = & "$PSScriptRoot/../Lab/Prepare.ps1"
+    Assert-LabSnapshot $cache
+    $inventory = Get-Content -LiteralPath "$cache/inventory.json" -Raw | ConvertFrom-Json -AsHashtable
+}
+if ($inventory['game/UserLibs/JoofOTHFramework.dll'] -cne '96B714EDED7E8619A75F1738B516FB77AB0F088294F3A1082CA05D74521D7BD8') {
+    throw 'Local co-op requires the matching framework. Refresh the lab snapshot with the new dependency.'
+}
 if ($inventory['game/GameAssembly.dll'] -cne 'C9C930ED21F2B925179C6FD0F4B17D27DA8BB44966F1783F19597FA9C4D2282B' -or
     $inventory['game/over the hill_Data/il2cpp_data/Metadata/global-metadata.dat'] -cne 'DED131275E3719593C39B3DAB1F8EEBAB0A0A905751CB038BC6F20A69C2AED64' -or
     $inventory['game/over the hill_Data/Plugins/x86_64/steam_api64.dll'] -cne 'E082BF5C9F881C822B1540A76B74F9D15E18019A73EBD206A559595BADCB7F65') {
@@ -23,6 +35,7 @@ foreach ($role in 'Host','Guest') {
     $target=Join-Path $root $role
     Assert-LabPath $target
     if (!(Test-Path -LiteralPath $target)) {
+        if (!$cache) { throw "Private $role copy missing. Recreate the shortcut from the development checkout." }
         $scratch = Join-Path $root ("preparing-"+[guid]::NewGuid().ToString('N'))
         [void][IO.Directory]::CreateDirectory($scratch)
         foreach ($key in $inventory.Keys) {

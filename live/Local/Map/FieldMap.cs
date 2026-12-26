@@ -139,6 +139,7 @@ internal sealed class FieldMap
             RoomCode = "",
             ServerRegion = null,
             MaxPlayers = 2,
+            TimeOfDayMinutes = 12 * 60,
             RoomProperties = new OverlandRoomProperties { AllowMods = true }
         };
         pushing = true;

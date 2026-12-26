@@ -7,7 +7,7 @@ namespace HillCrew.Local;
 /// <summary>Keep both players ticking. Only the foreground copy owns the physical controls.</summary>
 internal sealed class FieldPanes : IDisposable
 {
-    private const InputSettings.BackgroundBehavior OnBlur = InputSettings.BackgroundBehavior.ResetAndDisableAllDevices;
+    private readonly InputSettings.BackgroundBehavior onBlur;
     private readonly Action<string> log;
     private readonly PaneWindow window;
     private InputSettings settings;
@@ -16,8 +16,11 @@ internal sealed class FieldPanes : IDisposable
     private int windowNumber;
     private bool disposed, applied, changedRun, changedInput, warned;
 
-    public FieldPanes(bool host, Action<string> log)
+    public FieldPanes(bool host, Action<string> log, bool exercise = false)
     {
+        // Explicit automated trials enqueue Unity-only keyboard events in both processes.
+        // Interactive play always resets the devices in the inactive window.
+        onBlur = exercise ? InputSettings.BackgroundBehavior.IgnoreFocus : InputSettings.BackgroundBehavior.ResetAndDisableAllDevices;
         this.log = log;
         window = new PaneWindow(host);
     }
@@ -56,9 +59,9 @@ internal sealed class FieldPanes : IDisposable
                         previous = active.backgroundBehavior;
                         changedInput = false;
                     }
-                    if (active.backgroundBehavior != OnBlur)
+                    if (active.backgroundBehavior != onBlur)
                     {
-                        active.backgroundBehavior = OnBlur;
+                        active.backgroundBehavior = onBlur;
                         changedInput = true;
                     }
                 }
@@ -95,7 +98,7 @@ internal sealed class FieldPanes : IDisposable
         Focused = false;
         try
         {
-            if (changedInput && settings != null && settings == InputSystem.settings && settings.backgroundBehavior == OnBlur)
+            if (changedInput && settings != null && settings == InputSystem.settings && settings.backgroundBehavior == onBlur)
                 settings.backgroundBehavior = previous;
         }
         catch (Exception e) { log("Input settings no longer accessible: " + e.GetType().Name); }

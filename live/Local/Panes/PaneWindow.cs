@@ -14,6 +14,11 @@ internal sealed class PaneWindow
     public PaneWindow(bool host) => this.host = host;
     public int Generation { get; private set; }
     public bool Foreground => handle != IntPtr.Zero && GetForegroundWindow() == handle && Own(handle);
+    public static bool IsForeground(int other)
+    {
+        var focus = GetForegroundWindow();
+        return focus != IntPtr.Zero && GetWindowThreadProcessId(focus, out uint pid) != 0 && pid == (uint)other;
+    }
 
     private static bool Own(IntPtr h) =>
         GetWindowThreadProcessId(h, out uint pid) != 0 && pid == (uint)Environment.ProcessId;
@@ -43,7 +48,7 @@ internal sealed class PaneWindow
         }
         if (handle == IntPtr.Zero || !Own(handle)) return false;
         Generation++;
-        SetWindowTextW(handle, host ? "over the hill | Hill Crew | P1 Host" : "over the hill | Hill Crew | P2 Guest");
+        SetWindowTextW(handle, host ? "over the hill | Hill Crew | Host" : "over the hill | Hill Crew | Guest");
         return true;
     }
 

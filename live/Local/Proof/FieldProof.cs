@@ -30,10 +30,15 @@ internal sealed class FieldProof
     private IntPtr runnerId;
     private long rescanAt;
 
-    internal FieldProof(bool host, Action<string> log)
+    private readonly Func<bool> companion;
+    private bool played;
+    public bool ReturnedToMenu { get; private set; }
+
+    internal FieldProof(bool host, Action<string> log, Func<bool> companion)
     {
         this.host = host;
         this.log = log;
+        this.companion = companion;
     }
 
     public bool InField { get; private set; }
@@ -132,6 +137,8 @@ internal sealed class FieldProof
             inspectAt = Environment.TickCount64 + 5000;
             try { Inspect(); } catch (Exception e) { Report("peers", e); }
         }
+        played |= s.inField;
+        ReturnedToMenu = played && s.state == nameof(StateMainMenu);
         InField = s.inField;
         Both = s.both;
         return JsonSerializer.Serialize(s);
@@ -242,6 +249,7 @@ internal sealed class FieldProof
         var mod = Melon<CrewMod>.Instance;
         if (mod == null || !mod.Registered || Session?.GetValue(mod) is not GameSession active
             || active.Solo || !Live.Same(active.Runner, runner)) return;
+        active.PairedWindowFocused = companion;
         s.samples = active.Samples;
         s.motor = active.MotorBound;
         var crew = active.Host;
