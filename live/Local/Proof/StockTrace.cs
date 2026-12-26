@@ -69,11 +69,7 @@ internal sealed class StockTrace : IDisposable
         if (invalidGround)
         {
             Ground = new GroundTrial(this);
-            Watch(terrain, "IsPlacementHeightValid", nameof(Height), after: true);
-            Watch(terrain, "IsPlacementDistanceValid", nameof(Distance), after: true);
             Watch(terrain, "HasObstacleClearance", nameof(Obstacles), after: true);
-            Watch(anchor, "HasRockClearance", nameof(Rocks), after: true);
-            Watch(anchor, "IsAnchorReachable", nameof(Reach), after: true);
         }
 
         void Watch(Type type, string name, string handler, Type[] signature = null, bool after = false)
@@ -221,22 +217,16 @@ internal sealed class StockTrace : IDisposable
     private static void Open(StateTerrainObjectPlacement __instance) =>
         Observe("OpenPlacement", () => new { item = __instance.consumableItemId });
     private static void Validate(StatePortableWinchAnchorPositioning __instance) =>
-        Observe("CalculatePlacementValidity", () => Cursor(__instance), true);
-    private static void Height(StateTerrainObjectPlacement __instance, Vector3 __0, bool __result) =>
-        CheckGround(__instance, __0, __result, "IsPlacementHeightValid");
-    private static void Distance(StateTerrainObjectPlacement __instance, Vector3 __0, bool __result) =>
-        CheckGround(__instance, __0, __result, "IsPlacementDistanceValid");
-    private static void Obstacles(StateTerrainObjectPlacement __instance, Vector3 __0, bool __result) =>
-        CheckGround(__instance, __0, __result, "HasObstacleClearance");
-    private static void Rocks(StatePortableWinchAnchorPositioning __instance, Vector3 __0, bool __result) =>
-        CheckGround(__instance, __0, __result, "HasRockClearance");
-    private static void Reach(StatePortableWinchAnchorPositioning __instance, Vector3 __0, bool __result) =>
-        CheckGround(__instance, __0, __result, "IsAnchorReachable");
-    private static void CheckGround(StateTerrainObjectPlacement state, Vector3 point, bool ok, string method) =>
-        Observe(method, () =>
+        Observe("CalculatePlacementValidity", () =>
         {
-            current.Ground.Check(state, point, method, ok);
-            return new { ok, point = At(point) };
+            current.Ground?.Validated(__instance);
+            return Cursor(__instance);
+        }, current?.Ground == null);
+    private static void Obstacles(StateTerrainObjectPlacement __instance, Vector3 __0, bool __result) =>
+        Observe("HasObstacleClearance", () =>
+        {
+            current.Ground.Clearance(__instance, __0, __result);
+            return new { ok = __result, point = At(__0) };
         });
     private static void Confirm(StateTerrainObjectPlacement __instance) =>
         Observe("PlaceObjectIfValidPoint", () =>

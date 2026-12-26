@@ -63,8 +63,7 @@ function Set-AnchorPlan($Plan,$Survey,$Pair) {
 function Test-GroundRefusal($Report,$Plan) {
     return ($Report.outcome -ceq 'REFUSED' -and $Report.item -eq $Plan.item -and $Report.aimed -and $Report.submitted -and
         $Report.seen -ge 3 -and $Report.controls -eq 1 -and (Test-RescuePoint $Report.point) -and
-        $Report.reason -cin 'HasObstacleClearance','HasRockClearance','IsAnchorReachable',
-            'IsPlacementHeightValid','IsPlacementDistanceValid')
+        $Report.reason -ceq 'HasObstacleClearance')
 }
 
 function Invoke-PortableTrial([string]$Dir,$Plan,$Survey,[switch]$InvalidGround) {

@@ -18,9 +18,8 @@ internal sealed class GroundTrial : IDisposable
     private Mouse mouse;
     private UnityKey submit;
     private Vector2 start, aim;
-    private Vector3 point;
-    private string reason;
-    private int pass, seen, frame, controls;
+    private Vector3 point, blocked;
+    private int pass, seen, frame, controls, checkFrame = -1;
     private long moved, pressed;
     private bool queued, released;
     private uint item;
@@ -28,7 +27,8 @@ internal sealed class GroundTrial : IDisposable
 
     public GroundTrial(StockTrace trace) => this.trace = trace;
     public bool Active => screen != null;
-    public object Report => new { outcome = Outcome, item, reason, seen, controls, point = At(point), pass,
+    private string Reason => seen > 0 ? "HasObstacleClearance" : null;
+    public object Report => new { outcome = Outcome, item, reason = Reason, seen, controls, point = At(point), pass,
         aimed = moved != 0, submitted = pressed != 0 };
     private static StatePortableWinchAnchorPositioning Preview => StockExercise.Top<StatePortableWinchAnchorPositioning>();
 
@@ -48,25 +48,29 @@ internal sealed class GroundTrial : IDisposable
             if (Live.Same(bindings[i], mouse.position)) { start = mouse.position.ReadValue(); queued = true; break; }
     }
 
+    // Stock leaves the world hit intact but clears the placement candidate
+    // after a failed obstacle check. Zero alone is never evidence of refusal.
     private bool SameCursor(StateTerrainObjectPlacement state, Vector3 p) =>
         Active && Live.Same(screen, state) && state.consumableItemId == item && state.cursorWithinViewport &&
         state.HasCursorHit && Vector3.Distance(state.CursorWorldPosition, p) <= .05f &&
-        Vector3.Distance(state.candidatePoint, p) <= .05f;
+        state.candidatePoint.sqrMagnitude == 0f;
 
-    internal void Check(StateTerrainObjectPlacement state, Vector3 p, string method, bool ok)
+    internal void Clearance(StateTerrainObjectPlacement state, Vector3 p, bool ok)
     {
-        if (!Active || pressed != 0 || !SameCursor(state, p)) return;
-        if (ok)
-        {
-            if (reason == method) { reason = null; seen = 0; }
-            return;
-        }
+        if (!Active || pressed != 0 || !Live.Same(screen, state)) return;
+        checkFrame = ok ? -1 : Time.frameCount;
+        blocked = p;
+    }
+
+    internal void Validated(StatePortableWinchAnchorPositioning state)
+    {
+        if (!Active || pressed != 0 || !Live.Same(screen, state)) return;
         int now = Time.frameCount;
-        if (reason != method || Vector3.Distance(point, p) > .03f || now - frame > 2) seen = 0;
+        if (checkFrame != now || !SameCursor(state, blocked)) { seen = 0; return; }
+        if (Vector3.Distance(point, blocked) > .03f || now - frame > 1) seen = 0;
         if (frame != now) seen++;
-        reason = method;
         frame = now;
-        point = p;
+        point = blocked;
     }
 
     internal void Confirm(StateTerrainObjectPlacement state)
@@ -107,7 +111,7 @@ internal sealed class GroundTrial : IDisposable
             return false;
         }
         if (now - moved < 390) return false;
-        if (pass != 0) trace.Record("ground candidate", new { pass, reason, seen, inside = screen.cursorWithinViewport,
+        if (pass != 0) trace.Record("ground candidate", new { pass, reason = Reason, seen, inside = screen.cursorWithinViewport,
             hit = screen.HasCursorHit, cursor = At(screen.CursorWorldPosition), candidate = At(screen.candidatePoint),
             followed = Vector2.Distance(mouse.position.ReadValue(), aim) <= 2f });
         if (pass >= 6 || screen.camera == null || screen.playerCarTransform == null) return Finish("UNRUN");
@@ -128,7 +132,7 @@ internal sealed class GroundTrial : IDisposable
             projected.y < 4 || projected.y >= Screen.height - 4) return false;
         aim = new Vector2(projected.x, projected.y);
         moved = now;
-        reason = null;
+        checkFrame = -1;
         seen = 0;
         InputControlExtensions.QueueValueChange<Vector2>(mouse.position, aim, -1d);
         return false;

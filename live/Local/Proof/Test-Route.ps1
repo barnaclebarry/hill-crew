@@ -252,7 +252,8 @@ try {
             point=@{x=1;y=0;z=0};reason='HasObstacleClearance'}
         Assert-Route (Test-GroundRefusal $observed $plant) 'fresh native refusal at measured point'
         foreach ($change in @({$row.item++},{$row.seen=2},{$row.controls=0},{$row.controls++},
-            {$row.aimed=$false},{$row.submitted=$false},{$row.point=$null},{$row.reason='other'},{$row.outcome='UNRUN'})) {
+            {$row.aimed=$false},{$row.submitted=$false},{$row.point=$null},{$row.reason='IsAnchorReachable'},
+            {$row.reason='other'},{$row.outcome='UNRUN'})) {
             $row=$observed.Clone()
             & $change
             Assert-Route (!(Test-GroundRefusal $row $plant)) "reject missing refusal after $change"
