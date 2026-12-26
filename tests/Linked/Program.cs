@@ -105,21 +105,17 @@ internal static partial class Program
         Check(p.Read("rider") == "walk" && d.Read("rider") == "walk" && p.Read("parked") == "ExternallyEngaged",
             "both projected players see the walking passenger");
         Tap(p, "f");
-        Check(!d.Read("hud").Contains("ride with you") && p.Read("rider")=="walk",
-            "stock Feedback chord never sends a passenger request");
+        Check(p.Read("rider")=="walk" && d.Read("rider")=="walk",
+            "stock Feedback chord never boards");
         Tap(p, "j");
-        Check(d.Read("hud").Contains("ride with you"), "driver HUD offers board request");
-        Tap(d, "n");
-        Check(p.Read("rider") == "walk" && p.Read("hud").Contains("declined"), "decline reaches guest overlay");
-        Tap(p, "j"); Tap(d, "y");
-        Check(p.Read("rider") == "seat" && d.Read("rider") == "seat" && d.Read("steering") == "yes" &&
-            p.Read("steering") == "no", "only driver steers during ride");
+        Check(p.Read("rider") == "seat" && d.Read("rider") == "seat" && d.Read("axes") == "stock" &&
+            p.Read("axes") == "parked", "direct boarding preserves only the driver's throttle and steering");
         Tap(p, "e");
         // Keep the ordered decisions, lose only the movement packets for pickup.
         losePoses = true;
         Tap(p, "g"); Advance(13);
         Check(posesDropped > 0 && p.Read("rider") == "hook" && d.Read("rider") == "hook",
-            "both players see the granted hook during a pose outage");
+            "both players see the carried hook during a pose outage");
         Tap(p, "b");
         Check(p.Read("rider") == "walk" && d.Read("rider") == "walk",
             "cancellation is visible without a fresh pose");
@@ -129,22 +125,34 @@ internal static partial class Program
         p.Key("wKey", true); Advance(52); p.Key("wKey", false); Advance(8);
         string marker = driver == 1 ? "clip tree" : "clip ground anchor";
         Check(p.Read("preview") == "clip" && p.Read("hud").Contains(marker), "mapped walking input reaches " + marker);
+        if (driver == 2)
+        {
+            // Simulate networked stock replacement reaching the driver first.
+            d.Key("replaceAnchor", true);
+            Tap(p, "c"); Advance(6);
+            Check(d.Read("clip") == "0" && p.Read("rider") == "hook" && d.Read("rider") == "hook",
+                "same-position portable replacement rejects stale operator target without dropping the hook");
+            p.Key("replaceAnchor", true); Advance(168);
+            Check(d.Read("clip") == "0" && p.Read("preview") == "clip", "no automatic clip on a replacement");
+        }
         Tap(p, "c"); Advance(6);
         Check(d.Read("clip") == "1" && p.Read("clip") == "0" && p.Read("hud").Contains("Cable"), "only input owner commits clip and reports cable");
-        Tap(p, "r");
-        Check(d.Read("hud").Contains("operate your winch"), "operator prompt reaches driver");
         p.Key("companion", true); Advance(2);
         Check(p.Read("hud").Contains("paused"), "native foreground vetoes stale Unity focus at startup");
         p.Key("focus", false); Advance(2);
-        Tap(d, "y");
-        p.Key("focus", true); p.Key("companion", false); Advance(2);
+        p.Key("leftBracketKey", true); Advance(20);
+        p.Key("focus", true); p.Key("companion", false); Advance(20);
+        Check(p.Read("starts") == "0" && d.Read("starts") == "0" && d.Read("bits") == "2",
+            "a key pressed while inactive stays inhibited when focus returns");
+        p.Key("leftBracketKey", false); Advance();
         d.Key("companion", true); d.Key("focus", false); Advance(2);
         p.Key("leftBracketKey", true); Advance(25);
-        Check(d.Read("bits") == "10" && d.Read("hud").Contains("paused"),
-            "switching between local windows keeps only the approved operator active");
+        Check(d.Read("bits") == "10" && d.Read("hud").Contains("paused") &&
+            d.Read("stroke") == p.Read("stroke") && d.Read("starts") == "1",
+            "one press in the active window starts one stroke through the paired driver");
         d.Key("focus", true); d.Key("companion", false); Advance(2);
-        Check(d.Read("bits") == "10" && d.Read("steering") == "yes" && p.Read("bits") == "2",
-            "delegated pull persists across network refreshes without steering loss");
+        Check(d.Read("bits") == "10" && d.Read("axes") == "stock" && p.Read("bits") == "2" && p.Read("axes") == "parked",
+            "remote pull persists across refreshes with stock driver axes");
         blackout = true;
         Advance(16);
         Check(d.Read("bits") == "2" && d.Read("release") == "0", "blackout stops the motor within 400 ms without detaching");
@@ -152,17 +160,20 @@ internal static partial class Program
         queue.Clear();
         blackout = false;
         Advance(32);
-        Check(d.Read("bits") == "2" && p.Read("hud").Contains("request winch control"),
-            "lost expiry or revoke reconciles after reconnect even with the button held");
-        Tap(p, "r");
-        Check(d.Read("hud").Contains("operate your winch"), "new control request reaches the driver after an outage");
-        Tap(d, "y"); Advance(10);
-        Check(d.Read("bits") == "2", "a new approval cannot reactivate a held input");
+        Check(d.Read("bits") == "2" && p.Read("stroke") == "0" && d.Read("stroke") == "0" &&
+            d.Read("starts") == "1", "reconnection reconciles a missed stop without restarting a held key");
         p.Key("leftBracketKey", false); Advance();
         p.Key("leftBracketKey", true); Advance(10);
-        Check(d.Read("bits") == "10", "fresh button press operates only the reapproved grant");
+        Check(d.Read("bits") == "10" && d.Read("starts") == "2", "a fresh press starts a second stroke");
+        d.Key("backslashKey", true); Advance(); d.Key("backslashKey", false); Advance(18);
+        Check(d.Read("bits") == "2" && p.Read("stroke") == "0" && d.Read("starts") == "2",
+            "driver stop retires the remote stroke with the operator's button held");
         p.Key("leftBracketKey", false); Advance();
-        Check(d.Read("bits") == "2" && d.Read("release") == "0", "neutral preserves stock cable");
+        p.Key("leftBracketKey", true); Advance();
+        Check(d.Read("bits") == "10" && d.Read("starts") == "3", "new press after explicit stop");
+        p.Key("leftBracketKey", false); Advance();
+        Check(d.Read("bits") == "2" && d.Read("release") == "0" && d.Read("stroke") == "0",
+            "release retires the stroke and preserves the stock cable");
         p.Key("rightBracketKey", true); Advance();
         Check(d.Read("bits") == "34", "operator extends from outside");
         p.Key("rightBracketKey", false); Advance();
@@ -170,7 +181,7 @@ internal static partial class Program
         Check(d.Read("release") == "1" && p.Read("release") == "0", "manual detach stays with driver");
         Tap(p, "home");
         Check(p.Read("mode") == "drive" && p.Read("parked") == "AutoHandbrake", "return-home restores map and parking state");
-        Tap(p, "e"); Tap(p, "j"); Tap(d, "y");
+        Tap(p, "e"); Tap(p, "j");
         Check(p.Read("rider") == "seat" && p.Read("steering") == "no", "passenger boards before connection loss");
         one.Key("channel", false);
         two.Key("channel", false);
@@ -184,7 +195,7 @@ internal static partial class Program
         Advance(55);
         Check(p.Read("mode") == "drive" && p.Read("rider") == "seat" && d.Read("rider") == "seat",
             "same roster can rejoin in a fresh state");
-        Tap(p, "e"); Tap(p, "j"); Tap(d, "y");
+        Tap(p, "e"); Tap(p, "j");
         Advance(260);
         Check(p.Read("rider") == "seat" && p.Read("steering") == "no" && d.Read("steering") == "yes",
             "a quiet ride stays connected on a healthy link");
@@ -196,8 +207,8 @@ internal static partial class Program
         blackout = false;
         Advance(115);
         Check(p.Read("mode") == "drive" && d.Read("rider") == "seat", "a recovered connection starts at home");
-        Tap(p, "e"); Tap(p, "j"); Tap(d, "y");
-        Check(p.Read("rider") == "seat" && p.Read("steering") == "no", "new board request works after a silent link timeout");
+        Tap(p, "e"); Tap(p, "j");
+        Check(p.Read("rider") == "seat" && p.Read("steering") == "no", "direct boarding works after a silent link timeout");
         one.Quit(); two.Quit();
         Check(one.Read("iterators") == "ok" && two.Read("iterators") == "ok", "split IL2CPP player iterators advance and dispose on both sides");
         Check(one.Read("clean") == "yes" && two.Read("clean") == "yes", "both instances release controls, hooks and rendered objects");

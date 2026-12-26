@@ -92,8 +92,13 @@ $PSBoundParameters | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScr
     $driver = Join-Path $root 'driver.jsonl'
     $guest = Join-Path $root 'guest.jsonl'
     Assert-Score $driver Driver 2
-    Write-Events $driver @('people-driver-decline','people-driver-approve','rig-driver-consent','rig-clip-tree',
+    $observations = @('people-driver-board','rig-remote-control','rig-clip-tree',
         'rig-reel-in','rig-pay-out','rig-stop','rig-detach')
+    foreach ($missing in 'people-driver-board','rig-remote-control','rig-clip-tree') {
+        Write-Events $driver ($observations -cne $missing)
+        Assert-Score $driver Driver 2
+    }
+    Write-Events $driver $observations
     Write-Events $guest @('people-exit','people-avatar-hand','people-walk','people-board','people-passenger-suppression',
         'people-passenger-follow','people-dismount','people-recover','rig-pickup','rig-cancel')
     Assert-Score $driver Driver 0

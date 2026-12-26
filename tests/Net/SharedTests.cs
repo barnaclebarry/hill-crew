@@ -47,6 +47,10 @@ internal static partial class Program
         Check(auth.Submit(2,new(5,2,2,pull),5),"operating from the passenger seat");
         var active = events.OfType<Control>().Last();
         var stop = pull with {Kind=ActionKind.Stop, Ref=active.Grant};
+        Check(!auth.Submit(1,new(5,1,1,pull),6) &&
+              !auth.Submit(1,new(5,1,2,stop with {Ref=0}),7) &&
+              events.OfType<Control>().Last() == active && events.OfType<DriveWinch>().Last().Direction == Direction.In,
+            "owner's competing press and quick release cannot stop the unseen passenger stroke");
         Check(!auth.Submit(3,new(5,3,2,pull),10),"other person cannot replace a live stroke");
         Check(!auth.Submit(3,new(5,3,3,pull with {Ref=active.Grant}),11),"other person cannot refresh it");
         Check(!auth.Submit(2,new(5,2,3,pull with {Ref=active.Grant,Kind=ActionKind.PayOut}),12),

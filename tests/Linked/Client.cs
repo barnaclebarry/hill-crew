@@ -13,6 +13,11 @@ using Il2CppFusion;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
+namespace UnityEngine.InputSystem
+{
+    public partial class Keyboard { public Button backslashKey = new(); }
+}
+
 namespace Il2Cpp
 {
     public static class OverlandSessionPlayers { public static PlayerRef HostPlayerRef => new(1); }
@@ -59,6 +64,9 @@ public static class Client
     private static int me, driver;
     private static long clock;
     private static NetworkInputData sample;
+    private static CrewHost observed;
+    private static uint stroke;
+    private static int starts;
     private static FusionPlayer Truck(int id) => Game.SpawnedCharacters[new PlayerRef(id)].Player;
     public static void Init(int user, int truck, Action<int,string,string> route)
     {
@@ -95,6 +103,13 @@ public static class Client
         if (name == "channel") { JoofOTHFramework.HillNet.Online = value; return; }
         if (name == "focus") { Application.isFocused = value; return; }
         if (name == "companion") { Session.SetLocalWindows(() => !value, () => value); return; }
+        if (name == "replaceAnchor")
+        {
+            var portable = new NetworkObject { Id = new { Raw = 203u } };
+            MapNetworkManager.Instance.PlayerRefToPortableWinchAnchorNetworkObject[new PlayerRef(driver)] = portable;
+            Truck(driver).vehicleBase.winch.WorldAnchorPoints[0].Collider.Parent = portable;
+            return;
+        }
         if (name == "driverLeft")
         {
             Game.NetworkRunner.ActivePlayers = new SplitPlayerList(new PlayerRef(3-driver));
@@ -108,6 +123,17 @@ public static class Client
     {
         clock = me * 17123 + frame * 25L;
         Mod.OnUpdate();
+        if (observed != Session?.Host)
+        {
+            observed = Session?.Host;
+            stroke = 0;
+            observed?.Bus.On<HillCrew.V1.Control>(c =>
+            {
+                if (c.Truck.NetworkId != 100 + driver) return;
+                if (c.Grant != 0 && c.Grant != stroke) starts++;
+                stroke = c.Grant;
+            });
+        }
         if (Game.SpawnedCharacters.ContainsKey(new PlayerRef(me)) && Mod.HarmonyInstance.Callback != null)
         {
             var owner = Truck(me);
@@ -126,6 +152,10 @@ public static class Client
             "hud" => string.Join(" / ", GUI.Text),
             "bits" => sample.Buttons.Mask.ToString(),
             "steering" => sample.Steering > 0 ? "yes" : "no",
+            "axes" => sample.Steering == .73f && sample.Throttle == .4f ? "stock" :
+                sample.Steering == 0 && sample.Throttle == 0 ? "parked" : "changed",
+            "stroke" => stroke.ToString(),
+            "starts" => starts.ToString(),
             "rider" => h != null && h.Module<WalkerModule>().TryGetHuman(rider, out var rig) ?
                 rig.Seated ? "seat" : rig.Carrying ? "hook" : "walk" : "missing",
             "parked" => Truck(me).vehicleBase.vehicleInput.handbrakeState.ToString(),

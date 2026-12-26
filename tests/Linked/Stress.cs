@@ -56,20 +56,12 @@ internal static partial class Program
             peer.Key("leftCtrlKey", true); peer.Key(letter + "Key", true); Next();
             peer.Key(letter + "Key", false); peer.Key("leftCtrlKey", false); Next(18);
         }
-        void Request()
-        {
-            Tap(p, "r");
-            Check(d.Read("hud").Contains("operate your winch"), "missing grant prompt");
-            Tap(d, "y");
-        }
         Next(80);
         for (int cycle = 1; cycle <= cycles; cycle++)
         {
             Tap(p, "e");
             Check(p.Read("rider") == "walk" && d.Read("rider") == "walk", "did not exit");
-            Tap(p, "j");
-            Check(d.Read("hud").Contains("ride with you"), "no boarding prompt");
-            Tap(d, "y"); Next(120);
+            Tap(p, "j"); Next(120);
             Check(p.Read("rider") == "seat" && p.Read("steering") == "no" && d.Read("rider") == "seat", "seat state");
             Tap(p, "e");
             Tap(p, "g");
@@ -78,13 +70,12 @@ internal static partial class Program
             Check(p.Read("preview") == "clip", "reach");
             Tap(p, "c"); Next(17);
             Check(d.Read("clip") == cycle.ToString() && p.Read("clip") == "0" && p.Read("hud").Contains("Cable"), "one owner clip");
-            Request();
             p.Key("leftBracketKey", true); Next(15);
             for (int t = 0; t < 240; t++) { Next(); Check(d.Read("bits") == "10", "unexpected loss of reel"); }
             if ((cycle % 3) == 0)
             {
                 // Kill both directions during motion while the roster and channels stay
-                // intact. A held key after recovery must not renew the retired permission.
+                // intact. A held key after recovery must not renew the retired stroke.
                 offline = true;
                 interrupted += packets.Count; packets.Clear();
                 int gap = 0;
@@ -92,8 +83,8 @@ internal static partial class Program
                 worstCut = Math.Max(worstCut, gap * 25);
                 Check(gap <= 16 && d.Read("bits") == "2" && d.Read("release") == (cycle - 1).ToString(), "blackout cutoff");
                 Next(40); offline = false;
-                for (int k = 0; k < 50; k++) { Next(); Check(d.Read("bits") == "2", "stale grant restarted while operator still holding"); }
-                p.Key("leftBracketKey", false); Next(35); Request();
+                for (int k = 0; k < 50; k++) { Next(); Check(d.Read("bits") == "2", "stale stroke restarted while operator still holding"); }
+                p.Key("leftBracketKey", false); Next(35);
             }
             else { p.Key("leftBracketKey", false); Next(18); }
             Check(d.Read("bits") == "2", "reel release");

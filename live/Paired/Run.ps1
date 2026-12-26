@@ -22,7 +22,7 @@ if ($Action -eq 'Score') {
     if ($LASTEXITCODE -eq 1 -or $report.Status -eq 'FAIL') { "LOCAL FAIL $Role"; exit 1 }
     if ($LASTEXITCODE -ne 0 -or $report.Status -ne 'PASS') { "LOCAL UNRUN $Role (Observe)"; exit 2 }
     $needed = if ($Role -eq 'Driver') {
-        'people-driver-decline','people-driver-approve','rig-driver-consent','rig-clip-tree',
+        'people-driver-board','rig-remote-control','rig-clip-tree',
         'rig-reel-in','rig-pay-out','rig-stop','rig-detach'
     } else {
         'people-exit','people-avatar-hand','people-walk','people-board','people-passenger-suppression',

@@ -239,9 +239,9 @@ internal sealed partial class CrewAuthority
                 break;
             case ActionKind.Stop:
                 if (cable == 0 || i.Cable != cable) return Reject("Cable changed");
-                // A quick release can precede the round trip that returns the
-                // stroke ID. Other nearby crew must identify the exact stroke.
-                if (i.Ref == 0 ? !owner && c.Operator != player : !matches || !InRange(player,key))
+                // A quick release can precede the reply to the operator's own
+                // press. A losing press must never stop somebody else's stroke.
+                if (i.Ref == 0 ? c.Operator != player : !matches || !InRange(player,key))
                     return Reject("Winch command expired");
                 Revoke(key);
                 break;
