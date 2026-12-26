@@ -150,7 +150,10 @@ try {
                 $matrix[$name] = [ordered]@{ seconds=$field.seconds
                     pullM=[math]::Round($load.reel.fromM-$load.reel.toM,3)
                     payM=[math]::Round($load.payout.toM-$load.payout.fromM,3)
-                    movedM=$load.reel.towardAnchorM; peak=[math]::Round($load.reel.peakTension,1) }
+                    movedM=$load.reel.towardAnchorM; peak=[math]::Round($load.reel.peakTension,1)
+                    slowestStopMs=[math]::Max($load.reel.driverSettleMs,$load.payout.driverSettleMs)
+                    releaseSamples=$load.releaseSamples }
+                if ($until -eq 'Drive') { $matrix[$name].rideM=$field.rescue.passengerDrive.rideM }
             }
         }
         $result | Add-Member -NotePropertyName rescues -NotePropertyValue $matrix

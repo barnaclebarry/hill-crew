@@ -148,9 +148,11 @@ $valid.Remove('route')
 $valid.rescue = @{
     driver='Host'; operator='Guest'; truck=7; cable=1; socket=1; tree='PASS'; online='UNRUN'
     passengerDrive=@{rideM=@{Host=3.0;Guest=3.1}; maxGapM=.01; returned=$true}
-    loadedWinch=@{controlDriftM=.001; detached=$true
-        reel=@{direction='Pulling';operation=1;activeSamples=9;peakTension=12000;fromM=7.59;toM=7.24;towardAnchorM=.2}
-        payout=@{direction='Extending';operation=2;activeSamples=6;peakTension=0;fromM=7.24;toM=7.9;towardAnchorM=0}}
+    loadedWinch=@{controlDriftM=.001; detached=$true; releaseSamples=@{Host=12; Guest=13}
+        reel=@{direction='Pulling';operation=1;activeSamples=9;heldMs=600;transitMs=0;driverSettleMs=140;settleMs=140;settleTicks=7
+            peakTension=12000;fromM=7.59;toM=7.24;towardAnchorM=.2}
+        payout=@{direction='Extending';operation=2;activeSamples=6;heldMs=600;transitMs=0;driverSettleMs=120;settleMs=120;settleTicks=6
+            peakTension=0;fromM=7.24;toM=7.9;towardAnchorM=0}}
 }
 Assert-CrewRescueResult $valid $revision $hash Host Drive
 $anchor = $valid | ConvertTo-Json -Depth 6 | ConvertFrom-Json -AsHashtable
@@ -159,6 +161,9 @@ $anchor.rescue.operator='Host'
 $anchor.rescue.tree='UNRUN'
 $anchor.rescue.passengerDrive='UNRUN'
 $anchor.rescue.socket=2
+$anchor.rescue.loadedWinch.reel.transitMs=382
+$anchor.rescue.loadedWinch.reel.settleMs=482
+$anchor.rescue.loadedWinch.reel.settleTicks=28
 $anchor.rescue.portable=@{owner=3; item=17; anchor=80; place='PASS'; clip='PASS'; cancel='PASS'; repeat='unavailable'}
 Assert-CrewRescueResult $anchor $revision $hash Guest Anchor
 $badRescues=@(
@@ -171,6 +176,14 @@ $badRescues=@(
     { $r.passengerDrive.returned=$false }
     { $r.passengerDrive.rideM.Guest=.4 }
     { $r.loadedWinch.detached='false' }
+    { $r.loadedWinch.releaseSamples.Guest=1 }
+    { $r.loadedWinch.releaseSamples.Host=4 }
+    { $r.loadedWinch.Remove('releaseSamples') }
+    { $r.loadedWinch.reel.heldMs=249 }
+    { $r.loadedWinch.reel.transitMs=200 }
+    { $r.loadedWinch.reel.settleTicks=26 }
+    { $r.loadedWinch.payout.settleMs=401 }
+    { $r.loadedWinch.payout.driverSettleMs=[double]::NaN }
     { $r.loadedWinch.reel.peakTension=0 }
     { $r.loadedWinch.reel.towardAnchorM=.01 }
     { $r.loadedWinch.reel.toM=7.58 }
@@ -183,6 +196,10 @@ $badRescues=@(
     { $r.loadedWinch.controlDriftM=.1 }
 )
 $badAnchors=@(
+    { $r.loadedWinch.reel.transitMs=801 }
+    { $r.loadedWinch.reel.settleMs=783 }
+    { $r.loadedWinch.reel.settleTicks=46 }
+    { $r.loadedWinch.reel.driverSettleMs=401 }
     { $r.portable.anchor=0 }
     { $r.portable.cancel='UNRUN' }
     { $r.portable.place='UNRUN' }

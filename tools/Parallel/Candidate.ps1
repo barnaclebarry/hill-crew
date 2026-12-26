@@ -108,9 +108,18 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
     $load = $r.loadedWinch
     $pull = $load.reel
     $pay = $load.payout
-    $metrics = @($load.controlDriftM, $pull.peakTension, $pull.towardAnchorM)
+    $metrics = @($load.controlDriftM, $pull.peakTension, $pull.towardAnchorM, $load.releaseSamples.Host, $load.releaseSamples.Guest)
+    if ($load.releaseSamples.Host -lt 5 -or $load.releaseSamples.Guest -lt 5) {
+        throw 'Missing sustained physical release in both games.'
+    }
     foreach ($stroke in $pull,$pay) {
-        $metrics += @($stroke.activeSamples, $stroke.operation, $stroke.fromM, $stroke.toM)
+        $metrics += @($stroke.activeSamples, $stroke.operation, $stroke.fromM, $stroke.toM,
+            $stroke.heldMs, $stroke.transitMs, $stroke.driverSettleMs, $stroke.settleMs, $stroke.settleTicks)
+        if ($stroke.heldMs -lt 250 -or $stroke.transitMs -gt 800 -or $stroke.driverSettleMs -gt 400 -or
+            ($Driver -eq 'Host' -and ($stroke.transitMs -ne 0 -or $stroke.driverSettleMs -ne $stroke.settleMs)) -or
+            $stroke.settleMs -gt 400+$stroke.transitMs -or $stroke.settleTicks -gt 25+[math]::Ceiling($stroke.transitMs/20)) {
+            throw 'Missing stable neutral or late motor stop.'
+        }
         if ($stroke.activeSamples -lt 2 -or $stroke.operation -lt 1 -or $stroke.fromM -le 0 -or $stroke.toM -le 0) {
             throw 'Missing active stroke or cable length.'
         }
