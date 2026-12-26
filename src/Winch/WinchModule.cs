@@ -124,7 +124,8 @@ public sealed partial class WinchModule : IModule
             if (lastClip == value.Truck && rig.Motor.Cable != 0) lastClip = default;
         }
         rig.Motor.Observe(value.Cable);
-        if ((rig.Awaiting == ActionKind.Clip && value.Attached) ||
+        if ((rig.Awaiting == ActionKind.Clip && value.Attached &&
+             (port is not NativeWinchPort native || native.MatchesClip(value.Truck, value.Cable))) ||
             (rig.Awaiting == ActionKind.Detach && !value.Attached))
         {
             crew.Report("Winch", $"{rig.Awaiting} readback on {value.Truck} after {crew.Current.NowMs - rig.IssuedMs} ms.");
@@ -388,7 +389,7 @@ public sealed partial class WinchModule : IModule
             {
                 if (rig.Motor.Cable != 0 || i.Target.Socket <= 0 ||
                     i.Target.Kind is not (TargetKind.Tree or TargetKind.Portable)) return;
-                issued = port.TryClip(i.Truck, i.Target);
+                issued = port is NativeWinchPort native ? native.TryClip(request) : port.TryClip(i.Truck, i.Target);
             }
             else
             {
