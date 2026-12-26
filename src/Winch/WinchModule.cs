@@ -16,6 +16,8 @@ public interface IWinchPort
 
 public sealed partial class WinchModule : IModule
 {
+    private readonly record struct ReleasePulse(int Sender, uint Cable, Mode Mode);
+
     private sealed class Rig
     {
         public readonly WinchMotor Motor;
@@ -27,6 +29,7 @@ public sealed partial class WinchModule : IModule
         public ActionKind? Awaiting;
         public long IssuedMs;
         public long DetachingUntil;
+        public ReleasePulse? PendingRelease;
         public Rig(TruckView view) { View = view; Motor = new(view.Truck); }
     }
 
@@ -51,6 +54,20 @@ public sealed partial class WinchModule : IModule
     public Truck SelectedTruck => InputRig()?.View.Truck ?? default;
     public int SelectedDriver => InputRig()?.View.Driver ?? 0;
 
+    // A detach can arrive without any active stroke. Only the input owner
+    // with a queued peer request can use the paired window's passive relay.
+    public bool HasPendingPeerRelease(Truck truck) =>
+        !suspended && rigs.TryGetValue(truck, out var rig) && Owner(rig) &&
+        rig.PendingRelease is { } pulse && pulse.Sender != crew.Current.Me;
+
+    private static void CancelRelease(Rig rig)
+    {
+        if (rig.PendingRelease == null) return;
+        rig.PendingRelease = null;
+        rig.Awaiting = null;
+        rig.DetachingUntil = 0;
+    }
+
     public void Bind(ICrew instance)
     {
         if (subscriptions.Count != 0) throw new InvalidOperationException("WinchModule already bound");
@@ -64,14 +81,20 @@ public sealed partial class WinchModule : IModule
         {
             Remove(left.Home);
             foreach (var rig in rigs.Values)
+            {
+                if (rig.PendingRelease?.Sender == left.Player) CancelRelease(rig);
                 if (rig.Motor.Assignment.Operator == left.Player) CutControl(rig);
+            }
         }));
         subscriptions.Add(crew.On<CrewState>(s =>
         {
             if (s.Player != crew.Current.Me) return;
             if (member.Player == s.Player && (member.Mode != s.Mode || member.Home != s.Home ||
                 member.Current != s.Current || member.Seat != s.Seat))
+            {
+                foreach (var rig in rigs.Values) CancelRelease(rig);
                 Release();
+            }
             member = s;
             if (s.Mode != Mode.Walking) lastClip = default;
         }));
@@ -123,6 +146,7 @@ public sealed partial class WinchModule : IModule
         if (!Valid(value) || !rigs.TryGetValue(value.Truck, out var rig)) return;
         if (rig.Motor.Cable != value.Cable)
         {
+            CancelRelease(rig);
             ForgetControl(rig);
             rig.DetachingUntil = 0;
             if (lastClip == value.Truck && rig.Motor.Cable != 0) lastClip = default;
@@ -235,6 +259,8 @@ public sealed partial class WinchModule : IModule
         foreach (var rig in rigs.Values)
         {
             if (!Owner(rig)) continue;
+            if (rig.PendingRelease.HasValue && frame.NowMs - rig.IssuedMs is < 0 or >= WinchMotor.TimeoutMs)
+                CancelRelease(rig);
             Expired(rig, frame.NowMs);
             if (port != null) Sample(rig, frame.NowMs);
             if (rig.Awaiting != null && frame.NowMs - rig.IssuedMs >= 2000)
@@ -270,6 +296,7 @@ public sealed partial class WinchModule : IModule
             if (!rig.Missing) crew.Report("Winch", $"No valid readback for {truck}. Stopping the winch.");
             rig.Missing = true;
             rig.LastPublished = null;
+            CancelRelease(rig);
             CutControl(rig);
             return false;
         }
@@ -401,9 +428,12 @@ public sealed partial class WinchModule : IModule
             else
             {
                 if (i.Cable == 0 || rig.Motor.Cable != i.Cable) return;
+                if (port is NativeWinchPort && (member.Player != crew.Current.Me || member.Home != i.Truck)) return;
                 rig.DetachingUntil = crew.Current.NowMs + 2000;
                 ForgetControl(rig);
                 issued = port.TryDetach(i.Truck, i.Cable);
+                if (issued && port is NativeWinchPort)
+                    rig.PendingRelease = new ReleasePulse(request.Sender, i.Cable, member.Mode);
             }
         }
         catch (Exception ex)
@@ -416,7 +446,8 @@ public sealed partial class WinchModule : IModule
             rig.Awaiting = i.Kind;
             rig.IssuedMs = crew.Current.NowMs;
         }
-        crew.Report("Winch", issued ? $"{i.Kind} issued for {i.Truck}, awaiting readback." :
+        crew.Report("Winch", rig.PendingRelease.HasValue ? $"Detach queued for {i.Truck}." :
+            issued ? $"{i.Kind} issued for {i.Truck}, awaiting readback." :
             $"{i.Kind} unavailable for {i.Truck}.");
     }
 
@@ -425,7 +456,11 @@ public sealed partial class WinchModule : IModule
         if (suspended) return;
         suspended = true;
         Release();
-        foreach (var rig in rigs.Values) CutControl(rig);
+        foreach (var rig in rigs.Values)
+        {
+            CancelRelease(rig);
+            CutControl(rig);
+        }
     }
 
     public void Resume() => suspended = false;
