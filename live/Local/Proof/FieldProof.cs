@@ -115,6 +115,8 @@ internal sealed class FieldProof : IDisposable
         public bool relaying { get; set; }
         public bool peerWindow { get; set; }
         public string underlyingMap { get; set; } = "";
+        public List<string> maps { get; } = new();
+        public bool drivingMapActive { get; set; }
         public bool toolsActive { get; set; }
         public List<Car> cars { get; } = new(2);
         public List<Person> people { get; } = new(2);
@@ -335,6 +337,17 @@ internal sealed class FieldProof : IDisposable
             {
                 bool orbit = Live.Get(Live.Get(active, "seats"), "SuppressDriving") is true;
                 s.underlyingMap = Asset(Live.Call(read.Target, "CurrentMap", orbit) as string);
+                object maps = Live.Call(typeof(GameInput), "GetActiveMaps");
+                int length = Convert.ToInt32(Live.Get(maps, "Length"));
+                for (int i = 0; i < Math.Min(12, length); i++)
+                {
+                    object mode = maps is Array a ? a.GetValue(i) :
+                        Live.Call(maps, "get_Item", i) ?? Live.Call(maps, "get_Item", (long)i);
+                    s.maps.Add(Asset(mode?.ToString()));
+                }
+                var type = Live.TypeOf("Il2Cpp.GameInput+Map");
+                if (type?.IsEnum == true && Enum.TryParse(type, "Driving", out object driving))
+                    s.drivingMapActive = Live.Call(typeof(GameInput), "IsMapActive", driving) is true;
             }
         }
         var crew = active.Host;
