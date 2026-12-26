@@ -45,12 +45,11 @@ switch ($Action) {
         if ($acf -notmatch '"appid"\s+"2929250"' -or $acf -notmatch '"buildid"\s+"27598189"' -or $acf -notmatch '"StateFlags"\s+"4"') {
             throw 'Expected a fully installed Steam build 27598189.'
         }
-        $version=[Reflection.AssemblyName]::GetAssemblyName($areas.melon).Version
-        if ($version.ToString(3) -ne '0.7.3') { throw 'Expected MelonLoader 0.7.3.' }
-        $count=Save-LabSnapshot $areas $base $Run
+        $count=Save-LabSnapshot $areas $base $Run -AllowMissingMods
         [pscustomobject]@{run=$Run;verified=$count;cloudAreas=@($areas.Keys -like 'cloud-*').Count} | ConvertTo-Json -Compress
     }
     'Stage' {
+        Assert-LabMelon $areas.melon
         if (Test-Path -LiteralPath (Join-Path $game 'Mods/HillCrew.SoloTest.dll')) { throw 'Another test assembly is already installed.' }
         if ($Paired -and ![IO.File]::Exists((Join-Path $game 'UserLibs/JoofOTHFramework.dll'))) { throw 'The paired trial requires JoofOTHFramework.' }
         . (Join-Path $PSScriptRoot 'Bundle.ps1')
@@ -93,7 +92,7 @@ switch ($Action) {
     }
     default {
         $original=Get-Content -LiteralPath (Join-Path $dir 'before.json') -Raw | ConvertFrom-Json -AsHashtable
-        $current=Get-LabInventory $areas
+        $current=Get-LabInventory $areas -AllowMissingMods:($Action -eq 'Status')
         $diff=@(Compare-LabInventory $original $current)
         $profiles=Get-LabProfileDiff $original $diff $Profile
         $inventory=[ordered]@{

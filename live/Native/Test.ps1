@@ -244,10 +244,70 @@ function Test-FixtureLink {
         Assert-Refusal { Assert-LabPath (Join-Path $junction 'Mock/Saves/Player1.save') } 'Linked ancestor rejected'
         Assert-Refusal { Get-LabFiles $areas.plugins } 'Nested link rejected during enumeration'
         Assert-Refusal { Get-LabInventory $areas } 'Linked inventory rejected'
+        Assert-Refusal { Get-LabInventory $areas -AllowMissingMods } 'Optional roots still reject links'
     } finally {
         [IO.Directory]::Delete($junction)
     }
     Assert-Case (Test-Contents $save 'original profile') 'Link target unchanged'
+}
+
+function Test-OptionalMods {
+    $install = Join-Path $root 'unmodded game'
+    $store = Join-Path $root 'backup only'
+    [void][IO.Directory]::CreateDirectory($install)
+    $sources = [ordered]@{
+        saves=$areas.saves; 'cloud-1234'=$areas['cloud-1234']
+        mods=Join-Path $install 'Mods'
+        data=Join-Path $install 'UserData'
+        plugins=Join-Path $install 'Plugins'
+        libraries=Join-Path $install 'UserLibs'
+        loader=Join-Path $install 'version.dll'
+        melon=Join-Path $install 'MelonLoader/net6/MelonLoader.dll'
+    }
+    $id = [guid]::NewGuid().ToString('N')
+    $count = Save-LabSnapshot $sources $store $id -AllowMissingMods
+    $before = Get-Content -LiteralPath "$store/$id/before.json" -Raw | ConvertFrom-Json -AsHashtable
+    Assert-Case ($count -eq 4 -and $before.Count -eq 4 -and
+        (Test-Contents "$store/$id/backup/saves/Mock/Saves/Player1.save" 'original profile') -and
+        (Test-Contents "$store/$id/backup/cloud-1234/remote/Player1.save" 'cloud copy')) 'Clean install still backs up profiles and cloud'
+    Assert-Case (@(Get-ChildItem -Force -LiteralPath $install).Count -eq 0) 'Backup does not create missing mod paths'
+    Assert-Case (@(Compare-LabInventory $before (Get-LabInventory $sources -AllowMissingMods)).Count -eq 0) 'Clean Status unchanged'
+    Assert-Refusal { Assert-LabMelon $sources.melon } 'Absent loader blocks staging'
+    Assert-Refusal { Start-LabTrial $sources $store $id $install $files } 'Missing paths still block native staging'
+    foreach ($key in 'saves','cloud-1234','unknown') {
+        $missing = @{}
+        $missing[$key] = Join-Path $install 'missing'
+        Assert-Refusal { Get-LabInventory $missing -AllowMissingMods } 'Only listed mod locations may be absent'
+    }
+    Assert-Refusal { Get-LabInventory @{mods=$save} -AllowMissingMods } 'Unexpected file in place of a mod folder refused'
+    Assert-Refusal { Get-LabInventory @{melon=$install} -AllowMissingMods } 'Directory in place of the runtime refused'
+    $late = [guid]::NewGuid().ToString('N')
+    $wheel = Join-Path $sources.mods 'WheelTuning.dll'
+    $script:changeAt = $script:guardCalls + 2
+    $script:change = { Set-Fixture $wheel 'other mod' }
+    Assert-Refusal { Save-LabSnapshot $sources $store $late -AllowMissingMods } 'Mod added during backup rejected'
+    Assert-Case ((Test-Contents $wheel 'other mod') -and ![IO.File]::Exists("$store/$late/before.json")) 'Concurrent addition kept without sealing backup'
+
+    Add-Type -TypeDefinition '[assembly: System.Reflection.AssemblyVersion("0.7.2.0")] internal class MockOutdatedLoader {}' -OutputAssembly $sources.loader
+    Set-Fixture (Join-Path $sources.data 'Other.cfg') 'config'
+    Set-Fixture (Join-Path $sources.libraries 'Helper.dll') 'library'
+    Set-Fixture (Join-Path $sources.plugins 'Other.dll') 'plugin'
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($sources.melon))
+    Add-Type -TypeDefinition '[assembly: System.Reflection.AssemblyVersion("0.7.3.0")] internal class MockLoader {}' -OutputAssembly $sources.melon
+    Assert-Case (@(Assert-LabMelon $sources.melon).Count -eq 0) 'Pinned runtime version accepted'
+    Assert-Refusal { Assert-LabMelon $sources.loader } 'Outdated runtime refused for staging'
+    $added = @(Compare-LabInventory $before (Get-LabInventory $sources -AllowMissingMods))
+    Assert-Case ($added.Count -eq 6 -and 'mods/WheelTuning.dll' -in $added -and 'melon/MelonLoader.dll' -in $added -and
+        'loader/version.dll' -in $added -and 'data/Other.cfg' -in $added) 'Status detects files in previously absent locations'
+    Assert-Refusal { Start-LabTrial $sources $store $id $install $files } 'Loader changes require a fresh snapshot before staging'
+    $loaded = [guid]::NewGuid().ToString('N')
+    $count = Save-LabSnapshot $sources $store $loaded -AllowMissingMods
+    $present = Get-Content -LiteralPath "$store/$loaded/before.json" -Raw | ConvertFrom-Json -AsHashtable
+    Assert-Case ($count -eq 10 -and (Get-LabSha "$store/$loaded/backup/melon/MelonLoader.dll") -ceq (Get-LabSha $sources.melon)) 'Installed loader backed up by digest'
+    foreach ($file in $sources.loader,$sources.melon,$wheel) { [IO.File]::Delete($file) }
+    $removed = @(Compare-LabInventory $present (Get-LabInventory $sources -AllowMissingMods))
+    Assert-Case ($removed.Count -eq 3 -and 'mods/WheelTuning.dll' -in $removed -and 'loader/version.dll' -in $removed -and
+        'melon/MelonLoader.dll' -in $removed) 'Status detects loader and mod removal'
 }
 
 function Test-FileOwnership {
@@ -316,6 +376,7 @@ try {
     Assert-Refusal { Start-Fixture } 'Missing snapshot rejected'
     Assert-Unstaged
     Test-FixtureLink
+    Test-OptionalMods
 
     # Simulate a writer between the first copy and the second inventory.
     $changing = [guid]::NewGuid().ToString('N')
