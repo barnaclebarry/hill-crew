@@ -11,7 +11,7 @@ namespace HillCrew.Local;
 // LanStart and Autopilot for the original runner, lobby and spawn approach.
 internal sealed class FieldMap
 {
-    private readonly bool host;
+    private readonly bool host, single;
     private readonly string area;
     private readonly Action<string> log;
     private string lastState;
@@ -21,9 +21,10 @@ internal sealed class FieldMap
     public string Status { get; private set; } = "waiting for game";
     public bool Started { get; private set; }
 
-    public FieldMap(bool host, string area, Action<string> log)
+    public FieldMap(bool host, string area, Action<string> log, bool single = false)
     {
         this.host = host;
+        this.single = single;
         this.area = string.IsNullOrWhiteSpace(area) ? "R1A1_Valley" : area;
         this.log = log ?? throw new ArgumentNullException(nameof(log));
     }
@@ -134,11 +135,11 @@ internal sealed class FieldMap
         var context = new GameSetupContext
         {
             AreaInfo = target,
-            GameMode = host ? GameMode.Host : GameMode.Client,
+            GameMode = single ? GameMode.Single : host ? GameMode.Host : GameMode.Client,
             RoomName = "Hill Crew Local",
             RoomCode = "",
             ServerRegion = null,
-            MaxPlayers = 2,
+            MaxPlayers = single ? 1 : 2,
             TimeOfDayMinutes = 12 * 60,
             RoomProperties = new OverlandRoomProperties { AllowMods = true }
         };

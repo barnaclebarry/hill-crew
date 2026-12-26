@@ -350,7 +350,8 @@ function Install-HillCrew {
         $plan['Mods/HillCrew.dll'] = $files['Mods/HillCrew.dll']
         Install-HillPlan $root $plan
         Write-Host "Hill Crew $($build.version) installed. Build $($build.sourceRevision.Substring(0,10)), protocol $($build.wireVersion)." -ForegroundColor Green
-        Write-Host 'Run this same file to update both PCs. Start the game through Steam and press F9 in a truck.'
+        Write-Host 'Update both PCs with this file. Start the copy you installed to and press F9 in a truck.'
+        Write-Host 'For your regular installation, launch through Steam. For a test copy, keep using the same target folder on updates.'
         Write-Host 'MelonLoader may finish setting up its runtime on the first launch.'
         Write-Host "Controls and troubleshooting at https://github.com/$repository/blob/master/QUICKSTART.md"
     } finally {

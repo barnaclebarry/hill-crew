@@ -46,6 +46,7 @@ public sealed partial class HookModule : IModule
     {
         if (bus != null) throw new InvalidOperationException("Hooks already bound");
         bus = crew ?? throw new ArgumentNullException(nameof(crew));
+        BindPortable(crew);
         port = (crew as IServiceProvider)?.GetService(typeof(IHookPort)) as IHookPort;
         if (port == null && NativeHookPort.Available)
         {
@@ -58,6 +59,8 @@ public sealed partial class HookModule : IModule
             bus.Report("Hooks", "No hook port registered. Physical hooks disabled.");
             return;
         }
+        if (crew is HillCrew.Host.CrewBus localBus && localBus.GetService(typeof(HookModule)) == null)
+            localBus.Register(this);
         subscriptions.Add(bus.On<Reset>(_ => Clear()));
         subscriptions.Add(bus.On<TruckView>(OnTruck));
         subscriptions.Add(bus.On<MemberLeft>(left =>
@@ -74,7 +77,6 @@ public sealed partial class HookModule : IModule
         subscriptions.Add(bus.On<Decision>(OnDecision));
         subscriptions.Add(bus.On<Input>(OnInput));
         subscriptions.Add(bus.On<Frame>(OnFrame));
-        BindPortable(crew);
     }
 
     private bool Live(Truck truck) => truck.Generation != 0 &&
@@ -87,12 +89,10 @@ public sealed partial class HookModule : IModule
         if (trucks.TryGetValue(view.Truck.NetworkId, out var old))
         {
             if (view.Truck.Generation < old.Truck.Generation) return;
-            if (old.Driver != view.Driver && consent?.Request.Intent.Truck == old.Truck) consent = null;
             if (old.Truck != view.Truck)
             {
                 attached.Remove(old.Truck);
                 Retire(old.Truck);
-                spending.Remove(old.Truck);
             }
         }
         trucks[view.Truck.NetworkId] = view;
@@ -147,7 +147,6 @@ public sealed partial class HookModule : IModule
 
     private void OnFrame(Frame frame)
     {
-        CheckInventory(frame.NowMs);
         if (!carriers.ContainsKey(frame.Me) && frame.NowMs >= nextPickup)
         {
             nextPickup = frame.NowMs + 80;
@@ -188,8 +187,6 @@ public sealed partial class HookModule : IModule
             return false;
         }
         line = HookPoints.Preview(hand, socket, port.Anchors(player, socket));
-        if (player == bus.Current.Me && GroundAim(hand, socket, out var spot))
-            line = line with { PlantSpot = spot };
         if (player == bus.Current.Me)
         {
             if (Pickup.HasValue) native?.Hint(null);
@@ -203,7 +200,7 @@ public sealed partial class HookModule : IModule
 
     private void OnInput(Input input)
     {
-        if (input.Kind is not (ActionKind.TakeHook or ActionKind.Clip or ActionKind.CancelHook or ActionKind.Plant)) return;
+        if (input.Kind is not (ActionKind.TakeHook or ActionKind.Clip or ActionKind.CancelHook)) return;
         if (!input.Held) { held.Remove(input.Kind); return; }
         if (!held.Add(input.Kind)) return;
         int me = bus.Current.Me;
@@ -220,9 +217,6 @@ public sealed partial class HookModule : IModule
         {
             if (input.Kind == ActionKind.Clip && line.CanClip)
                 Ask(new Intent(ActionKind.Clip, line.Socket.Truck, Target: line.Target));
-            if (input.Kind == ActionKind.Plant && line.PlantSpot is Vec ground)
-                Ask(new Intent(ActionKind.Plant, line.Socket.Truck,
-                    Target: new Target(line.Socket.Index, TargetKind.Ground, ground)));
         }
     }
 
@@ -238,7 +232,7 @@ public sealed partial class HookModule : IModule
         var r = decision.Request;
         var i = r.Intent;
         if (r.Epoch != bus.Current.Epoch || r.Sequence == 0 ||
-            i.Kind is not (ActionKind.TakeHook or ActionKind.Clip or ActionKind.CancelHook or ActionKind.Plant)) return;
+            i.Kind is not (ActionKind.TakeHook or ActionKind.Clip or ActionKind.CancelHook)) return;
         if (sequence.TryGetValue(r.Sender, out var previous) && unchecked((int)(r.Sequence - previous)) <= 0)
             return;
         sequence[r.Sender] = r.Sequence;
@@ -248,16 +242,12 @@ public sealed partial class HookModule : IModule
         if (matching) awaiting = null;
         if (!decision.Accepted)
         {
-            if (consent?.Request == r) consent = null;
             if (matching) bus.Report("Hooks", decision.Reason);
             return;
         }
 
         switch (i.Kind)
         {
-            case ActionKind.Plant:
-                if (!local || matching) PlaceApproved(r);
-                break;
             case ActionKind.TakeHook:
                 if ((local && !matching) || !walking.Contains(r.Sender) || !Live(i.Truck) ||
                     i.Target.Kind != TargetKind.None || i.Target.Socket < 1 || carriers.ContainsKey(r.Sender))
@@ -270,7 +260,7 @@ public sealed partial class HookModule : IModule
                     Drop(r.Sender, false);
                 break;
             case ActionKind.Clip:
-                // B grants permission. Only D can attach. Keep the line until native readback.
+                // The truck's input owner submits the stock attachment. Keep the line until native readback.
                 if (matching && carriers.ContainsKey(r.Sender))
                 {
                     awaiting = i;
@@ -282,7 +272,6 @@ public sealed partial class HookModule : IModule
 
     private void Drop(int player, bool notify)
     {
-        if (consent?.Request.Sender == player) consent = null;
         bool carrying = carriers.Remove(player, out var carry);
         shown.Remove(player);
         if (carrying) port!.Hide(player);
@@ -312,9 +301,6 @@ public sealed partial class HookModule : IModule
         Preview = null;
         nextPickup = 0;
         native?.Clear();
-        spending.Clear();
-        placementUnavailable = false;
-        consent = null;
         awaiting = null;
     }
 

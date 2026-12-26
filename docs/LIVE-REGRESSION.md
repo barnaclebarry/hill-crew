@@ -29,13 +29,30 @@ On 26 December 2026, five direct runs of the already-built Runtime suite took 31
 
 These suites cover different questions. The current recorder supports reviewed Engine and Solo exports. The signed-in two-window route has its own proof. A cable or inventory trace needs explicit observations and tests before it can become a reusable recording. Do not relabel an existing cabin report as a rescue trial.
 
+## Cases calibrated in 0.3.0
+
+Repeat the [ordinary game traces and paired exercises](../live/Local/Proof/README.md) on a reviewed checkout when the game build changes. The [verification report](../sprint/VERIFICATION.md) separates those runs from offline results. Repeatable checks run in hosted CI on every branch.
+
+| Observed in the game | What to vary offline | Fast command |
+|---|---|---|
+| A tree was eligible without a scene collider. The game queried its own terrain list using negative infinity and a zero vector. | Emit the same tree with a second plausible match, missing component, bad range or changed aim. Check socket identity and reject ambiguous targets. | `./Build.ps1 -Suite Hooks` |
+| On the measured portable point the hook hit was about 0.943 m above the registered rigidbody root. The native target endpoint was body-local. | Separate the collider, registered body and hook under a transform. Change one end, replace the registered object or present a different body at the same spot. | `./Build.ps1 -Suite Winch` |
+| Stock and walking placement both left the item equipped. Cancel spent nothing. Confirm consumed one use, created one anchor and left no spare. | Replay the actions in order. Change the item, owner, position, cost or registry record. Omit the cancel, duplicate a commit and check against both roles. | `./live/Local/Proof/Test-Route.ps1` |
+| An already populated input packet could change even when its setter returned false. Local detachment on a guest could also be predicted for just one tick. | Read back the same packet, require one release edge, preserve unrelated buttons, replace the cable mid-press and replay the rollback. | `./Build.ps1 -Suite Callbacks` and `./Build.ps1 -Suite Winch` |
+| When switching windows, the stock map stack changed from `Driving` to `GameHasNoFocus` above `Driving`. A new window can start with just `Driving`. | Exercise both stacks, stale Unity focus, a third app taking focus, a menu on top and a loading screen below the blur map. The inactive keyboard stays paused. Only a current peer stroke may move the cable. | `./Build.ps1 -Suite Linked` and `./Build.ps1 -Suite Runtime` |
+| The stock UI retained a cursor hit but cleared its target when the truck blocked placement. | Remove the native obstacle failure, change one cursor sample, remove the Submit event, or consume a charge on cancel. Refuse to score any of these as a verified rejection. | `./live/Local/Proof/Test-Route.ps1` |
+| Two guest views of one simulation tick had identical physics and a new control event between them. | Reject backwards ticks, missing inputs or changed physics. Preserve a confirmed control transition while counting a single physical sample. | `./live/Local/Proof/Test-Route.ps1` |
+| A short native stall recovered during a pull. A guest driver received neutral later than the host. | Reject a persistent stall, resumed motion, late stop on the driver's clock or a one-frame detach. Require two-peer evidence for release, displacement under tension and both travel directions. | `./live/Local/Proof/Test-Route.ps1` and `./tools/Parallel/Test-Candidate.ps1` |
+
+These distances and timings describe the recorded scene. Keep the genuinely variable values in the samples. A new truck or terrain patch can change them. Recheck physics with `./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json`. Use the small JSON result for a successful run and inspect the local divergence record only for the first failed step.
+
 ## What to test next
 
 | Case | Fast checks once the reference is known | Remains a game test |
 |---|---|---|
-| Plant an anchor | Given a confirmed stock result, check one request to the correct owner, approval, refusal, duplicate handling and late confirmation. Check replacement and item changes against the observed stock behavior. | Actual preview and terrain validity, which player acts, stock item cost, object identity and replication. |
-| Operate a cable | Feed attached, slack, stalled, changed and detached observations. Check winch buttons, untouched steering, revoke and stop. | Stock target selection, true rope movement, tension and truck displacement under load. |
-| Lose a control message | For the mod's 400 ms rule, use the last accepted refresh at 1,000 ms. With a valid grant and no intervening event, test samples at 1,399, 1,400 and 1,401 ms. Require neutral from the deadline onward, reject a late command on the retired grant and leave the cable attached. | Check actual release at the driver's sample rate. Keep the [observer tolerance](../live/Rigging/README.md) separate from the logical deadline. |
+| Plant an anchor | Given a confirmed stock result, check a single stock menu action on the walking player's truck, cancellation, exhausted charges, duplicate handling and late confirmation. Check replacement and item changes against the observed stock behavior. | Actual preview and terrain validity, which player acts, stock item cost, object identity and replication. |
+| Operate a cable | Feed attached, slack, stalled, changed and detached observations. Check winch buttons, untouched steering, release and stop. | Stock target selection, true rope movement, tension and truck displacement under load. |
+| Lose a control message | For the mod's 400 ms rule, use the last accepted refresh at 1,000 ms. During an active stroke and no intervening event, test samples at 1,399, 1,400 and 1,401 ms. Require neutral from the deadline onward, reject a late command on the retired operation and leave the cable attached. | Check actual release at the driver's sample rate. Keep the [observer tolerance](../live/Rigging/README.md) separate from the logical deadline. |
 | Ride and recover | Generate seat contention, blocked exits, stale focus, lost peers, changed trucks and return-home cases. | Character visibility, camera, ground contact, actual input device behavior and terrain streaming at distance. |
 | Play online | Vary ordering, delay and drop patterns for both driver assignments in the linked harness. | Invitations, real inter-PC latency, independently operated controls and actual reconnects on two PCs. |
 

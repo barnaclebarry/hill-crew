@@ -8,17 +8,13 @@
     "Exit": "Ctrl+E",
     "Board": "Ctrl+J",
     "ReturnHome": "Ctrl+Home",
-    "Approve": "Ctrl+Y",
-    "Deny": "Ctrl+N",
     "TakeHook": "Ctrl+G",
     "CancelHook": "Ctrl+B",
     "Clip": "Ctrl+C",
     "Plant": "Ctrl+P",
-    "RequestControl": "Ctrl+R",
     "ReelIn": "[",
     "PayOut": "]",
     "Stop": "\\",
-    "Detach": "Ctrl+X",
-    "Revoke": "Ctrl+V"
+    "Detach": "Ctrl+X"
   }
 }

@@ -1,6 +1,6 @@
-# Hill Crew 0.2.3 alpha
+# Hill Crew 0.3.0 alpha
 
-**Both players should use the same build.** Press F9 to compare versions. Earlier 0.1.0 copies use a different message format. Your existing 0.1.0 settings still work.
+**Install the same build on both PCs.** Press F9 to compare versions. Version 0.3.0 uses protocol 5 for direct boarding and winching. Earlier clients cannot pair with it. Existing key settings are preserved and retired approval keys are ignored.
 
 **Board with Ctrl+J.** The old Ctrl+F shortcut opens the game's Feedback screen. Since 0.2.2 Hill Crew updates the original default layout in memory and leaves your settings file intact. If you customized the layout and still have Ctrl+F under `Keys.Board`, change it to a free key with the game closed. Check F9 for the active shortcut.
 
@@ -10,13 +10,13 @@ A driver can keep steering while a second player rides, gets out, carries a hook
 
 ## Test status
 
-Two real local game processes on Steam build `27598189` passed the Emerald Lake boarding, ride, free hook, return and driving checks. Each driver also passed the window focus test. The [one-PC developer launcher](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) is separate from this player installer. A two-PC connection, precise cab alignment, stock rope movement, controller input and long-distance terrain still need playtesting. Use disposable saves and an isolated setup. A copied game folder can share your Steam profile and cloud saves.
+Two real local game processes on Steam build `27598189` passed the Emerald Lake boarding, ride, free hook, return and driving checks. Each driver also passed the window focus test. The [one-PC developer launcher](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) is separate from this player installer. The local pair also tested real tree and portable-anchor attachments under load. A two-PC connection, cab alignment across vehicle models, controller input and long-distance terrain still need playtesting. Use disposable saves and an isolated setup. A copied game folder can share your Steam profile and cloud saves.
 
 ## Install or update on Windows x64
 
-**Download a fresh installer on both PCs for this update.** Older saved scripts fetch the latest mod but keep the earlier Windows networking library. Close the game, download [Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) and double-click it. Save this copy for future updates. Windows may ask you to confirm the unsigned installer. Review the [source](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer) if unsure.
+**Download a fresh installer on both PCs for this update.** Scripts from before 0.2.3 can fetch the latest mod while keeping the earlier Windows networking library. Close the game, download [Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) on each PC. Double-click it to update the usual Steam copy. For a separate test folder, use the command below instead. Save the installer for future updates. Windows may ask you to confirm the unsigned installer. Review the [source](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer) if unsure.
 
-The installer locates the game's Steam library. If it cannot identify a single copy, select `over the hill.exe` in the file picker. To target a separate test copy, set `HILLCREW_GAME_DIR` for the current PowerShell session before running the script.
+The installer locates the game's Steam library. If it cannot identify a single copy, select `over the hill.exe` in the file picker. To target a separate test copy, open PowerShell in the installer folder and replace the example path with your test game folder. Run both commands in the same window.
 
 ```powershell
 $env:HILLCREW_GAME_DIR = 'D:\Games\over the hill test'
@@ -27,7 +27,7 @@ The script downloads the latest published master package and verifies it against
 
 Windows build 2 preserves the full 16-byte label on Fusion messages so the game can recognize co-op traffic. It includes the MIT license and omits the optional Proton shutdown timer. The installer recognizes the previous Hill Crew framework and notice by their exact checksums and backs them up before replacement. It keeps other compatible framework builds, custom settings and unrelated mods. If you supply your own library, check both players have the message fix. The two Windows builds both report version 1.2.0. The bundled `UserLibs/JoofOTHFramework.NOTICE.txt` identifies the build.
 
-Launch through Steam and allow the loader to complete its first-run setup. If a dependency prompt appears, check the [loader requirements](https://github.com/LavaGang/MelonLoader/tree/v0.7.3#requirements). Compare the build number printed by the installer on both PCs. Keep the same framework version on each.
+Start the copy you installed to, through Steam for a normal installation, and allow the loader to complete its first-run setup. If a dependency prompt appears, check the [loader requirements](https://github.com/LavaGang/MelonLoader/tree/v0.7.3#requirements). Compare the build number printed by the installer on both PCs. Keep the same framework version on each.
 
 ## Manual setup for a specific ZIP
 
@@ -43,12 +43,12 @@ For an older or development ZIP, copy the two mod files manually. The included i
 
 Park two trucks side by side on level, dry ground near a stock winch tree. Leave room at the passenger door.
 
-1. The second player presses **Ctrl+E** to get out, walks to the first truck's right door and presses **Ctrl+J**. The driver accepts with **Ctrl+Y**. Confirm that only the driver steers.
-2. Stop the truck. The passenger gets out, approaches a bumper socket and presses **Ctrl+G** when prompted. Carry the free line to the tree. Press **Ctrl+C** when the clip prompt appears. The driver may need to approve the attachment. Wait for the cable length to appear.
-3. The person outside presses **Ctrl+R**. The driver approves. Hold **[** to pull, release to hold, then hold **]** to pay out. **Ctrl+X** detaches the cable. The driver can revoke control with **Ctrl+V**.
-4. Walk back to the passenger door and board again. Take a short drive, stop and check both players can see the exit. **Ctrl+Home** returns control to your own vehicle at its parked location.
+1. Get out with **Ctrl+E**. Walk to the other truck’s right door and press **Ctrl+J**. The passenger boards immediately and the driver keeps steering.
+2. At rest, get out again. Approach a free socket on either truck. Take the hook with **Ctrl+G**, walk toward a tree and stop as soon as the preview says you can clip. Press **Ctrl+C**. Leave room to step back from the trunk. Look for the cable length.
+3. Hold **[** to pull, release to hold and use **]** to pay out. A friend can work the line while the driver steers. **Backslash** stops the motor and leaves the cable attached.
+4. Press **Ctrl+X** and check that the cable has detached. Board again and take a short drive. Stop to get out. Use **Ctrl+Home** to return to your original truck where you left it.
 
-For solo play, get out of your truck and follow the same hook and winch steps. Your own request needs no second approval. Walk to the left door and press **Ctrl+J** to drive again.
+The same controls work solo. Walk to your truck’s left door and press **Ctrl+J** to drive again.
 
 ## Controls
 
@@ -57,21 +57,19 @@ For solo play, get out of your truck and follow the same hook and winch steps. Y
 | Show or hide detailed controls | F9 |
 | Get out when stationary | Ctrl+E |
 | Walk and jog | WASD and left Shift, or left stick and stick click |
-| Enter the closest available door | Ctrl+J |
-| Accept or decline the active prompt | Ctrl+Y or Ctrl+N |
+| Board at the nearest door of a stationary truck | Ctrl+J |
 | Recover control of the original truck | Ctrl+Home |
 | Take the nearest eligible hook | Ctrl+G |
 | Cancel carrying | Ctrl+B |
+| Open the stock Tools menu on foot | Ctrl+P |
 | Clip to a reachable tree or existing ground anchor | Ctrl+C |
-| Ask for the current cable | Ctrl+R |
 | Reel in or pay out | Hold [ or ] |
 | Stop the motor and keep the cable | Release the key or press backslash |
 | Detach | Ctrl+X |
-| Revoke or surrender operation | Ctrl+V |
 
 ### Ground anchors
 
-Use the game's normal placement controls to set a portable anchor first. While carrying a hook, walk to the placed anchor and look for **Ctrl+C clip ground anchor**. The driver verifies its current network ID. If the object was replaced, pick it again. Moving targets are excluded. **Ctrl+P** is reserved. Direct placement from the walking controls is disabled pending a live inventory test. Hill Crew applies no pulling force while you carry a loose hook.
+Bring an equipped portable anchor with a charge. Press **Ctrl+P** on foot to open the game's Tools menu. While driving, the stock **P** key can release the cable. Choose the portable anchor, follow the game's placement preview and confirm or cancel. After a successful placement, walk the hook within reach of the new point and press **Ctrl+C**. The game handles terrain checks and inventory. A loose hook exerts no force. Clipping an existing anchor costs no additional charge.
 
 ### Settings
 
@@ -80,8 +78,8 @@ Edit `UserData/HillCrew.json` with the test game closed. Set `ShowHints` to fals
 ## Limits and recovery
 
 - The cab and door offsets use one provisional profile. Verify body alignment on a specific truck before driving. Long-distance terrain visibility and collision need live checks at 50 m, 250 m and 1 km.
-- The original input owner drives and confirms cable changes. Delegated movement cuts out after 400 ms without a refresh at the receiving motor. Menus and lost focus also interrupt control. Request it again after an interruption. A neutral command keeps the cable attached.
-- After a connection problem, release both winch keys. If offered, press **Ctrl+R** for fresh approval. A held button cannot restart a stopped motor after reapproval. A silent command channel times out after five seconds even if the lobby still lists both players. Check your original truck and request another ride when connected.
+- One person operates each cable at a time. Release before changing directions or handing over. The motor stops after 400 ms without a fresh command. A stopped cable stays attached.
+- After a menu, lost focus or connection problem, release both winch keys and press again. Five seconds of silence on the mod connection can return a passenger to their own truck. Reconnect and board again.
 - If the input count stays at zero for five seconds of active play, the mod tries the next supported callback. Keep using the driver's stock controls until the counter rises. If the game cannot confirm clearance, brake state or a safe floor, stay seated or reposition the truck. If the camera or driving inputs behave unexpectedly, pause the test and exit the isolated session.
 - Set `Diagnostics` to true for local troubleshooting. Record the game build, vehicle model, the Hill Crew messages, whether the input count rose and which step failed. Exclude personal identifiers and room codes.
 - To roll back the mod, close the game. Copy a previous `UserData/HillCrew/Backups/HillCrew-*.bak` over `Mods/HillCrew.dll`. If you also need to undo the framework update, copy the matching `JoofOTHFramework.dll-*.bak` and `JoofOTHFramework.NOTICE.txt-*.bak` from the same backup folder over their original files in `UserLibs`. Match the final identifier in both filenames. Returning to Windows build 1 also restores the co-op message issue.

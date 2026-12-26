@@ -36,6 +36,10 @@ internal static partial class Program
             "legacy partial maps keep a custom J key");
         var old = new CrewSettings { Diagnostics = true };
         old.Keys["Board"] = "Ctrl+F";
+        old.Keys["Approve"] = "Ctrl+E"; // may duplicate active keys after migration
+        old.Keys["Deny"] = "Ctrl+N";
+        old.Keys["RequestControl"] = "Ctrl+R";
+        old.Keys["Revoke"] = "Ctrl+V";
         var upgraded = CrewSettings.Parse(System.Text.Json.JsonSerializer.Serialize(old));
         Check(upgraded.Diagnostics && upgraded.Keys["Board"] == "Ctrl+J",
             "legacy default no longer opens stock feedback");
@@ -43,6 +47,14 @@ internal static partial class Program
             "explicit boarding key retained");
         Check(CrewSettings.Parse("{\"Help\":\"Ctrl+j\"}").Keys["Board"] == "Ctrl+K",
             "custom help wins over inherited shortcut");
+        Check(upgraded.Keys.Count == 11 && !upgraded.Keys.Keys.Any(x =>
+            x is "Approve" or "Deny" or "RequestControl" or "Revoke"),
+            "existing control files drop retired bindings without rewriting them");
+        var legacy = new ControlRouter(upgraded, events.Add, () => help++);
+        legacy.Sample(true, _ => false);
+        legacy.Sample(true, key => key is "leftCtrlKey" or "rKey" or "yKey" or "nKey" or "vKey");
+        legacy.Sample(true, _ => false);
+        Check(events.Count == 0, "previous sharing keys never send an action");
         var router = new ControlRouter(config, events.Add, () => help++);
         void Poll() => router.Sample(true, keys.Contains);
         Poll();
@@ -83,20 +95,18 @@ internal static partial class Program
         d.Cable = 77;
         p.Tap(ActionKind.Exit);
         trip.Advance(8);
-        trip.Board(false);
-        trip.Access();
+        trip.Board();
         p.Key(ActionKind.ReelIn, true);
         trip.Advance(6);
         var first = d.Drives.Last(x => x.Direction == Direction.In);
         p.Mute = true;
         p.Key(ActionKind.ReelIn, false);
         trip.Assert(d.Buttons(first.ExpiresLocalMs - 1).AttachAndPullWinch &&
-            d.Buttons(first.ExpiresLocalMs) == default && d.Cable == 77, "lost Stop expires at exactly 400 ms and leaves cable attached");
+            d.Buttons(first.ExpiresLocalMs) == default && d.Buttons(first.ExpiresLocalMs + 1) == default && d.Cable == 77, "lost Stop expires at exactly 400 ms and leaves cable attached");
         d.Bus.Emit(first with { ExpiresLocalMs = first.ExpiresLocalMs + 400 });
         trip.Assert(d.Buttons(first.ExpiresLocalMs + 1) == default, "late pulse cannot revive the expired grant");
         p.Mute = false;
         trip.Advance(24);
-        trip.Access();
         p.Key(ActionKind.PayOut, true);
         trip.Advance();
         d.Winch.Suspend();
@@ -105,14 +115,12 @@ internal static partial class Program
         p.Key(ActionKind.PayOut, false);
         d.Winch.Resume();
         trip.Advance();
-        trip.Access();
         p.Key(ActionKind.ReelIn, true);
         trip.Advance();
         var stock = new WinchButtons(false, false, true);
         trip.Assert(d.Buttons(d.Bus.Current.NowMs, stock) == stock, "stock driver release always wins");
         p.Key(ActionKind.ReelIn, false);
         trip.Advance();
-        trip.Access();
         p.Key(ActionKind.PayOut, true);
         trip.Advance();
         p.Linked = d.Linked = false;

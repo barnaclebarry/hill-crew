@@ -42,11 +42,10 @@ public partial class PlayerWindow : Window
             "Tab            Switch players     F1 / F2    Pick player\n" +
             "W A S D        Drive or walk      Shift      Jog on foot\n" +
             "E              Get out            J          Board nearby\n" +
-            "Y / N          Accept / decline   Home       Return home\n" +
             "G              Pick up hook       B          Cancel carry\n" +
-            "C              Clip nearby        R          Ask to operate\n" +
+            "C              Clip nearby        Home       Return home\n" +
             "[ / ]          Reel / pay out     \\          Stop motor\n" +
-            "X              Detach cable       V          Revoke control\n" +
+            "X              Detach cable\n" +
             "Drag / wheel   Orbit / zoom       F8         Center view\n" +
             "F5             Reset both         F9 / Esc   Close help\n\n" +
             "Letter actions also work with Ctrl, as in the mod.";
@@ -118,7 +117,7 @@ public partial class PlayerWindow : Window
         Key.S or Key.Down => Button.S, Key.D or Key.Right => Button.D,
         Key.LeftShift or Key.RightShift => Button.Shift,
         Key.E => Button.E, Key.J => Button.J, Key.G => Button.G, Key.C => Button.C, Key.B => Button.B,
-        Key.R => Button.R, Key.Y => Button.Y, Key.N => Button.N, Key.X => Button.X, Key.V => Button.V,
+        Key.X => Button.X,
         Key.Home => Button.Home, Key.OemOpenBrackets => Button.In,
         Key.OemCloseBrackets => Button.Out, Key.Oem5 or Key.Oem102 => Button.Stop, _ => 0
     };
@@ -146,8 +145,7 @@ public partial class PlayerWindow : Window
         return true;
     }
 
-    private const Button Chords = Button.E | Button.J | Button.G | Button.C | Button.B | Button.R |
-        Button.Y | Button.N | Button.X | Button.V | Button.Home;
+    private const Button Chords = Button.E | Button.J | Button.G | Button.C | Button.B | Button.X | Button.Home;
 
     private void Supply(Button buttons)
     {
@@ -180,8 +178,8 @@ public partial class PlayerWindow : Window
         Bar.Value = Math.Min(96, 100 * (1 - Math.Exp(-elapsed / 33)));
         Headline.Text = player == 2 ? "Try riding together" : "Take the wheel";
         Hint.Text = player == 2
-            ? "Press E to get out, then J to request a ride. Switch to Player 1 with Tab to accept."
-            : "Wait for a request, then press Y to accept. Use WASD to drive with your passenger.";
+            ? "Press E to get out, then J to board. Press Tab to switch to Player 1."
+            : "Have Player 2 board at the passenger door. Use WASD to drive together.";
         Readout.Text = stage;
     }
 
@@ -235,10 +233,10 @@ public partial class PlayerWindow : Window
 
     private static string Verb(Button k) => k switch
     {
-        Button.E => "E    Get out", Button.J => "J    Board", Button.Y => "Y    Accept", Button.N => "N    Decline",
+        Button.E => "E    Get out", Button.J => "J    Board",
         Button.Home => "Home    Recover", Button.G => "G    Take hook", Button.C => "C    Clip",
-        Button.B => "B    Cancel", Button.R => "R    Request control", Button.X => "X    Detach",
-        Button.V => "V    Revoke", Button.In => "[    Reel in", Button.Out => "]    Pay out",
+        Button.B => "B    Cancel", Button.X => "X    Detach",
+        Button.In => "[    Reel in", Button.Out => "]    Pay out",
         Button.Stop => "\\    Stop", _ => throw new ArgumentOutOfRangeException(nameof(k))
     };
 

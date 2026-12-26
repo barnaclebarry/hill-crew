@@ -117,9 +117,9 @@ jobs:
             echo
             echo 'A fresh install adds MelonLoader 0.7.3 and the Hill Crew Windows build of JoofOTHFramework 1.2.0. Existing compatible libraries and custom settings are kept. See QUICKSTART.md for setup, controls and rollback.'
             echo
-            echo 'Board with **Ctrl+J**. Older custom bindings may still use Ctrl+F, which opens the game Feedback screen.'
+            echo 'Use matching builds on both PCs. Press **Ctrl+E** to step out, **Ctrl+J** to board and **Ctrl+P** on foot for the stock Tools menu. Take a hook with **Ctrl+G**, clip with **Ctrl+C**, and use **[** or **]** to work the winch. F9 shows your bindings.'
             echo
-            echo "Experimental. Hosted checks cover simulations, recorded trips and synthetic installations. See the [verification notes]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/sprint/VERIFICATION.md) for the separate Unity and Steam runs. Live two-PC play and a loaded stock cable remain unverified."
+            echo "Experimental. Hosted checks cover simulations, recorded trips and synthetic installations. See the [verification notes]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/sprint/VERIFICATION.md) for the separate Unity and Steam runs. Check the tested DLL digest and driver roles there. Separate-PC Steam play is still unverified."
             echo
             echo "Source $GITHUB_SHA. [Build and test results]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID)."
           } > "$RUNNER_TEMP/release.md"

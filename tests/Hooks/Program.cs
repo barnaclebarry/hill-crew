@@ -28,6 +28,7 @@ internal static partial class Program
         LostUpdates();
         Placement();
         TestRuntime();
+        StockTreeTargets();
         Console.WriteLine($"PASS {checks} offline hook checks");
     }
 
@@ -61,6 +62,8 @@ internal static partial class Program
         Check(HookPoints.Resolve(NearTree, S1, line.Target, Array.Empty<HookAnchor>(), out _) == HookProblem.NoAnchor, "missing on authority");
         var portable = A1 with { Kind = TargetKind.Portable, ObjectId = 99 };
         Check(HookPoints.Resolve(NearTree, S1, portable.At(1), new[] { portable with { ObjectId = 100 } }, out _) != HookProblem.None, "replaced portable");
+        Check(HookPoints.Resolve(NearTree, S1, A1.At(1), new[] { A1, portable }, out _) == HookProblem.Ambiguous,
+            "overlapping tree and ground anchor cannot be confirmed by a world point");
     }
 
     private static void Trip()

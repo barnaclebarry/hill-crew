@@ -46,7 +46,18 @@ public sealed partial class WinchModule
     /// If this is a boxed value type, the caller must copy the box back to the outgoing sample.</summary>
     public void MergeNative(Truck truck, object networkInputData, long nowMs)
     {
-        if (!rigs.TryGetValue(truck, out var rig) || !Owner(rig) || !rig.Motor.NeedsFilter) return;
+        if (!rigs.TryGetValue(truck, out var rig) || !Owner(rig)) return;
+        var pending = rig.PendingRelease;
+        if (pending == null && !rig.Motor.NeedsFilter) return;
+        if (pending is { } request)
+        {
+            // Consume before any fallible projection. A failed write or a lost
+            // sample must never turn into a release on a later cable.
+            CancelRelease(rig);
+            if (suspended || rig.Missing || member.Home != truck || member.Mode != request.Mode ||
+                nowMs - rig.IssuedMs is < 0 or >= WinchMotor.TimeoutMs ||
+                rig.Motor.Cable != request.Cable || rig.Motor.Assignment.Grant != 0) return;
+        }
         try
         {
             var inputType = networkInputData.GetType();
@@ -57,6 +68,20 @@ public sealed partial class WinchModule
                 map.Read(buttons, out var before) && port != null && port.TryRead(truck, out var current) &&
                 current.Truck == truck && Valid(current))
             {
+                if (pending is { } release)
+                {
+                    if (!current.Attached || current.Cable != release.Cable ||
+                        before.AttachAndPullWinch || before.ExtendWinch) return;
+                    if (before.ReleaseWinch || map.Write(networkInputData, buttons, before with { ReleaseWinch = true }))
+                    {
+                        rig.Awaiting = ActionKind.Detach;
+                        rig.IssuedMs = nowMs;
+                        rig.DetachingUntil = nowMs + 2000;
+                        crew.Report("Winch", $"Detach issued for {truck}, awaiting readback.");
+                        return;
+                    }
+                    throw new InvalidOperationException("Release button unavailable");
+                }
                 var after = MergeInput(truck, current.Cable, before, nowMs);
                 if (before == after || map.Write(networkInputData, buttons, after)) return;
             }

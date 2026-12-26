@@ -45,7 +45,6 @@ internal static class ManualTests
         {
             Button owner = n switch
             {
-                35 or 128 or 150 => Button.Ctrl | Button.Y,
                 >= 45 and <= 53 => Button.W | Button.A,
                 65 => Button.Reset,
                 _ => 0
@@ -54,7 +53,7 @@ internal static class ManualTests
             {
                 14 or 76 => Button.Ctrl | Button.E, 24 => Button.Ctrl | Button.J,
                 85 => Button.Ctrl | Button.G, >= 91 and < 116 => Button.W,
-                119 => Button.Ctrl | Button.C, 140 => Button.Ctrl | Button.R,
+                119 => Button.Ctrl | Button.C,
                 >= 160 and < 168 => Button.In, >= 178 and < 194 => Button.Out,
                 196 => Button.Ctrl | Button.X, 210 => Button.Reset, _ => 0
             };
@@ -70,7 +69,7 @@ internal static class ManualTests
             {
                 12 => b.Mode == 0 && frame.Run == run && frame.Round == 1,
                 21 => b.Mode == 1,
-                32 => me == 2 || frame.Prompt == "Board",
+                32 => b.Mode == 2 && b.Truck == 1,
                 42 => b.Mode == 2 && b.Truck == 1,
                 53 => b.Mode == 2 && a.X < 0 && a.Z > 1 && a.Speed > 0 && b.Position.Z > .5f,
                 63 => a.Speed == 0,
@@ -79,8 +78,8 @@ internal static class ManualTests
                 90 => a.Carrier == 2,
                 117 => me == 1 || frame.Clip,
                 138 => a.Anchor == 1 && a.Length > 2,
-                158 => frame.Operators[0] == 2,
-                167 => frame.Motors[0] == 1 && a.Length < 2.8f,
+                158 => frame.Operators[0] == 0 && frame.Motors[0] == 0,
+                167 => frame.Operators[0] == 2 && frame.Motors[0] == 1 && a.Length < 2.8f,
                 176 => frame.Motors[0] == 0,
                 193 => frame.Motors[0] == 2 && a.Length > 3,
                 206 => a.Anchor == 0,

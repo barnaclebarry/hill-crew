@@ -1,7 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.Reflection;
+using HillCrew.Hooks;
 using HillCrew.Host;
 using HillCrew.V1;
 
@@ -11,11 +11,17 @@ namespace HillCrew.Winch;
 /// A truck generation is never a license to reuse a Transform captured on an earlier frame.</summary>
 public sealed class NativeWinchPort : IWinchPort
 {
-    private const float MatchMetres = 0.2f;
+    private const long IssueTimeoutMs = 2_000;
     private readonly Func<Truck, object?> resolve;
     private readonly Func<object, uint?>? portableIdentity;
-    private readonly Dictionary<Truck, (uint Id, Vec? Socket, Vec? Anchor)> active = new();
+    private readonly record struct Endpoints(int? Mount, Vec LocalSocket, Vec Anchor, bool? Fixed, uint ObjectId, int? Body);
+    private readonly record struct Selection(int? Mount, Vec LocalSocket, Target Target, long Deadline);
+    private readonly record struct Cable(uint Id, Endpoints Ends, bool Matched, long ReleasingUntil = 0);
+    private readonly Dictionary<Truck, Cable> active = new();
+    private readonly Dictionary<Truck, Selection> pending = new();
+    private ICrew? crew;
     private uint serial;
+    private long Now => crew?.Current.NowMs ?? Environment.TickCount64;
 
     public NativeWinchPort(Func<Truck, object?> resolve, Func<object, uint?>? portableIdentity = null)
     {
@@ -27,20 +33,14 @@ public sealed class NativeWinchPort : IWinchPort
     {
         var type = Live.TypeOf("Il2Cpp.VehicleWinchSystem");
         if (type == null) return null;
-        return new NativeWinchPort(truck => Live.VehicleWinch(crew.FindTruck(truck)), Live.StockAnchorId);
+        return new NativeWinchPort(truck => Live.VehicleWinch(crew.FindTruck(truck)), Live.StockAnchorId)
+            { crew = crew };
     }
 
-    internal void Clear() => active.Clear();
-
-    private static bool Flag(object? value, out bool result)
+    internal void Clear()
     {
-        result = false;
-        if (value == null) return false;
-        if (value is not bool)
-            value = Live.Get(value, "Value") is bool member ? member : Live.Call(value.GetType(), "op_Implicit", value);
-        if (value is not bool flag) return false;
-        result = flag;
-        return true;
+        active.Clear();
+        pending.Clear();
     }
 
     private static Vec? Endpoint(object? value)
@@ -54,31 +54,50 @@ public sealed class NativeWinchPort : IWinchPort
         return Live.TryPosition(vector, out p) ? p : null;
     }
 
-    private static float Squared(Vec a, Vec b)
+    private static int? Mount(object winch) => Live.Call(winch, "GetInstanceID") as int?;
+
+    // Recheck the exact body and registry object after the menu cache is gone.
+    private static bool Registered(uint id, object obj)
     {
-        float x = a.X-b.X, y = a.Y-b.Y, z = a.Z-b.Z;
-        return x*x + y*y + z*z;
+        var manager = Live.Get(Live.TypeOf("Il2Cpp.MapNetworkManager"), "Instance");
+        if (!Live.Alive(manager)) return false;
+        foreach (var pair in Live.Elements(Live.Get(manager, "PlayerRefToPortableWinchAnchorNetworkObject"), 64))
+        {
+            var item = Live.Get(pair, "Value");
+            if (Live.Alive(item) && Live.Get(item, "IsValid") is true &&
+                Live.Get(Live.Get(item, "Id"), "Raw") is uint current && current == id &&
+                Live.Same(obj, item)) return true;
+        }
+        return false;
     }
 
-    private static bool Moved(Vec? old, Vec? current) =>
-        old.HasValue && current.HasValue && Squared(old.Value, current.Value) > MatchMetres * MatchMetres;
+    internal bool MatchesClip(Truck truck, uint cable) =>
+        active.TryGetValue(truck, out var current) && current.Id == cable && current.Matched;
 
-    public bool TryRead(Truck truck, out WinchReadback value)
+    public bool TryRead(Truck truck, out WinchReadback value) => Sample(truck, out _, out value);
+
+    private bool Sample(Truck truck, out object winch, out WinchReadback value)
     {
         bool valid = false;
-        try { return valid = Read(truck, resolve(truck), out value); }
+        try
+        {
+            winch = resolve(truck)!;
+            return valid = Read(truck, winch, out value);
+        }
         finally
         {
-            // A gap invalidates the old identity even if the recovered cable looks identical.
-            if (!valid) active.Remove(truck);
+            // Includes revalidation in clip/detach and input callbacks between frame reads.
+            if (!valid) { active.Remove(truck); pending.Remove(truck); }
         }
     }
 
-    private bool Read(Truck truck, object? winch, out WinchReadback value)
+    private bool Read(Truck truck, object winch, out WinchReadback value)
     {
         value = default;
         if (truck.Generation == 0 || !Live.Alive(winch) ||
-            !Flag(Live.Get(winch, "WinchIsAttached") ?? Live.Call(winch, "WinchIsAttached"), out var attached)) return false;
+            NativeHookPort.Flag(Live.Get(winch, "WinchIsAttached") ?? Live.Call(winch, "WinchIsAttached")) is not bool attached)
+            return false;
+        if (pending.TryGetValue(truck, out var selection) && selection.Deadline <= Now) pending.Remove(truck);
         if (!attached)
         {
             active.Remove(truck);
@@ -88,108 +107,113 @@ public sealed class NativeWinchPort : IWinchPort
 
         if (Live.Get(winch, "RopeLength") is not float length || !float.IsFinite(length) || length < 0 ||
             Live.Get(winch, "NormalizedTension") is not float tension || !float.IsFinite(tension) ||
-            !Flag(Live.Get(winch, "IsStalled"), out var stall) ||
-            !Flag(Live.Get(winch, "IsSlipping"), out var slip)) return false;
+            NativeHookPort.Flag(Live.Get(winch, "IsStalled")) is not bool stall ||
+            NativeHookPort.Flag(Live.Get(winch, "IsSlipping")) is not bool slip ||
+            Endpoint(Live.Get(winch, "WinchAttachPointInCar")) is not Vec socket ||
+            Endpoint(Live.Get(winch, "WinchAnchorPoint")) is not Vec anchor) return false;
 
-        // The contract targets fixed anchors. Avoid reusing an old grant after the stock
-        // driver moves either endpoint, even if no frame observed a detached cable.
-        var socket = Endpoint(Live.Get(winch, "WinchAttachPointInCar"));
-        var anchor = Endpoint(Live.Get(winch, "WinchAnchorPoint"));
-        if (!active.TryGetValue(truck, out var previous) ||
-            Moved(previous.Socket, socket) || Moved(previous.Anchor, anchor))
+        // Stock trees store a world point. Stock portables store a point local
+        // to the networked body. Keep the raw local point for cable identity.
+        var fixedPoint = NativeHookPort.Flag(Live.Get(winch, "IsStaticAnchor"));
+        var movable = fixedPoint is false ? Live.Get(winch, "WinchedMovableObjectRigidbody") : null;
+        var obj = Live.Get(movable, "Object");
+        var body = Live.Get(movable, "Rigidbody");
+        uint objectId = Live.Alive(obj) && Live.Get(obj, "IsValid") is true &&
+            Live.Get(Live.Get(obj, "Id"), "Raw") is uint id ? id : 0;
+        int? bodyId = Live.Alive(body) ? Mount(body) : null;
+        bool portable = objectId != 0 && bodyId.HasValue && Live.Get(body, "isKinematic") is true &&
+            Live.Get(winch, "WinchState")?.ToString() == "AttachedToMovableObject" && Registered(objectId, obj);
+        var ends = new Endpoints(Mount(winch), socket, anchor, fixedPoint, objectId, bodyId);
+        if (!active.TryGetValue(truck, out var previous) || previous.Ends != ends ||
+            previous.Matched && ends.Fixed is false && !portable)
         {
             if (serial == uint.MaxValue) return false;
-            previous = (++serial, socket, anchor);
+            // Unrelated stock attachments are busy cables, never confirmation
+            // of this action. Compare in world coordinates exactly once.
+            Vec? world = fixedPoint is true ? anchor : portable
+                ? Endpoint(Live.Call(winch.GetType(), "ToWorld", body, Live.Vector(anchor))) : null;
+            bool matched = pending.Remove(truck, out selection) && world is Vec point &&
+                ends.Mount.HasValue && ends.Mount == selection.Mount &&
+                objectId == selection.Target.ObjectId &&
+                HookPoints.Distance(socket, selection.LocalSocket) <= HookPoints.MatchTolerance &&
+                HookPoints.Distance(point, selection.Target.World) <= HookPoints.MatchTolerance;
+            previous = new(++serial, ends, matched);
             active[truck] = previous;
         }
         value = new(truck, previous.Id, true, length, tension, stall, slip);
         return true;
     }
 
-    private static int Count(object? items)
-    {
-        object size = Live.Get(items, "Length") ?? Live.Get(items, "Count");
-        return size switch
-        {
-            int n when n >= 0 => n,
-            long n when n is >= 0 and <= int.MaxValue => (int)n,
-            _ => 0
-        };
-    }
-
-    private static object? At(object? items, int index) => items switch
-    {
-        Array array => array.GetValue(index),
-        _ => Live.Call(items, "get_Item", index) ?? Live.Call(items, "get_Item", (long)index)
-    };
-
-    private static bool SupportsSelection(object winch, object anchor, object transform)
-    {
-        foreach (var method in winch.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-        {
-            if (method.Name != "SelectWorldWinchPoint" || method.ContainsGenericParameters) continue;
-            var p = method.GetParameters();
-            if (p.Length == 2 && p[0].ParameterType.IsInstanceOfType(anchor) &&
-                p[1].ParameterType.IsInstanceOfType(transform)) return true;
-        }
-        return false;
-    }
-
     private static bool Issue(object winch, string method, params object[] args) =>
         Live.Invoke(winch, method, out var result, args) && result is not false;
 
-    public bool TryClip(Truck truck, Target target)
+    internal bool TryClip(Request request)
+    {
+        if (crew == null) return TryClip(request.Intent.Truck, request.Intent.Target);
+        if ((crew as IServiceProvider)?.GetService(typeof(HookModule)) is not HookModule hooks ||
+            !hooks.TryClipHand(request, out var hand)) return false;
+        return Clip(request.Intent.Truck, request.Intent.Target, hand);
+    }
+
+    public bool TryClip(Truck truck, Target target) => Clip(truck, target, null);
+
+    private bool Clip(Truck truck, Target target, Hand? hand)
     {
         if (target.Socket < 1 || target.Kind is not (TargetKind.Tree or TargetKind.Portable) ||
             (target.Kind == TargetKind.Portable) != (target.ObjectId != 0) ||
-            !float.IsFinite(target.World.X) || !float.IsFinite(target.World.Y) || !float.IsFinite(target.World.Z)) return false;
-        object? winch = resolve(truck);
-        if (winch == null || !Read(truck, winch, out var initial) || initial.Attached) return false;
+            !HookPoints.Valid(target.World)) return false;
+        if (!Sample(truck, out var winch, out var initial) || initial.Attached ||
+            pending.ContainsKey(truck) || !NativeHookPort.SelectionIdle(winch)) return false;
 
         object sockets = Live.Get(winch, "CarWinchPoints");
-        int socketCount = Count(sockets);
-        if (socketCount > 128 || target.Socket > socketCount) return false;
-        object? socket = At(sockets, target.Socket - 1);
+        if (target.Socket > NativeHookPort.Size(sockets, 128)) return false;
+        object? socket = NativeHookPort.Item(sockets, target.Socket - 1);
         if (socket == null || !Live.Alive(socket)) return false;
         object origin = Live.Get(socket, "position");
         if (!Live.TryPosition(origin, out var from)) return false;
 
-        // Use the owner's current stock candidate list. Never inject the requested world
-        // position as an anchor, or treat a moving body as a stationary tree.
+        // Only the driver's refreshed native candidates are eligible for selection.
         object aim = Live.CameraForward(from, target.World);
         if (aim == null || !Live.Invoke(winch, "UpdatePotentialAnchorPoints", out var refresh, socket, false, aim)
             || refresh is false or int and < 0) return false;
-        object points = Live.Get(winch, "WorldAnchorPoints");
-        int count = Count(points);
-        if (count > 4096) return false;
-        object? selected = null;
-        Vec end = default;
-        for (int i = 0; i < count; i++)
+        NativeHookPort.Point? selected = null;
+        foreach (var point in NativeHookPort.Candidates(winch, origin))
         {
-            object? candidate = At(points, i);
-            if (candidate == null || !Live.TryPosition(Live.Get(candidate, "Position"), out var position) ||
-                Squared(position, target.World) > MatchMetres * MatchMetres) continue;
-            if (selected != null) return false; // ambiguous
-            selected = candidate;
-            end = position;
+            if (HookPoints.Distance(point.World, target.World) > HookPoints.MatchTolerance) continue;
+            if (selected != null) return false;
+            selected = point;
         }
-        if (selected == null || !Live.Alive(Live.Get(selected, "Collider")) ||
-            !Flag(Live.Get(selected, "IsRigidbody"), out var moving) || moving) return false;
-        uint? identity = portableIdentity?.Invoke(selected);
-        if (target.Kind == TargetKind.Portable ? identity != target.ObjectId : identity.HasValue) return false;
-        float limit = Live.FreeWinchRange(winch);
-        if (!float.IsFinite(limit) || limit <= 0 || Squared(from, end) > limit*limit) return false;
-        if (Live.Call(winch, "IsAnchorInRange", selected, origin) is not true ||
-            !SupportsSelection(winch, selected, socket)) return false;
+        if (selected is not NativeHookPort.Point match ||
+            NativeHookPort.Inspect(winch, match, origin, hand, portableIdentity) is not HookAnchor anchor ||
+            anchor.Kind != target.Kind || anchor.ObjectId != target.ObjectId ||
+            !anchor.InNativeRange || !anchor.Clear) return false;
+        var mount = new HookSocket(truck, target.Socket, from, Live.FreeWinchRange(winch));
+        if (!float.IsFinite(mount.MaxRange) || mount.MaxRange <= 0 || HookPoints.Distance(from, match.World) > mount.MaxRange ||
+            hand is Hand walker && HookPoints.Validate(walker, mount, anchor) != HookProblem.None) return false;
 
-        return Issue(winch, "SelectCarWinchPoint", socket) &&
-            Issue(winch, "SelectWorldWinchPoint", selected, socket);
+        // WinchAttachPointInCar is relative to the car rigidbody, not necessarily
+        // relative to the socket's parent. Never substitute a world-space position.
+        var body = Live.Get(winch, "carRigidbody");
+        var localPoint = Live.Alive(body) ? Live.Call(winch.GetType(), "ToLocal", body, origin) : null;
+        if (Endpoint(localPoint) is not Vec local) return false;
+        // The candidate collider is a child at the hook. Stock readback
+        // references the separate registered root at ground level.
+        // In the stock game the selection screen handles the two Select*
+        // notifications. An on-foot helper has no such screen. Submit the
+        // same native anchor and body-local socket as its confirmation does.
+        if (!Issue(winch, "AttachToAnchorPoint", match.Native, localPoint!)) return false;
+        pending[truck] = new(Mount(winch), local, anchor.At(target.Socket), Now + IssueTimeoutMs);
+        return true;
     }
 
     public bool TryDetach(Truck truck, uint cable)
     {
-        object? winch = resolve(truck);
-        return winch != null && cable != 0 && Read(truck, winch, out var current) &&
-            current.Cable == cable && Issue(winch, "DetachOwnWinch");
+        // Reserve this exact cable for one outgoing ReleaseWinch edge. A
+        // direct DetachOwnWinch on a guest only changed its predicted copy.
+        if (cable == 0 || !active.TryGetValue(truck, out var old) || old.Id != cable ||
+            !Sample(truck, out _, out var current) || current.Cable != cable ||
+            old.ReleasingUntil > Now) return false;
+        active[truck] = old with { ReleasingUntil = Now + IssueTimeoutMs };
+        return true;
     }
 }

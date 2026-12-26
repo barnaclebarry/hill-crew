@@ -3,11 +3,14 @@
 .SYNOPSIS
 Run CI and the isolated lab in parallel. Add -RunField only when authorized to
 also start the signed-in pair with disposable slot 5 on a reviewed Windows PC.
+-RunRescue includes the cabin run and adds the tree and portable recoveries
+with both driving assignments, one disposable session at a time.
 .EXAMPLE
 ./tools/Test-Candidate.ps1 -RunLab -Json
 #>
 [CmdletBinding()]
-param([switch]$RunLab,[switch]$SinglePlayer,[switch]$RunField,[switch]$Json)
+param([switch]$RunLab,[switch]$SinglePlayer,[switch]$RunField,[switch]$RunRescue,[switch]$Json)
+if ($RunRescue) { $RunField = $true }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Parallel/Runner.ps1')
@@ -126,14 +129,45 @@ try {
         $result | Add-Member -NotePropertyName field -NotePropertyValue 'PASS'
         $result | Add-Member -NotePropertyName fieldSeconds -NotePropertyValue $fieldReport.seconds
     }
+    if ($RunRescue) {
+        # The signed-in profile is the only serial resource. Reuse the verified
+        # copies and check the exact revision and DLL after every orderly exit.
+        $matrix = [ordered]@{}
+        foreach ($until in 'Drive','Anchor') {
+            foreach ($driver in 'Host','Guest') {
+                $name = "$until-$driver"
+                $phase = "$name changed checkout or failed signed-in test"
+                if ((Get-CandidateRevision) -cne $revision) { throw $phase }
+                $log = Join-Path $dir "$name.log"
+                try { & "$root/live/Local/Start.ps1" -Rescue -Driver $driver -Until $until *> $log }
+                catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                $lines = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
+                if ($lines.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
+                $phase = "$name missing or inconsistent recovery evidence"
+                $field = $lines[0] | ConvertFrom-Json
+                Assert-CrewRescueResult $field $revision $hash $driver $until
+                $load = $field.rescue.loadedWinch
+                $matrix[$name] = [ordered]@{ seconds=$field.seconds
+                    pullM=[math]::Round($load.reel.fromM-$load.reel.toM,3)
+                    payM=[math]::Round($load.payout.toM-$load.payout.fromM,3)
+                    movedM=$load.reel.towardAnchorM; peak=[math]::Round($load.reel.peakTension,1)
+                    slowestStopMs=[math]::Max($load.reel.driverSettleMs,$load.payout.driverSettleMs)
+                    releaseSamples=$load.releaseSamples }
+                if ($until -eq 'Drive') { $matrix[$name].rideM=$field.rescue.passengerDrive.rideM }
+            }
+        }
+        $result | Add-Member -NotePropertyName rescues -NotePropertyValue $matrix
+        $result.stockCable='PASS'
+    }
     $elapsed = [math]::Round($timer.Elapsed.TotalSeconds,1)
     $result | Add-Member -NotePropertyName elapsedSeconds -NotePropertyValue $elapsed
     $result | Add-Member -NotePropertyName matchesRecordedPlugin -NotePropertyValue $build.recorded.samePlugin
-    if ($Json) { $result | ConvertTo-Json -Compress }
+    if ($Json) { $result | ConvertTo-Json -Compress -Depth 6 }
     else {
         $label=if ($SinglePlayer) { 'Duo UNRUN' } else { "Duo $($result.duoChecks) | $($result.packets) packets" }
         if ($RunField) { $label+=" | Emerald Lake PASS in $($result.fieldSeconds)s" }
-        "PASS $($revision.Substring(0,10)) in ${elapsed}s | CI $($result.offline) | same DLL | Boot $($result.boot) Engine $($result.engine) | $label | online and stock cable UNRUN"
+        if ($RunRescue) { $label+=' | Tree and portable recoveries PASS in both roles' }
+        "PASS $($revision.Substring(0,10)) in ${elapsed}s | CI $($result.offline) | same DLL | Boot $($result.boot) Engine $($result.engine) | $label | stock cable $($result.stockCable) | online UNRUN"
     }
 } catch {
     $failure = [ordered]@{status='FAIL'; reason=$phase; logs=$logs}

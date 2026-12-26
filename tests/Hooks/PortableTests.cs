@@ -7,139 +7,210 @@ using HillCrew.Hooks;
 
 internal static partial class Program
 {
-    private static readonly Vec Ground = new(7.5f, 0, 1);
-    private static Intent Plant => new(ActionKind.Plant, T1, Target: new(1, TargetKind.Ground, Ground));
-
+    // Synthetic stock UI observations. Inventory changes and IDs below are
+    // independent inputs, never an asserted cost or replacement rule for the game.
     private static void Placement()
     {
-        using var f = new Field(2);
-        f.Bus.Emit(new Input(ActionKind.Plant, true));
-        f.Bus.Emit(new Input(ActionKind.Plant, false));
-        Check(f.Line.PlantSpot == Ground && f.Sent[^1] == Plant && f.Calls == 0, "preview and request only");
-        f.Bus.Emit(new Decision(new Request(1, 2, 2, Plant), true, ""));
-        Check(f.Calls == 0, "no spending as guest");
-        f.AimFailure = true;
-        f.Bus.Emit(NearTree);
-        f.Bus.Emit(new Input(ActionKind.Clip, true));
-        Check(f.Line.CanClip && f.Line.PlantSpot == null && f.Sent[^1].Kind == ActionKind.Clip,
-            "optional projection failure leaves tree usable");
+        using var helper = new ToolField(2);
+        using var owner = new ToolField(1);
+        Check(ReferenceEquals(helper.Module, helper.Bus.GetService(typeof(HookModule))),
+            "the owner adapter can find the bound HookModule");
+        helper.Press();
+        Check(helper.Opens == 0, "driving keeps native controls");
+        helper.Walk();
+        helper.Hold();
+        helper.Hold();
+        helper.Press();
+        Check(helper.Opens == 1 && helper.Module.PortableUiActive && helper.Sent.Count == 0,
+            "one local tools action before any hook pickup");
+        helper.Show(PortableScreen.Tools);
+        helper.Press();
+        Check(helper.Opens == 1 && helper.Module.PortablePreview?.Screen == PortableScreen.Tools,
+            "tools screen handles selection");
+        helper.Show(PortableScreen.Gameplay);
+        Check(!helper.Module.PortableUiActive && helper.Log.Count == 0, "close tool picker without an item");
 
-        using var driver = new Field(1);
-        driver.Attempt(2, approve: false);
-        Check(driver.Calls == 0, "no driver permission");
-        driver.Stock = driver.Stock with { Owner = 2 };
-        driver.Attempt(3);
-        Check(driver.Calls == 0, "wrong inventory owner");
-        driver.Stock = driver.Stock with { Owner = 1, Count = 0 };
-        driver.Attempt(4);
-        Check(driver.Calls == 0, "exhausted");
-        driver.Stock = driver.Stock with { Count = 2 };
-        driver.Allow = false;
-        driver.Attempt(5);
-        Check(driver.Calls == 0, "terrain invalid");
-        driver.Allow = true;
-        driver.Attempt(6, beforeDecision: () => driver.Stock = driver.Stock with { AnchorId = 72 });
-        Check(driver.Calls == 0, "replacement invalidates consent");
-        driver.Attempt(7, beforeDecision: () => driver.Bus.Emit(NearSocket));
-        Check(driver.Calls == 0, "moved away");
-        driver.Bus.Emit(NearTree);
-        driver.Accept = false;
-        driver.Attempt(8);
-        Check(driver.Calls == 1 && driver.Stock.Count == 2 && driver.Line.CanClip, "native refusal preserves tree");
-        driver.Accept = true;
-        driver.Attempt(9);
-        driver.Bus.Emit(new Decision(new Request(1, 2, 9, Plant), true, ""));
-        driver.Attempt(10);
-        Check(driver.Calls == 2 && driver.Stock.Count == 2, "one placement attempt, no direct spend or retry");
-        driver.Stock = driver.Stock with { Count = 1 };
-        driver.Tick(5000);
-        driver.Attempt(11);
-        Check(driver.Calls == 2 && driver.Log.Exists(s => s.Contains("locked")), "one charge without spawn remains locked");
-        driver.Stock = driver.Stock with { AnchorId = 73, AnchorWorld = Ground };
-        driver.Tick(5010);
-        Check(driver.Log.Exists(s => s.Contains("anchor 73 confirmed")), "matching replacement and consumption");
-        driver.Attempt(12, beforeDecision: () => driver.Bus.Emit(new Decision(
-            new Request(1, 2, 13, new Intent(ActionKind.CancelHook, T1)), true, "")));
-        Check(driver.Calls == 2, "cancel before approval");
-        driver.BeginCarry(14);
-        driver.Attempt(15);
-        Check(driver.Calls == 3, "new consent after real readback");
-        driver.Stock = driver.Stock with { AnchorId = 74, Count = 0 };
-        driver.Tick(5020);
-        driver.Attempt(16);
-        Check(driver.Calls == 3 && driver.Log.Exists(s => s.Contains("anchor 74 confirmed")), "last item");
+        helper.Carry();
+        helper.Press();
+        var legacy = new Request(1, 2, 8, new Intent(ActionKind.Plant, T1,
+            Target: new Target(1, TargetKind.Ground, NearTree.World)));
+        foreach (var peer in new[] { owner, helper })
+        {
+            peer.Bus.Emit(new Pending(7, legacy));
+            peer.Bus.Emit(new Decision(legacy, true, ""));
+            peer.Bus.Emit(new Decision(legacy, true, ""));
+        }
+        Check(owner.Opens == 0 && helper.Opens == 2 && helper.LastHome == T2 && helper.Sent.Count == 1,
+            "walker's tools for friend's hook, no forwarded action or driver UI");
+        helper.Show(PortableScreen.Anchor, 17);
+        Check(helper.Reads == 1 && helper.Module.PortablePreview?.Cursor == null,
+            "invalid or missing native cursor hit stays in preview");
+        helper.Show(PortableScreen.Anchor, 17, NearTree.World);
+        Check(helper.Module.PortablePreview?.Cursor == NearTree.World && helper.Reads == 1,
+            "stock cursor is observable, never confirmed by Hill Crew");
+        helper.Show(PortableScreen.Gameplay);
+        helper.Advance(5000);
+        Check(helper.Opens == 2 && !helper.Module.PortableUiActive && helper.Log.Count == 0,
+            "cancellation and unchanged readback never imply a placement or a retry");
+        helper.Bus.Emit(NearTree);
+        Check(helper.Module.Preview?.CanClip == true, "cancelled tool keeps the hook available for trees");
+
+        helper.Press();
+        helper.Show(PortableScreen.Anchor, 17);
+        helper.Stock = helper.Stock with { Available = 1 };
+        helper.Show(PortableScreen.Gameplay);
+        Check(helper.Log.Exists(s => s.Contains("1 of 2")) && !helper.Log.Exists(s => s.Contains("confirmed")),
+            "inventory alone is not a successful placement");
+        helper.Stock = helper.Stock with { AnchorId = 91, AnchorWorld = NearTree.World };
+        helper.Advance(200);
+        Check(helper.Log.Exists(s => s.Contains("Registered anchor 91")) && helper.Opens == 3,
+            "late registration observed without a second menu call");
+        helper.Press();
+        helper.Show(PortableScreen.Anchor, 17);
+        helper.Stock = helper.Stock with { AnchorWorld = NearSocket.World };
+        int prior = helper.Log.Count;
+        helper.Show(PortableScreen.Gameplay);
+        Check(helper.Log.Count == prior + 1 && helper.Log[^1].Contains("Registered anchor 91"),
+            "an updated anchor needs no assumed charge or different ID");
+        helper.Advance(200);
+        Check(helper.Log.Count == prior + 1, "stable readback produces no repeated messages");
+
+        helper.Press();
+        helper.ReadFailure = true;
+        helper.Show(PortableScreen.Anchor, 17);
+        Check(helper.Module.PortableUiActive, "optional inventory failure leaves native UI in charge");
+        helper.Show(PortableScreen.Gameplay);
+        helper.ReadFailure = false;
+        helper.Press();
+        helper.Show(PortableScreen.OtherPlacement);
+        helper.Show(PortableScreen.Gameplay);
+        Check(!helper.Module.PortableUiActive && helper.Opens == 6, "other tools still belong to the game");
+
+        helper.Press();
+        helper.Show(PortableScreen.Anchor, 17);
+        helper.Bus.Forget(T2);
+        helper.Press();
+        Check(!helper.Module.PortableUiActive && helper.Opens == 7, "lost vehicle retires UI observations");
+        helper.Bus.Track(T2, helper);
+        helper.Walk();
+        helper.Show(PortableScreen.Gameplay);
+        helper.Press();
+        helper.Advance(5000);
+        Check(!helper.Module.PortableUiActive && helper.Opens == 8 && helper.Log[^1].Contains("did not open"),
+            "missing screen times out without retry");
+        helper.OpenFailure = true;
+        helper.Press();
+        helper.Press();
+        Check(helper.Opens == 9 && !helper.Module.PortableUiActive, "ambiguous menu call never replayed");
+        helper.Bus.Restart(helper.Bus.Current with { Epoch = 2 }, "new scene");
+        helper.OpenFailure = false;
+        helper.Bus.Track(T2, helper);
+        helper.Walk();
+        helper.Press();
+        Check(helper.Opens == 10 && helper.Module.PortableUiActive, "fresh session permits a new key press");
+
+        // Replay the observed stock cancel and subsequent single-item placement
+        // with synthetic IDs. Other inventories and replacement rules can vary.
+        using var trial = new ToolField(2) { Stock = new PortableStock(2, 1, 1, 0, default) };
+        trial.Walk();
+        trial.Carry();
+        trial.Press();
+        trial.Show(PortableScreen.Tools);
+        trial.Show(PortableScreen.Anchor, 17, A1.World);
+        trial.Show(PortableScreen.Gameplay);
+        trial.Advance(200);
+        Check(trial.Reads >= 2 && trial.Log.Count == 0 && !trial.Module.PortableUiActive &&
+            trial.Stock == new PortableStock(2, 1, 1, 0, default),
+            "cancel leaves one available, one equipped and no registered anchor");
+        trial.Press();
+        trial.Show(PortableScreen.Tools);
+        trial.Show(PortableScreen.Anchor, 17, A1.World);
+        trial.Show(PortableScreen.Gameplay);
+        trial.Stock = new PortableStock(2, 1, 0, 82, A1.World);
+        trial.Advance(200);
+        Check(trial.Log.Count == 1 && trial.Log[0].Contains("0 of 1") && trial.Log[0].Contains("Registered anchor 82") &&
+            trial.Opens == 2 && trial.Sent.Count == 1 && trial.Sent[0].Kind == ActionKind.TakeHook,
+            "stock confirmation observed after close, without another crew action");
+        trial.Point = A1 with { Kind = TargetKind.Portable, ObjectId = 82 };
+        trial.Bus.Emit(NearTree);
+        trial.Bus.Emit(new Input(ActionKind.Clip, true));
+        trial.Bus.Emit(new Input(ActionKind.Clip, false));
+        Check(trial.Sent.Count == 2 && trial.Sent[1] == new Intent(ActionKind.Clip, T1, Target: trial.Point.At(1)) &&
+            trial.Opens == 2 && trial.Stock == new PortableStock(2, 1, 0, 82, A1.World),
+            "clip the carried friend's hook to the registered point without another tool action or charge");
+
+        NativePlacement();
     }
 
-    private sealed class Field : IHookPort, IPortablePort, IDisposable
+    private sealed class ToolField : IHookPort, IPortablePort, IDisposable
     {
         internal readonly CrewBus Bus;
-        private readonly HookModule module = new();
+        internal readonly HookModule Module = new();
         internal readonly List<string> Log = new();
         internal readonly List<Intent> Sent = new();
-        internal HookLine Line;
-        internal PortableStock Stock = new(1, 2, 71, Ground);
-        internal int Calls;
-        internal bool Allow = true, Accept = true;
-        internal bool AimFailure;
+        internal PortableStock Stock = new(2, 2, 2, 0, default);
+        internal HookAnchor Point = A1;
+        internal int Opens, Reads;
+        internal Truck LastHome;
+        internal bool OpenFailure, ReadFailure;
+        private PortableView view = new(PortableScreen.Gameplay);
 
-        public Field(int me)
+        public ToolField(int me)
         {
             Bus = new CrewBus(new Frame(1, me, me == 1, 0, .016f), (_, s) => Log.Add(s));
             Bus.Register<IHookPort>(this);
             Bus.Register<IPortablePort>(this);
             Bus.Track(T1, this);
+            Bus.Track(T2, this);
             Bus.On<Intent>(Sent.Add);
-            module.Bind(Bus);
+            Module.Bind(Bus);
             Bus.Emit(new TruckView(T1, 1, default, 0));
-            Bus.Emit(new CrewState(2, Mode.Walking, T2, default, -1, NearSocket.World));
-            BeginCarry(1);
+            Bus.Emit(new CrewState(me, Mode.Driving, me == 1 ? T1 : T2, me == 1 ? T1 : T2, 0, default));
         }
 
-        public void BeginCarry(uint seq)
+        internal void Walk() => Bus.Emit(new CrewState(2, Mode.Walking, T2, default, -1, NearSocket.World));
+        internal void Hold() => Bus.Emit(new Input(ActionKind.Plant, true));
+        internal void Press() { Hold(); Bus.Emit(new Input(ActionKind.Plant, false)); }
+        internal void Carry()
         {
             Bus.Emit(NearSocket);
-            if (Bus.Current.Me == 2)
-            {
-                Bus.Emit(new Input(ActionKind.TakeHook, true));
-                Bus.Emit(new Input(ActionKind.TakeHook, false));
-            }
-            Bus.Emit(new Decision(new Request(1, 2, seq, new Intent(ActionKind.TakeHook, T1, Target: S1.Pickup)), true, ""));
+            Bus.Emit(new Input(ActionKind.TakeHook, true));
+            Bus.Emit(new Input(ActionKind.TakeHook, false));
+            Bus.Emit(new Decision(new Request(1, 2, 1, Sent[^1]), true, ""));
             Bus.Emit(NearTree);
         }
 
-        public void Tick(long ms)
+        internal void Show(PortableScreen screen, uint? item = null, Vec? cursor = null)
         {
-            Bus.Post(1, NearTree);
-            Bus.Advance(Bus.Current with { NowMs = ms });
+            view = new PortableView(screen, item, cursor);
+            Advance(16);
         }
 
-        public void Attempt(uint seq, bool approve = true, Action? beforeDecision = null)
+        internal void Advance(long delta)
         {
-            var r = new Request(1, 2, seq, Plant);
-            Bus.Emit(new Pending(seq, r));
-            if (approve) Bus.Emit(new Intent(ActionKind.Approve, T1, Ref: seq));
-            beforeDecision?.Invoke();
-            Bus.Emit(new Decision(r, true, ""));
+            Bus.Post(Bus.Current.Epoch, NearTree);
+            Bus.Advance(Bus.Current with { NowMs = Bus.Current.NowMs + delta });
         }
 
         public IReadOnlyList<HookSocket> Sockets(int player) => new[] { S1 };
-        public IReadOnlyList<HookAnchor> Anchors(int player, HookSocket socket) => new[] { A1 };
-        public void Show(HookLine line) => Line = line;
-        public void Hide(int player) => Line = default;
-        public bool Aim(Hand hand, HookSocket socket, out Vec point)
+        public IReadOnlyList<HookAnchor> Anchors(int player, HookSocket socket) => new[] { Point };
+        public void Show(HookLine line) { }
+        public void Hide(int player) { }
+        public bool OpenTools(Truck home)
         {
-            if (AimFailure) throw new MissingMemberException();
-            point = Ground;
+            ++Opens;
+            LastHome = home;
+            if (OpenFailure) throw new MissingMemberException();
             return true;
         }
-        public bool Validate(Hand hand, HookSocket socket, Vec ground) => Allow;
-        public bool ReadStock(Truck truck, out PortableStock stock) { stock = Stock; return true; }
-        public bool Place(Hand hand, HookSocket socket, Vec ground)
+        public PortableView Observe(Truck home) => view;
+        public bool ReadStock(Truck home, uint itemId, out PortableStock value)
         {
-            Check(socket == S1 && ground == Ground && hand == NearTree, "exact requested spot");
-            ++Calls;
-            return Accept;
+            ++Reads;
+            if (ReadFailure) throw new MissingMemberException();
+            value = Stock;
+            return itemId == 17 && home == T2;
         }
-        public void Dispose() { module.Dispose(); Bus.Dispose(); }
+        public void Dispose() { Module.Dispose(); Bus.Dispose(); }
     }
 }

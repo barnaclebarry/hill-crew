@@ -1,24 +1,27 @@
-# Three-day co-op playtest
+# Test open co-op
 
-## Current status
+Use [the real one-PC pair](../live/Local/README.md) on a prepared Windows development machine. Keep the regular Steam install, personal saves and other mods separate. The [verification record](VERIFICATION.md) describes measured results. The procedures below specify what to check each time.
 
-**Two real clients passed the local Emerald Lake route.** Use [Over the Hill - Local Co-op](../live/Local/README.md) to repeat it. The guest walked, boarded with approval, rode away from their own truck, got out, picked up and canceled a hook, returned and drove. Each window also passed the foreground control check. See the [measured results](VERIFICATION.md).
+## Start with the fastest relevant test
 
-The [practice yard](../live/Play/README.md) and the isolated Duo fixture still use simulated trucks and cable forces. The [older solo recording](../live/Evidence/recorded/Solo.json) covers one previous build.
+| Change | Development check | Real game check |
+| --- | --- | --- |
+| Walking, seats or input | `./Build.ps1 -Suite Host` and `./live/People/Test.ps1` | `./live/Local/Start.ps1 -Exercise` |
+| Anchor selection and reach | `./Build.ps1 -Suite Hooks` | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Clip` |
+| Winch controls and cable identity | `./Build.ps1 -Suite Winch`, `./Build.ps1 -Suite Linked` | `./live/Local/Start.ps1 -Rescue -Driver Guest -Until Pull` |
+| Placement and stock inventory | `./live/Local/Proof/Test-Route.ps1` | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Portable` |
+| All recovery actions before a release | `./tools/Test-Candidate.ps1 -RunLab -Json` | `./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json` |
 
-Next, park near a reachable stock tree, attach a real cable and measure pull, stop, payout and detach. For remote operation start with an attached cable so an attachment problem cannot mask a control problem. Check both driver roles. Use two PCs to test simultaneous driving and remote operation, Steam invitations, longer travel, loss and rejoin. Record the first failure before expanding the trial.
+The final command includes the cabin run, then tree recovery with a passenger drive and a separate portable recovery with each player driving. Keep the two-window desk free. Only use a trusted clean build with the backed-up disposable slot. The stock reference and foreground switching checks run separately.
 
-**Offline first.** See the [verification report](VERIFICATION.md) for the evidence, [live guide](../live/README.md) for commands and [two-PC trial](../live/Paired/README.md) for the paired procedure.
+## Walk through the recovery
 
-**Protect personal play.** Build and stage outside Steam. Use a dedicated test copy for live checks. Keep personal saves and other mods separate. Maintainers can cache optional generated references locally with `sprint/DevRefs.ps1`.
-
-## Shared fixture
-
-Use host P1 driving T1 and guest P2 parked in T2 at camp. T1 has passenger seat 1, front socket S1 and a stock tree A1 in range. These are synthetic labels.
-
-1. P2 asks to board T1. P1 denies once, then approves. The host grants seat 1 once. Replay the request. T2 stays parked and only P1 steers T1.
-2. P2 exits at rest, takes S1 and clips to A1. P1 approves P2 as operator. Reject motor commands before approval. Reel in while P1 steers, stop, pay out and release. Both peers must see the same cable state.
-3. Test a lost stop. Accept the last pull refresh at receiver time 1,000 ms. With no more refreshes, neutral must apply on the first simulation tick at or after 1,400 ms. A normal stop or driver override takes effect on the next tick. Expiry stops the motor and leaves the cable attached. Reject delayed input for the expired grant.
+1. Start with two parked trucks. Exit one truck and walk to the other. Take the free bumper hook with **Ctrl+G**. Check both views. The loose line should exert no force.
+2. Carry the hook to one clear, reachable stock tree. Turn out of reach and confirm the clip hint disappears. Step back and clip once with **Ctrl+C**. Check the cable owner, socket, fixed endpoint and length on both clients.
+3. Leave the throttle at zero. Hold **[** to reel under load. Compare chassis travel toward the fixed endpoint against parked drift. Release, check neutral with the same cable, hold **]** to pay out, let go and press **Ctrl+X**. Both players should see the cable stay detached.
+4. Go to the right door and press **Ctrl+J**. The passenger boards immediately. Only the driver should steer. Drive, stop and get out. Use **Ctrl+Home** to recover your original truck.
+5. In a fresh session use **Ctrl+P** on foot. Choose the equipped portable anchor, cancel and check the remaining count. Confirm on valid ground, check one stock charge and locate the placed object in both views. Carry the rear hook to it and repeat the loaded recovery. Reuse of the point must cost nothing.
+6. Swap players. Check a passenger entering while the owner is outside, an occupied seat, safe dismount, a blocked door and a lost control message. A silent operator must stop by the first motor tick at or after 400 ms since the last accepted command. Releasing and pressing again must work without touching the driver's keyboard.
 
 ## Solo baseline
 
@@ -33,7 +36,7 @@ Confirm two separate development setups, isolated saves and cloud state, no acti
 | 1 | Establish stock controls. With a stock cable already attached, run step 2's controls and step 3. Swap driver and operator while P1 remains host. | UNRUN |
 | 1 | Follow T1 from parked T2 at 50 m, 250 m and 1 km. Check terrain, collision and truck visibility at each stop, then restore T2 controls. | UNRUN |
 | 2 | Run the full fixture twice. Both players see the human, carry, clip and release. Reboard, ride away and exit on solid ground. A blocked exit keeps P2 seated. | UNRUN |
-| 3 | Disconnect P2 mid-pull. Verify neutral, no stale grant after rejoin and no stuck camera, brake or input. Test driver departure separately. | UNRUN |
+| 3 | Disconnect P2 mid-pull. Verify neutral, no stale command after rejoin and no stuck camera, brake or input. Test driver departure separately. | UNRUN |
 | 3 | Verify an idle healthy ride and loss of just the mod command channel. At five seconds of silence expect the original controls to return. Reconnect and board again. | UNRUN |
 | 3 | Use an anchor placed through the game. Both players must see the same endpoint. Replace it just before the clip and verify rejection of the old ID. Hill Crew must spend no inventory. | UNRUN |
 | 3 | Check a garage or scene transition, then remove only Hill Crew. Verify normal controls and saves. | UNRUN |

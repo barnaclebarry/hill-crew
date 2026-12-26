@@ -23,7 +23,7 @@ internal static partial class Program
     {
         var motor = new WinchMotor(T1);
         motor.Observe(7);
-        Check(motor.Assign(grant) && motor.Apply(Drive(Direction.In), 1000), "accept authorized pull");
+        Check(motor.Assign(grant) && motor.Apply(Drive(Direction.In), 1000), "apply first host pulse");
         return motor;
     }
 
@@ -40,7 +40,8 @@ internal static partial class Program
         Check(!motor.Assign(grant with { Truck = T2 }), "wrong truck");
         Check(!motor.Assign(grant with { Truck = new Truck(101, 2) }), "wrong generation");
         Check(!motor.Assign(grant with { Cable = 8 }), "wrong cable");
-        Check(motor.Assign(grant), "approved");
+        Check(!motor.Assign(grant with { Operator = 0 }), "invalid operator");
+        Check(motor.Assign(grant), "identify current operation");
         Check(!motor.Apply(Drive(Direction.In) with { Grant = 8 }, 1000), "wrong grant");
         Check(!motor.Apply(Drive(Direction.In) with { Truck = T2 }, 1000), "wrong truck command");
         Check(!motor.Apply(Drive(Direction.In) with { Cable = 8 }, 1000), "wrong cable command");
@@ -63,7 +64,11 @@ internal static partial class Program
         Check(motor.Apply(Drive(Direction.Neutral,0),1400), "stop");
         Check(motor.MergeInput(default,7,1401) == default && motor.Cable == 7, "stop retains attachment");
         Check(!motor.Apply(Drive(Direction.In,1525),1402), "duplicate movement after stop");
-        Check(motor.Apply(Drive(Direction.In,long.MaxValue),1403) && motor.DeadlineMs == 1803, "local deadline ceiling");
+        Check(!motor.Apply(Drive(Direction.In,long.MaxValue),1403) && !motor.Assign(grant),
+            "a stopped token cannot restart");
+        Check(motor.Assign(grant with { Grant = 12 }) &&
+            motor.Apply(Drive(Direction.In,long.MaxValue) with { Grant = 12 },1403) &&
+            motor.DeadlineMs == 1803, "fresh press and local deadline ceiling");
         motor = Pulling();
         Check(motor.MergeInput(default,0,1100) == default && motor.MergeInput(default,8,1200) == default, "no autoattach after loss or replacement");
         Check(!motor.Assign(grant with { Cable = 8 }), "retired grant cannot apply to replacement");
@@ -82,7 +87,7 @@ internal static partial class Program
         var lever = new WinchLever();
         var down = new Input(ActionKind.ReelIn,true);
         var outDown = new Input(ActionKind.PayOut,true);
-        Check(!lever.Change(down,false) && !lever.Change(down,true), "held before grant blocked");
+        Check(!lever.Change(down,false) && !lever.Change(down,true), "held before cable blocked");
         lever.Change(down with { Held = false },true);
         Check(lever.Change(down,true) && lever.Motion == Direction.In, "fresh press");
         Check(lever.Change(outDown,true) && lever.Motion == Direction.Neutral, "opposite controls stop");
@@ -94,13 +99,20 @@ internal static partial class Program
     }
 
     static partial void ModuleTests();
-    static void Main()
+    static void Main(string[] args)
     {
         MotorTests();
         ModuleTests();
+        if (args.Length == 1 && args[0] == "--motor-only")
+        {
+            Console.WriteLine($"PASS: {assertions} standalone motor assertions (offline only).");
+            return;
+        }
         NativeTests();
         NetworkReplay(1);
         NetworkReplay(2);
+        NetworkReplay(1, lateTruck: true);
+        NetworkReplay(2, lateTruck: true);
         Console.WriteLine($"PASS: {assertions} winch assertions (offline only).");
     }
 }

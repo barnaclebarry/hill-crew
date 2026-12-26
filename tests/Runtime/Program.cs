@@ -80,8 +80,30 @@ internal static partial class Program
         // Leave the child mounted for the full pickup, clip, motor and release replay.
     }
 
+    private static void WindowMaps()
+    {
+        var keys = new UnityKeys();
+        const GameInput.Map blur = GameInput.Map.GameHasNoFocus, drive = GameInput.Map.Driving;
+        const GameInput.Map menu = GameInput.Map.LoadingScreen;
+        try
+        {
+            GameInput.Overlay = new[] { blur, drive };
+            Assert(keys.IsGameplay(false) && !keys.Active(false) && !keys.IsGameplay(true),
+                "paired driver relay can see through the stock blur map without reading background keys");
+            foreach (var stack in new[] { new[] { blur }, new[] { blur, menu },
+                new[] { blur, menu, drive }, new[] { menu, drive }, new[] { blur, drive, menu },
+                new[] { blur, GameInput.Map.UIWithCameraZoomAndOrbit } })
+            {
+                GameInput.Overlay = stack;
+                Assert(!keys.IsGameplay(false) && !keys.Active(false), "reject covered driving map " + string.Join(",", stack));
+            }
+        }
+        finally { GameInput.Overlay = null; }
+    }
+
     public static void Main()
     {
+        WindowMaps();
         Local.Object.Player = Local;
         WinchMounts();
         OverlandNetworkRunner.Instance.SpawnedCharacters.Add(Runner.LocalPlayer, Local.Object);
@@ -186,7 +208,8 @@ internal static partial class Program
         Tap(K.cKey);
         Assert(winch.Clips == 1 && winch.WinchIsAttached && Session.Host.Module<HookModule>().Preview == null,
             "sole driver commits a real adapter clip to a simulated stock endpoint");
-        Tap(K.rKey);
+        Assert(Session.Lines().Any(x => x.Contains("reel") && x.Contains("pay out")) &&
+            !Session.Lines().Any(x => x.Contains("request winch")), "direct winch actions appear on connection");
         K.leftBracketKey.isPressed = true;
         Frame();
         Assert(Sample(Local).Buttons.Mask == 10, "held pull writes only its network bit");
@@ -197,7 +220,7 @@ internal static partial class Program
         Frame();
         Assert(Sample(Local).Buttons.Mask == 2, "no restart when focus returns with key held");
         K.leftBracketKey.isPressed = false;
-        Frame(); Tap(K.rKey);
+        Frame();
         K.rightBracketKey.isPressed = true;
         Frame();
         Assert(Sample(Local).Buttons.Mask == 34, "pay out preserves stock lights");
@@ -205,7 +228,10 @@ internal static partial class Program
         Frame();
         Assert(Sample(Local).Buttons.Mask == 2 && winch.WinchIsAttached, "release goes neutral without detaching");
         Tap(K.xKey);
-        Assert(winch.Releases == 1 && !winch.WinchIsAttached, "explicit release is issued once");
+        Assert(winch.Releases == 0 && winch.WinchIsAttached, "detach waits for the actual outgoing input");
+        Assert(Sample(Local).Buttons.Mask == 18 && Sample(Local).Buttons.Mask == 2 &&
+            winch.Releases == 1 && !winch.WinchIsAttached, "one release edge preserves the lights and does not replay");
+        Frame();
         Tap(K.fKey);
         Assert(Session.Host.Module<SeatModule>().SuppressDriving, "stock Feedback shortcut cannot board");
         Tap(K.jKey);

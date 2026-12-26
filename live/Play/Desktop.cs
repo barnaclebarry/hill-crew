@@ -194,12 +194,10 @@ internal sealed class Desktop
         await CheckState("window exit", (l,r) => r.View.People[1].Mode == 1 && l.View.People[1].Mode == 1);
         Capture(2, "walking");
         Tap(b, Key.J);
-        await CheckState("window request", (l,r) => l.Prompt == "Board");
+        await CheckState("direct boarding", (l,r) => l.View.People[1].Mode == 2 && r.View.People[1].Mode == 2);
         Tap(b, Key.Tab);
         await CheckState("Tab switches to driver", (l,r) => a.IsActive && !b.IsActive);
-        Capture(1, "approval");
-        Tap(a, Key.Y);
-        await CheckState("driver approved", (l,r) => r.View.People[1].Mode == 2);
+        Capture(1, "passenger-seated");
         a.Handle(Key.W, true);
         await CheckState("driving", (l,r) => r.View.Trucks[0].Z > .5f);
         Tap(a, Key.Tab);
@@ -221,24 +219,13 @@ internal sealed class Desktop
         await Task.Delay(220, stop.Token);
         Capture(2, "hook");
         Tap(b, Key.C);
-        await CheckState("clip", (l,r) => l.Prompt == "Clip" || r.View.Trucks[0].Anchor == 1);
-        if (practice.Players[0].Latest!.Prompt == "Clip")
-        {
-            Tap(b, Key.Tab);
-            Tap(a, Key.Y);
-            await CheckState("clip approval", (l,r) => r.View.Trucks[0].Anchor == 1);
-            Tap(a, Key.Tab);
-        }
-        Tap(b, Key.R);
-        await CheckState("operator request", (l,r) => l.Prompt == "RequestControl");
+        await CheckState("clip", (l,r) => l.View.Trucks[0].Anchor == 1 && r.View.Trucks[0].Anchor == 1);
         Tap(b, Key.F1);
         await CheckState("F1 driver", (l,r) => a.IsActive);
-        Tap(a, Key.Y);
-        await CheckState("operator grant", (l,r) => r.Operators[0] == 2);
         Tap(a, Key.F2);
         await CheckState("F2 guest", (l,r) => b.IsActive);
         b.Handle(Key.OemOpenBrackets, true);
-        await CheckState("winch turning", (l,r) => r.Motors[0] == 1);
+        await CheckState("winch turning", (l,r) => r.Motors[0] == 1 && l.Operators[0] == 2);
         Capture(2, "reel");
         Tap(b, Key.Tab);
         await CheckState("switch released winch", (l,r) => l.Motors[0] == 0 && r.Motors[0] == 0);

@@ -16,8 +16,8 @@ public sealed class WinchEngine : IEngineCase
         ("engine-winch-axes", "Axis guard cleared steering and throttle only"),
         ("engine-winch-reel", "Pull bit set alone with all unrelated inputs intact"),
         ("engine-winch-pay", "Extend bit set alone with all unrelated inputs intact"),
-        ("engine-winch-stop", "Neutral held the cable and same grant resumed payout"),
-        ("engine-winch-release", "Stock release won, cleared pull and revoked the grant"),
+        ("engine-winch-stop", "Stop held the cable and a fresh press began payout"),
+        ("engine-winch-release", "Stock release won and cleared the previous pull"),
         ("engine-winch-timeout", "Pull at 399 ms, neutral at 400 ms, stale renewal rejected"),
         ("engine-winch-loss", "Lost cable stopped pull and replacement stayed neutral")
     };
@@ -106,16 +106,18 @@ public sealed class WinchEngine : IEngineCase
             bus.Emit(new Control(truck,7,11,2));
         }
 
-        public void Pulse(Direction direction, long expiry = 1400) =>
-            bus.Emit(new DriveWinch(truck,7,11,direction,expiry));
+        public void Pulse(Direction direction, long expiry = 1400, uint id = 11) =>
+            bus.Emit(new DriveWinch(truck,7,id,direction,expiry));
+
+        public void Restart() => bus.Emit(new Control(truck,7,12,2));
 
         public void Merge(Projection input, uint expected, long now = 1000, uint original = 0,
-            bool invert = false, bool revoked = false)
+            bool invert = false, bool revoked = false, bool stopped = false)
         {
             int before = reads;
             input.Check(original, expected, v => motor.MergeNative(truck,v,now), invert:invert);
             Require(!fault && revokes == (revoked ? 1 : 0));
-            if (!revoked || original != 0) Require(reads > before);
+            if (!stopped && (!revoked || original != 0)) Require(reads > before);
         }
 
         public bool TryRead(Truck id, out WinchReadback value)
@@ -157,8 +159,11 @@ public sealed class WinchEngine : IEngineCase
             case 4:
                 rig.Merge(p,p.Pull);
                 rig.Pulse(Direction.Neutral);
-                rig.Merge(p,0,1010);
+                rig.Merge(p,0,1010,stopped:true);
                 rig.Pulse(Direction.Out,1420);
+                rig.Merge(p,0,1015,stopped:true);
+                rig.Restart();
+                rig.Pulse(Direction.Out,1420,id:12);
                 rig.Merge(p,p.Pay,1020);
                 break;
             case 5:

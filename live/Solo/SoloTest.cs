@@ -383,7 +383,7 @@ public sealed class SoloTest : MelonMod, IWalkingInput
         var v=h.Bus.FindTruck(actor.Home);
         if (!Live.Alive(v) || Live.Get(w,"trucks") is not Dictionary<Truck,TruckView> trucks ||
             trucks.Count!=1 || !trucks.TryGetValue(actor.Home,out var truck) || truck.Driver!=actor.Player ||
-            seat.Prompt.HasValue || Live.Get(Live.Get(game.LocalPlayer,"Object"),"HasInputAuthority") is not true ||
+            Live.Get(Live.Get(game.LocalPlayer,"Object"),"HasInputAuthority") is not true ||
             !Live.Same(Live.Get(game.LocalPlayer,"vehicleBase"),v)) return false;
         gate=Guard.Position;
         if (!(Math.Abs(truck.SpeedMps)<=.1f)) return false;

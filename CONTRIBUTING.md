@@ -36,8 +36,12 @@ Use [one coordinator and up to five workers](docs/TEAM.md) when changes have ind
 | Check test harnesses, evidence, safety and team workflow | `./tools/Invoke-CI.ps1 -Slice Fixtures` |
 | Both jobs in a bounded local worker pool | `./tools/Invoke-CI.ps1` |
 | Two managed processes playing both driver roles through the mod on Windows | `./live/Duo/Test.ps1` |
-| [Two game instances on one PC](live/Duo/README.md) with a private loopback connection | `./live/Lab/Run.ps1 -Suite Duo` |
+| [Two isolated Unity processes](live/Duo/README.md) and a private co-op fixture | `./live/Lab/Run.ps1 -Suite Duo` |
 | Full CI and a fresh two-player Unity trial on a prepared developer PC | `./tools/Test-Candidate.ps1 -RunLab` |
+| Add the signed-in [Emerald Lake cabin route](live/Local/README.md) on a reviewed checkout | `./tools/Test-Candidate.ps1 -RunLab -RunField -Json` |
+| Release check with the cabin, loaded tree and portable-anchor recoveries in both driver roles | `./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json` |
+| Check window switching and a peer's stock winch while its window is inactive | [Foreground tests](live/Local/Proof/README.md) |
+| Compare the game's stock Tools menu with on-foot placement or rejection | [Reference and paired tests](live/Local/Proof/README.md) |
 
 Choose a module from Callbacks, Foot, Hooks, Host, Linked, Net, Runtime, Seats or Winch. The local default caps concurrency at eight workers. Set `$env:HILLCREW_JOBS` from 1 to 10 for the current shell. Each invocation writes per-process logs under `artifacts/parallel/`. Use different worktrees for simultaneous builds. Hosted Package and Fixtures start independently on Windows. Either failing or skipping blocks the required PR check and deployment. A push check has a different name so it cannot satisfy PR protection.
 

@@ -73,46 +73,46 @@ internal static partial class Program
         using var d = new Peer(driver, new Port(),driver);
         using var o = new Peer(op,null,driver);
         o.Bus.Emit(d.Seen.Single());
-        o.Press(ActionKind.RequestControl);
-        o.Press(ActionKind.RequestControl);
-        Check(o.Sent.Single() == new Intent(ActionKind.RequestControl,T1,Cable:7), "walking control request");
         o.Press(ActionKind.ReelIn);
-        Check(o.Sent.Count == 1, "no input before grant");
+        o.Press(ActionKind.ReelIn);
+        var first = new Intent(ActionKind.ReelIn,T1,Cable:7);
+        Check(o.Sent.Single() == first,"direction starts a stroke without a preliminary command");
+        o.Tick(1100);
+        Check(o.Sent.Count == 1,"no token-free refresh");
         var control = grant with { Operator = op };
         o.Bus.Emit(control);
         d.Bus.Emit(control);
-        o.Tick(1100);
-        Check(o.Sent.Count == 1, "no held pull on approval");
-        o.Press(ActionKind.ReelIn,false);
-        o.Press(ActionKind.ReelIn);
-        o.Press(ActionKind.ReelIn);
-        o.Tick(1224);
-        var request = new Intent(ActionKind.ReelIn,T1,Ref:11,Cable:7);
-        Check(o.Sent.Count == 2 && o.Sent.Last() == request,"first command once");
-        o.Tick(1225);
-        Check(o.Sent.Count == 3 && o.Sent.Last() == request,"125ms held refresh");
         d.Bus.Emit(Drive(Direction.In));
         o.Bus.Emit(Drive(Direction.In));
         Check(o.Merge(1100) == default && d.Merge(1100) == pull,"input owner only");
+        o.Tick(1124);
+        var request = first with { Ref = 11 };
+        Check(o.Sent.Count == 1,"no refresh at 124 ms");
+        o.Tick(1125);
+        Check(o.Sent.Count == 2 && o.Sent.Last() == request,"125 ms refresh identifies the first stroke");
         o.Press(ActionKind.PayOut);
         Check(o.Sent.Last() == request with { Kind = ActionKind.Stop },"opposing presses stop");
         d.Bus.Emit(Drive(Direction.Neutral));
-        Check(d.Merge(1101) == default, "first tick neutral");
+        Check(d.Merge(1126) == default, "first tick neutral");
         o.Press(ActionKind.PayOut,false);
-        o.Tick(1399);
-        Check(o.Sent.Count == 4,"release one after opposed inputs stays neutral");
+        o.Tick(1250);
+        Check(o.Sent.Count == 3,"release one after opposed inputs stays neutral");
         o.Press(ActionKind.ReelIn,false);
         o.Press(ActionKind.PayOut);
-        Check(o.Sent.Last() == request with { Kind = ActionKind.PayOut },"pay request");
-        d.Bus.Emit(Drive(Direction.Out,1450));
-        Check(d.Merge(1150) == pay, "extend");
+        Check(o.Sent.Last() == first with { Kind = ActionKind.PayOut },"new payout press starts a fresh stroke");
+        var next = control with { Grant = 12 };
+        o.Bus.Emit(next);
+        d.Bus.Emit(next);
+        d.Bus.Emit(Drive(Direction.Out,1650) with { Grant = 12 });
+        Check(d.Merge(1251) == pay, "extend");
         o.Press(ActionKind.PayOut,false);
-        Check(o.Sent.Last().Kind == ActionKind.Stop && o.Sent.Count == 6,"key-up immediate stop");
+        Check(o.Sent.Last() == request with { Kind = ActionKind.Stop, Ref = 12 } &&
+            o.Sent.Count == 5,"key-up sends one immediate stop");
         o.Tap(ActionKind.Detach);
-        Check(o.Sent.Last() == request with { Kind = ActionKind.Detach }, "separate release");
+        Check(o.Sent.Last() == first with { Kind = ActionKind.Detach }, "separate detach without control");
         o.Press(ActionKind.ReelIn);
-        o.Tick(1530);
-        Check(o.Sent.Count == 7, "no motion after detach request");
+        o.Tick(1400);
+        Check(o.Sent.Count == 6, "no motion after detach request");
     }
 
     private static void LossTests()
@@ -165,15 +165,15 @@ internal static partial class Program
 
         using var o = new Peer(2);
         o.Bus.Emit(line);
-        o.Bus.Emit(grant);
         o.Press(ActionKind.ReelIn);
+        o.Bus.Emit(grant);
         o.D.Suspend();
         o.D.Resume();
-        o.Bus.Emit(grant with { Grant = 12 });
         o.Tick(1130);
-        Check(o.Sent.Count == 2 && o.Sent.Last().Kind == ActionKind.Revoke,"operator loss cancels and inhibits held");
+        Check(o.Sent.Count == 2 && o.Sent.Last().Kind == ActionKind.Stop,"operator loss stops and inhibits held");
         o.Press(ActionKind.ReelIn,false);
         o.Press(ActionKind.ReelIn);
+        o.Bus.Emit(grant with { Grant = 12 });
         o.Tick(1530);
         Check(o.Sent.Count == 4 && o.Sent.Last().Kind == ActionKind.Revoke,"stalled client cuts instead of refreshing");
     }
@@ -190,7 +190,7 @@ internal static partial class Program
         d.Bus.Emit(clip);
         d.Bus.Emit(clip);
         d.Bus.Emit(clip with { Request = clip.Request with { Sequence = 51 } });
-        Check(port.Clips == 1 && d.Seen.Single() == free,"only one issue, approval is not attachment");
+        Check(port.Clips == 1 && d.Seen.Single() == free,"one issue, still awaiting physical attachment");
         d.D.Diagnostics = true;
         port.State = line;
         d.Tick(1001);
@@ -230,7 +230,41 @@ internal static partial class Program
         Check(timed.Seen.Single() == free && timed.Reports.Any(r => r.Contains("unconfirmed")),
             "timeout never confirms or automatically retries selection");
         timed.Bus.Emit(clip with { Request = clip.Request with { Sequence = 53 } });
-        Check(timed.Reports.Count(r => r.Contains("Clip issued")) == 2, "new explicit approval can retry");
+        Check(timed.Reports.Count(r => r.Contains("Clip issued")) == 2, "fresh action can retry");
+    }
+
+    private static void SelectionTests()
+    {
+        using var walker = new Peer(2);
+        Check(walker.D.SelectedTruck == default, "no attached truck selected on foot");
+        walker.Bus.Emit(line);
+        walker.Bus.Emit(line with { Truck = T2, Cable = 9 });
+        Check(walker.D.SelectedTruck == T1 && walker.Sent.Count == 0, "show nearest friend's existing cable before input");
+        walker.Press(ActionKind.ReelIn);
+        walker.Bus.Emit(new CrewState(2,Mode.Walking,T2,T1,-1,new Vec(0,0,-5)));
+        Check(walker.D.SelectedTruck == walker.Sent.Single().Truck && walker.D.SelectedTruck == T1,
+            "keep the pending stroke selected while moving closer to a second cable");
+        walker.Bus.Emit(grant);
+        Check(walker.D.SelectedTruck == T1, "show the operating truck during a stroke");
+        walker.Press(ActionKind.ReelIn,false);
+        Check(walker.Sent.Last().Truck == T1 && walker.D.SelectedTruck == T2, "release first cable then show nearest");
+        walker.Bus.Emit(free);
+        walker.Bus.Emit(new Decision(new Request(1,2,1,new Intent(ActionKind.Clip,T1,Target:tree)),true,"ok"));
+        walker.Bus.Emit(line with { Cable = 12 });
+        Check(walker.D.SelectedTruck == T1 && walker.D.SelectedDriver == 1, "show the last rigged truck and its driver");
+        walker.Bus.Emit(new LocalPose(new Pose(2,new Vec(0,0,-60),0,0,false)));
+        Check(walker.D.SelectedTruck == T1, "the existing range boundary is inclusive");
+        walker.Bus.Emit(new LocalPose(new Pose(2,new Vec(0,0,-61),0,0,false)));
+        Check(walker.D.SelectedTruck == T2 && walker.D.SelectedDriver == 2, "an out-of-range clip does not mask a usable cable");
+        walker.Bus.Emit(new LocalPose(new Pose(2,new Vec(0,0,-66),0,0,false)));
+        Check(walker.D.SelectedTruck == default && walker.D.SelectedDriver == 0, "hide distant cables");
+        walker.Bus.Emit(new LocalPose(new Pose(2,new Vec(0,0,-5),0,0,false)));
+        walker.Bus.Emit(free);
+        walker.Tap(ActionKind.Detach);
+        Check(walker.D.SelectedTruck == T2 && walker.Sent.Last() == new Intent(ActionKind.Detach,T2,Cable:9),
+            "fall back to the same attached truck for display and detach");
+        walker.Bus.Emit(new CrewState(2,Mode.Riding,T2,T1,1,default));
+        Check(walker.D.SelectedTruck == T1, "a passenger sees the occupied rig");
     }
 
     static partial void ModuleTests()
@@ -238,6 +272,8 @@ internal static partial class Program
         Relay(false);
         Relay(true);
         LossTests();
+        MotorInputTests();
         DecisionTests();
+        SelectionTests();
     }
 }

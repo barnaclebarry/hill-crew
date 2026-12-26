@@ -50,7 +50,7 @@ public sealed class WinchMotor
             return true;
         }
 
-        if (next.Cable == 0 || next.Cable != Cable || retired.Contains(next.Grant)) return false;
+        if (next.Cable == 0 || next.Cable != Cable || next.Operator <= 0 || retired.Contains(next.Grant)) return false;
         if (Assignment.Grant == next.Grant) return Assignment == next;
         Revoke();
         Assignment = next;
@@ -72,7 +72,7 @@ public sealed class WinchMotor
         return true;
     }
 
-    // Called only for host-approved messages, with a deadline in the driver's local clock.
+    // The host identifies one continuous press. The driver's clock bounds every pulse.
     public bool Apply(DriveWinch next, long nowMs)
     {
         Expire(nowMs); // A late renewal cannot revive an already expired grant.
@@ -80,8 +80,7 @@ public sealed class WinchMotor
             next.Cable != Cable || Cable == 0) return false;
         if (next.Direction == Direction.Neutral)
         {
-            Motion = Direction.Neutral;
-            DeadlineMs = 0;
+            Revoke();
             return true;
         }
 
@@ -130,7 +129,7 @@ public sealed class WinchLever
         Motion = Direction.Neutral;
     }
 
-    public bool Change(Input input, bool permitted)
+    public bool Change(Input input, bool usable)
     {
         var before = Motion;
         switch (input.Kind)
@@ -140,7 +139,7 @@ public sealed class WinchLever
             default: return false;
         }
         if (!pull && !extend) inhibited = false;
-        else if (!permitted || (pull && extend)) inhibited = true;
+        else if (!usable || (pull && extend)) inhibited = true;
         Motion = inhibited ? Direction.Neutral : pull ? Direction.In : extend ? Direction.Out : Direction.Neutral;
         return before != Motion;
     }

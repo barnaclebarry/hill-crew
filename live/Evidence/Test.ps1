@@ -79,7 +79,7 @@ $observe = $boot + @(
 $walk = @(New-Marks people-exit,people-avatar-hand,people-walk)
 $pickup = @(New-Marks rig-pickup,rig-cancel)
 $motor = @(New-Marks rig-clip-tree,rig-reel-in,rig-pay-out,rig-stop,rig-detach)
-$driver = $observe + @(New-Marks people-driver-decline,people-driver-approve)
+$driver = $observe + @(New-Marks people-driver-board)
 $rider = $observe + $walk + @(New-Marks people-board,people-passenger-suppression,people-passenger-follow,people-dismount,people-recover)
 
 [void][IO.Directory]::CreateDirectory($folder)
@@ -105,7 +105,7 @@ try {
     Assert-Result Solo PASS
     Set-Log ($observe + $pickup + $motor + (New-Event rig-key-release))
     Assert-Result Rigging PASS
-    Set-Log ($observe + @(New-Marks people-blocked-exit,people-reset,rig-clip-portable,rig-clip-consent,rig-revoke,rig-timeout))
+    Set-Log ($observe + @(New-Marks people-blocked-exit,people-reset,rig-clip-portable,rig-clip-direct,rig-timeout))
     Assert-Result Observe PASS
 
     # Check the complete stream even after all required milestones have passed.
@@ -176,7 +176,7 @@ try {
     Set-Log $rider $peer
     Assert-Result PairedSeats PASS '' $peer
     Assert-Result Paired UNRUN '' $peer
-    $driverAll = $driver + $motor + (New-Event rig-driver-consent)
+    $driverAll = $driver + $motor + (New-Event rig-remote-control)
     $guestAll = $rider + $pickup
     Set-Log $driverAll
     Set-Log $guestAll $peer

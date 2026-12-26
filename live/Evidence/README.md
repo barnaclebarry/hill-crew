@@ -25,8 +25,8 @@ Solo, Rigging and the paired suites require Observe on each participating machin
 | Observe | Boot plus `session-ready` and `input-callback` |
 | Solo | `people-exit`, `people-avatar-hand`, `people-walk`, `people-return` |
 | Rigging | `rig-pickup`, `rig-cancel`, `rig-clip-tree`, `rig-reel-in`, `rig-pay-out`, `rig-stop`, `rig-key-release`, `rig-detach` |
-| PairedSeats | Driver decline and approval. Guest exit, avatar hand, walk, board, passenger suppression and follow, dismount and recovery. |
-| PairedRigging | Driver tree clip, driver consent, reel in, pay out, stop and detach. Guest pickup and cancel. |
+| PairedSeats | Driver observes direct boarding. Guest exit, avatar hand, walk, board, passenger suppression and follow, dismount and recovery. |
+| PairedRigging | Direct tree clip, remote operation, reel in, pay out, stop and detach. Guest pickup and cancel. |
 | Paired | Both paired suites in the same trial. |
 | Engine | Separate engine file with all 26 engine checks described below. |
 | Duo | Two separate [Duo streams](../Duo/README.md#evidence-and-diagnosis) from the same local run. Check reciprocal instance IDs, plugin, 60 ordered checks each, tick offsets, traffic counts and two matching transmission digests. |

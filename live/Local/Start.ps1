@@ -1,24 +1,47 @@
 #Requires -Version 7.2
 <#
 Runs two private copies of a reviewed Windows build. Default mode is manual
-play. -Check loads and verifies the pair then closes. -Exercise also drives
-the fixed local route. -FocusCheck waits for a tester to select each window.
+play. -Check loads and verifies the pair then closes. -Survey reads stock
+targets and equipment from the parked drivers. -Stock runs a single private
+game with Hill Crew disabled for a stock trace. Add -ToolsOnly to
+skip the tree and exercise the placed anchor from the rear socket.
+-Exercise drives the fixed local route. -FocusCheck waits for a tester to select each window.
+-Rescue -Driver Host -Until Pull uses a walking Guest for a real cable test.
+Add -FocusedWalker to keep the actual foreground checks and manually focus
+the walking window through the entire trial. Drive adds a passenger ride
+after the pull. Portable tests the walking tools UI. Anchor uses that
+placement as the target for a loaded pull at the rear of the truck.
+Use -InvalidGround with -Stock or -Rescue -Until Portable for an isolated
+refusal check. It cancels if no invalid ground can be observed.
 None of these modes installs a file in Steam's game folder.
 #>
 [CmdletBinding(DefaultParameterSetName='Play')]
 param(
     [Parameter(ParameterSetName='Smoke')][switch]$Check,
+    [Parameter(ParameterSetName='Survey')][switch]$Survey,
+    [Parameter(ParameterSetName='Stock',Mandatory)][switch]$Stock,
+    [Parameter(ParameterSetName='Stock')][switch]$ToolsOnly,
+    [Parameter(ParameterSetName='Stock')][Parameter(ParameterSetName='Rescue')][switch]$InvalidGround,
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
+    [Parameter(ParameterSetName='Rescue',Mandatory)][switch]$Rescue,
+    [Parameter(ParameterSetName='Rescue')][switch]$FocusedWalker,
+    [Parameter(ParameterSetName='Rescue')][ValidateSet('Host','Guest')][string]$Driver='Host',
+    [Parameter(ParameterSetName='Rescue')][ValidateSet('Clip','Pull','Portable','Drive','Anchor')][string]$Until='Pull',
     [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
 )
 $ErrorActionPreference='Stop'
+if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
+    throw 'Use -InvalidGround with -Stock or -Rescue -Until Portable.'
+}
+if ($FocusedWalker -and $Until -ne 'Pull') { throw 'Use -FocusedWalker only with -Rescue -Until Pull.' }
 if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
     throw 'Use the signed-in Windows desktop for local game tests.'
 }
 . "$PSScriptRoot/FieldFiles.ps1"
 . "$PSScriptRoot/Monitor.ps1"
-if ($Exercise -or $FocusCheck) { . "$PSScriptRoot/Proof/Exercise.ps1" }
+if ($Exercise -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
+if ($Rescue) { . "$PSScriptRoot/Proof/Rescue.ps1" }
 
 function Write-FieldProgress([string]$Line,[int]$Percent) {
     if ($ProgressState) {
@@ -33,7 +56,7 @@ function Get-RunningField([string]$Directory,$Children) {
     $was=$null
     $consecutive=0
     while ($timer.Elapsed.TotalSeconds -lt 240) {
-        if ($ProgressState.Cancelled -or [IO.File]::Exists("$Directory/stop")) { return }
+        if (${ProgressState}?['Cancelled'] -or [IO.File]::Exists("$Directory/stop")) { return }
         foreach ($side in 'Host','Guest') {
             if ($Children[$side].HasExited) { throw "$side closed before the pair was ready. Check Steam, then retry." }
         }
@@ -99,19 +122,31 @@ try {
     }
     Write-FieldProgress 'Verifying both private game copies' 14
     $base=& "$PSScriptRoot/Prepare.ps1"
-    if (!$ProgressState.Cancelled) {
+    if (!${ProgressState}?['Cancelled']) {
         Write-FieldProgress 'Backing up saves and checking slot 5' 29
         $run=New-FieldTrip $base
-        Install-FieldBuild $base
-        $mode=if ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}else{'Live'}
+        if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base }
+        $mode=if ($InvalidGround -and $Stock){'StockGround'}elseif ($InvalidGround){'RescueGround'}
+            elseif ($FocusedWalker){'FocusedRescue'}elseif ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}
+            elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
+            elseif ($Stock -and $ToolsOnly){'StockTools'}elseif ($Stock){'Stock'}else{'Live'}
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
         [IO.File]::WriteAllText("$run/watch",'active')
         [IO.File]::WriteAllText("$run/revision.txt",$sha)
-        Write-FieldProgress 'Launching Host and Guest' 37
-        foreach ($side in 'Host','Guest') { $launched[$side]=Start-FieldGame $base $run $side }
-        $initial=Get-RunningField $run $launched
+        $initial=$null
+        if ($Stock) {
+            Write-FieldProgress 'Observing the solo stock winch and tool UI on Emerald Lake' 37
+            $launched.Host=Start-FieldGame $base $run Host
+            $observation=Wait-StockRun $run $launched.Host
+            $result=[ordered]@{status='OBSERVED'; revision=$sha; plugin=$mod; loopback=$false
+                area=$observation.area; stock=$observation}
+        } else {
+            Write-FieldProgress 'Launching Host and Guest' 37
+            foreach ($side in 'Host','Guest') { $launched[$side]=Start-FieldGame $base $run $side }
+            $initial=Get-RunningField $run $launched
+        }
         if ($initial) {
             $result=[ordered]@{status='CONNECTED';revision=$sha;plugin=$mod;loopback=$true;area=$initial.area;
                 dynamicBodies=$initial.serverDynamicBodies;maxGapM=$initial.maxGapM;crew=$initial.crew;
@@ -119,13 +154,19 @@ try {
             $result|ConvertTo-Json -Compress|Set-Content -LiteralPath "$run/ready.json"
             Write-FieldProgress 'Ready on Emerald Lake. Click a window or use Alt+Tab.' 100
             if ($ProgressState) { $ProgressState.Ready=$true }
-            if ($Exercise) {
+            if ($Rescue) {
+                Write-FieldProgress "Testing a walking recovery with $Driver driving" 100
+                $result.rescue=Invoke-FieldRescue $run $Driver $Until -FocusedWalker:$FocusedWalker -InvalidGround:$InvalidGround
+            } elseif ($Exercise) {
                 Write-FieldProgress 'Testing walking, boarding, driving and the hook in both games' 100
                 $result.route=Invoke-FieldExercise $run
+            } elseif ($Survey) {
+                Write-FieldProgress 'Reading the stock winch, trees, terrain and tool inventory' 100
+                $result.survey=Get-SurveySummary (Invoke-FieldSurvey $run)
             } elseif ($FocusCheck) {
                 $result.switches=Invoke-FieldFocus $run
             } elseif (!$Check) {
-                while (!$ProgressState.Cancelled -and !$launched.Host.HasExited -and !$launched.Guest.HasExited -and
+                while (!${ProgressState}?['Cancelled'] -and !$launched.Host.HasExited -and !$launched.Guest.HasExited -and
                        ![IO.File]::Exists("$run/stop")) {
                     [IO.File]::SetLastWriteTimeUtc("$run/watch",[DateTime]::UtcNow)
                     Start-Sleep -Milliseconds 650
@@ -145,7 +186,10 @@ try {
             }
             $after=Complete-FieldTrip $run
             if ($result -and !$issue) {
-                $result.status=if ($Exercise -or $FocusCheck -or $Check){'PASS'}else{'CLOSED'}
+                $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
+                    elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
+                    elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}
+                    elseif ($Survey -or $Stock){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue){'PASS'}else{'CLOSED'}
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges
                 $result.screenSettingsRestored=$after.resolutionRestored

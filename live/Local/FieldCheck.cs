@@ -1,6 +1,9 @@
 using System;
 using System.IO;
 using HillCrew.Lab;
+using HillCrew.Host;
+using Il2Cpp;
+using UnityEngine.EventSystems;
 
 namespace HillCrew.Local;
 
@@ -9,16 +12,20 @@ namespace HillCrew.Local;
 internal sealed class FieldCheck : IDisposable
 {
     private readonly string command;
-    private readonly bool exercise;
+    private readonly bool exercise, rescue;
     private readonly Action<string> log;
     private long next, until;
     private UnityKey ctrl, key;
     private string action;
     private bool held, releasing;
 
-    public FieldCheck(string file, Action<string> log, bool exercise)
+    private readonly GroundTrial ground;
+
+    public FieldCheck(string file, Action<string> log, bool exercise, bool rescue, GroundTrial ground)
     {
         this.exercise = exercise;
+        this.rescue = rescue;
+        this.ground = ground;
         this.log = log;
         command = file;
     }
@@ -44,6 +51,12 @@ internal sealed class FieldCheck : IDisposable
         var now = Environment.TickCount64;
         try
         {
+            if (ground?.Active == true)
+            {
+                if (!allowed) throw new InvalidOperationException();
+                if (ground.Tick()) log("check probe-ground released");
+                return;
+            }
             if (key != null)
             {
                 if (!allowed) { Finish("focus or gameplay changed"); return; }
@@ -59,7 +72,13 @@ internal sealed class FieldCheck : IDisposable
                     if (ctrl != null && !ctrl.Down) { Finish("modifier not ready"); return; }
                     key.Press();
                     held = true;
-                    until = now + (action == "drive" ? 1550 : action.StartsWith("walk") ? 700 : 140);
+                    until = now + (action switch
+                    {
+                        "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" => 850,
+                        _ when action.StartsWith("walk-") => 700,
+                        _ when action.StartsWith("step-") => 190,
+                        _ => 140
+                    });
                 }
                 else if (held && now >= until)
                 {
@@ -77,25 +96,53 @@ internal sealed class FieldCheck : IDisposable
             var age = DateTime.UtcNow - stamp;
             if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
             if (!exercise && request is not ("exit" or "return")) { log("check rejected: focus test"); return; }
+            if (ground != null && request == "probe-ground")
+            {
+                action = request;
+                ground.Begin();
+                return;
+            }
+            if (request == "choose-anchor" && rescue && StockExercise.Top<StateSelectTool>() != null)
+            {
+                var obj = OverlandNetworkRunner.Instance?.LocalPlayerNetworkObject;
+                var player = obj == null || !obj.IsValid || !obj.HasInputAuthority ? null :
+                    Live.Component(obj, typeof(FusionPlayer)) as FusionPlayer;
+                var button = player == null ? null : StockExercise.ToolButton(player, obj.InputAuthority.RawEncoded);
+                if (button == null) { log("check rejected: stock item unavailable"); return; }
+                button.OnSubmit(new BaseEventData(EventSystem.current));
+                log("check choose-anchor released");
+                return;
+            }
             string field = request switch
             {
-                "drive" or "walk-forward" => "wKey",
-                "walk-back" => "sKey",
-                "walk-left" => "aKey",
-                "walk-right" => "dKey",
+                "drive" or "walk-forward" or "step-forward" => "wKey",
+                "reverse" when rescue && StockExercise.Top<StateGame>() != null =>
+                    StockExercise.Binding(GameInput.PlayerInputActions.m_Driving_Brake),
+                "walk-back" or "step-back" => "sKey",
+                "walk-left" or "step-left" => "aKey",
+                "walk-right" or "step-right" => "dKey",
                 "exit" => "eKey",
                 "return" => "homeKey",
                 "board" => "jKey",
-                "approve" => "yKey",
                 "pickup" => "gKey",
                 "cancel" => "bKey",
+                "clip" => "cKey",
+                "plant" => "pKey",
+                "confirm-anchor" when rescue && ground == null && StockExercise.Top<StatePortableWinchAnchorPositioning>() != null =>
+                    StockExercise.Binding(GameInput.PlayerInputActions.m_UI_Submit),
+                "cancel-tools" when rescue && (StockExercise.Top<StatePortableWinchAnchorPositioning>() != null ||
+                    StockExercise.Top<StateSelectTool>() != null) => StockExercise.Binding(GameInput.PlayerInputActions.m_UI_Cancel),
+                "reel" => "leftBracketKey",
+                "payout" => "rightBracketKey",
+                "stop" => "backslashKey",
+                "detach" => "xKey",
                 _ => null
             };
-            if (field == null) return;
+            if (field == null) { log("check rejected: game binding unavailable"); return; }
             action = request;
             var keyboard = UnityKey.Keyboard;
             key = new UnityKey(keyboard, field);
-            if (action != "drive" && !action.StartsWith("walk"))
+            if (action is "exit" or "return" or "board" or "pickup" or "cancel" or "clip" or "plant" or "detach")
             {
                 ctrl = new UnityKey(keyboard, "leftCtrlKey");
                 ctrl.Press();
@@ -103,7 +150,11 @@ internal sealed class FieldCheck : IDisposable
             until = now + 100;
             log("check start " + action);
         }
-        catch (Exception e) { Finish("cancelled " + e.GetBaseException().GetType().Name); }
+        catch (Exception e)
+        {
+            ground?.Dispose();
+            Finish("cancelled " + e.GetBaseException().GetType().Name);
+        }
     }
 
     private void Finish(string reason)

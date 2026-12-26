@@ -66,7 +66,7 @@ function New-FieldTrip([string]$Base) {
     $saved.run | Set-Content -LiteralPath "$run/live"
     return $run
 }
-function Install-FieldBuild([string]$Base) {
+function Install-FieldBuild([string]$Base,[switch]$Stock) {
     Assert-LabClosed
     $root=(Resolve-Path "$PSScriptRoot/../..").Path
     foreach ($name in 'Host','Guest') {
@@ -89,6 +89,8 @@ function Install-FieldBuild([string]$Base) {
             [IO.File]::Move($tmp,$dest,$true)
         }
         $settings=Get-Content -LiteralPath "$root/config/HillCrew.json" -Raw | ConvertFrom-Json
+        # Disable gameplay hooks only in the private single-player reference run.
+        $settings.Enabled= !$Stock
         $settings.Diagnostics=$true
         $settings.ShowHints=$true
         $settings.Multiplayer=$true

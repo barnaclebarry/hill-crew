@@ -72,6 +72,36 @@ internal static partial class Program
 {
     static void TransportTests()
     {
+        foreach (bool oldHost in new[] {true,false})
+        {
+            using var s = new Session(false);
+            s.Host.At(0);
+            if (!oldHost) s.Guest.At(0);
+            var inbox = (oldHost ? s.G : s.H).Inbox;
+            var receiver = oldHost ? s.Guest : s.Host;
+            var hello = inbox.Peek();
+            var current = (byte[])hello.Bytes.Clone();
+            Check(current[0] == 5 && Wire.TryDecode(current,out var packet) &&
+                packet.Value is Wire.Hello h && h.Phase == (oldHost ? Wire.Phase.Challenge : Wire.Phase.Reply),
+                "new links use the direct co-op protocol");
+            // A v4 challenge or reply has the same payload layout. Even a
+            // matching session and sequence must not negotiate that behavior.
+            hello.Bytes[0] = 4;
+            inbox.Enqueue(hello);
+            receiver.At(0);
+            Check(!s.Modules[1].HasHost && s.Guest.All<CrewState>().Length == 0 &&
+                !s.Host.All<CrewState>().Any(x => x.Player == 2) &&
+                receiver.All<(string,string)>().Single() ==
+                    ("Network","Different Hill Crew versions. Use the same build on both PCs."),
+                "v4 handshake stays disconnected with one visible mismatch notice");
+            s.Guest.Emit(new Intent(ActionKind.Board,A,1));
+            Check(!s.Guest.Last<Decision>().Accepted && !s.H.Inbox.Any(),
+                "no co-op request crosses a mixed-version link");
+            inbox.Enqueue(hello with {Bytes=current});
+            s.Step(1);
+            Check(s.Modules[1].HasHost && s.Guest.Last<CrewState>().Mode == Mode.Driving,
+                "matching protocol can connect after a mismatched packet");
+        }
         using (var s = new Session(false))
         {
             s.Host.At(0);
@@ -88,30 +118,19 @@ internal static partial class Program
             var datagram = s.H.Inbox.Peek();
             s.H.Inbox.Enqueue(datagram);
             s.Step(1);
-            Check(s.Host.All<Pending>().Length == 1 && !s.Guest.All<Pending>().Any(),"one pending despite replay");
-            s.Host.Emit(new Intent(ActionKind.Deny,A,Ref:s.Host.Last<Pending>().Id));
-            s.Step(2);
-            Check(!s.Guest.Last<Decision>().Accepted,"guest sees denial");
-            s.Guest.Emit(board);
-            s.Step(3);
-            s.Host.Emit(new Intent(ActionKind.Approve,A,Ref:s.Host.Last<Pending>().Id));
-            s.Step(4);
+            Check(s.Host.All<Decision>().Length == 1 && s.Guest.All<Decision>().Length == 1,
+                "one board decision despite replay");
             Check(s.Host.Last<CrewState>() == s.Guest.Last<CrewState>() && s.Guest.Last<CrewState>().Mode == Mode.Riding,
-                "guest sees approval");
+                "guest boards without driver input");
             s.Host.Emit(Cable);
             s.Step(5);
             Check(s.Guest.Last<WinchReadback>() == Cable,"driver readback relayed");
-            s.Guest.Emit(new Intent(ActionKind.RequestControl,A,Cable:7));
-            s.Step(6);
-            s.Host.Emit(new Intent(ActionKind.Approve,A,Ref:s.Host.Last<Pending>().Id));
-            s.Step(7);
-            var grant = s.Guest.Last<Control>();
-            var pull = new Intent(ActionKind.ReelIn,A,Ref:grant.Grant,Cable:7);
+            var pull = new Intent(ActionKind.ReelIn,A,Cable:7);
             s.Guest.Emit(pull);
             s.Step(1000);
             Check(s.Host.Last<DriveWinch>().ExpiresLocalMs == 1400 && !s.Guest.All<DriveWinch>().Any(),
                 "host motor local clock, only owner receives pulse");
-            s.Guest.Emit(pull);
+            s.Guest.Emit(pull with { Ref = s.Guest.Last<Control>().Grant });
             s.Step(1400);
             Check(s.Host.Last<DriveWinch>().Direction == Direction.Neutral && s.Guest.Last<Control>().Grant == 0,
                 "expiry before stale queued refresh");
@@ -124,28 +143,22 @@ internal static partial class Program
             Check(s.Host.Last<WinchReadback>() == cable,"guest driver readback relayed to host");
             s.Host.Emit(new Intent(ActionKind.Board,B,1));
             s.Step(2);
-            s.Guest.Emit(new Intent(ActionKind.Approve,B,Ref:s.Guest.Last<Pending>().Id));
-            s.Step(3);
-            Check(s.Host.Last<CrewState>().Mode == Mode.Riding,"guest driver accepts host rider");
-            s.Host.Emit(new Intent(ActionKind.RequestControl,B,Cable:7));
-            s.Step(4);
-            s.Guest.Emit(new Intent(ActionKind.Approve,B,Ref:s.Guest.Last<Pending>().Id));
-            s.Step(5);
-            var pull = new Intent(ActionKind.PayOut,B,Ref:s.Host.Last<Control>().Grant,Cable:7);
+            Check(s.Host.Last<CrewState>().Mode == Mode.Riding,"host directly boards the guest's truck");
+            var pull = new Intent(ActionKind.PayOut,B,Cable:7);
             s.Host.At(1000);
             s.Host.Emit(pull);
             s.Step(1000);
             Check(s.Guest.Last<DriveWinch>().ExpiresLocalMs == 71400 && !s.Host.All<DriveWinch>().Any(),
                 "guest motor uses local clock");
             s.Host.At(1100);
-            s.Host.Emit(pull);
+            s.Host.Emit(pull with { Ref = s.Host.Last<Control>().Grant });
             // Driver stalls while a valid refresh waits in the inbox.
             s.Guest.At(71400);
             Check(s.Guest.Last<DriveWinch>().Direction == Direction.Neutral &&
                 s.Guest.Last<Control>().Grant == 0,"delayed refresh cannot rearm expired local motor");
             s.Host.At(1200);
-            Check(s.Host.Last<Control>().Grant == 0,"driver expiry clears authority grant");
+            Check(s.Host.Last<Control>().Grant == 0,"driver expiry clears the host stroke");
         }
-        Console.WriteLine("Two-peer transport: deny, approve, duplicate, expiry and reversed driver PASS");
+        Console.WriteLine("Two-peer direct boarding, duplicate, expiry and reversed driver PASS");
     }
 }

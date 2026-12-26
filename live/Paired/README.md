@@ -41,9 +41,9 @@ Stage requires the native operator's `-Paired` support. It enables multiplayer w
 ## Manual trip
 
 1. Both people launch normally, select **unused disposable profiles** and manually join each other in a private session. Stop if either tester withdraws consent. Park both trucks near a reachable tree.
-2. The guest exits with **Ctrl+E**, walks at least 2 m and requests the driver's passenger door with **Ctrl+J**. The driver declines with **Ctrl+N**. Wait a second, request again and approve with **Ctrl+Y**. Verify passenger controls stay gated while the driver travels at least 5 m.
-3. Stop and dismount. The guest uses **Ctrl+G** to take a hook, **Ctrl+B** to cancel, then takes it again and walks to the tree. Clip with **Ctrl+C**. The driver approves if prompted. Check the cable on both screens.
-4. The guest requests control with **Ctrl+R**. The driver approves. Hold **[** until the rope shortens, release and wait a second. Hold **]** until it lengthens, release and wait again. Detach with **Ctrl+X**. The guest uses **Ctrl+Home** to recover the original vehicle. See [controls](../../QUICKSTART.md).
+2. The guest exits with **Ctrl+E**, walks at least 2 m and boards an empty passenger seat at the driver's truck with **Ctrl+J**. Confirm both screens show the passenger immediately. Check passenger controls stay gated while the driver travels at least 5 m.
+3. Stop near a tree and dismount with **Ctrl+E**. The guest uses **Ctrl+G** to take the driver's hook, **Ctrl+B** to cancel, then takes it again and walks to a reachable tree. Clip with **Ctrl+C**. Check the cable and its endpoints on both screens. Boarding and clipping should require no driver input.
+4. The guest holds **[** until the rope shortens, releases and waits a second. Hold **]** until it lengthens, release and wait again. Check the motor stops on release. Start another movement and have the driver press `\` to stop it. Check the driver retains steering throughout. Detach with **Ctrl+X**. The guest uses **Ctrl+Home** to recover the original vehicle. See [controls](../../QUICKSTART.md).
 
 ## Restore and score separately
 

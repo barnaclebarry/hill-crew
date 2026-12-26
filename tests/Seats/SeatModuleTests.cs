@@ -72,18 +72,12 @@ internal static partial class Spec
             guest.Press(ActionKind.Board);
             Check(guest.Out.Single() == new Intent(ActionKind.Board, T1, 1), "One board per press");
             var ask = new Request(3, 2, 11, guest.Out.Single());
-            host.Bus.Emit(new Pending(1, ask));
-            host.Press(ActionKind.Deny);
-            Check(host.Out.Single() == new Intent(ActionKind.Deny, T1, Ref: 1), "Deny exact invitation");
-            guest.Bus.Emit(new Decision(ask, false, "Driver declined"));
-            Check(guest.Log.Contains("Driver declined") && Equals(port.Target, camera), "No speculative boarding");
+            guest.Bus.Emit(new Decision(ask, false, "Passenger seat unavailable"));
+            Check(guest.Log.Contains("Passenger seat unavailable") && Equals(port.Target, camera), "A filled seat preserves the walker");
             guest.Press(ActionKind.Board);
             var retry = ask with { Sequence = 12 };
-            host.Bus.Emit(new Pending(2, retry));
-            host.Press(ActionKind.Approve);
-            Check(host.Out.Count == 2 && host.Out.Last() == new Intent(ActionKind.Approve, T1, Ref: 2),
-                "Approve fresh request");
             Both(new Decision(retry, true, ""));
+            Check(host.Out.Count == 0 && guest.Out.Count == 2, "Only the passenger presses a key");
             Check(Equals(port.Target, camera), "Wait for authoritative seat");
             Both(Ride);
             Both(Ride);
@@ -138,37 +132,38 @@ internal static partial class Spec
     private static void Requests()
     {
         using var host = new Peer(1);
-        var prompt = new Pending(5, new Request(3, 2, 1, new Intent(ActionKind.RequestControl, T1, Cable: 42)));
-        host.Bus.Emit(prompt with { Request = prompt.Request with { Epoch = 2 } });
-        host.Bus.Emit(prompt with { Request = prompt.Request with { Intent = new Intent(ActionKind.Board, T2, 1) } });
-        Check(host.Module.Prompt == null, "Ignore stale and misdirected prompts");
-        host.Bus.Emit(prompt);
-        host.Tick(9999);
-        Check(host.Module.Prompt == prompt, "Winch approval supported");
-        host.Tick(10000);
-        host.Bus.Emit(prompt);
-        host.Press(ActionKind.Approve);
-        Check(host.Out.Count == 0 && host.Module.Prompt == null, "Expired and replayed invitation suppressed");
-        host.Bus.Emit(prompt with { Id = 6 });
-        host.Press(ActionKind.Approve);
-        host.Press(ActionKind.Approve);
-        Check(host.Out.Single() == new Intent(ActionKind.Approve, T1, Ref: 6), "Single control response");
-        host.Bus.Emit(new Pending(7, new Request(3, 2, 2, new Intent(ActionKind.Plant, T1))));
-        host.Press(ActionKind.Deny);
-        Check(host.Out.Last() == new Intent(ActionKind.Deny, T1, Ref: 7), "Driver can deny portable anchor");
-        var clip = new Request(3, 2, 3, new Intent(ActionKind.Clip, T1,
-            Target: new Target(1, TargetKind.Tree, new(2, 0, 5))));
-        host.Bus.Emit(new Pending(8, clip));
-        Check(host.Module.Prompt?.Request == clip, "Driver sees another walker's tree clip request");
-        host.Press(ActionKind.Approve);
-        host.Bus.Emit(new Pending(8, clip));
-        host.Press(ActionKind.Approve);
-        Check(host.Out.Count == 3 && host.Out.Last() == new Intent(ActionKind.Approve, T1, Ref: 8),
-            "Approve only the original clip once");
-        host.Bus.Emit(new Pending(9, clip with { Sequence = 4 }));
-        host.Bus.Restart(new Frame(4, 1, true, 0, .02f), "Scene changed");
-        host.Press(ActionKind.Approve);
-        Check(host.Module.Prompt == null && host.Out.Count == 3, "Reset cancels pending clip consent");
+        foreach (var kind in new[]{ ActionKind.Board, ActionKind.Clip, ActionKind.Plant, ActionKind.RequestControl })
+        {
+            var old = new Pending(5, new Request(3,2,1,new Intent(kind, T1)));
+            host.Bus.Emit(old);
+            host.Press(ActionKind.Approve);
+            host.Press(ActionKind.Deny);
+            host.Tick(1);
+            Check(host.Out.Count == 0 && !host.Module.SuppressDriving,
+                $"Retired invitation and buttons are inert for {kind}");
+        }
+        using (var parked = new Peer(2))
+        {
+            parked.Bus.Emit(Walk);
+            parked.Bus.Emit(new CrewState(1,Mode.Walking,T1,T1,-1,default));
+            parked.Press(ActionKind.Board);
+            Check(parked.Out.Single() == new Intent(ActionKind.Board,T1,1), "Board a parked truck while driver is out");
+        }
+
+        using (var between = new Peer(2))
+        {
+            between.Bus.Emit(Walk with { Position = new(1.15f, 0, .25f) });
+            between.Bus.Emit(Truck2 with { Position = new(3.1f, 0, 0) });
+            between.Bus.Emit(Truck1 with { SpeedMps = .8f });
+            between.Press(ActionKind.Board);
+            between.Bus.Emit(Truck1);
+            between.Bus.Emit(Ride with { Player = 3, Home = new Truck(103, 1) });
+            between.Press(ActionKind.Board);
+            Check(between.Out.Count == 0, "A moving or occupied door cannot redirect a walker into the other truck");
+            between.Bus.Emit(new LocalPose(new Pose(2, new(2f, 0, .25f), 0, 0, false)));
+            between.Press(ActionKind.Board);
+            Check(between.Out.Single() == new Intent(ActionKind.Board, T2, 0), "Step to the other door and board it directly");
+        }
 
         using var guest = new Peer(2, new Visual());
         guest.Bus.Emit(Walk);

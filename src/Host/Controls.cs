@@ -17,10 +17,9 @@ public sealed class CrewSettings
     public Dictionary<string, string> Keys { get; set; } = new()
     {
         ["Exit"] = "Ctrl+E", ["Board"] = "Ctrl+J", ["ReturnHome"] = "Ctrl+Home",
-        ["Approve"] = "Ctrl+Y", ["Deny"] = "Ctrl+N",
         ["TakeHook"] = "Ctrl+G", ["CancelHook"] = "Ctrl+B", ["Clip"] = "Ctrl+C", ["Plant"] = "Ctrl+P",
-        ["RequestControl"] = "Ctrl+R", ["ReelIn"] = "[", ["PayOut"] = "]", ["Stop"] = "\\",
-        ["Detach"] = "Ctrl+X", ["Revoke"] = "Ctrl+V"
+        ["ReelIn"] = "[", ["PayOut"] = "]", ["Stop"] = "\\",
+        ["Detach"] = "Ctrl+X"
     };
 
     public static CrewSettings Parse(string json)
@@ -31,6 +30,10 @@ public sealed class CrewSettings
         }) ?? throw new InvalidDataException("Empty HillCrew settings.");
         var defaults = new CrewSettings().Keys;
         if (settings.Keys == null) throw new InvalidDataException("Missing Keys.");
+        // Ignore retired actions in an existing user map, including keys that
+        // now duplicate a live binding. Keep all other validation strict.
+        foreach (var action in new[] { "Approve", "Deny", "RequestControl", "Revoke" })
+            settings.Keys.Remove(action);
         // In 0.2.1, boarding also opened the stock Feedback screen. Upgrade
         // that exact old layout in memory. Never rewrite the player's file.
         bool inheritedBoard = !settings.Keys.ContainsKey("Board") ||
@@ -80,7 +83,7 @@ public sealed class ControlRouter
     {
         this.send = send;
         this.toggle = toggle;
-        bindings = Enum.GetValues<ActionKind>().Select(a => Resolve(a, settings.Keys[a.ToString()]))
+        bindings = settings.Keys.Select(pair => Resolve(Enum.Parse<ActionKind>(pair.Key), pair.Value))
             .Append(Resolve(null, settings.Help)).ToArray();
         if (bindings.Select(v => v.Key).Distinct().Count() != bindings.Length)
             throw new InvalidDataException("Use distinct base keys for Hill Crew actions and help.");
@@ -166,17 +169,27 @@ internal sealed class UnityKeys
         return ModeName == "Driving" || (usingOrbit && ModeName == "UIWithCameraZoomAndOrbit");
     }
 
-    internal bool IsGameplay(bool usingOrbit) =>
-        CurrentMap(usingOrbit) is string name && (name == "Driving" || (usingOrbit && name == "UIWithCameraZoomAndOrbit"));
+    // Only GameSession's verified local peer path calls this. A client that
+    // already had focus adds one blur map over Driving when windows switch.
+    // Keep real input disabled and reject pauses, tools and unknown overlays.
+    internal bool IsGameplay(bool usingOrbit)
+    {
+        object maps = Live.Call(gameInput, "GetActiveMaps");
+        string name = ReadMap(maps, usingOrbit);
+        if (name == "Driving" || (usingOrbit && name == "UIWithCameraZoomAndOrbit")) return true;
+        return !usingOrbit && name == "GameHasNoFocus" && Live.Get(maps, "Length") is 2 or 2L &&
+            MapAt(maps, 1)?.ToString() == "Driving";
+    }
 
-    private string CurrentMap(bool usingOrbit)
+    private static object MapAt(object maps, int index) => maps is Array values ? values.GetValue(index) :
+        Live.Call(maps, "get_Item", index) ?? Live.Call(maps, "get_Item", (long)index);
+
+    private string CurrentMap(bool usingOrbit) => ReadMap(Live.Call(gameInput, "GetActiveMaps"), usingOrbit);
+
+    private string ReadMap(object maps, bool usingOrbit)
     {
         // A pause menu can sit above our orbit map. Prefer the top active map over membership.
-        object maps = Live.Call(gameInput, "GetActiveMaps");
-        object mode = null;
-        if (Live.Get(maps, "Length") is > 0 or > 0L)
-            mode = maps is Array values ? values.GetValue(0) :
-                Live.Call(maps, "get_Item", 0) ?? Live.Call(maps, "get_Item", 0L);
+        object mode = Live.Get(maps, "Length") is > 0 or > 0L ? MapAt(maps, 0) : null;
         mode ??= Live.Get(gameInput, "CurrentMap");
         if (mode != null && !mode.GetType().IsEnum)
             mode = Live.Get(mode, "HasValue") is false ? null : Live.Get(mode, "Value") ?? Live.Get(mode, "value");

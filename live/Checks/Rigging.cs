@@ -1,4 +1,6 @@
-#nullable enable
+// The projected UnityEngine.CoreModule contains a non-CLR NullableAttribute.
+// This file is also compiled into the field lab against those generated bindings.
+#nullable disable
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -16,12 +18,12 @@ public sealed class Rigging : ILiveCheck
     // Read only Hill Crew's own cached driver state. Never dereference a native object.
     private static class Driver
     {
-        private static readonly FieldInfo? rigs = typeof(WinchModule).GetField("rigs", BindingFlags.NonPublic | BindingFlags.Instance);
-        private static readonly Type? rig = typeof(WinchModule).GetNestedType("Rig", BindingFlags.NonPublic);
-        private static readonly FieldInfo? motor = rig?.GetField("Motor");
-        private static readonly FieldInfo? missing = rig?.GetField("Missing");
-        private static readonly FieldInfo? published = rig?.GetField("LastPublished");
-        private static readonly FieldInfo? awaiting = rig?.GetField("Awaiting");
+        private static readonly FieldInfo rigs = typeof(WinchModule).GetField("rigs", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly Type rig = typeof(WinchModule).GetNestedType("Rig", BindingFlags.NonPublic);
+        private static readonly FieldInfo motor = rig?.GetField("Motor");
+        private static readonly FieldInfo missing = rig?.GetField("Missing");
+        private static readonly FieldInfo published = rig?.GetField("LastPublished");
+        private static readonly FieldInfo awaiting = rig?.GetField("Awaiting");
 
         public static Snapshot? Read(WinchModule module, Truck truck)
         {
@@ -47,11 +49,10 @@ public sealed class Rigging : ILiveCheck
     private Target? held;
     private Truck carrying;
     private bool cancelPressed;
-    private (Request Request, long At, bool Consented)? issued;
-    private Pending? consent;
-    private bool approved;
+    private (Request Request, long At)? issued;
+    private bool prompted;
     private Control grant;
-    private Movement? moving;
+    private Movement moving;
 
     private sealed class Movement
     {
@@ -62,8 +63,7 @@ public sealed class Rigging : ILiveCheck
         public float StartLength;
         public bool Moved;
         public bool KeyUp;
-        public bool Override;
-        public Rest? Hold;
+        public Rest Hold;
         public int? OverdueSample;
     }
 
@@ -72,12 +72,13 @@ public sealed class Rigging : ILiveCheck
         public int Sample;
         public float Length;
         public long Start, StableSince;
-        public bool Retired, StopAccepted, RevokeAccepted;
+        public bool Retired, StopAccepted;
     }
 
     public void Bind(GameSession session, ICrew bus, Action<string, bool, string> report) =>
         Observe(bus, session.Host.Module<HookModule>(), session.Host.Module<WinchModule>(),
-            () => session.MotorBound && !session.Paused ? session.Samples : null, report);
+            () => session.MotorBound && (!session.Paused || Live.Get(session, "relaying") is true)
+                    ? session.Samples : null, report);
 
     internal void Observe(ICrew crew, HookModule hooksModule, WinchModule winchModule,
         Func<int?> freshSamples, Action<string, bool, string> output)
@@ -94,12 +95,15 @@ public sealed class Rigging : ILiveCheck
         {
             Lost(l.Home);
             if (issued?.Request.Sender == l.Player) issued = null;
-            if (consent?.Request.Sender == l.Player) consent = null;
             hooks.Remove(l.Player);
             hookSequence.Remove(l.Player);
         }));
         subscriptions.Add(bus.On<Input>(InputEdge));
-        subscriptions.Add(bus.On<Pending>(Prompt));
+        subscriptions.Add(bus.On<Pending>(p =>
+        {
+            if (p.Request.Epoch == bus.Current.Epoch && p.Request.Intent.Truck == owner)
+                prompted = true;
+        }));
         subscriptions.Add(bus.On<Control>(ControlChanged));
         subscriptions.Add(bus.On<DriveWinch>(Drive));
         subscriptions.Add(bus.On<Decision>(Decided));
@@ -130,8 +134,7 @@ public sealed class Rigging : ILiveCheck
         owner = default;
         hooks.Clear();
         issued = null;
-        consent = null;
-        approved = false;
+        prompted = false;
         grant = default;
         moving = null;
     }
@@ -147,45 +150,16 @@ public sealed class Rigging : ILiveCheck
     {
         if (input is { Kind: ActionKind.CancelHook, Held: true } && held.HasValue) cancelPressed = true;
         if (moving is not { Hold: null } run) return;
-        if (input is { Kind: ActionKind.Revoke, Held: true }) run.Override = true;
         if (run.Grant.Operator == bus.Current.Me && !input.Held &&
             input.Kind == (run.Direction == Direction.In ? ActionKind.ReelIn : ActionKind.PayOut)) run.KeyUp = true;
-    }
-
-    private void Prompt(Pending pending)
-    {
-        var r = pending.Request;
-        var i = r.Intent;
-        if (pending.Id == 0 || r.Epoch != bus.Current.Epoch || r.Sender == bus.Current.Me ||
-            i.Truck != owner || i.Kind is not (ActionKind.RequestControl or ActionKind.Clip) ||
-            (i.Kind == ActionKind.RequestControl && i.Cable == 0) ||
-            Driver.Read(winch,owner)?.Cable.Cable != i.Cable) return;
-        consent = pending;
-        approved = false;
     }
 
     private void MotorDecision(Request r, bool accepted)
     {
         var i = r.Intent;
-        if (consent is { } p)
-        {
-            if (i.Kind is ActionKind.Approve or ActionKind.Deny && i.Ref == p.Id && r.Sender == bus.Current.Me)
-            {
-                approved = accepted && i.Kind == ActionKind.Approve;
-                if (!approved) consent = null;
-            }
-            else if (p.Request == r)
-            {
-                if (i.Kind == ActionKind.RequestControl && approved && accepted && grant.Grant != 0 && grant.Operator == r.Sender &&
-                    grant.Cable == i.Cable && Driver.Read(winch,owner)?.Grant == grant)
-                    Mark("rig-driver-consent", "Remote request, driver approval and matching active cable grant");
-                consent = null;
-            }
-        }
         if (!accepted || moving is not { Hold: { } hold } run ||
             i.Ref != run.Grant.Grant || i.Cable != run.Grant.Cable) return;
         if (i.Kind == ActionKind.Stop && r.Sender == run.Grant.Operator) hold.StopAccepted = true;
-        if (i.Kind == ActionKind.Revoke && r.Sender == bus.Current.Me) hold.RevokeAccepted = true;
     }
 
     private void ControlChanged(Control value)
@@ -233,7 +207,6 @@ public sealed class Rigging : ILiveCheck
     private void CheckLength(Snapshot state)
     {
         if (grant.Cable != state.Cable.Cable) grant = default;
-        if (consent is { } p && p.Request.Intent.Cable != state.Cable.Cable) consent = null;
         if (moving is not { } run) return;
         if (state.Cable.Cable != run.Grant.Cable) { moving = null; return; }
         if (run.Hold is { } hold)
@@ -252,6 +225,8 @@ public sealed class Rigging : ILiveCheck
         float metres = (state.Cable.LengthM - run.StartLength) * (reel ? -1 : 1);
         if (metres < .02f) return;
         run.Moved = true;
+        if (!prompted && run.Grant.Operator > 0 && run.Grant.Operator != bus.Current.Me)
+            Mark("rig-remote-control", "Remote operator moved the same cable under a fresh driver sample");
         Mark(reel ? "rig-reel-in" : "rig-pay-out",
             FormattableString.Invariant($"Fresh driver sample and {(reel ? "shorter" : "longer")} cable by {metres:G4} m"));
     }
@@ -273,16 +248,14 @@ public sealed class Rigging : ILiveCheck
         if (sample <= hold.Sample || now - hold.StableSince < 250) return;
         if (hold.Retired && state.Grant.Grant == 0)
         {
-            if (run.Override && hold.RevokeAccepted)
-                Mark("rig-revoke", "Driver revoke accepted, grant retired, neutral with cable retained");
-            else if (!run.Override && !hold.StopAccepted && hold.Start >= run.Deadline &&
+            if (hold.StopAccepted)
+            {
+                Mark("rig-stop", "Accepted stop retired the operation and held cable length for 250 ms");
+                if (run.KeyUp) Mark("rig-key-release", "Local direction key up followed by confirmed stop without detaching");
+            }
+            else if (hold.Start >= run.Deadline &&
                 hold.Start - run.Deadline <= WinchMotor.RefreshMs)
                 Mark("rig-timeout", $"Grant retired and neutral {hold.Start - run.Deadline} ms after local deadline");
-        }
-        else if (hold.StopAccepted && state.Grant == run.Grant)
-        {
-            Mark("rig-stop", "Stop accepted, neutral and stable length for 250 ms on same grant");
-            if (run.KeyUp) Mark("rig-key-release", "Local direction key up followed by confirmed stop without detaching");
         }
     }
 
@@ -291,7 +264,6 @@ public sealed class Rigging : ILiveCheck
         var r = decision.Request;
         var i = r.Intent;
         if (r.Epoch != bus.Current.Epoch || r.Sequence == 0 || i.Truck.Generation == 0) return;
-        bool consented = approved && consent?.Request == r;
         if (i.Truck == owner) MotorDecision(r, decision.Accepted);
         if (i.Kind is ActionKind.TakeHook or ActionKind.Clip or ActionKind.CancelHook)
         {
@@ -310,7 +282,7 @@ public sealed class Rigging : ILiveCheck
                     carrying = i.Truck;
                     held = i.Target;
                     cancelPressed = false;
-                    Mark("rig-pickup", "Approved pickup and matching hand-to-socket preview");
+                    Mark("rig-pickup", "Accepted pickup and matching hand-to-socket preview");
                 }
                 break;
             case ActionKind.CancelHook:
@@ -320,7 +292,7 @@ public sealed class Rigging : ILiveCheck
                 if (local && i.Truck == carrying)
                 {
                     if (cancelPressed && held.HasValue && lines.Preview == null)
-                        Mark("rig-cancel", "Manual cancel approved and carried preview cleared");
+                        Mark("rig-cancel", "Manual cancel accepted and carried preview cleared");
                     ClearHand();
                 }
                 break;
@@ -328,11 +300,11 @@ public sealed class Rigging : ILiveCheck
                 hooks.TryGetValue(r.Sender, out var from) && from.Socket == i.Target.Socket &&
                 (i.Target is { Kind: TargetKind.Tree, ObjectId: 0 } or { Kind: TargetKind.Portable, ObjectId: > 0 }):
                 if (Driver.Read(winch, owner) is { Awaiting: ActionKind.Clip, Cable.Attached: false })
-                    issued ??= (r, bus.Current.NowMs, consented);
+                    issued ??= (r, bus.Current.NowMs);
                 break;
             case ActionKind.Detach when i.Truck == owner && i.Cable != 0:
                 if (Driver.Read(winch, owner) is { Awaiting: ActionKind.Detach } state && state.Cable.Cable == i.Cable)
-                    issued ??= (r, bus.Current.NowMs, false);
+                    issued ??= (r, bus.Current.NowMs);
                 break;
         }
     }
@@ -351,8 +323,8 @@ public sealed class Rigging : ILiveCheck
         {
             string id = action.Target.Kind == TargetKind.Portable ? "rig-clip-portable" : "rig-clip-tree";
             Mark(id, $"Selected matching hook and observed new cable in {lag} ms");
-            if (pending.Consented)
-                Mark("rig-clip-consent", "Remote clip request, driver approval and new cable readback");
+            if (!prompted && pending.Request.Sender != bus.Current.Me)
+                Mark("rig-clip-direct", "Remote clip matched a carried socket and new driver cable without a prompt");
             issued = null;
         }
         else if (action.Kind == ActionKind.Detach && value.Cable != action.Cable)

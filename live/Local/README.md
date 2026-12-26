@@ -5,9 +5,11 @@
 | To try | What to do |
 |---|---|
 | Switch drivers | Click the **Host** window on the left or the **Guest** window on the right. Alt+Tab also works. Only the selected player should take input. |
-| Get in together | With both trucks stopped, press **Ctrl+E** as Guest. Walk with **WASD** to the Host truck's front passenger door. Press **Ctrl+J**, switch to Host and press **Ctrl+Y** while the prompt is up. |
+| Get in together | With both trucks stopped, press **Ctrl+E** as Guest. Walk with **WASD** to the Host truck's front passenger door. Press **Ctrl+J** to get in, then switch to Host to drive. |
 | Take a ride | Drive as Host. The Guest should ride in the front passenger seat. Stop before exiting. |
-| Handle a hook | On foot, press **Ctrl+G** to pick up an available hook and **Ctrl+B** to cancel. See the [controls](../../QUICKSTART.md) for attachment and approval. |
+| Handle a hook | On foot, press **Ctrl+G** to pick up an available hook and **Ctrl+B** to cancel. See the [controls](../../QUICKSTART.md) for attachment, placement and manual operation. |
+| Set an anchor | Press **Ctrl+P** on foot to choose the equipped portable tool. Follow the game's preview to confirm or cancel. |
+| Recover a truck | Take its hook to a clear tree or placed anchor. Press **Ctrl+C** and check the driver's number by the cable length. Hold **[** to reel or **]** to pay out. Release to hold. **Ctrl+X** detaches. |
 | Recover | **Ctrl+Home** returns to your own truck when safe. **F9** shows the current controls. |
 | Finish | Close either game window. Allow both to quit before starting Steam play or another local session. The launcher restores the original screen settings and checks the files. |
 
@@ -35,12 +37,18 @@ Run one at a time with the game closed. These are optional, local, interactive-d
 |---|---|
 | `./live/Local/Start.ps1 -Check` | Verify two distinct game processes, one loopback host, the correct map, nearby trucks, both drivers, the Hill Crew handshake, outgoing input and HUD. Close and verify cleanup. |
 | `./live/Local/Start.ps1 -FocusCheck` | Select Guest, wait for the exit and return, then select Host when prompted. In-process Unity key presses use the normal focus checks. The other window must pause its controls and stay seated. |
-| `./live/Local/Start.ps1 -Exercise` | Run the cabin route unattended. Check walking, seat consent, passenger input isolation, driver and passenger motion, hook pickup and cancellation, return and independent Guest driving. Verify both copies agree. |
+| `./live/Local/Start.ps1 -Exercise` | Run the cabin route unattended. Check walking, direct boarding, passenger input isolation, driver and passenger motion, hook pickup and cancellation, return and independent Guest driving. Verify both copies agree. |
+| `./live/Local/Start.ps1 -Stock` | Observe the solo game with Hill Crew gameplay disabled. Trace a tree and the stock Tools UI. Add `-ToolsOnly` to observe attachment to the newly placed anchor. |
+| `./live/Local/Start.ps1 -Rescue -Driver Host -Until Drive` | Walk to a front socket, clip a native tree, compare a pull against parked drift, pay out, detach, board and drive. Use `-Driver Guest` to reverse roles. `-Until Clip` and `-Until Pull` stop earlier. |
+| `./live/Local/Start.ps1 -Rescue -Driver Guest -Until Anchor` | Cancel and place a portable anchor via stock Tools. Verify exactly one charge, both registries and the exhausted item. Clip the rear hook to that body and repeat the pull. `-Until Portable` ends after the inventory check. |
+| `./live/Local/Start.ps1 -Rescue -Driver Host -Until Pull -FocusedWalker` | When prompted, click Guest and leave it focused. The background driver must relay the physical stroke while its local controls stay paused. |
 | `./live/Local/Start.ps1` | Manual play from a clean checkout. Check the final JSON for `CLOSED`. It earns no scripted route result. |
 
-To verify a release candidate, `./tools/Test-Candidate.ps1 -RunLab -RunField -Json` runs offline CI, the Docker Duo fixture and the signed-in game route concurrently. The command checks that all three used the same mod and prints a one-line summary. If resources are limited, run the standalone checks separately.
+To verify a release candidate, `./tools/Test-Candidate.ps1 -RunLab -RunField -Json` runs offline CI, the Docker Duo fixture and the signed-in game route concurrently. The command checks that all three used the same mod and prints a one-line summary. For the full release check, use `./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json`. It adds four recoveries with both drivers and both anchor types. Each test uses fresh game state and the same plugin digest.
 
-The unattended route uses fixed, short-lived Unity input events in the two game processes and explicitly permits background input **only** during that route. It sends no desktop keys. The focus test accepts only exit and return in the active game. Manual play has no input command reader. A focus check exercises selection and game input handling. A hardware keyboard or controller still needs its own playtest.
+In a second terminal in **the same checkout**, use `./tools/Parallel/Read-Field.ps1` to see progress. Add `-Json` for a compact handoff or `-Candidate <id>` to read a particular attempt. The reader shows the last observed checkpoint for a pending route. A silently interrupted run can stay pending. Recorded rows describe the files already captured. The complete release gate also requires the fresh CI, lab and package results from `Test-Candidate.ps1`.
+
+The automated routes send short-lived Unity input events inside each game. Ordinary unattended exercises temporarily permit background input. The interactive foreground tests preserve the normal input checks. No route sends desktop keys. The focus test accepts only exit and return in the active game. It also checks that the inactive driver is ready to relay a peer's command while its local keys are paused. Use `-Rescue -Driver Host -Until Pull -FocusedWalker` to verify a real pull, payout and detach with Guest in front. Switch the driver to `Guest` to verify the other direction. Try both starting in the background and switching away after driving. The stock game uses different input maps in those two cases. Manual play has no input command reader. A focus check exercises selection and game input handling. A hardware keyboard or controller still needs its own playtest.
 
 ## Data boundaries and recovery
 
@@ -50,4 +58,4 @@ The unattended route uses fixed, short-lived Unity input events in the two game 
 - The desktop shortcut rechecks game code, the Steam library, the plugin hashes and changed bulk assets. Use `./live/Local/Prepare.ps1 -Full` from the source checkout for a full verification. After a game update, validate a new capture before claiming results for the new build.
 - The release installer is for regular play. It excludes the local launcher and test DLL from the player package. No game files, local profiles, generated game references or raw run logs belong in a public release.
 
-A local pass does not establish Steam matchmaking, two-PC replication, long-distance streaming, loaded cable forces or anchor placement. Follow the [field checklist](../../sprint/PLAYTEST.md) for those checks.
+Only a measured recovery run earns credit for cable forces or placement. Steam matchmaking, two separate PCs and long-distance streaming require further playtests. Follow the [field checklist](../../sprint/PLAYTEST.md) for those checks.

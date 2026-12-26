@@ -53,16 +53,9 @@ public sealed class PeopleCheck : ILiveCheck
     private Vec start, previous;
     private long first, latest = -1;
     private int steps;
-    private sealed class Invitation
-    {
-        public Pending Pending;
-        public long At, Pressed, AcceptedAt;
-        public ActionKind? Button;
-        public Intent? Reply;
-        public bool Acknowledged, Granted;
-    }
-    private Invitation? invitation;
-    private uint lastPrompt;
+    private readonly Dictionary<int, uint> boardSequence = new();
+    private (int Guest, Truck Truck, long At)? boardDecision;
+    private (int Guest, Truck Truck, long At)? boardTransition;
     private bool boarded;
     private int baselineSamples, followFrames;
     private long followAt = -1, followStart;
@@ -89,7 +82,9 @@ public sealed class PeopleCheck : ILiveCheck
         Listen<LocalPose>(p => { Fresh(); if (p.Value.Player == me) pose = p.Value; });
         Listen<MemberLeft>(m =>
         {
-            if (invitation?.Pending.Request.Sender == m.Player) invitation = null;
+            if (boardDecision?.Guest == m.Player) boardDecision = null;
+            if (boardTransition?.Guest == m.Player) boardTransition = null;
+            boardSequence.Remove(m.Player);
             if (actors.TryGetValue(m.Player, out var s) && s.Home == m.Home)
             {
                 actors.Remove(m.Player);
@@ -97,7 +92,6 @@ public sealed class PeopleCheck : ILiveCheck
             }
         });
         Listen<TruckLost>(lost => trucks.Remove(lost.Truck));
-        Listen<Pending>(Prompt);
         Listen<Input>(Press);
         Listen<ExitCheck>(Safety);
         Listen<Intent>(Sent);
@@ -138,14 +132,21 @@ public sealed class PeopleCheck : ILiveCheck
         actors[s.Player] = s;
         if (!changed) return;
         hands.Remove(s.Player);
-        if (s.Player != me) return;
+        if (s.Player != me)
+        {
+            if (boardTransition?.Guest == s.Player) boardTransition = null;
+            if (prior.Player == s.Player && prior.Home == s.Home && prior.Mode != Mode.Riding &&
+                s.Mode == Mode.Riding && Self(out var driver) && s.Current == driver.Home)
+                boardTransition = (s.Player,s.Current,Now);
+            return;
+        }
         pose = null;
         latest = -1;
         bodyMismatch = 0;
         away = false;
         boarded = false;
         followAt = -1;
-        if (s.Mode != Mode.Driving) invitation = null;
+        if (s.Mode != Mode.Driving) { boardDecision = null; boardTransition = null; }
         if (attempt is { } a)
         {
             if (a.Safety is { Safe: false } && Now - a.At <= 1000 && s.Mode == Mode.Walking &&
@@ -160,11 +161,6 @@ public sealed class PeopleCheck : ILiveCheck
     private void Press(Input input)
     {
         if (!input.Held || session.Paused || !Self(out var s)) return;
-        if (input.Kind is ActionKind.Approve or ActionKind.Deny && invitation is { Reply: null } prompt)
-        {
-            prompt.Pressed = Now;
-            prompt.Button = input.Kind;
-        }
         if ((input.Kind == ActionKind.Exit && s.Mode != Mode.Walking) ||
             (input.Kind == ActionKind.ReturnHome && s.Mode != Mode.Driving) ||
             (input.Kind == ActionKind.Board && s.Mode != Mode.Riding))
@@ -180,9 +176,6 @@ public sealed class PeopleCheck : ILiveCheck
 
     private void Sent(Intent i)
     {
-        if (invitation is { Reply: null } prompt && prompt.Pressed == Now && prompt.Button == i.Kind &&
-            i.Truck == prompt.Pending.Request.Intent.Truck && i.Ref == prompt.Pending.Id &&
-            Now - prompt.At < 10000) prompt.Reply = i;
         if (attempt is not { } a || i.Kind != a.Kind || Now != a.At || a.Sent.HasValue) return;
         if (i.Kind == ActionKind.Exit)
         {
@@ -204,54 +197,34 @@ public sealed class PeopleCheck : ILiveCheck
     {
         var r = d.Request;
         if (r.Epoch != epoch || r.Sequence == 0) return;
-        if (invitation is { } pending && pending.Pending.Request == r && pending.Reply.HasValue)
-            pending.Granted = d.Accepted;
+        if (r.Sender != me && r.Intent is { Kind: ActionKind.Board, Seat: 1 } &&
+            r.Sequence > boardSequence.GetValueOrDefault(r.Sender))
+        {
+            boardSequence[r.Sender] = r.Sequence;
+            if (d.Accepted && Self(out var driver) && driver.Home == r.Intent.Truck)
+                boardDecision = (r.Sender,driver.Home,Now);
+        }
         if (r.Sender != me || r.Sequence <= lastDecision.GetValueOrDefault(r.Intent.Kind)) return;
         lastDecision[r.Intent.Kind] = r.Sequence;
-        if (invitation is { } prompt && prompt.Reply == r.Intent)
-        {
-            prompt.Acknowledged = d.Accepted;
-            prompt.AcceptedAt = Now;
-            if (!d.Accepted) invitation = null;
-        }
         if (attempt is not { } a || a.Sent != r.Intent || Now - a.At > 12000) return;
         if (!d.Accepted) { attempt = null; return; }
         a.Accepted = true;
     }
 
-    private void Prompt(Pending p)
-    {
-        var r = p.Request;
-        if (p.Id <= lastPrompt || r.Epoch != epoch || r.Sequence == 0 || r.Sender == me ||
-            control.Prompt != p || !Self(out var self) || self.Mode != Mode.Driving ||
-            r.Intent.Truck != self.Home) return;
-        lastPrompt = p.Id;
-        invitation = r.Intent is { Kind: ActionKind.Board, Seat: 1 }
-            ? new Invitation { Pending = p, At = Now } : null;
-    }
-
     private void Driver(CrewState self)
     {
-        if (invitation is not { } p) return;
-        if (Now - p.At > 12000) { invitation = null; return; }
-        if (!p.Acknowledged || self.Mode != Mode.Driving || control.SuppressDriving ||
-            self.Home != p.Pending.Request.Intent.Truck || !InSeat(self)) return;
-        if (!actors.TryGetValue(p.Pending.Request.Sender, out var guest) ||
-            !trucks.TryGetValue(guest.Home, out var guestHome) || guestHome.Driver != guest.Player) return;
-        bool inTruck = guest.Mode == Mode.Riding && guest.Current == self.Home && guest.Seat == 1;
-        if (p.Button == ActionKind.Deny && Now - p.AcceptedAt >= 350)
-        {
-            bool declined = !p.Granted && !inTruck;
-            Mark("people-driver-decline", declined, declined ?
-                "Board prompt denial acknowledged, requester outside passenger seat after 350 ms" :
-                "Passenger seat granted despite acknowledged denial");
-            invitation = null;
-        }
-        else if (p.Button == ActionKind.Approve && p.Granted && inTruck && InSeat(guest))
-        {
-            Mark("people-driver-approve", true, "Matched prompt, approval and board grant, both seated rigs visible");
-            invitation = null;
-        }
+        // Current occupants at join are a snapshot. Require an actual transition
+        // alongside the matching accepted event and both rendered seat poses.
+        if (boardDecision is not { } decision || boardTransition is not { } transition ||
+            decision.Guest != transition.Guest || decision.Truck != transition.Truck ||
+            Now - decision.At > 3000 || Now - transition.At > 3000 ||
+            self.Mode != Mode.Driving || self.Home != decision.Truck || control.SuppressDriving || !InSeat(self)) return;
+        if (!actors.TryGetValue(decision.Guest, out var guest) || guest.Mode != Mode.Riding ||
+            guest.Current != self.Home || guest.Seat != 1 || !InSeat(guest) ||
+            !trucks.TryGetValue(guest.Home, out var home) || home.Driver != guest.Player) return;
+        Mark("people-driver-board", true, "Passenger boarded directly and both occupied seats are visible");
+        boardDecision = null;
+        boardTransition = null;
     }
 
     private bool Body(int player, bool seated, Vec root)
@@ -324,7 +297,7 @@ public sealed class PeopleCheck : ILiveCheck
             s.Current == i.Truck && s.Home != s.Current && s.Seat == 1 && control.SuppressDriving &&
             MathF.Abs(home.SpeedMps) <= .5f)
         {
-            Mark("people-board", true, "Approved passenger seated in other truck, home parked and driving gate active");
+            Mark("people-board", true, "Passenger seated in other truck, home parked and driving gate active");
             boarded = true;
             baselineSamples = session.Samples;
             attempt = null;
@@ -395,9 +368,9 @@ public sealed class PeopleCheck : ILiveCheck
     {
         if (away && reset.Epoch != epoch && reset.Epoch == bus.Current.Epoch)
         {
-            bool cleared = !control.SuppressDriving && control.Prompt == null && !walker.TryGetHuman(me,out _);
-            Mark("people-reset", cleared, cleared ? "Away rig, prompt and driving gate cleared on reset" :
-                "Away rig, prompt or driving gate survived reset");
+            bool cleared = !control.SuppressDriving && !walker.TryGetHuman(me,out _);
+            Mark("people-reset", cleared, cleared ? "Away rig and driving gate cleared on reset" :
+                "Away rig or driving gate survived reset");
         }
         Dispose();
     }

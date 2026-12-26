@@ -137,9 +137,12 @@ internal static class Probes
         Uses<bool>(system.IsAnchorInRange(candidate, socket.position));
         Uses<bool>(Physics.Linecast(at,candidate.Position,out RaycastHit hit));
         Uses<int>(hit.collider.GetInstanceID());
-        system.SelectCarWinchPoint(socket);
-        system.SelectWorldWinchPoint(candidate, socket);
-        system.DetachOwnWinch();
+        var local = VehicleWinchSystem.ToLocal(system.carRigidbody, socket.position);
+        system.AttachToAnchorPoint(candidate, local);
+        Uses<Vector3>(VehicleWinchSystem.ToWorld(system.carRigidbody, local));
+        Uses<NetworkObject>(system.WinchedMovableObjectRigidbody.Object);
+        Uses<Rigidbody>(system.WinchedMovableObjectRigidbody.Rigidbody);
+        Uses<bool>(system.WinchedMovableObjectRigidbody.Rigidbody.isKinematic);
     }
 
     private static void Anchors(PlayerRef player)
@@ -154,6 +157,47 @@ internal static class Probes
         var collider = portable.GetComponent(Il2CppType.From(typeof(Collider)));
         Uses<NetworkObject>(collider.GetComponentInParent(Il2CppType.From(typeof(NetworkObject))).TryCast<NetworkObject>());
         Uses<Vector3>(StatePortableWinchAnchorPositioning.AnchorAttachPointOffset);
+    }
+
+    private static void Portable(RadialMenu radial, ContextUIAvailableToolsPanel panel,
+        StatePortableWinchAnchorPositioning anchor, FusionPlayer player, InputAction.CallbackContext input)
+    {
+        var states = Il2CppFunCore.Managers.GameStateManager.Instance;
+        Uses<bool>(Il2CppFunCore.Managers.GameStateManager.Initialised());
+        var top = states.PeekState();
+        Uses<StateGame>(top.TryCast<StateGame>());
+        Uses<StateSelectTool>(top.TryCast<StateSelectTool>());
+        Uses<StatePortableWinchAnchorPositioning>(top.TryCast<StatePortableWinchAnchorPositioning>());
+        Uses<UnityEngine.Object>(Resources.FindObjectsOfTypeAll(Il2CppType.From(typeof(RadialMenu)))[0]);
+        Uses<bool>(radial.gameObject.activeInHierarchy && radial.firstTimeRegistered);
+        Uses<bool>(radial.isActiveAndEnabled && !radial.isOpen && !radial.tutorialRestrictsMenuToWinch);
+        Uses<VehicleWinchSystem>(radial.localPlayerCarWinchSystem);
+        Uses<VehicleInput>(radial.localPlayerCarWinchSystem.vehicleInput);
+        Uses<NetworkObject>(radial.localPlayerVehicleInput.Object);
+        Uses<ContextUIRadialMenuItem>(radial.toolsMenuItem);
+        radial.OpenRadialMenu();
+        radial.PerformToolsMenuAction();
+        if (radial.isOpen) radial.CloseRadialMenu(false);
+
+        // Compile-only signatures for comparing the stock selection and
+        // placement trace. The plugin leaves these callbacks to the game.
+        var pair = panel.usableItemOperations[0];
+        Uses<bool>(pair.Operation == ContextUIAvailableToolsPanel.UsableItemsOperation.OpenPortableWinchAnchorUI);
+        Uses<uint>(pair.ScriptableObject.ItemId);
+        Uses<PlayerRef>(panel.currentPlayerRef);
+        Uses<CarInventory>(panel.carInventory);
+        Uses<ContextUIAvailableToolsPanel>(top.TryCast<StateSelectTool>().contextUISelectTool.AvailableToolsPanels[0]);
+        StateTerrainObjectPlacement placement = anchor;
+        Uses<NetworkObject>(placement.VehicleWinchSystem.Object);
+        Uses<uint>(placement.consumableItemId);
+        Uses<bool>(placement.HasCursorHit);
+        Uses<Vector3>(placement.CursorWorldPosition);
+        Uses<Vector3>(placement.candidatePoint);
+        anchor.CalculatePlacementValidity();
+        placement.PlaceObjectIfValidPoint(input);
+        Uses<NetworkObject>(player.CarInventory.Object);
+        Uses<uint>(player.CarInventory.GetEquippedItems()[0]);
+        Uses<uint>(player.CarInventory.GetAvailableItems()[0]);
     }
 
     private static void Draw(LineRenderer line, Vector3 point, Rect rect)

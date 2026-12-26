@@ -8,9 +8,10 @@ function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string
         $stream=[IO.File]::Open($path,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
         if ($stream.Length -gt 16384) { return }
         $reader=[IO.StreamReader]::new($stream)
-        $row=$reader.ReadToEnd() | ConvertFrom-Json -AsHashtable -Depth 6
+        $row=$reader.ReadToEnd() | ConvertFrom-Json -AsHashtable -Depth 8
         if ($row -isnot [Collections.IDictionary] -or $row.atMs -isnot [long] -or $row.pid -isnot [long] -or
-            $row.pid -lt 1 -or $row.host -isnot [bool] -or $row.host -ne ($Role -eq 'Host')) { return }
+            $row.pid -lt 1 -or $row.host -isnot [bool] -or $row.host -ne ($Role -eq 'Host') -or
+            $row.run -cne (Split-Path -Leaf $Directory)) { return }
         $age=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$row.atMs
         if ($age -lt -1000 -or $age -gt 5000 -or $row.pid -ne [int][IO.File]::ReadAllText("$Directory/$Role.pid")) { return }
         return $row
@@ -18,16 +19,18 @@ function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string
     finally { if ($reader){$reader.Dispose()};if ($stream){$stream.Dispose()} }
 }
 
-function Get-FieldPair([string]$Directory) {
+function Get-FieldPair([string]$Directory,[string]$ToolUser='') {
     $a=Get-FieldSample $Directory Host
     $b=Get-FieldSample $Directory Guest
     if (!$a -or !$b -or [math]::Abs($a.atMs-$b.atMs) -gt 1500 -or
         !$a.server -or $b.server -or $a.gameMode -cne 'Host' -or $b.gameMode -cne 'Client' -or
         $a.me -eq $b.me -or $a.pid -eq $b.pid) { return }
     foreach ($view in $a,$b) {
+        $tools=$ToolUser -cin 'Host','Guest' -and $view.server -eq ($ToolUser -ceq 'Host') -and
+            $view.mode -ceq 'Walking' -and $view.state -cin 'StateSelectTool','StatePortableWinchAnchorPositioning'
         if (!$view.running -or !$view.spawned -or !$view.inField -or $view.me -le 0 -or
             !$view.both -or !$view.crew -or !$view.motor -or $view.samples -lt 1 -or
-            $view.state -cne 'StateGame' -or $view.area -cne 'R1A1_Valley' -or
+            (!$tools -and $view.state -cne 'StateGame') -or $view.area -cne 'R1A1_Valley' -or
             $view.trucks -ne 2 -or $view.actors -ne 2 -or !$view.hud) { return }
     }
     return @{Host=$a;Guest=$b}
@@ -43,6 +46,28 @@ function Test-FieldRigs($Pair) {
         }
     }
     return $true
+}
+
+# Bind this one-shot survey to the current pair and the launcher request that
+# followed spawn. An inventory value of null means unresolved, never zero uses.
+function Get-DriverSurvey([string]$Directory,$View,[long]$Requested) {
+    $role=if ($View.server) { 'Host' } else { 'Guest' }
+    $file="$Directory/$role.survey.json"
+    if (![IO.File]::Exists($file)) { return }
+    if ([IO.FileInfo]::new($file).Length -gt 1048576) { throw 'Stock survey exceeds the local limit.' }
+    $sample=Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable -Depth 10
+    $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if ($sample.run -cne (Split-Path -Leaf $Directory) -or $sample.run -cne $View.run -or
+        $sample.pid -isnot [long] -or $sample.pid -ne $View.pid -or $sample.host -isnot [bool] -or
+        $sample.host -ne $View.server -or $sample.atMs -isnot [long] -or $sample.atMs -lt $Requested -or
+        $sample.atMs -gt $now -or $now-$sample.atMs -gt 8000 -or $sample.tick -isnot [long] -or
+        $sample.tick -le $View.tick) { throw "$role survey does not belong to this live run." }
+    $driver=$sample.driver
+    if (!$driver -or $driver.truck -ne $View.current -or $driver.owner -ne $View.me -or
+        $driver.cable.attached -isnot [bool] -or $driver.sockets -isnot [array]) {
+        throw "$role stock winch unavailable or wrong truck."
+    }
+    return $driver
 }
 
 # The client briefly appears at its previous location before the cabin spawn.
@@ -72,6 +97,28 @@ function Confirm-FieldSocket([string]$Directory) {
         ![Net.IPAddress]::Parse($endpoints[0].LocalAddress).MapToIPv4().Equals([Net.IPAddress]::Loopback)) {
         throw 'Could not confirm the private host socket on 127.0.0.1.'
     }
+}
+
+function Wait-StockRun([string]$Directory,$Game) {
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while ($clock.Elapsed.TotalSeconds -lt 240) {
+        if ($Game.HasExited -or [IO.File]::Exists("$Directory/stop")) { throw 'Stock exercise closed before completion.' }
+        [IO.File]::SetLastWriteTimeUtc("$Directory/watch",[DateTime]::UtcNow)
+        if ([IO.File]::Exists("$Directory/Host.stock.json")) {
+            $result=Get-Content -LiteralPath "$Directory/Host.stock.json" -Raw | ConvertFrom-Json -AsHashtable -Depth 4
+            $age=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$result.atMs
+            if ($result.run -cne (Split-Path -Leaf $Directory) -or $result.pid -ne $Game.Id -or $age -lt 0 -or $age -gt 5000 -or
+                $result.mode -cne 'Single' -or $result.gameplayDisabled -isnot [bool] -or !$result.gameplayDisabled -or
+                $result.area -cne 'R1A1_Valley' -or [IO.File]::Exists("$Directory/Guest.pid") -or
+                ![IO.File]::Exists("$Directory/Host.stock.ndjson")) { throw 'Invalid solo observation.' }
+            if (!$result.issue -and ($result.truck -lt 1 -or $result.owner -lt 1 -or $result.tick -le $result.firstTick)) {
+                throw 'No active solo truck.'
+            }
+            return $result
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    throw 'Stock exercise timed out.'
 }
 
 function Compare-FieldRun([string]$Directory,[string]$Driver) {

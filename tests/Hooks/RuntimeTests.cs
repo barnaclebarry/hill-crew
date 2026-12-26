@@ -108,26 +108,47 @@ namespace Il2Cpp
     public sealed class VehicleWinchSystem
     {
         public NetworkFlag WinchIsAttached { get; set; }
-        public float MaxWinchRange => 12;
-        public float MaxRopeLength => 10;
+        public float MaxWinchRange = 12, MaxRopeLength = 10;
+        public float verticalTolerance = 20;
+        public string ManualPointSelectionState = "None";
+        public bool WinchPointsDisabled, awaitingWinchAttachment;
+        public bool IsStaticAnchor = true, IsStalled, IsSlipping;
+        public float NormalizedTension = .1f, RopeLength = 2.45f;
+        public Vector3 WinchAttachPointInCar, WinchAnchorPoint;
+        public Transform carRigidbody = new();
+        public int GetInstanceID() => 73;
+        public static Vector3 ToLocal(Transform body, Vector3 world) => new(
+            world.x-body.position.x, world.y-body.position.y, world.z-body.position.z);
+        internal int ExpectedSlot = 1, Committed;
+        internal AnchorPoint? IssuedAnchor;
         public Transform?[] CarWinchPoints { get; set; } = Array.Empty<Transform?>();
         public List<AnchorPoint> WorldAnchorPoints { get; } = new();
         internal int Updates;
         internal bool CanRefresh = true;
         internal bool InRange = true;
         public bool IsAnchorInRange(AnchorPoint candidate, Vector3 point) =>
-            candidate == WorldAnchorPoints[0] && point == CarWinchPoints[1]!.position && InRange;
+            (WorldAnchorPoints.Contains(candidate) || TerrainTreeManager.Instance?.Trees.Contains(candidate) == true) &&
+            point == CarWinchPoints[ExpectedSlot]!.position && InRange;
         public int UpdatePotentialAnchorPoints(Transform point, bool flag, Vector3 forward)
         {
-            if (point != CarWinchPoints[1] || flag || forward != new Vector3(1,0,0)) throw new InvalidOperationException();
+            if (point != CarWinchPoints[ExpectedSlot] || flag || forward != new Vector3(1,0,0)) throw new InvalidOperationException();
             ++Updates;
             return CanRefresh ? 0 : -1;
+        }
+        // In the paired field trial the manual selection callbacks fired but
+        // had no UI listener. The stock attach takes a rigidbody-local socket.
+        public void AttachToAnchorPoint(AnchorPoint point, Vector3 local)
+        {
+            if (local != ToLocal(carRigidbody,CarWinchPoints[ExpectedSlot]!.position))
+                throw new InvalidOperationException("Wrong stock winch socket");
+            IssuedAnchor = point;
+            Committed++;
         }
     }
     public sealed class AnchorPoint
     {
         public Vector3 Position { get; set; }
-        public Collider Collider { get; } = new();
+        public Collider? Collider { get; set; } = new();
         public object IsRigidbody { get; set; } = false;
     }
 }
@@ -154,15 +175,19 @@ namespace UnityEngine
         public static Camera main { get; } = new();
         public Transform transform { get; } = new();
     }
-    public sealed class Collider : Object { }
+    public sealed class Collider : Object
+    {
+        public object? attachedRigidbody { get; set; }
+    }
     public readonly record struct RaycastHit(Collider? collider);
     public static class Physics
     {
         internal static Collider? Blocker;
+        internal static Vector3? BlockFrom;
         public static bool Linecast(Vector3 a, Vector3 b, out RaycastHit hit)
         {
-            hit = new RaycastHit(Blocker);
-            return Blocker != null;
+            hit = new RaycastHit(BlockFrom == null || BlockFrom == a ? Blocker : null);
+            return hit.collider != null;
         }
     }
     public sealed class Shader : Object

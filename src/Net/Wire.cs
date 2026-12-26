@@ -9,14 +9,23 @@ namespace HillCrew.Net;
 // Do not serialize local references or local monotonic clock values.
 internal static class Wire
 {
-    public const byte Version = 4;
+    // Direct boarding and first-press winching cannot negotiate with a v4
+    // peer that expects a separate driver response.
+    public const byte Version = 5;
     public const int MaxBytes = 256;
     internal enum Phase : byte { Challenge, Reply, Ready, Probe, KeepAlive }
     internal readonly record struct Hello(Phase Phase, long Token = 0);
-    // A consistency check can retire an exact grant. It never grants or renews control.
+    // A consistency check can retire an exact stroke. It never starts or renews one.
     internal readonly record struct Audit(Control Expected, bool Retired = false);
-    private enum Tag : byte { Hello, Request, Pending, Decision, State, Control, Motor, Cable, Pose, Left, Audit }
+    // Keep v4 wire numbers stable. The retired prompt occupied tag 2.
+    private enum Tag : byte { Hello, Request, Decision = 3, State, Control, Motor, Cable, Pose, Left, Audit }
     internal readonly record struct Packet(uint Epoch, long Session, uint Sequence, object Value);
+
+    // Portable placement belongs to the local stock tool. Only clipping the
+    // resulting registered anchor is a shared hook action.
+    internal static bool Supported(ActionKind kind) => kind is ActionKind.Board or ActionKind.Exit or
+        ActionKind.ReturnHome or ActionKind.TakeHook or ActionKind.CancelHook or ActionKind.Clip or
+        ActionKind.ReelIn or ActionKind.PayOut or ActionKind.Stop or ActionKind.Revoke or ActionKind.Detach;
 
     public static byte[] Encode(Packet packet)
     {
@@ -24,7 +33,7 @@ internal static class Wire
         using var w = new BinaryWriter(stream);
         void TruckId(Truck key) { w.Write(key.NetworkId); w.Write(key.Generation); }
         void Point(Vec p) { w.Write(p.X); w.Write(p.Y); w.Write(p.Z); }
-        void Permission(Control c)
+        void Stroke(Control c)
         {
             TruckId(c.Truck); w.Write(c.Cable); w.Write(c.Grant); w.Write(c.Operator);
         }
@@ -41,15 +50,14 @@ internal static class Wire
         {
             case Hello hello: w.Write((byte)Tag.Hello); w.Write((byte)hello.Phase); w.Write(hello.Token); break;
             case Request r: w.Write((byte)Tag.Request); RequestData(r); break;
-            case Pending p: w.Write((byte)Tag.Pending); w.Write(p.Id); RequestData(p.Request); break;
             case Decision d:
                 w.Write((byte)Tag.Decision); RequestData(d.Request); w.Write(d.Accepted); w.Write(d.Reason); break;
             case CrewState s:
                 w.Write((byte)Tag.State); w.Write(s.Player); w.Write((byte)s.Mode); TruckId(s.Home);
                 TruckId(s.Current); w.Write(s.Seat); Point(s.Position); break;
             case MemberLeft left: w.Write((byte)Tag.Left); w.Write(left.Player); TruckId(left.Home); break;
-            case Control c: w.Write((byte)Tag.Control); Permission(c); break;
-            case Audit a: w.Write((byte)Tag.Audit); Permission(a.Expected); w.Write(a.Retired); break;
+            case Control c: w.Write((byte)Tag.Control); Stroke(c); break;
+            case Audit a: w.Write((byte)Tag.Audit); Stroke(a.Expected); w.Write(a.Retired); break;
             case DriveWinch m:
                 w.Write((byte)Tag.Motor); TruckId(m.Truck); w.Write(m.Cable); w.Write(m.Grant); w.Write((byte)m.Direction); break;
             case WinchReadback a:
@@ -82,23 +90,24 @@ internal static class Wire
             uint sequence = UInt();
             Request RequestData() => new(epoch, Int(), UInt(), new Intent((ActionKind)rd.ReadByte(), TruckId(),
                 Int(), new Target(Int(),(TargetKind)rd.ReadByte(),Point(),UInt()), UInt(), UInt()));
-            Control Permission() => new(TruckId(),UInt(),UInt(),Int());
+            Control Stroke() => new(TruckId(),UInt(),UInt(),Int());
             object? value = (Tag)rd.ReadByte() switch
             {
                 Tag.Hello => new Hello((Phase)rd.ReadByte(),rd.ReadInt64()),
                 Tag.Request => RequestData(),
-                Tag.Pending => new Pending(UInt(), RequestData()),
                 Tag.Decision => new Decision(RequestData(),rd.ReadBoolean(),rd.ReadString()),
                 Tag.State => new CrewState(Int(),(Mode)rd.ReadByte(),TruckId(),TruckId(),Int(),Point()),
                 Tag.Left => new MemberLeft(Int(),TruckId()),
-                Tag.Control => Permission(),
-                Tag.Audit => new Audit(Permission(),rd.ReadBoolean()),
+                Tag.Control => Stroke(),
+                Tag.Audit => new Audit(Stroke(),rd.ReadBoolean()),
                 Tag.Motor => new DriveWinch(TruckId(),UInt(),UInt(),(Direction)rd.ReadByte(),0),
                 Tag.Cable => new WinchReadback(TruckId(),UInt(),rd.ReadBoolean(),Float(),Float(),rd.ReadBoolean(),rd.ReadBoolean()),
                 Tag.Pose => new Pose(Int(),Point(),Float(),Float(),rd.ReadBoolean()),
                 _ => null
             };
-            if (value == null || rd.BaseStream.Position != bytes.Length || session == 0 || sequence == 0) return false;
+            if (value == null || rd.BaseStream.Position != bytes.Length || session == 0 || sequence == 0 ||
+                value is Request r && !Supported(r.Intent.Kind) ||
+                value is Decision d && !Supported(d.Request.Intent.Kind)) return false;
             packet = new Packet(epoch, session, sequence, value);
             return true;
         }

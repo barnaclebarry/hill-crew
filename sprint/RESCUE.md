@@ -6,7 +6,18 @@
 
 [Worker assignments](rescue-wave.json) · [Team workflow](../docs/TEAM.md) · [Turning observations into fast tests](../docs/LIVE-REGRESSION.md) · [One-PC setup](../live/Local/README.md) · [Cable checks](../live/Rigging/README.md)
 
-## Baseline at planning time
+## Resume from 0.3.0
+
+[Results by role](VERIFICATION.md) · [Shortest test for each change](PLAYTEST.md)
+
+The baseline shipped in [PR 8](https://github.com/barnaclebarry/rv-over-the-hill-yet/pull/8). The recovery wave branched from the resulting `a5b3411`. Use the latest protected master for new work, a **fresh wave name** and only the assignments that still apply. Direct interaction uses protocol 5. An old client must update before pairing.
+
+* **Place.** `Ctrl+P` uses the player's equipped item through the stock radial menu's `PerformToolsMenuAction`. The player aims, confirms or cancels in the native preview. Reconcile the item and the registered anchor in both games. On the single-charge starter loadout, cancellation kept one available, placement left zero available and one equipped.
+* **Attach.** Carry a hook to an eligible stock point. Read nearby trees from the game even where they lack a collider. Match the stock point and pass the truck socket in body-local space to `AttachToAnchorPoint`. Confirm both ends of the real cable. A portable anchor can have a separate child collider and a different registered body.
+* **Operate.** Project only the requested winch buttons onto the driver's ordinary outgoing input. Keep the stock motor and rope solver. Use one `ReleaseWinch` edge to detach. Require one second of continuous clear observations in **both** games. A guest's first predicted frame can roll back.
+
+<details>
+<summary>Historical baseline before the wave</summary>
 
 Check the current commit, verified runs and release before resuming. Skip any completed baseline merge. Never allocate this wave on a revision missing `live/Local`.
 
@@ -17,6 +28,8 @@ Check the current commit, verified runs and release before resuming. Skip any co
 | Two genuine local games already walk, replicate the free hook, board by permission, ride and drive on one PC. The earlier cabin route measured 5.61 m together and 3.20 m independently. | Keep the existing cabin route as the fast regression check. Spend the next game sessions on actual attachment, loaded physics and stock inventory. |
 | The code has `IPortablePort`, placement consent and inventory reconciliation. No native implementation is registered. Native clip and winch paths exist, with incomplete live proof. | Complete the missing stock transaction. Exercise the existing cable and authority paths before rewriting them. |
 
+</details>
+
 ## Use the game's single-player behavior as the reference
 
 **Hill Crew adds the human interaction and handoff between players. Over the Hill owns the underlying gameplay action.** Prefer the ordinary item, menu or control action. When a person on foot needs a different interface, adapt the aim or input and preserve the game's validation and confirmation. A lower-level method is acceptable only with evidence that it preserves the original checks and side effects. If no verified route exists, leave that interaction unavailable, preserve the ordinary game controls and report the unresolved step.
@@ -25,13 +38,13 @@ Check the current commit, verified runs and release before resuming. Skip any co
 |---|---|---|
 | Place a portable anchor | On build `27598189`, the generated game bindings expose `StatePortableWinchAnchorPositioning` derived from `StateTerrainObjectPlacement`. Inspect the ordinary item action, preview, `CalculatePlacementValidity`, `PlaceObjectIfValidPoint` and `PerformObjectPlacement`. The names establish availability only. | Route a walker’s requested position to the proper player, and use the game's placement flow. Leave ground eligibility, item costs, object creation and replacement to the game. Do not call the raw placement RPC to skip the normal flow. |
 | Select a point | The current adapter reads `CarWinchPoints`, refreshes `WorldAnchorPoints`, checks `IsAnchorInRange` and requests the stock car and world point selections. Trace the normal manual sequence and compare the effective target. | Carry and display the free hook. Identify the intended point and reject stale or ambiguous requests. Audit the existing range calculation, sight check, fixed-object classification, 1.5 m hand reach and 0.2 m matching tolerance. Separate walking usability and message matching from stock eligibility. |
-| Winch and detach | The mod merges the approved direction into the driver's outgoing game buttons. Observe real attachment, rope length, tension, stall, slip and movement. Verify the normal release and detach behavior. | Route direct operation and discard stale input. Never write a force, rope length, tension, transform or inventory value to manufacture an outcome. A free-hook preview has no physical authority. |
+| Winch and detach | The mod merges the current direction into the driver's outgoing game buttons. Observe real attachment, rope length, tension, stall, slip and movement. Verify the normal release and detach behavior. | Route direct operation and discard stale input. Never write a force, rope length, tension, transform or inventory value to manufacture an outcome. A free-hook preview has no physical authority. |
 
 **Evidence before integration.** The coordinator captures a compact reference from ordinary solo play with passive instrumentation and Hill Crew gameplay overrides inactive, in the approved disposable environment. Repeat through the mod with the same build, equipment and comparable starting conditions. Record the stock action, owner, call order, result and side effects for success, denied placement, cancellation and repeat use. Compare physical outcomes within measured variation. Include a real loaded pull. A binding, synthetic replay or successful method return alone cannot pass the test. The game should perform each confirmed action once, with both clients observing the result.
 
-**Do not encode an assumed inventory cost.** The current optional placement scaffold expects one fewer item and a different anchor ID. Verify these expectations against the game's actual uses, replacement and refusal behavior. Change the scaffold and tests if they disagree. Synthetic inventory and cable behavior belongs in test fixtures alone.
+**Calibrate inventory costs with the actual game.** Recheck available uses, equipped count, registered body, cancellation and refusal on every new build. One spent charge does not establish replacement behavior. Synthetic inventory and cable behavior belongs in test fixtures alone.
 
-## Schedule on go
+## Original schedule and handoff points
 
 **Six assignments, one integration owner.** The coordinator owns the signed-in desktop and publication. Fill the available worker slots. With three implementers start Course, Hooks and Ground. Give the first free slot to Motor, then Network and Crew. On a larger team bring these lanes forward. A waiting assignment can keep its worktree while the worker tackles a different ready case.
 
@@ -53,7 +66,7 @@ Check the current commit, verified runs and release before resuming. Skip any co
 | **Course** | Passive survey in the real cabin run for a reachable stock point, available socket, range, equipment and stock cable state. | An opt-in rescue route with short checkpoints and matching evidence from both processes. Use the existing rigging observer. Preserve manual play and the old cabin route. Run route and rigging fixtures. |
 | **Hooks** | One driver-side stock tree selection followed by an actual matching attachment. | Tree and already placed anchor, visible carry, release, cancellation, duplicate and stale target rejection. Own all of `NativeWinchPort.cs`, including native readback and detach. Run Hooks and Winch. |
 | **Ground** | Trace the normal item action and placement interface, including cancellation and replacement. | Let the game validate terrain and handle stock costs. Allow direct placement, reconcile the stock result and guard against ambiguous retries. Run Hooks and a binding probe. |
-| **Motor** | With a pre-attached stock cable, prove driver input and remote input without a driver prompt can change length in both directions. | Release, explicit stop, revoke, stall, lost command and changed cable. Maintain steering and unrelated bits. Run Winch and Callbacks. |
+| **Motor** | With a pre-attached stock cable, prove driver input and remote input without a driver prompt can change length in both directions. | Release, explicit stop, handoff, stall, lost command and changed cable. Maintain steering and unrelated bits. Run Winch and Callbacks. |
 | **Network** | Both role assignments with stale or duplicated requests and control on a changed cable. | Disconnect, rejoin, stale identity rejection, five-second silent link recovery, fresh input and a compact two-PC checklist. Run Net, Linked and Paired fixtures. |
 | **Crew** | Both players can board and exit in either role. A blocked or moving exit is refused safely. | Visible human, hand, camera, parked home truck, seat and controls stay consistent at distance. Run Foot, Seats and People. Check at 50 m and 250 m, then 1 km as a soak after the short trip passes. |
 
@@ -82,22 +95,23 @@ Check the current commit, verified runs and release before resuming. Skip any co
 
 ## Coordinator commands
 
-These commands describe the execution order. No worker or game starts when this plan is read. In the trusted repository, run the signed-in checks only when the desktop is available. Keep the two signed-in commands sequential.
+Run from a clean, reviewed checkout with a free desktop and backed-up disposable profile. Use the quick cabin gate for a cabin change. Use the complete recovery gate for a release. It already includes the cabin gate. Run the focus checks separately.
 
 ```powershell
-./tools/Test-Candidate.ps1 -RunLab -RunField -Json
+./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json
 ./live/Local/Start.ps1 -FocusCheck
+./live/Local/Start.ps1 -Rescue -Driver Host -Until Pull -FocusedWalker
 ```
 
-The first command runs offline CI, the isolated Duo suite and the existing signed-in cabin route concurrently. It does not yet run the proposed rescue route. Add the new route's explicit result and DLL check to the candidate workflow once Course delivers it. The focus check needs the coordinator to select Guest and then Host. Never treat a recorded sample as a fresh run.
+The first command overlaps offline CI, the isolated Duo suite and the signed-in cabin route. It then runs tree-to-ride and portable-anchor recoveries for both driver assignments, one session at a time. Each run must match the candidate DLL and leave saves and mods unchanged. For the quicker cabin gate, substitute `-RunField` for `-RunRescue`. Select Guest then Host for the focus check. Keep Guest selected throughout the focused walking rescue. Never treat a recorded sample as a fresh run.
 
-After the protected baseline merge, from a clean coordinator checkout at the fetched master tip, allocate the implementation wave. Refresh the name if the base changes. Use the generated prompts to start or resume worker chats.
+From a clean coordinator checkout at the fetched master tip, allocate the next wave with a unique name. These commands illustrate a new wave. Use the generated prompts to start or resume worker chats.
 
 ```powershell
 $base = git rev-parse --verify refs/remotes/origin/master
 $plan = (Resolve-Path ./sprint/rescue-wave.json).Path
-./tools/Team/Wave.ps1 Start -Wave rescue1 -Base $base -Plan $plan
-./tools/Team/Wave.ps1 Status -Wave rescue1 -Diff
+./tools/Team/Wave.ps1 Start -Wave rescue2 -Base $base -Plan $plan
+./tools/Team/Wave.ps1 Status -Wave rescue2 -Diff
 ```
 
-During implementation, use `./tools/Team/Wave.ps1 Verify -Wave rescue1 -Lane hooks` for an individual checkpoint, substituting the correct lane. Before the release PR run `./tools/Team/Wave.ps1 Verify -Wave rescue1` for all six. Review the actual integrated tree, run the release candidate and require GitHub's protected PR regression plus the build checks. Verify the uploaded prerelease, squash through the PR, then match the master release assets and the installed shortcut to the tested DLL. Download the updated [installer](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) once the matching master build is published. Keep a separate record of what still needs two PCs.
+During implementation, use `./tools/Team/Wave.ps1 Verify -Wave rescue2 -Lane hooks` for an individual checkpoint, substituting the correct lane. Before the release PR run `./tools/Team/Wave.ps1 Verify -Wave rescue2` for all six. Review the actual integrated tree, run the release candidate and require GitHub's protected PR regression plus the build checks. Verify the uploaded prerelease, squash through the PR, then match the master release assets and the installed shortcut to the tested DLL. Download the updated [installer](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) once the matching master build is published. Keep a separate record of what still needs two PCs.

@@ -19,7 +19,7 @@ public sealed partial class NetworkModule
 
     private int hostId;
     private readonly Dictionary<int,Link> links = new();
-    private readonly Dictionary<Truck,Control> permissions = new();
+    private readonly Dictionary<Truck,Control> strokes = new();
     private readonly Dictionary<Truck,DriveWinch> running = new();
     private long nextAudit;
 
@@ -125,12 +125,12 @@ public sealed partial class NetworkModule
     }
 
     // A lost revoke may leave either side displaying an old operator after the driver has
-    // already stopped. Check only positive records, never replay an approval or a motor pulse.
-    private void VerifyPermissions(long now)
+    // already stopped. Check only active records, never replay a motor pulse.
+    private void AuditStrokes(long now)
     {
-        if (permissions.Count == 0 || now < nextAudit) return;
+        if (strokes.Count == 0 || now < nextAudit) return;
         nextAudit = now + 250;
-        foreach (var c in permissions.Values)
+        foreach (var c in strokes.Values)
         {
             var audit = new Wire.Audit(c);
             if (!host) Send(hostId,audit);
@@ -147,10 +147,10 @@ public sealed partial class NetworkModule
     {
         var c = audit.Expected;
         if (c.Grant == 0 || c.Cable == 0 || c.Truck.Generation == 0 || c.Operator <= 0) return;
-        bool same = permissions.TryGetValue(c.Truck,out var actual) && actual == c;
+        bool same = strokes.TryGetValue(c.Truck,out var actual) && actual == c;
         if (host)
         {
-            // A client can only ask about its own view. It cannot withdraw someone else's grant.
+            // An audit only reconciles the sender's view. It cannot stop someone else's stroke.
             if (!audit.Retired && !same) Send(from,audit with { Retired = true });
             return;
         }
@@ -186,13 +186,13 @@ public sealed partial class NetworkModule
 
     private void FromPeer(int sender, object value,long now)
     {
-        // No peer can submit decisions, approvals for other players, truck state or motor pulses.
+        // Peers submit their own inputs and the cable state of their own truck.
         switch (value)
         {
             case Request r: authority!.Submit(sender,r,now); break;
             case Pose p: authority!.Walk(sender,p); break;
             case WinchReadback w when views.TryGetValue(w.Truck,out var v) &&
-                    v.Driver == sender && authority!.Observe(w):
+                    v.Driver == sender && authority!.Observe(sender,w):
                 Deliver(w);
                 Broadcast(w,sender);
                 break;
@@ -201,7 +201,7 @@ public sealed partial class NetworkModule
 
     private void Motor(DriveWinch value)
     {
-        if (!permissions.TryGetValue(value.Truck,out var c) || c.Cable != value.Cable || c.Grant != value.Grant ||
+        if (!strokes.TryGetValue(value.Truck,out var c) || c.Cable != value.Cable || c.Grant != value.Grant ||
             !views.TryGetValue(value.Truck,out var truck) || truck.Driver != me) return;
         long now = crew.Current.NowMs;
         value = value with { ExpiresLocalMs = now + CrewAuthority.DeadmanMs };
@@ -223,7 +223,7 @@ public sealed partial class NetworkModule
     private void LocalStop(DriveWinch motor)
     {
         running.Remove(motor.Truck);
-        permissions.Remove(motor.Truck);
+        strokes.Remove(motor.Truck);
         crew.Emit(motor with { Direction = Direction.Neutral, ExpiresLocalMs = crew.Current.NowMs });
         crew.Emit(new Control(motor.Truck,motor.Cable,0,0));
     }
@@ -231,7 +231,7 @@ public sealed partial class NetworkModule
     private void StopAll()
     {
         foreach (var motor in running.Values.ToArray()) LocalStop(motor);
-        foreach (var c in permissions.Values) crew.Emit(new Control(c.Truck,c.Cable,0,0));
-        permissions.Clear();
+        foreach (var c in strokes.Values) crew.Emit(new Control(c.Truck,c.Cable,0,0));
+        strokes.Clear();
     }
 }

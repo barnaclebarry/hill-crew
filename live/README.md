@@ -4,9 +4,9 @@ For real co-op on one PC, use the [Emerald Lake launcher](Local/README.md). It s
 
 **Manual play** uses **Over the Hill - Local Co-op** or [Play-OverTheHill.cmd](../Play-OverTheHill.cmd). Click a window or press Alt+Tab. [Play-HillCrew.cmd](../Play-HillCrew.cmd) opens the separate [practice yard](Play/README.md) with simulated vehicles and Tab switching.
 
-**Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. When the coordinator has approval for signed-in testing and a prepared PC, add `-RunField` to launch the actual game route alongside them and compare all three DLL hashes. Reserve the Windows desktop and both private game copies for that run. The field launcher handles normal shutdown even when other tests fail. GitHub Actions only runs synthetic checks of these rules.
+**Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. When the coordinator has approval for signed-in testing and a prepared PC, add `-RunField` to launch the actual game route alongside them and compare all three DLL hashes. For a complete release check, use `-RunRescue` in its place. It includes the cabin run, then a tree-to-ride test and a portable-anchor test for both driver assignments. The [stock comparison](Local/Proof/README.md) is separate. Reserve the Windows desktop and both private game copies for that run. The field launcher handles normal shutdown even when other tests fail. GitHub Actions only runs synthetic checks of these rules.
 
-Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what to capture, replay, vary and recheck in the game. The [recovery plan](../sprint/RESCUE.md) lists the remaining real-vehicle and inventory observations.
+Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what to capture, replay, vary and recheck in the game. The [verification record](../sprint/VERIFICATION.md) lists measured results and remaining playtests.
 
 ## Choose the smallest useful test
 
@@ -16,7 +16,7 @@ Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what t
 | Runtime integration or controls | `./Build.ps1 -Suite Runtime` | Engine keyboard checks and supervised Solo with a free hook |
 | Character, collision, passenger pose or line renderer | `./Build.ps1 -Suite Foot`, `Seats` or `Hooks` | Engine, then Solo for world-dependent behavior |
 | Winch inputs, stop, timeout or release | `./Build.ps1 -Suite Winch` and `Linked` | Engine for input bits, passive Rigging with a real attached stock cable for rope motion |
-| Co-op logic, passenger controls, consent or link recovery | `./live/Duo/Test.ps1` or `./Build.ps1 -Suite Linked` | `./live/Lab/Run.ps1 -Suite Duo` runs both driver assignments automatically |
+| Co-op logic, passenger controls, shared winching or link recovery | `./live/Duo/Test.ps1` or `./Build.ps1 -Suite Linked` | `./live/Lab/Run.ps1 -Suite Duo` runs both driver assignments automatically |
 | Real vehicle replication, framework delivery or remote field controls | `./live/Local/Proof/Test-Route.ps1` | `./live/Local/Start.ps1 -Exercise` on the signed-in PC, plus `-FocusCheck` for input changes |
 | Steam lobby, two-PC latency, reconnect or remote hardware | Local field route for game and mod behavior | Passive Paired with two PCs, then swap the driver |
 | Observer, cleanup, CI or installer | `./tools/Invoke-CI.ps1 -Slice Fixtures` or `-Slice Package` | Repeat affected live steps for changes to actual game interaction |

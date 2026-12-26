@@ -31,6 +31,9 @@ namespace HarmonyLib
             var input = owner.vehicleBase.vehicleInput;
             input.Fusion_INetworkRunnerCallbacks_OnInput(OverlandNetworkRunner.Instance.NetworkRunner, outgoing);
             Callback.Invoke(null, new object[] { input, outgoing });
+            // Model stock consumption only after the outgoing sample was committed.
+            if (outgoing.Value.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ReleaseWinch))
+                owner.vehicleBase.winch.ApplyReleaseInput();
             return outgoing.Value;
         }
     }
@@ -114,7 +117,13 @@ namespace UnityEngine
             if ((uint)index >= positionCount) throw new ArgumentOutOfRangeException();
         }
     }
-    public class Rigidbody { public Vector3 linearVelocity { get; set; } }
+    public class Rigidbody
+    {
+        public Vector3 linearVelocity { get; set; }
+        public Vector3 position;
+        public bool isKinematic;
+        public int GetInstanceID() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+    }
 }
 
 namespace UnityEngine.InputSystem
@@ -158,7 +167,7 @@ namespace Il2CppFusion
         public NetworkInput() => slot = new();
         public NetworkInputData Value => slot.Value;
         public bool IsValid => slot != null;
-        public static bool ReadFault;
+        public static bool ReadFault, FalseOnWrite, IgnoreWrite;
         public bool TryGet<T>(out T value) where T : new()
         {
             if (ReadFault) throw new InvalidOperationException("Simulated unavailable generic input binding");
@@ -167,8 +176,8 @@ namespace Il2CppFusion
         }
         public bool Set<T>(T value) where T : new()
         {
-            slot.Value = (NetworkInputData)(object)value;
-            return true;
+            if (!IgnoreWrite) slot.Value = (NetworkInputData)(object)value;
+            return !FalseOnWrite;
         }
     }
     public class NetworkRunner
@@ -284,10 +293,11 @@ namespace Il2Cpp
     }
     public static class GameInput
     {
-        public enum Map { Driving, UIWithCameraZoomAndOrbit, LoadingScreen }
+        public enum Map { Driving, UIWithCameraZoomAndOrbit, LoadingScreen, GameHasNoFocus }
         public static Map CurrentMap = Map.Driving;
         public static bool Covered;
-        public static Map[] GetActiveMaps() => Covered ? new[] { Map.LoadingScreen, CurrentMap } : new[] { CurrentMap };
+        public static Map[] Overlay { get; set; }
+        public static Map[] GetActiveMaps() => Overlay ?? (Covered ? new[] { Map.LoadingScreen, CurrentMap } : new[] { CurrentMap });
         private static Guid map;
         public static bool IsMapActive(Map mode) => mode == CurrentMap;
         public static Guid PushMap(Map next, int priority)
@@ -305,6 +315,16 @@ namespace Il2Cpp
     }
     public sealed class VehicleWinchSystem
     {
+        public int GetInstanceID() => 73;
+        public bool IsStaticAnchor => !WorldAnchorPoints[0].IsRigidbody;
+        public string WinchState => !WinchIsAttached ? "Disabled" :
+            IsStaticAnchor ? "AttachedToStaticObject" : "AttachedToMovableObject";
+        public object WinchedMovableObjectRigidbody => IsStaticAnchor ? null : new {
+            Object = WorldAnchorPoints[0].Collider.Parent, Rigidbody = WorldAnchorPoints[0].Collider.attachedRigidbody };
+        public static Vector3 ToWorld(Rigidbody rb, Vector3 p) =>
+            new(rb.position.x+p.x, rb.position.y+p.y, rb.position.z+p.z);
+        public Rigidbody carRigidbody = new();
+        public static Vector3 ToLocal(Rigidbody rb, Vector3 world) => world; // Identity body in this projection
         public FusionPlayer fusionPlayer { get; set; }
         public VehicleInput vehicleInput { get; set; }
         public Vehicle NearestVehicle { get; set; }
@@ -312,6 +332,7 @@ namespace Il2Cpp
         public sealed class AnchorCollider : Collider
         {
             public NetworkObject Parent;
+            public Rigidbody attachedRigidbody;
             public object GetComponentInParent(Type t) => t == typeof(NetworkObject) ? Parent : null;
         }
         public sealed class Anchor
@@ -325,7 +346,7 @@ namespace Il2Cpp
         public bool WinchIsAttached, IsStalled, IsSlipping;
         public float MaxRopeLength = 24, MaxWinchRange = 22, RopeLength = 1.5f, NormalizedTension = .21f;
         public Vector3 WinchAttachPointInCar => CarWinchPoints[0].position;
-        public Vector3 WinchAnchorPoint => WorldAnchorPoints[0].Position;
+        public Vector3 WinchAnchorPoint => IsStaticAnchor ? WorldAnchorPoints[0].Position : new Vector3(0,.9433594f,0);
         public int Clips, Releases;
         public bool IsAnchorInRange(Anchor point, Vector3 pos) => point == WorldAnchorPoints[0];
         public int UpdatePotentialAnchorPoints(Transform socket, bool filterByCameraForwardDirection, Vector3 cameraForward)
@@ -334,8 +355,13 @@ namespace Il2Cpp
             if (filterByCameraForwardDirection || MathF.Abs(d-1) > .0001f) throw new InvalidOperationException("Expected a unit vector");
             return 0;
         }
-        public void SelectCarWinchPoint(Transform socket) {}
-        public void SelectWorldWinchPoint(Anchor point, Transform socket) { WinchIsAttached = true; Clips++; }
-        public void DetachOwnWinch() { WinchIsAttached = false; Releases++; }
+        public void AttachToAnchorPoint(Anchor point, Vector3 local)
+        {
+            if (point != WorldAnchorPoints[0] || !local.Equals(WinchAttachPointInCar))
+                throw new InvalidOperationException("Unexpected stock anchor or body-local socket");
+            WinchIsAttached = true;
+            Clips++;
+        }
+        public void ApplyReleaseInput() { WinchIsAttached = false; Releases++; }
     }
 }

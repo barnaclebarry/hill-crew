@@ -12,7 +12,7 @@ namespace HillCrew.Local;
 public sealed class FieldMod : MelonMod
 {
     private string run, name;
-    private bool host, active, quitting, selected, exercise, supervised;
+    private bool host, active, quitting, selected, exercise, supervised, survey, requestSeen;
     private System.Diagnostics.Process partner;
     private bool PartnerFocused() => selected && proof.Both && partner != null && !partner.HasExited && PaneWindow.IsForeground(partner.Id);
 
@@ -39,6 +39,8 @@ public sealed class FieldMod : MelonMod
     private FieldPanes panes;
     private FieldProof proof;
     private FieldCheck check;
+    private StockExercise stock;
+    private StockTrace trace;
     private string FileFor(string suffix) => Path.Combine(run, name + suffix);
 
     private void Note(string message)
@@ -82,14 +84,27 @@ public sealed class FieldMod : MelonMod
             FieldSaves.Install(HarmonyInstance);
             Note("Read-only save guard installed for disposable slot 5.");
             var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
-            exercise = mode == "Exercise";
+            bool single = mode is "Stock" or "StockTools" or "StockGround";
+            bool rescue = mode is "Rescue" or "FocusedRescue" or "RescueGround";
+            // FocusedRescue uses the real foreground guard and input map. The
+            // pair exercises the same fixed walker keys without patching Active.
+            exercise = mode is "Rescue" or "Exercise" or "RescueGround";
             supervised = File.Exists(Path.Combine(run, "watch"));
-            panes = new FieldPanes(host, Note, exercise);
-            proof = new FieldProof(host, Note, exercise ? null : panes.IsForeground, PartnerFocused);
-            map = new FieldMap(host, "R1A1_Valley", Note);
-            running = mode is "Live" or "Verify" or "Exercise";
-            if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note, exercise);
+            panes = new FieldPanes(host, Note, exercise || single);
+            if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance, mode == "RescueGround");
+            proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace);
+            map = new FieldMap(host, "R1A1_Valley", Note, single);
+            survey = rescue || mode == "Survey";
+            running = survey || mode is "Live" or "Verify" or "Exercise";
+            if (exercise || rescue || mode == "Verify")
+                check = new FieldCheck(FileFor(".request"), Note, exercise || rescue, rescue, trace?.Ground);
             if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
+            if (single)
+            {
+                if (!host || !supervised) throw new InvalidOperationException("Stock exercise requires one supervised game.");
+                trace = new StockTrace(id, FileFor(".stock.ndjson"), HarmonyInstance, mode == "StockGround");
+                stock = new StockExercise(id, trace, row => Write(".stock.json", row), Note, mode == "StockTools");
+            }
             if (running)
             {
                 var port = ushort.Parse(File.ReadAllText(Path.Combine(run, "port.txt")).Trim());
@@ -135,7 +150,7 @@ public sealed class FieldMod : MelonMod
             }
             if (now >= next)
             {
-                next = now + 250;
+                next = now + (trace != null && stock == null ? 80 : 250);
                 if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
                     now > stopAt) { Stop("end of run"); return; }
                 if (supervised && DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(run, "watch")) > TimeSpan.FromSeconds(60))
@@ -148,11 +163,32 @@ public sealed class FieldMod : MelonMod
                     selected = true;
                 }
                 if (selected && !FieldSaves.Selected) { Stop("profile changed"); return; }
-                if (selected)
+                if (selected && stock == null)
                 {
                     Write(".json", proof.Sample(panes.Focused, check != null));
+                    if (survey && proof.Both && File.Exists(Path.Combine(run, "survey")))
+                    {
+                        // Require a later frame than the snapshot which triggered this request.
+                        if (!requestSeen) requestSeen = true;
+                        else if (proof.Survey() is string reading)
+                        {
+                            Write(".survey.json", reading);
+                            survey = false;
+                            Note("Observed driver winch, terrain and stock inventory.");
+                        }
+                    }
                     if (proof.ReturnedToMenu || map.Status == "returned to menu") { Stop("returned to menu"); return; }
                 }
+            }
+            if (stock != null)
+            {
+                if (selected)
+                {
+                    map.Tick(windowed);
+                    if (map.Status == "returned to menu") { Stop("returned to menu"); return; }
+                    if (map.Started) stock.Tick();
+                }
+                return;
             }
             check?.Tick(proof.Both && (exercise || panes.Focused) && selected && link?.Ready == true);
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
@@ -176,6 +212,9 @@ public sealed class FieldMod : MelonMod
     {
         if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
         check?.Dispose();
+        stock?.Dispose();
+        proof?.Dispose();
+        trace?.Dispose();
         panes?.Dispose();
         partner?.Dispose();
         active = false;

@@ -4,6 +4,12 @@ Use PowerShell 7.2 or later and Git. Each worker gets a topic branch, a sibling 
 
 When the owner requests automatic parallel work and says **go**, the coordinator reads the plan, allocates the worktrees below and starts the chats through the available chat tools. Select Astra 6.3 when available and requested. Bind each chat to its allocated directory and deliver the matching prompt. Reuse its context for follow-up work on the same assignment. The PowerShell script handles checkout isolation and handoffs. The coordinator handles chat creation.
 
+## Make concurrency visible
+
+At the start, report the actual session capacity including the coordinator. List which assignments are running and which are queued. Update that count on handoffs, especially when the team switches to testing. Use the live agent list for active work. `./tools/Team/Wave.ps1 Status -Wave rescue1 -Diff` reports Git handoffs. A prepared worktree or a Ready record does not count as a working agent.
+
+While the signed-in game runs, put a failing trace in the hands of its test owner, run the isolated lab on the same frozen DLL and let the next change proceed in another worktree. Share only the failed checkpoint, command, build, role and a local trace identifier. Verify completed changes as they arrive. If a slot is free, pick the next independent task from the current plan. Keep a single owner for any change to the launcher, protocol or publication process.
+
 ## Resume a wave without the previous chat
 
 For the recovery milestone use the [current plan](../sprint/RESCUE.md) and [six assignments](../sprint/rescue-wave.json). These travel with the source. Read the [live regression procedure](LIVE-REGRESSION.md) before turning field observations into fixtures. For a future feature, keep the procedure and create a new plan with its own scopes and acceptance cases.
@@ -32,6 +38,13 @@ Adapt these example roles to the change. Assign every shared path to one person.
 For each ready lane, run `Verify -Lane`, review the actual diff, then cherry-pick the approved range in the integration worktree. Store the last consumed SHA per lane privately. On a follow-up, verify ancestry with `git merge-base --is-ancestor` and consume only the new commits. Reconcile any divergent branch before continuing. For integration checks that must overlap new edits, create a detached test worktree at the exact integrated SHA. Never move its HEAD while a test runs.
 
 Run focused checks at each handoff. Workers changing co-op behavior can run `./live/Duo/Test.ps1` in their own worktree. Use `./tools/Test-Candidate.ps1 -RunLab` on a stable reviewed candidate to run full CI and the [two-player Unity lab](../live/Duo/README.md) concurrently. One coordinator owns the live pair. Its isolated processes need no signed-in account or second person. Report online transport and stock cable behavior separately. Continue independent review while it runs. Keep the user-facing summary to commit, verdict, duration, missing checks and any failing log location. Use the [live guide](../live/README.md) for the single-owner Steam step. Repeat a live test when its tested behavior, plugin binary or relevant environment changes. Finish with full-wave verification, a source review and the two hosted jobs on the proposed merge.
+
+## When the recovery path changes
+
+1. Start the [passive stock checks](../live/Local/README.md) on the reserved PC while the other lanes run small, independent tests. Reduce each surprising observation to a reproducible case with one counterexample. A different input owner, stale item, or old wire version should be tested before the next launch.
+2. During integration use one clean, detached build for the current live trial. Keep the integration branch open to the next handoff. A separate detached build can run `./tools/Test-Candidate.ps1 -RunLab -Json` while the game is occupied. Never rebuild a library inside a running game.
+3. On a reviewed, frozen release candidate use `./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json`. CI and the headless two-player lab run alongside the first live cabin trip. Four fresh recoveries then share the one signed-in profile in sequence. A failed restoration or changed revision stops subsequent launches. Run only the affected checkpoint while debugging.
+4. For UI changes recheck `-FocusCheck` and `-Rescue -Driver Host -Until Pull -FocusedWalker`. These runs preserve the real Windows focus guard. Summarize the release with the plugin digest and measured outcomes from both roles. A two-PC test remains separate.
 
 ## Allocate from an updated base
 
