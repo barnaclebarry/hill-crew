@@ -16,6 +16,7 @@ internal static partial class Program
     // Request, obstruction and readback variations below are synthetic.
     private static void StockTreeTargets()
     {
+        TurnAtTree();
         foreach (int driver in new[] { 1, 2 })
         {
             int walker = 3-driver;
@@ -119,6 +120,88 @@ internal static partial class Program
                 Live.Call(port,"MatchesClip",T1,attached.Cable) is true, "confirmed driver socket and stock tree");
             bus.Emit(attached);
             Check(GameObject.All.Count == 0, "stock cable takes over the driver's preview");
+            TerrainTreeManager.Instance = null;
+        }
+    }
+
+    // Paired field run on build 27598189. Values relative to the driver's front
+    // socket. Turning away moved the guest's hand from 0.62 m to 1.58 m from the
+    // same tree. The decision timing and the second approach are synthetic.
+    private static void TurnAtTree()
+    {
+        foreach (int walker in new[] { 1, 2 })
+        {
+            var winch = new VehicleWinchSystem
+            {
+                ExpectedSlot = 0, MaxWinchRange = 10, MaxRopeLength = 0,
+                CarWinchPoints = new Transform?[] { new() }
+            };
+            winch.carRigidbody.position = new(0,-.438f,-2.13f);
+            var tree = new AnchorPoint { Position = new(7.5823f,.30666f,.245f), Collider = null };
+            TerrainTreeManager.Instance = new();
+            TerrainTreeManager.Instance.Trees.Add(tree);
+            var approach = new Hand(walker, new Vec(7.0633f,.64919f,.2467f));
+            var turned = new Hand(walker, new Vec(6.0465f,.67164f,.35284f));
+            var take = new Intent(ActionKind.TakeHook,T1,Target: new Target(1,TargetKind.None,default));
+            var clip = new Intent(ActionKind.Clip,T1,Target: new Target(1,TargetKind.Tree,Live.Position(tree.Position)));
+            using var bus = new CrewBus(new Frame(1,1,true,20,.016f));
+            bus.Track(T1,winch);
+            var port = (NativeWinchPort)Live.Call(typeof(NativeWinchPort),"Discover",bus);
+            using var hooks = new HookModule();
+            var sent = new List<Intent>();
+            bus.On<Intent>(sent.Add);
+            // In the production host WinchModule receives the decision first.
+            bool issued = false;
+            bus.On<Decision>(d =>
+            {
+                if (d.Accepted && d.Request.Intent.Kind == ActionKind.Clip)
+                    issued = Live.Call(port,"TryClip",d.Request) is true;
+            });
+            hooks.Bind(bus);
+            if (bus.GetService(typeof(HookModule)) == null) bus.Register(hooks);
+            bus.Emit(new TruckView(T1,1,default,0));
+            var home = walker == 1 ? T1 : T2;
+            bus.Emit(new CrewState(walker,Mode.Walking,home,home,-1,default));
+            bus.Emit(new Hand(walker,default));
+            void Tap(ActionKind kind)
+            {
+                bus.Emit(new Input(kind,true));
+                bus.Emit(new Input(kind,false));
+            }
+            if (walker == 1) Tap(ActionKind.TakeHook);
+            bus.Emit(new Decision(new Request(1,walker,1,take),true,""));
+            bus.Emit(approach);
+            var first = new Request(1,walker,2,clip);
+            if (walker == 1)
+            {
+                Check(hooks.Preview?.CanClip == true, "tree in reach before the turn");
+                bus.Emit(turned);
+                Tap(ActionKind.Clip);
+                Check(hooks.Preview?.Problem == HookProblem.OutOfReach && sent.Count == 1,
+                    "turning away invalidates the green preview before the press");
+            }
+            else
+            {
+                bus.Emit(turned);
+                bus.Emit(new Decision(first,true,""));
+                Check(!issued && winch.Selected == 0, "driver rechecks a turned hand before committing a delayed request");
+            }
+            bus.Emit(approach);
+            Check(winch.Selected == 0, "returning to reach does not auto-clip");
+            if (walker == 1) Tap(ActionKind.Clip);
+            var retry = first with { Sequence = 3 };
+            bus.Emit(new Decision(retry,true,""));
+            bool Retained() => Live.Call(hooks,"TryClipHand",retry,null) is true;
+            Check(issued && Retained() && winch.Committed == 1 && winch.SelectedPoint == tree,
+                "fresh press retains the actual hand through driver dispatch");
+            // The stock solo trace quantized both socket and end by under 1 mm.
+            winch.WinchIsAttached = true;
+            winch.WinchAttachPointInCar = new(0,.43847656f,2.12988f);
+            winch.WinchAnchorPoint = new(7.5824f,.30628f,.24463f);
+            Check(port.TryRead(T1,out var cable) && Live.Call(port,"MatchesClip",T1,cable.Cable) is true,
+                "stock endpoint quantization preserves the selected tree");
+            bus.Emit(cable);
+            Check(!Retained() && GameObject.All.Count == 0, "confirmed cable retires both local and remote hands");
             TerrainTreeManager.Instance = null;
         }
     }
