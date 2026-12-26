@@ -27,7 +27,7 @@ $checks = [ordered]@{
         'Il2Cpp.NetworkInputData+VehicleButtons' = @{ Field = 'AttachAndPullWinch','ExtendWinch','ReleaseWinch' }
         'Il2Cpp.FusionPlayer' = @{ Method = 'ButtonDown','ButtonPressed','GetFrameInput' }
         'Il2Cpp.VehicleWinchSystem' = @{
-            Method = 'SelectWorldWinchPoint','SelectCarWinchPoint','IsAnchorInRange','DetachOwnWinch','FixedUpdateNetwork'
+            Method = 'AttachToAnchorPoint','ToLocal','IsAnchorInRange','DetachOwnWinch','FixedUpdateNetwork'
             Property = 'NormalizedTension'
         }
         'Il2Cpp.GameInput' = @{ Method = 'PushMap','PopMap' }

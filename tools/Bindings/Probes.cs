@@ -137,8 +137,8 @@ internal static class Probes
         Uses<bool>(system.IsAnchorInRange(candidate, socket.position));
         Uses<bool>(Physics.Linecast(at,candidate.Position,out RaycastHit hit));
         Uses<int>(hit.collider.GetInstanceID());
-        system.SelectCarWinchPoint(socket);
-        system.SelectWorldWinchPoint(candidate, socket);
+        var local = VehicleWinchSystem.ToLocal(system.carRigidbody, socket.position);
+        system.AttachToAnchorPoint(candidate, local);
         system.DetachOwnWinch();
     }
 

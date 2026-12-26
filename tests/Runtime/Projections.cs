@@ -338,8 +338,13 @@ namespace Il2Cpp
             if (filterByCameraForwardDirection || MathF.Abs(d-1) > .0001f) throw new InvalidOperationException("Expected a unit vector");
             return 0;
         }
-        public void SelectCarWinchPoint(Transform socket) {}
-        public void SelectWorldWinchPoint(Anchor point, Transform socket) { WinchIsAttached = true; Clips++; }
+        public void AttachToAnchorPoint(Anchor point, Vector3 local)
+        {
+            if (point != WorldAnchorPoints[0] || !local.Equals(WinchAttachPointInCar))
+                throw new InvalidOperationException("Unexpected stock anchor or body-local socket");
+            WinchIsAttached = true;
+            Clips++;
+        }
         public void DetachOwnWinch() { WinchIsAttached = false; Releases++; }
     }
 }
