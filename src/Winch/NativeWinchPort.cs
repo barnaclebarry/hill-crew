@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using HillCrew.Hooks;
 using HillCrew.Host;
 using HillCrew.V1;
@@ -134,18 +133,6 @@ public sealed class NativeWinchPort : IWinchPort
         return true;
     }
 
-    private static bool SupportsSelection(object winch, object anchor, object transform)
-    {
-        foreach (var method in winch.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-        {
-            if (method.Name != "SelectWorldWinchPoint" || method.ContainsGenericParameters) continue;
-            var p = method.GetParameters();
-            if (p.Length == 2 && p[0].ParameterType.IsInstanceOfType(anchor) &&
-                p[1].ParameterType.IsInstanceOfType(transform)) return true;
-        }
-        return false;
-    }
-
     private static bool Issue(object winch, string method, params object[] args) =>
         Live.Invoke(winch, method, out var result, args) && result is not false;
 
@@ -191,16 +178,17 @@ public sealed class NativeWinchPort : IWinchPort
             !anchor.InNativeRange || !anchor.Clear) return false;
         var mount = new HookSocket(truck, target.Socket, from, Live.FreeWinchRange(winch));
         if (!float.IsFinite(mount.MaxRange) || mount.MaxRange <= 0 || HookPoints.Distance(from, match.World) > mount.MaxRange ||
-            hand is Hand walker && HookPoints.Validate(walker, mount, anchor) != HookProblem.None ||
-            !SupportsSelection(winch, match.Native, socket)) return false;
+            hand is Hand walker && HookPoints.Validate(walker, mount, anchor) != HookProblem.None) return false;
 
         // WinchAttachPointInCar is relative to the car rigidbody, not necessarily
         // relative to the socket's parent. Never substitute a world-space position.
         var body = Live.Get(winch, "carRigidbody");
-        var local = Live.Alive(body) ? Endpoint(Live.Call(winch.GetType(), "ToLocal", body, origin)) : null;
-        if (hand.HasValue && local == null) return false;
-        if (!Issue(winch, "SelectCarWinchPoint", socket) ||
-            !Issue(winch, "SelectWorldWinchPoint", match.Native, socket)) return false;
+        var localPoint = Live.Alive(body) ? Live.Call(winch.GetType(), "ToLocal", body, origin) : null;
+        if (Endpoint(localPoint) is not Vec local) return false;
+        // In the stock game the selection screen handles the two Select*
+        // notifications. An on-foot helper has no such screen. Submit the
+        // same native anchor and body-local socket as its confirmation does.
+        if (!Issue(winch, "AttachToAnchorPoint", match.Native, localPoint!)) return false;
         pending[truck] = new(Mount(winch), local, anchor.At(target.Socket), Now + IssueTimeoutMs);
         return true;
     }
