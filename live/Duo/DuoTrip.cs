@@ -28,12 +28,12 @@ internal sealed class DuoTrip
     private CrewState? actor;
     private WinchReadback cable;
     private Control grant;
-    private bool declined, inhibit;
+    private bool inhibit;
+    private int boardCount;
     private int poses;
     private long pulse;
     private Truck Car => new((uint)(100 + driver), (uint)(100 + driver));
     private HumanRig Human => session.Host?.Module<WalkerModule>().TryGetHuman(rider, out var h) == true ? h : null;
-    private SeatModule Seats => session.Host?.Module<SeatModule>();
     private bool OnFoot => actor?.Mode == Mode.Walking && Human is { Seated: false };
     private bool Riding => actor is { Mode: Mode.Riding, Seat: 1 } && actor.Value.Current == Car &&
         Human?.Seated == true && world.Parked != Driving && rig.Steering == Driving;
@@ -66,7 +66,7 @@ internal sealed class DuoTrip
         bus.On<Decision>(d =>
         {
             if (d.Request.Sender == rider && d.Request.Intent.Kind == ActionKind.Board &&
-                !d.Accepted && d.Reason == "Driver declined") declined = true;
+                d.Accepted && d.Request.Intent.Truck == Car && d.Request.Intent.Seat == 1) ++boardCount;
         });
         bus.On<Control>(c => { if (c.Truck == Car) grant = c; });
         bus.On<DriveWinch>(m => { if (m.Truck == Car && m.Direction != Direction.Neutral) pulse = Now; });
@@ -103,7 +103,7 @@ internal sealed class DuoTrip
         {
             Phase = $"d{driver}-setup";
             rider = 3 - driver;
-            declined = false;
+            boardCount = 0;
             inhibit = true;
             poses = 0;
             pulse = 0;
@@ -150,9 +150,8 @@ internal sealed class DuoTrip
     private IEnumerable<int> Board()
     {
         foreach (var n in Tap(rider, "jKey")) yield return n;
-        if (Driving && Seats?.Prompt?.Request.Intent.Kind != ActionKind.Board)
-            throw new InvalidOperationException("Missing board prompt");
-        foreach (var n in Tap(driver, "yKey")) yield return n;
+        // Let the seat and both visible rigs settle without a driver action.
+        yield return 8;
     }
 
     private void Travel(float target)
@@ -171,12 +170,11 @@ internal sealed class DuoTrip
         foreach (var n in Tap(rider, "eKey")) yield return n;
         Check("exit", OnFoot && world.Parked != Driving && rig.Steering == Driving);
         foreach (var n in Tap(rider, "jKey")) yield return n;
-        Check("request", OnFoot && (Driving ? Seats.Prompt?.Request.Intent.Kind == ActionKind.Board :
-            session.Lines().Any(line => line.Contains("Request sent"))));
-        foreach (var n in Tap(driver, "nKey")) yield return n;
-        Check("decline", OnFoot && (Driving ? Seats.Prompt == null : declined));
-        foreach (var n in Board()) yield return n;
-        Check("board", Riding);
+        Check("direct", Riding && boardCount == 1);
+        foreach (var n in Tap(rider, "jKey")) yield return n;
+        Check("occupied", Riding && boardCount == 1);
+        yield return 16;
+        Check("board", Riding && !session.Lines().Any(line => line.Contains("accept") || line.Contains("decline")));
         float start = Human.Hand.Z;
         for (int i = 1; i <= 12; i++)
         {
@@ -209,15 +207,15 @@ internal sealed class DuoTrip
         yield return 5;
         Check("clip", !rig.Visible && cable.Attached && cable.Cable != 0 && rig.Attached == Driving &&
             rig.Clips == (Driving ? 1 : 0) && (Driving || rig.Motor == Direction.Neutral));
-        foreach (var n in Tap(rider, "rKey")) yield return n;
-        Check("permission", grant.Grant == 0 && rig.Motor == Direction.Neutral &&
-            (!Driving || Seats.Prompt?.Request.Intent.Kind == ActionKind.RequestControl));
-        foreach (var n in Tap(driver, "yKey")) yield return n;
-        uint first = grant.Grant;
-        Check("consent", grant.Operator == rider && first != 0 && grant.Cable == cable.Cable);
+        yield return 8;
+        Check("idle", grant.Grant == 0 && rig.Motor == Direction.Neutral && cable.Attached);
         inhibit = false;
         float original = cable.LengthM;
-        yield return Set(rider, "leftBracketKey", true, 14);
+        yield return Set(rider, "leftBracketKey", true, 8);
+        uint first = grant.Grant;
+        Check("direct-pull", grant.Operator == rider && first != 0 && grant.Cable == cable.Cable &&
+            rig.Motor == (Driving ? Direction.In : Direction.Neutral));
+        yield return 14;
         Check("pull", cable.Attached && cable.LengthM < original && rig.Steering == Driving &&
             rig.Motor == (Driving ? Direction.In : Direction.Neutral));
         before = link.Dropped;
@@ -230,16 +228,15 @@ internal sealed class DuoTrip
         link.Mute = false;
         yield return 14;
         Check("reconcile", grant.Grant == 0 && link.Dropped > before && rig.Motor == Direction.Neutral);
-        foreach (var n in Tap(rider, "rKey")) yield return n;
-        foreach (var n in Tap(driver, "yKey")) yield return n;
-        Check("inhibit", grant.Operator == rider && grant.Grant != 0 && grant.Grant != first &&
+        yield return 16;
+        Check("inhibit", grant.Grant == 0 &&
             rig.Motor == Direction.Neutral && cable.Attached);
         yield return Set(rider, "leftBracketKey", false, 5);
         inhibit = false;
         yield return Set(rider, "leftBracketKey", true, 7);
-        Check("resume", grant.Grant != 0 && rig.Motor == (Driving ? Direction.In : Direction.Neutral));
+        Check("resume", grant.Operator == rider && grant.Grant != 0 && grant.Grant != first && rig.Motor == (Driving ? Direction.In : Direction.Neutral));
         yield return Set(rider, "leftBracketKey", false, 7);
-        Check("stop", rig.Motor == Direction.Neutral && cable.Attached && rig.Detaches == 0);
+        Check("stop", grant.Grant == 0 && rig.Motor == Direction.Neutral && cable.Attached && rig.Detaches == 0);
         float shortLine = cable.LengthM;
         yield return Set(rider, "rightBracketKey", true, 13);
         Check("payout", cable.LengthM > shortLine && rig.Motor == (Driving ? Direction.Out : Direction.Neutral));

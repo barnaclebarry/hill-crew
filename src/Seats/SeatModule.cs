@@ -26,7 +26,6 @@ public sealed class SeatModule : IModule
     private int nextRange;
 
     public SeatLayout Layout { get; init; } = Standard;
-    public Pending? Prompt => null; // Compatibility with older HUD consumers.
     public bool? CanExit { get; private set; }
     public bool SuppressDriving => !disposed && bus != null && Local(out var s) && s.Mode != Mode.Driving;
     private bool Local(out CrewState s) => actors.TryGetValue(bus.Current.Me, out s);

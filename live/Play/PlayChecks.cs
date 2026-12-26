@@ -48,9 +48,7 @@ internal static class PlayChecks
         Tap(2, Button.E);
         Wait("exit", (l,r) => Rider(l) == 1 && Rider(r) == 1);
         Tap(2, Button.J);
-        Wait("ride request", (l,r) => l.Prompt == "Board");
-        Tap(1, Button.Y);
-        Wait("ride approval", (l,r) => Rider(l) == 2 && Rider(r) == 2 && r.View.People[1].Truck == 1);
+        Wait("direct boarding", (l,r) => Rider(l) == 2 && Rider(r) == 2 && r.View.People[1].Truck == 1);
         Wait("moving rider", (l,r) => l.View.Trucks[0].Z > 1 && r.View.People[1].Position.Z > 1,
             first:Button.W | Button.A);
         a.Send(new Pad(Button.Clear, 0));
@@ -64,15 +62,9 @@ internal static class PlayChecks
         Wait("approach tree", (l,r) => r.Clip && r.View.People[1].Position.Z >= 2.3f, second:Button.W);
         b.Send(new Pad(Button.Clear, 0));
         Tap(2, Button.C);
-        Wait("attachment request", (l,r) => l.Prompt == "Clip" || l.View.Trucks[0].Anchor == 1);
-        if (a.Latest!.Prompt == "Clip") Tap(1, Button.Y);
         Wait("hooked tree", (l,r) => l.View.Trucks[0].Anchor == 1 && r.View.Trucks[0].Anchor == 1);
-        Tap(2, Button.R);
-        Wait("requested control", (l,r) => l.Prompt == "RequestControl");
-        Tap(1, Button.Y);
-        Wait("remote control", (l,r) => l.Operators[0] == 2 && r.Operators[0] == 2);
         float before = a.Latest!.View.Trucks[0].Length;
-        Wait("reel", (l,r) => l.View.Trucks[0].Length < before - .25f && r.Motors[0] == 1, second:Button.In);
+        Wait("reel", (l,r) => l.View.Trucks[0].Length < before - .25f && r.Motors[0] == 1 && l.Operators[0] == 2, second:Button.In);
         b.Send(new Pad(Button.Clear, 0));
         Wait("motor released", (l,r) => l.Motors[0] == 0 && r.Motors[0] == 0);
         Wait("pay out", (l,r) => l.View.Trucks[0].Length > before && r.Motors[0] == 2, second:Button.Out);

@@ -142,10 +142,9 @@ internal sealed class PlaySession : IDisposable
         var targets = rig.Targets.Select(p => new Pin(p.Kind == TargetKind.Portable, At(p.World))).ToArray();
         var view = new ViewFrame(me, trucks, people, targets);
         var hooks = session.Host.Module<HookModule>();
-        var prompt = session.Host.Module<SeatModule>().Prompt;
         int take = hooks.Pickup is { } point ? (int)point.Truck.NetworkId - 100 : 0;
         return new Panel(run, tick, round, link.Sent, link.Received, view, session.Lines().ToArray(),
-            prompt?.Request.Intent.Kind.ToString() ?? "", take, hooks.Preview?.CanClip == true,
+            take, hooks.Preview?.CanClip == true,
             (int[])operators.Clone(), new[] { cabs[0].Motor, cabs[1].Motor });
     }
 

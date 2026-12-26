@@ -1,8 +1,8 @@
 # Ordered contract for one two-process trial. A second log has to reciprocate
 # process IDs, packet counts, pose counts and the actual frame transcripts.
 $duoSteps = [ordered]@{
-    linked=12; exit=20; request=28; decline=36; board=52; travel=64; dismount=79
-    carry=87; cancel=95; walk=137; clip=150; permission=158; consent=166
+    linked=12; exit=20; direct=28; occupied=36; board=52; travel=64; dismount=79
+    carry=87; cancel=95; walk=137; clip=150; idle=158; 'direct-pull'=166
     pull=180; cutoff=190; reconcile=214; inhibit=230; resume=242; stop=249
     payout=262; detach=276; home=284; reboard=308; silence=418; rejoin=466
     'fresh-seat'=490; cleanup=490

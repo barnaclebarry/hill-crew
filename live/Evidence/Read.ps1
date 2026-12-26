@@ -10,12 +10,12 @@ $boot = 'probe-loaded','unity-frame','plugin-loaded'
 $observe = $boot + @('session-ready','input-callback')
 $walk = 'people-exit','people-avatar-hand','people-walk'
 $solo = $walk + 'people-return'
-$driver = 'people-driver-decline','people-driver-approve'
+$driver = 'people-driver-board'
 $rider = $walk + @('people-board','people-passenger-suppression','people-passenger-follow','people-dismount','people-recover')
 $carry = 'rig-pickup','rig-cancel'
 $motor = 'rig-clip-tree','rig-reel-in','rig-pay-out','rig-stop','rig-detach'
-$remote = $motor + 'rig-driver-consent'
-$advanced = 'people-blocked-exit','people-reset','rig-clip-portable','rig-clip-consent','rig-revoke','rig-timeout'
+$remote = $motor + 'rig-remote-control'
+$advanced = 'people-blocked-exit','people-reset','rig-clip-portable','rig-clip-direct','rig-timeout'
 $probeIds = $observe + $solo + $driver + $rider + $carry + $remote + $advanced + @('rig-key-release','probe-error')
 $engine = @(
     'engine-loaded','engine-ready'

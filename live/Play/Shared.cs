@@ -13,13 +13,13 @@ internal sealed record Person(int Mode, int Truck, Spot Position, float Yaw, Spo
 internal sealed record Pin(bool Portable, Spot Position);
 internal sealed record ViewFrame(int Player, Cab[] Trucks, Person[] People, Pin[] Targets);
 internal sealed record Panel(string Run, int Tick, int Round, int Sent, int Received, ViewFrame View,
-    string[] Hints, string Prompt, int Pickup, bool Clip, int[] Operators, int[] Motors);
+    string[] Hints, int Pickup, bool Clip, int[] Operators, int[] Motors);
 
 [Flags]
 internal enum Button
 {
     W = 1, A = 2, S = 4, D = 8, Shift = 16, Ctrl = 32, E = 64, J = 128, G = 256, C = 512,
-    B = 1024, R = 2048, Y = 4096, N = 8192, X = 16384, V = 32768, Home = 65536,
+    B = 1024, X = 16384, Home = 65536,
     In = 1 << 17, Out = 1 << 18, Stop = 1 << 19, Help = 1 << 20, Reset = 1 << 21,
     Clear = 1 << 22
 }
@@ -34,8 +34,8 @@ internal readonly record struct Pad(Button Keys, float Yaw)
     internal bool Pressed(string name) => Has(name switch
     {
         "leftCtrlKey" => Button.Ctrl, "eKey" => Button.E, "jKey" => Button.J, "gKey" => Button.G,
-        "cKey" => Button.C, "bKey" => Button.B, "rKey" => Button.R, "yKey" => Button.Y,
-        "nKey" => Button.N, "xKey" => Button.X, "vKey" => Button.V, "homeKey" => Button.Home,
+        "cKey" => Button.C, "bKey" => Button.B,
+        "xKey" => Button.X, "homeKey" => Button.Home,
         "leftBracketKey" => Button.In, "rightBracketKey" => Button.Out,
         "backslashKey" => Button.Stop, "f9Key" => Button.Help, _ => 0
     });
