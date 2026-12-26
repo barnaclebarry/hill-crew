@@ -1,6 +1,6 @@
-# Hill Crew 0.2.3 alpha
+# Hill Crew 0.3.0 alpha
 
-**Both players should use the same build.** Press F9 to compare versions. Earlier 0.1.0 copies use a different message format. Your existing 0.1.0 settings still work.
+**Install the same build on both PCs.** Press F9 to compare versions. Version 0.3.0 uses protocol 5 for direct boarding and winching. Earlier clients cannot pair with it. Existing key settings are preserved and retired approval keys are ignored.
 
 **Board with Ctrl+J.** The old Ctrl+F shortcut opens the game's Feedback screen. Since 0.2.2 Hill Crew updates the original default layout in memory and leaves your settings file intact. If you customized the layout and still have Ctrl+F under `Keys.Board`, change it to a free key with the game closed. Check F9 for the active shortcut.
 
@@ -69,7 +69,7 @@ The same controls work solo. Walk to your truck’s left door and press **Ctrl+J
 
 ### Ground anchors
 
-Bring an equipped portable anchor with a charge. While walking, press **Ctrl+P** to open the game's Tools menu. Choose the portable anchor, follow the game's placement preview and confirm or cancel. After a successful placement, walk the hook within reach of the new point and press **Ctrl+C**. The game handles terrain checks and inventory. A loose hook exerts no force. Clipping an existing anchor costs no additional charge.
+Bring an equipped portable anchor with a charge. Press **Ctrl+P** on foot to open the game's Tools menu. While driving, the stock **P** key can release the cable. Choose the portable anchor, follow the game's placement preview and confirm or cancel. After a successful placement, walk the hook within reach of the new point and press **Ctrl+C**. The game handles terrain checks and inventory. A loose hook exerts no force. Clipping an existing anchor costs no additional charge.
 
 ### Settings
 

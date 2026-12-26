@@ -96,8 +96,8 @@ try {
         suites = $results
         liveGame = 'UNRUN'
         twoPCs = 'UNRUN'
-        portableAnchorPlacement = 'Disabled in game'
-        existingPortableAnchor = 'Implemented. Simulated persistence and rejection of stale IDs.'
+        portableAnchorPlacement = 'Open stock Tools with Ctrl+P while walking. The game controls placement and charge use.'
+        existingPortableAnchor = 'Use Ctrl+C within reach of a registered stock anchor. Both peers check its current identity.'
         wheelTuning = 'Optional. See sprint/VERIFICATION.md for the separately tested configuration.'
     }
     $files = [ordered]@{
