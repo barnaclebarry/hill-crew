@@ -175,7 +175,10 @@ namespace UnityEngine
         public static Camera main { get; } = new();
         public Transform transform { get; } = new();
     }
-    public sealed class Collider : Object { }
+    public sealed class Collider : Object
+    {
+        public object? attachedRigidbody { get; set; }
+    }
     public readonly record struct RaycastHit(Collider? collider);
     public static class Physics
     {

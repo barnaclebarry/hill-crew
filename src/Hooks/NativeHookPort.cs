@@ -189,11 +189,16 @@ internal sealed class NativeHookPort : IHookPort
         Func<object, uint?>? portableIdentity, Action<string>? warn = null)
     {
         var (candidate, world, terrainTree) = point;
-        if (Flag(Live.Get(candidate, "IsRigidbody")) is not false) return null;
+        if (Flag(Live.Get(candidate, "IsRigidbody")) is not bool rigidbody) return null;
         var collider = Live.Get(candidate, "Collider");
         if (!terrainTree && !Live.Alive(collider)) return null;
         uint? identity = terrainTree ? null : portableIdentity?.Invoke(candidate);
         if (identity == 0) return null;
+        // The game marks a placed portable as a rigidbody even when its base
+        // is stationary. Only a live body whose collider belongs to the exact
+        // registered anchor may pass. Loose bodies cannot become trees.
+        if (rigidbody && (!identity.HasValue || !Live.Alive(Live.Get(collider, "attachedRigidbody"))))
+            return null;
         bool valid = Flag(Live.Call(winch, "IsAnchorInRange", candidate, origin)) is true;
         bool clear = valid && (!hand.HasValue || Live.TryPosition(origin, out var from) &&
             Clear(from, world, collider, warn) && Clear(hand.Value.World, world, collider, warn));

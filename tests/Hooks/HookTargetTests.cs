@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using HillCrew.Host;
 using HillCrew.Hooks;
 using HillCrew.V1;
@@ -16,6 +17,7 @@ internal static partial class Program
     // Request, obstruction and readback variations below are synthetic.
     private static void StockTreeTargets()
     {
+        RegisteredBody();
         TurnAtTree();
         foreach (int driver in new[] { 1, 2 })
         {
@@ -122,6 +124,70 @@ internal static partial class Program
             Check(GameObject.All.Count == 0, "stock cable takes over the driver's preview");
             TerrainTreeManager.Instance = null;
         }
+    }
+
+    // Paired placement on build 27598189. A registered stock candidate at
+    // 0.943 m above its replicated base reported IsRigidbody=true. Coordinates
+    // are relative to the rear socket. No attach outcome is simulated here.
+    private static void RegisteredBody()
+    {
+        var origin = new Transform();
+        var winch = new VehicleWinchSystem
+        {
+            ExpectedSlot = 1, MaxWinchRange = 10, MaxRopeLength = 0,
+            CarWinchPoints = new Transform?[] { null, origin }
+        };
+        var collider = new Collider { attachedRigidbody = new object() };
+        var anchor = new AnchorPoint
+        {
+            Position = new(5.4141f,.32346f,-7.97054f), Collider = collider,
+            IsRigidbody = new ProjectedFlag(1)
+        };
+        winch.WorldAnchorPoints.Add(anchor);
+        var target = new Target(2,TargetKind.Portable,new Vec(5.4138f,.32389f,-7.97005f),91u);
+        uint? registered = null;
+        uint? Lookup(object candidate) => ReferenceEquals(candidate,anchor) ? registered : 0;
+        var owner = new NativeWinchPort(_ => winch,Lookup);
+        bool Issue() => owner.TryClip(T1,target);
+        Check(!Issue() && !owner.TryClip(T1,target with { Kind = TargetKind.Tree, ObjectId = 0 }),
+            "unregistered loose body cannot become a tree or portable");
+        registered = 0;
+        Check(!Issue(), "unverified network body");
+        registered = 92;
+        Check(!Issue(), "replaced stock anchor at the same position");
+        registered = target.ObjectId;
+        collider.attachedRigidbody = null;
+        Check(!Issue(), "registered candidate lost its rigidbody");
+        collider.attachedRigidbody = new { Pointer = IntPtr.Zero };
+        Check(!Issue(), "destroyed body is unavailable");
+        collider.attachedRigidbody = new object();
+        anchor.Collider = null;
+        Check(!Issue(), "registered candidate lost its collider");
+        anchor.Collider = collider;
+        winch.InRange = false;
+        Check(!Issue(), "registered body still needs a positive stock range verdict");
+        winch.InRange = true;
+        var hand = new Hand(2,new Vec(5.4049f,.53845f,-8.09822f));
+        var mount = new HookSocket(T1,2,default,10);
+        var portType = Live.TypeOf("HillCrew.Hooks.NativeHookPort");
+        HookLine Preview(Hand current)
+        {
+            var candidates = (System.Collections.IEnumerable)Live.Call(portType,"Candidates",winch,origin.position);
+            object point = candidates.Cast<object>().Single();
+            var result = Live.Call(portType,"Inspect",winch,point,origin.position,current,(Func<object,uint?>)Lookup,null);
+            return HookPoints.Preview(current,mount,result is HookAnchor a ? new[] { a } : Array.Empty<HookAnchor>());
+        }
+        Physics.Blocker = new Collider();
+        Physics.BlockFrom = new Vector3(hand.World.X,hand.World.Y,hand.World.Z);
+        Check(Preview(hand).Problem == HookProblem.Obstructed, "registered portable still checks hand sight");
+        Physics.BlockFrom = null;
+        Physics.Blocker = collider;
+        Check(Preview(hand).Target == target with { World = Live.Position(anchor.Position) } &&
+            Preview(hand with { World = default }).Problem == HookProblem.OutOfReach,
+            "portable preview uses the stock attach point and the live hand");
+        Physics.Blocker = null;
+        Check(winch.Committed == 0 && Issue() && winch.Committed == 1 && winch.IssuedAnchor == anchor,
+            "only the original registered body and stock candidate reach the driver");
     }
 
     // Paired field run on build 27598189. Values relative to the driver's front
