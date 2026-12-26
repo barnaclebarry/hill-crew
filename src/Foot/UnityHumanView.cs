@@ -69,7 +69,9 @@ namespace HillCrew.Foot
                     Require(Live.Set(hit,"enabled",false),"Collider.enabled");
                     Destroy(hit);
                     var render=Live.Component(item,renderer);
-                    Require(Live.Set(item,"layer",2) &&
+                    // The chase camera can omit Ignore Raycast. These renderers have
+                    // no live colliders, so use the regular world layer for their meshes.
+                    Require(Live.Set(item,"layer",0) &&
                         Live.Set(tr,"localScale",Live.Vector(new Vec(p.Size.X,p.Size.Y,p.Size.Z))) &&
                         Live.Set(render,"sharedMaterial",Tint(model,render,p.Rgb)),"primitive appearance");
                 }

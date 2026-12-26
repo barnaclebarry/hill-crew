@@ -13,7 +13,7 @@ internal sealed class FieldCheck : IDisposable
     private long next, until;
     private UnityKey ctrl, key;
     private string action;
-    private bool held;
+    private bool held, releasing;
 
     public FieldCheck(string file, Action<string> log)
     {
@@ -29,6 +29,13 @@ internal sealed class FieldCheck : IDisposable
             if (key != null)
             {
                 if (!allowed) { Finish("focus or gameplay changed"); return; }
+                if (releasing)
+                {
+                    // QueueValueChange copies a whole device state. Releasing two keys
+                    // in one frame can put one of them back down on the next update.
+                    if (now >= until) Finish(key.Up ? "released" : "release missed");
+                    return;
+                }
                 if (!held && now >= until)
                 {
                     if (ctrl != null && !ctrl.Down) { Finish("modifier not ready"); return; }
@@ -36,7 +43,11 @@ internal sealed class FieldCheck : IDisposable
                     held = true;
                     until = now + (action == "drive" ? 1550 : action.StartsWith("walk") ? 700 : 140);
                 }
-                else if (held && now >= until) Finish(key.Down ? "released" : "missed");
+                else if (held && now >= until)
+                {
+                    if (ctrl == null || !key.Down) Finish(key.Down ? "released" : "missed");
+                    else { key.Release(); releasing = true; until = now + 80; }
+                }
                 return;
             }
             if (now < next) return;
@@ -50,6 +61,7 @@ internal sealed class FieldCheck : IDisposable
             string field = request switch
             {
                 "drive" or "walk-forward" => "wKey",
+                "walk-back" => "sKey",
                 "walk-left" => "aKey",
                 "walk-right" => "dKey",
                 "exit" => "eKey",
@@ -80,7 +92,7 @@ internal sealed class FieldCheck : IDisposable
         try { key?.Release(); }
         finally { ctrl?.Release(); }
         key = ctrl = null;
-        held = false;
+        held = releasing = false;
         log("check " + action + " " + reason);
         next = Environment.TickCount64 + 400;
     }

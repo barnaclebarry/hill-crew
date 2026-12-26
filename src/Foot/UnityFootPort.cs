@@ -72,7 +72,7 @@ namespace HillCrew.Foot
             int layer=Live.Call(layers,"NameToLayer","Water") is int w ? w : -1;
             if (layer<0 && water==null && waterRegistry==null) return false;
             waterMask=layer<0 ? 0 : 1<<layer;
-            // Our capsule and all display pieces use Unity's Ignore Raycast layer.
+            // The controller lives on Ignore Raycast. Cosmetic meshes have no colliders.
             floorMask=~((1<<2)|waterMask);
             return true;
         }

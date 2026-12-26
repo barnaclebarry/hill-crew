@@ -75,7 +75,7 @@ public sealed class FieldMod : MelonMod
                 link = new FieldLink(host, port, Guid.ParseExact(id, "N"), Note);
                 link.Install();
             }
-            stopAt = Environment.TickCount64 + (mode == "Verify" ? 900000 : 240000);
+            stopAt = mode == "Live" ? long.MaxValue : Environment.TickCount64 + (mode == "Verify" ? 900000 : 240000);
             active = true;
             Write(".init", Environment.ProcessId.ToString());
         }

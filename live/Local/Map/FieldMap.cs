@@ -130,16 +130,14 @@ internal sealed class FieldMap
         if (now < runnerReadyAfter) return;
         var target = Resolve();
         if (target == null) return;
-        string region = null;
-        try { region = network.ConnectedRegion; }
-        catch (Exception error) { log("map region unavailable " + error.GetType().Name); }
+        // This loopback pair has no online region.
         var context = new GameSetupContext
         {
             AreaInfo = target,
             GameMode = host ? GameMode.Host : GameMode.Client,
             RoomName = "Hill Crew Local",
             RoomCode = "",
-            ServerRegion = region,
+            ServerRegion = null,
             MaxPlayers = 2,
             RoomProperties = new OverlandRoomProperties { AllowMods = true }
         };

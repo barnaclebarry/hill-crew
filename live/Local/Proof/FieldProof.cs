@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text.Json;
+using HillCrew.Foot;
+using HillCrew.Seats;
 using HillCrew.Host;
 using HillCrew.Net;
 using HillCrew.V1;
@@ -52,6 +54,19 @@ internal sealed class FieldProof
         public float steering { get; init; }
     }
 
+    private sealed class Person
+    {
+        public int owner { get; init; }
+        public bool seated { get; init; }
+        public bool carrying { get; init; }
+        public float x { get; init; }
+        public float y { get; init; }
+        public float z { get; init; }
+        public bool mesh { get; set; }
+        public bool visible { get; set; }
+        public bool drawnLayer { get; set; }
+    }
+
     private sealed class Snapshot
     {
         public int pid { get; } = Environment.ProcessId;
@@ -75,6 +90,10 @@ internal sealed class FieldProof
         public int samples { get; set; }
         public bool motor { get; set; }
         public List<Car> cars { get; } = new(2);
+        public List<Person> people { get; } = new(2);
+        public string prompt { get; set; } = "";
+        public bool hud { get; set; }
+        public float yaw { get; set; }
     }
 
     // Only game asset and state identifiers. Do not log scene paths, session metadata or player labels.
@@ -215,7 +234,7 @@ internal sealed class FieldProof
         catch (Exception e) { Report("mod", e); }
     }
 
-    private static void ObserveMod(Snapshot s, NetworkRunner runner, Car mine, Car other)
+    private void ObserveMod(Snapshot s, NetworkRunner runner, Car mine, Car other)
     {
         var mod = Melon<CrewMod>.Instance;
         if (mod == null || !mod.Registered || Session?.GetValue(mod) is not GameSession active
@@ -230,5 +249,31 @@ internal sealed class FieldProof
         var network = crew.Module<NetworkModule>();
         // HasHost alone is always true on a server. Check the exact other player's two-way handshake.
         s.crew = s.both && network?.HasHost == true && Paired?.Invoke(network, new object[] { other.owner }) is true;
+        s.prompt = crew.Module<SeatModule>()?.Prompt?.Request.Intent.Kind.ToString() ?? "";
+        s.hud = Live.Get(Live.Get(mod, "overlay"), "priorFont") is int font && font > 0;
+        if (!s.both || crew.Module<WalkerModule>() is not WalkerModule walkers) return;
+        var camera = Camera.main;
+        if (camera != null) s.yaw = camera.transform.eulerAngles.y;
+        foreach (var car in s.cars)
+        {
+            if (!walkers.TryGetHuman(car.owner, out var human) || human.Pieces.Length == 0) continue;
+            var hip = human.Pieces[0].Center;
+            var person = new Person { owner = car.owner, seated = human.Seated, carrying = human.Carrying,
+                x = hip.X, y = hip.Y, z = hip.Z };
+            s.people.Add(person);
+            if (Live.Get(Live.Get(Live.Get(walkers, "port"), "view"), "models") is not System.Collections.IDictionary models ||
+                Live.Get(models[car.owner], "Transforms") is not object[] pieces || pieces.Length == 0 ||
+                pieces[0] is not Transform piece || piece == null || !piece.gameObject.activeInHierarchy) continue;
+            var render = Live.Component(piece, typeof(Renderer)) as Renderer;
+            if (render == null || !render.enabled) continue;
+            person.mesh = true;
+            person.visible = render.isVisible;
+            person.drawnLayer = camera != null && (camera.cullingMask & (1 << piece.gameObject.layer)) != 0;
+            if (reported.Add("renderer" + car.owner))
+            {
+                var shade = render.sharedMaterial?.shader;
+                log($"Avatar renderer layer {piece.gameObject.layer} mask {camera?.cullingMask} shader {Asset(shade?.name)} supported {shade?.isSupported}");
+            }
+        }
     }
 }
