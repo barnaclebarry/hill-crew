@@ -4,7 +4,9 @@ Run `pwsh -NoProfile -File ./tests/Foot/Run.ps1` from the worktree. The .NET 6 t
 
 ## Offline evidence
 
-The suite passes 116 checks. It covers both doors, the rear fallback, missing and uneven support, slope and water limits, capsule clearance, host approval, returning to the home vehicle, menus, gravity, wall slides, walking and jogging, hook pickup and cancellation, attached-cable confirmation and the exact right-glove target. It samples the stance foot for 100 frames at each of four speeds. Remote poses interpolate over 100 ms and stop animating after 350 ms of silence. Missing walking peers are hidden after 3 seconds until fresh data arrives. Seated actors use the current seat transform as soon as it arrives.
+The suite covers both doors, the rear fallback, missing and uneven support, slope and water limits, capsule clearance, host approval, returning to the home vehicle, menus, gravity, wall slides, walking and jogging, hook pickup and cancellation, attached-cable confirmation and the exact right-glove target. It samples the stance foot for 100 frames at each of four speeds. Remote poses interpolate over 100 ms and stop animating after 350 ms of silence. Missing walking peers are hidden after 3 seconds until fresh data arrives. Seated actors use the current seat transform as soon as it arrives.
+
+The host confirms who carries a hook. Loss or reordering of motion packets must leave that decision intact. The remote animation tests deliver stale poses after pickup, rejection, cancellation and cable readback. The linked tests drop all pose packets at pickup and cancellation with each driver assignment.
 
 The simulated Unity checks exercise keyboard, gamepad, heading, ground rays, water volumes, collision queries, CharacterController movement, primitive construction, material reuse, failure rollback and teardown. Only a local approved walker owns a controller. All 35 visual pieces have disabled and removed colliders. A lost supporting surface for half a second of simulation or a failed controller requests ReturnHome once. A rejected request preserves manual ReturnHome.
 

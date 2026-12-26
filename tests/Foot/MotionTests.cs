@@ -217,7 +217,10 @@ namespace HillCrew.Foot.Tests
             var pose=new Pose(1,default,179,1,false);
             bus.Emit(new RemotePose(pose));
             bus.Tick(100);
-            bus.Emit(new RemotePose(pose with {Position=new Vec(1,0,0),Yaw=-179,Carrying=true}));
+            void Hook(ActionKind action,uint sequence,bool accepted=true) =>
+                bus.Emit(new Decision(new Request(1,1,sequence,new Intent(action,T1)),accepted,""));
+            Hook(ActionKind.TakeHook,1);
+            bus.Emit(new RemotePose(pose with {Position=new Vec(1,0,0),Yaw=-179,Carrying=false}));
             bus.Tick(50);
             Test(module.TryGetHuman(1,out var rig) && rig.Carrying && MathF.Abs(rig.Pieces[0].Center.X-.5f)<.025f &&
                 MathF.Abs(rig.Pieces[0].Rotation.Y)>.99f,"remote lerp and shortest yaw");
@@ -226,6 +229,7 @@ namespace HillCrew.Foot.Tests
             bus.Emit(new RemotePose(pose with {Position=new Vec(float.NaN,0,0)}));
             bus.Tick(500);
             Test(Near(rig.Pieces[0].Center.X,1),"invalid pose ignored, stale idle");
+            Test(rig.Carrying,"a late idle pose cannot reverse an approved pickup");
             bus.Emit(new RemotePose(pose with {Position=new Vec(20,0,0),SpeedMps=0}));
             bus.Tick();
             Test(Near(rig.Pieces[0].Center.X,20),"warp snap");
@@ -234,6 +238,20 @@ namespace HillCrew.Foot.Tests
             bus.Emit(new RemotePose(pose));
             bus.Tick();
             Test(world.Visible.ContainsKey(1),"remote visibility restored");
+            Hook(ActionKind.CancelHook,2);
+            bus.Emit(new RemotePose(pose with {Carrying=true}));
+            bus.Tick();
+            Test(!rig.Carrying,"a late carry pose cannot reverse a cancellation");
+            Hook(ActionKind.TakeHook,3,false);
+            bus.Tick();
+            Test(!rig.Carrying,"a refused pickup cannot activate a stale carry pose");
+            Hook(ActionKind.TakeHook,4);
+            bus.Tick();
+            Test(rig.Carrying,"remote pickup survives missing movement packets");
+            bus.Emit(new WinchReadback(T1,3,true,3,0,false,false));
+            bus.Emit(new RemotePose(pose with {Carrying=true}));
+            bus.Tick();
+            Test(!rig.Carrying,"attached readback clears remote carry even after a delayed pose");
             bus.Emit(View);
             bus.Emit(new SeatPose(T1,0,View.Position,default));
             bus.Emit(walking with {Mode=Mode.Driving,Seat=0});

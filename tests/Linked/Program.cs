@@ -54,6 +54,8 @@ internal static partial class Program
     {
         int tick = 0;
         bool blackout = false;
+        bool losePoses = false;
+        int posesDropped = 0;
         var queue = new Queue<(int id,int sender,string channel,string payload)>();
         using var one = new Instance(1, driver, (id, channel, data) => queue.Enqueue((id,1,channel,data)));
         using var two = new Instance(2, driver, (id, channel, data) => queue.Enqueue((id,2,channel,data)));
@@ -67,6 +69,11 @@ internal static partial class Program
                 while (queue.TryDequeue(out var item))
                 {
                     if (item.id == item.sender || item.id is < 1 or > 2) throw new Exception("Wrong channel destination");
+                    if (losePoses && item.channel.Contains("pose"))
+                    {
+                        posesDropped++;
+                        continue;
+                    }
                     (item.id == 1 ? one : two).Receive(item.sender, item.channel, item.payload);
                 }
                 ++tick;
@@ -104,7 +111,17 @@ internal static partial class Program
         Tap(p, "f"); Tap(d, "y");
         Check(p.Read("rider") == "seat" && d.Read("rider") == "seat" && d.Read("steering") == "yes" &&
             p.Read("steering") == "no", "only driver steers during ride");
-        Tap(p, "e"); Tap(p, "g"); Advance(8);
+        Tap(p, "e");
+        // Keep the ordered decisions, lose only the movement packets for pickup.
+        losePoses = true;
+        Tap(p, "g"); Advance(13);
+        Check(posesDropped > 0 && p.Read("rider") == "hook" && d.Read("rider") == "hook",
+            "both players see the granted hook during a pose outage");
+        Tap(p, "b");
+        Check(p.Read("rider") == "walk" && d.Read("rider") == "walk",
+            "cancellation is visible without a fresh pose");
+        losePoses = false;
+        Tap(p, "g"); Advance(8);
         Check(p.Read("rider") == "hook" && d.Read("rider") == "hook" && p.Read("preview") == "no", "carry pose is shared");
         p.Key("wKey", true); Advance(52); p.Key("wKey", false); Advance(8);
         string marker = driver == 1 ? "clip tree" : "clip ground anchor";

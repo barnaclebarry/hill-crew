@@ -273,7 +273,9 @@ namespace HillCrew.Foot
                     if (frame.NowMs-actor.LastPose>3000) { Hide(actor); continue; }
                     var pose=actor.Remote.Sample(frame.NowMs);
                     if (!FootMath.Valid(pose.Position)) continue;
-                    actor.Rig.Walk(pose,frame.DeltaSeconds);
+                    // The ordered host decision also arrives in a late join snapshot.
+                    // A delayed or lost motion sample must never undo pickup or cancel.
+                    actor.Rig.Walk(pose with { Carrying=actor.Hook.HasValue },frame.DeltaSeconds);
                 }
                 Show(actor);
             }

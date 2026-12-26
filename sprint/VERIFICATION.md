@@ -1,4 +1,4 @@
-# Hill Crew 0.2.0 alpha verification
+# Hill Crew 0.2.1 alpha verification
 
 The test target is Windows x64, *over the hill* Steam build `27598189`, MelonLoader 0.7.3 and .NET 6. See [QUICKSTART](../QUICKSTART.md) for installation, controls and removal. The release ZIP's `BUILD.json` gives the exact revision, plugin digest, test counts and binding status of that archive.
 
@@ -26,6 +26,7 @@ The [public HillNet API](https://github.com/Jeffrharr/JoofOTHFramework/blob/mast
 - The water registry reports surface altitude. The mod subtracts ground height and refuses invalid or deep water. The layer-based query remains available if the registry binding is absent.
 - An interrupted game read ends the old session, drops control grants and restores local controls before retrying. A passing simulation cannot establish how the native camera or a missing vehicle responds.
 - A blackout could previously lose the only cancellation message and leave a stale operator on one peer. Packet format 4 compares existing grants every 250 ms and retires exact mismatches. Checks cannot issue commands or keep a motor running. A reapproved operator must release a held key before a new press can move the cable.
+- In 0.2.0, stress seed `241226` exposed a visual mismatch at simulated time 3,093,025 ms. The driver could receive a pickup decision while still drawing empty hands until a new movement packet arrived. The 0.2.1 animation uses the accepted hook decision and cable readback. The linked suite drops all movement packets across pickup and cancellation for both driver roles. It checks the hands before movement resumes.
 
 ## Extended multiplayer test
 
@@ -43,6 +44,7 @@ After a full build, run the longer version in the checkout with the private SDK.
 ```powershell
 $dotnet = Join-Path (./tools/ToolPath.ps1) 'dotnet/dotnet.exe'
 & $dotnet ./tests/Linked/bin/Release/net6.0/Linked.Tests.dll --stress 180 748221
+& $dotnet ./tests/Linked/bin/Release/net6.0/Linked.Tests.dll --stress 180 241226
 ```
 
 ## Reproduce locally
