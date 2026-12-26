@@ -1,8 +1,10 @@
 # Hill Crew live regression
 
-For co-op changes, the [Duo fixture](Duo/README.md) runs two independent copies of the game on one PC. For solo changes, the fastest loop runs the current mod against the previously observed trip. All commands below run from a trusted Windows x64 Git checkout using PowerShell 7.2 or later.
+For real co-op on one PC, use the [Emerald Lake launcher](Local/README.md). It starts two signed-in game windows with one Steam account, a private local connection and disposable slot 5. For fast changes use the isolated [Duo fixture](Duo/README.md) or the recorded solo trip. All commands run from a trusted Windows x64 Git checkout using PowerShell 7.2 or later.
 
-**For manual testing**, double-click [Play-HillCrew.cmd](../Play-HillCrew.cmd) after preparing the lab. The [two practice windows](Play/README.md) follow the running game processes. Use Tab to switch or F5 to reset. Manual sessions are independent of automated results.
+**Manual play** uses **Over the Hill - Local Co-op** or [Play-OverTheHill.cmd](../Play-OverTheHill.cmd). Click a window or press Alt+Tab. [Play-HillCrew.cmd](../Play-HillCrew.cmd) opens the separate [practice yard](Play/README.md) with simulated vehicles and Tab switching.
+
+**Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. When the coordinator has approval for signed-in testing and a prepared PC, add `-RunField` to launch the actual game route alongside them and compare all three DLL hashes. Reserve the Windows desktop and both private game copies for that run. The field launcher handles normal shutdown even when other tests fail. GitHub Actions only runs synthetic checks of these rules.
 
 ## Choose the smallest useful test
 
@@ -13,7 +15,8 @@ For co-op changes, the [Duo fixture](Duo/README.md) runs two independent copies 
 | Character, collision, passenger pose or line renderer | `./Build.ps1 -Suite Foot`, `Seats` or `Hooks` | Engine, then Solo for world-dependent behavior |
 | Winch inputs, stop, timeout or release | `./Build.ps1 -Suite Winch` and `Linked` | Engine for input bits, passive Rigging with a real attached stock cable for rope motion |
 | Co-op logic, passenger controls, consent or link recovery | `./live/Duo/Test.ps1` or `./Build.ps1 -Suite Linked` | `./live/Lab/Run.ps1 -Suite Duo` runs both driver assignments automatically |
-| Actual online joining, vehicle replication, framework delivery or remote field controls | `./live/Lab/Run.ps1 -Suite Duo` for mod logic | Passive Paired with two PCs, then swap the driver |
+| Real vehicle replication, framework delivery or remote field controls | `./live/Local/Proof/Test-Route.ps1` | `./live/Local/Start.ps1 -Exercise` on the signed-in PC, plus `-FocusCheck` for input changes |
+| Steam lobby, two-PC latency, reconnect or remote hardware | Local field route for game and mod behavior | Passive Paired with two PCs, then swap the driver |
 | Observer, cleanup, CI or installer | `./tools/Invoke-CI.ps1 -Slice Fixtures` or `-Slice Package` | Repeat affected live steps for changes to actual game interaction |
 
 ### Fast loop without Steam

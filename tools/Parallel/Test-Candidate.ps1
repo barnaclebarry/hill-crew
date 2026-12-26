@@ -107,4 +107,38 @@ foreach ($case in $mutations) {
     catch { $refused=$true }
     if (!$refused) { throw "Unexpected Duo acceptance for $case" }
 }
-"PASS $($cases.Count+$mutations.Count+2) synthetic candidate checks"
+$fieldData=@{
+    status='PASS'; revision=$revision; plugin=$hash; loopback=$true; area='R1A1_Valley'
+    dynamicBodies=2; crew=$true; input=$true; savesAndMods='unchanged'; cloudCacheChanges=0; screenSettingsRestored=8
+    route=@{ status='PASS'; area='R1A1_Valley'; dynamicBodies=2; approvedPassenger=$true; passengerCannotDrive=$true
+        hookPickupCancel=$true; returnHome=$true; online='UNRUN'; loadedWinch='UNRUN'; walkM=1.5; maxGapM=0.01
+        rideM=@{Host=4.8;Guest=4.8};guestDriveM=@{Host=3;Guest=3} }
+}
+Assert-CrewFieldResult $fieldData $revision $hash
+$badRuns=@(
+    { $field.Remove('route') }
+    { $field.status='CONNECTED' }
+    { $field.status='RECORDED' }
+    { $field.plugin='c'*64 }
+    { $field.revision='d'*40 }
+    { $field.loopback=$false }
+    { $field.crew=$false }
+    { $field.savesAndMods='changed' }
+    { $field.cloudCacheChanges=1 }
+    { $field.screenSettingsRestored=0 }
+    { $field.route.area='Other' }
+    { $field.route.rideM.Guest=0 }
+    { $field.route.guestDriveM.Host=0 }
+    { $field.route.passengerCannotDrive=$false }
+    { $field.route.hookPickupCancel='false' }
+    { $field.route.loadedWinch='PASS' }
+    { $field.route.online='PASS' }
+)
+foreach ($case in $badRuns) {
+    $field=$fieldData | ConvertTo-Json -Depth 5 | ConvertFrom-Json -AsHashtable
+    . $case
+    $refused=$false
+    try { Assert-CrewFieldResult $field $revision $hash } catch { $refused=$true }
+    if (!$refused) { throw "Unexpected field acceptance for $case" }
+}
+"PASS $($cases.Count+$mutations.Count+$badRuns.Count+3) synthetic candidate checks"

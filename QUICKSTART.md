@@ -2,7 +2,7 @@
 
 **Both players should use the same build.** Press F9 to compare versions. Earlier 0.1.0 copies use a different message format. Your existing 0.1.0 settings still work.
 
-**Board with Ctrl+J.** The old Ctrl+F shortcut opens the game's Feedback screen. Version 0.2.2 switched the original default layout in memory and leaves your settings file intact. If you customized the layout and still have Ctrl+F under `Keys.Board`, change it to a free key with the game closed. Check F9 for the active shortcut.
+**Board with Ctrl+J.** The old Ctrl+F shortcut opens the game's Feedback screen. Since 0.2.2 Hill Crew updates the original default layout in memory and leaves your settings file intact. If you customized the layout and still have Ctrl+F under `Keys.Board`, change it to a free key with the game closed. Check F9 for the active shortcut.
 
 This build also detects the starter truck's child-mounted winch and stops the walker at solid walls even when Unity ignores contacts on the character layer.
 
@@ -10,7 +10,7 @@ A driver can keep steering while a second player rides, gets out, carries a hook
 
 ## Test status
 
-On Steam build `27598189`, the Emerald Lake starter truck passed solo exit, hook pickup, cancel, walk and return with Wheel Tuning 1.5.0 loaded. That trip used a scripted walking direction and in-game key presses. Simulated players completed both co-op roles. Treat a two-PC connection, cab alignment, stock rope movement, controller input and long-distance terrain as experimental. Use disposable saves and an isolated test setup. A copied game folder can still share your Steam profile and cloud saves.
+Two real local game processes on Steam build `27598189` passed the Emerald Lake boarding, ride, free hook, return and driving checks. Each driver also passed the window focus test. The [one-PC developer launcher](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) is separate from this player installer. A two-PC connection, precise cab alignment, stock rope movement, controller input and long-distance terrain still need playtesting. Use disposable saves and an isolated setup. A copied game folder can share your Steam profile and cloud saves.
 
 ## Install or update on Windows x64
 

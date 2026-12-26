@@ -1,12 +1,13 @@
 #Requires -Version 7.2
 <#
 .SYNOPSIS
-Opt into a full local CI run and a cached engine lab without sign-in for reviewed code.
+Run CI and the isolated lab in parallel. Add -RunField only when authorized to
+also start the signed-in pair with disposable slot 5 on a reviewed Windows PC.
 .EXAMPLE
 ./tools/Test-Candidate.ps1 -RunLab -Json
 #>
 [CmdletBinding()]
-param([switch]$RunLab,[switch]$SinglePlayer,[switch]$Json)
+param([switch]$RunLab,[switch]$SinglePlayer,[switch]$RunField,[switch]$Json)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Parallel/Runner.ps1')
@@ -27,6 +28,10 @@ $timer = [Diagnostics.Stopwatch]::StartNew()
 $phase = 'Use -RunLab only for a reviewed local Windows checkout'
 try {
     if (!$RunLab -or !$IsWindows -or $env:GITHUB_ACTIONS) { throw $phase }
+    if ($RunField -and ($SinglePlayer -or ![Environment]::UserInteractive)) {
+        $phase='-RunField needs an interactive Windows development PC and the Duo lab'
+        throw $phase
+    }
     $phase = 'Check out a clean committed revision'
     $revision = Get-CandidateRevision
     $phase = 'Prepared local SDK, loader and framework caches required'
@@ -66,8 +71,36 @@ try {
            # An absent, unique fallback path prevents selection of an installed game.
            Arguments=$common + @('live/Lab/Run.ps1','-Suite',$suite,'-Json','-GameDir',"$dir/no-capture") }
     )
-    Invoke-CrewBatch -Tasks $tasks -Executable (Join-Path $PSHOME 'pwsh.exe') -Root $root -LogDir $dir `
-        -Jobs 2 -TimeoutSeconds 1200 -Brief | Out-Null
+    $batch=@{ Tasks=$tasks; Executable=(Join-Path $PSHOME 'pwsh.exe'); Root=$root; LogDir=$dir
+              Jobs=2; TimeoutSeconds=1200; Brief=$true }
+    if (!$RunField) { Invoke-CrewBatch @batch | Out-Null }
+    else {
+        # The normal batch runner can kill a timed-out task tree. Keep the
+        # signed-in games and their orderly shutdown on the main thread.
+        [void][IO.Directory]::CreateDirectory($dir)
+        $background=[PowerShell]::Create()
+        $running=$null
+        try {
+            $block={
+                param($spec)
+                $ErrorActionPreference='Stop'
+                . (Join-Path $spec.Root 'tools/Parallel/Runner.ps1')
+                Invoke-CrewBatch @spec | Out-Null
+            }
+            [void]$background.AddScript($block.ToString()).AddArgument($batch)
+            $running=$background.BeginInvoke()
+            $phase='Signed-in pair failed or did not finish cleanup'
+            try { & "$root/live/Local/Start.ps1" -Exercise *> "$dir/Field.log" }
+            catch { $_ | Out-String | Add-Content -LiteralPath "$dir/Field.log"; throw }
+            $lines=@(Get-Content -LiteralPath "$dir/Field.log" | Where-Object { $_ -match '^\{.*\}$' })
+            if ($lines.Count -ne 1) { throw $phase }
+            $fieldReport=$lines[0] | ConvertFrom-Json
+            $phase='CI or cached lab failed'
+        } finally {
+            try { if ($running) { $null=$background.EndInvoke($running) } }
+            finally { $background.Dispose() }
+        }
+    }
 
     $phase = 'Missing or stale CI package'
     $publish = Join-Path $root 'artifacts/publish'
@@ -86,12 +119,20 @@ try {
     if ((Get-CandidateRevision) -cne $revision) { throw $phase }
     $phase = "Plugin mismatch or incomplete $suite checks"
     $result = Get-CrewCandidateResult $revision $build $lab $hash -Duo:(!$SinglePlayer)
+    if ($RunField) {
+        $phase='Signed-in field evidence or plugin mismatch'
+        Assert-CrewFieldResult $fieldReport $revision $hash
+        $result.signedIn='PASS'
+        $result | Add-Member -NotePropertyName field -NotePropertyValue 'PASS'
+        $result | Add-Member -NotePropertyName fieldSeconds -NotePropertyValue $fieldReport.seconds
+    }
     $elapsed = [math]::Round($timer.Elapsed.TotalSeconds,1)
     $result | Add-Member -NotePropertyName elapsedSeconds -NotePropertyValue $elapsed
     $result | Add-Member -NotePropertyName matchesRecordedPlugin -NotePropertyValue $build.recorded.samePlugin
     if ($Json) { $result | ConvertTo-Json -Compress }
     else {
         $label=if ($SinglePlayer) { 'Duo UNRUN' } else { "Duo $($result.duoChecks) | $($result.packets) packets" }
+        if ($RunField) { $label+=" | Emerald Lake PASS in $($result.fieldSeconds)s" }
         "PASS $($revision.Substring(0,10)) in ${elapsed}s | CI $($result.offline) | same DLL | Boot $($result.boot) Engine $($result.engine) | $label | online and stock cable UNRUN"
     }
 } catch {

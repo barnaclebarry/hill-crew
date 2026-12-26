@@ -2,11 +2,11 @@
 
 ## Current status
 
-**The Day 1 real co-op checks are still open.** A signed-in solo run on Emerald Lake confirmed leaving and returning to the starter truck, walking, taking a hook and canceling. The [recorded milestones](../live/Evidence/recorded/Solo.json) describe that one trip.
+**Two real clients passed the local Emerald Lake route.** Use [Over the Hill - Local Co-op](../live/Local/README.md) to repeat it. The guest walked, boarded with approval, rode away from their own truck, got out, picked up and canceled a hook, returned and drove. Each window also passed the foreground control check. See the [measured results](VERIFICATION.md).
 
-The [two-window test yard](../live/Play/README.md) is a developer tool. Its simulated trucks, private link and practice winches cannot satisfy the field tests below. The same applies to the scripted two-process route.
+The [practice yard](../live/Play/README.md) and the isolated Duo fixture still use simulated trucks and cable forces. The [older solo recording](../live/Evidence/recorded/Solo.json) covers one previous build.
 
-The next independent in-game check is to park near a reachable stock tree, attach a real cable and measure pull, stop, payout and detach. The first co-op check needs two genuine clients on the same map. Start with an attached cable so an attachment problem cannot mask a control problem. Verify remote operation while the driver steers, then verify that a passenger stays aboard as the truck leaves their parked vehicle behind. Record the first failure before expanding the trial.
+Next, park near a reachable stock tree, attach a real cable and measure pull, stop, payout and detach. For remote operation start with an attached cable so an attachment problem cannot mask a control problem. Check both driver roles. Use two PCs to test simultaneous driving and remote operation, Steam invitations, longer travel, loss and rejoin. Record the first failure before expanding the trial.
 
 **Offline first.** See the [verification report](VERIFICATION.md) for the evidence, [live guide](../live/README.md) for commands and [two-PC trial](../live/Paired/README.md) for the paired procedure.
 

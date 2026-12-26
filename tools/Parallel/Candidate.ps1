@@ -7,6 +7,29 @@ function Assert-CrewTrial($Trial,[int]$Count) {
         @($Trial.Passed | Sort-Object -Unique).Count -ne $Count) { throw 'Incomplete lab checks.' }
 }
 
+# Accept only the complete exercise on the same production binary. An initial
+# connection, focus-only check or saved comparison earns no route credit.
+function Assert-CrewFieldResult($Field,$Revision,$FixtureHash) {
+    Set-StrictMode -Version Latest
+    if ($Field.status -cne 'PASS' -or $Field.revision -cne $Revision -or $Field.plugin -ine $FixtureHash -or
+        $Field.area -cne 'R1A1_Valley' -or $Field.dynamicBodies -ne 2 -or $Field.savesAndMods -cne 'unchanged' -or
+        $Field.cloudCacheChanges -ne 0 -or $Field.screenSettingsRestored -lt 1) { throw 'Field run or cleanup mismatch.' }
+    $route=$Field.route
+    foreach ($flag in $Field.loopback,$Field.crew,$Field.input,$route.approvedPassenger,
+             $route.passengerCannotDrive,$route.hookPickupCancel,$route.returnHome) {
+        if ($flag -isnot [bool] -or !$flag) { throw 'Missing field checkpoint.' }
+    }
+    if ($route.status -cne 'PASS' -or $route.area -cne $Field.area -or $route.dynamicBodies -ne 2 -or
+        $route.online -cne 'UNRUN' -or $route.loadedWinch -cne 'UNRUN' -or
+        $route.walkM -lt 1 -or $route.maxGapM -gt 1.5 -or $route.maxGapM -lt 0) { throw 'Incomplete field route.' }
+    foreach ($drive in $route.rideM,$route.guestDriveM) {
+        foreach ($value in $drive.Host,$drive.Guest) {
+            if ($value -isnot [ValueType] -or $value -is [bool] -or ![double]::IsFinite($value) -or
+                $value -lt 2) { throw 'Missing corroborated vehicle motion.' }
+        }
+    }
+}
+
 function Get-CrewCandidateResult($Revision,$Build,$Lab,$FixtureHash,[switch]$Duo) {
     Set-StrictMode -Version Latest
     if ($Revision -cnotmatch '\A[0-9a-f]{40}\z' -or $Build.sourceRevision -cne $Revision) {

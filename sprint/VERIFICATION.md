@@ -1,8 +1,23 @@
-# Hill Crew 0.2.2 alpha verification
+# Hill Crew 0.2.3 alpha verification
 
 The test target is Windows x64, *over the hill* Steam build `27598189`, MelonLoader 0.7.3 and .NET 6. See [QUICKSTART](../QUICKSTART.md) for installation, controls and removal. The release ZIP's `BUILD.json` gives the exact revision, plugin digest, test counts and binding status of that archive.
 
-## Evidence
+## Two signed-in windows on one PC
+
+On 2026-12-26 the [local field fixture](../live/Local/README.md) ran two independent game processes with one Steam account and a Fusion host bound to `127.0.0.1`. The production DLL SHA-256 was `0116F6F6637A8C7FC27A2AC11018E7E86DF709079E64DC608856FBFCE4F5EC9B`. These figures describe an observed run. Hosted CI reports its own live status separately.
+
+| Check | Recorded result |
+|---|---|
+| Map | Both clients entered Emerald Lake with two visible seated players and two dynamic trucks on the server. |
+| Boarding | Guest walked 1.40 m and boarded after Host approval. Guest throttle moved neither vehicle while riding. |
+| Movement | Host and Guest both measured 5.61 m for the ride and 3.20 m for the independent Guest drive. Maximum truck disagreement at the two stopped checkpoints was 0.005 m. |
+| Hook | Guest exited, picked up a free hook and canceled it. Both views confirmed each change before Guest returned to the original vehicle. |
+| Selection | A separate focus run selected Guest, then Host. Only the selected window accepted the in-process Unity exit and return commands. The other driver stayed seated. |
+| Time and cleanup | A pinned launch took 60 s to readiness and 82 s through shutdown. The route took 18 s. Saves, mods and Steam Cloud cache were unchanged. Eight display settings were restored. |
+
+The focus check uses Unity keyboard events. External automation taps were unreliable. Test physical keyboard and controller feel during manual play. Public lobby joining, latency between PCs, real hook attachment, payout and pull under load remain unverified.
+
+## Earlier 0.2.2 evidence and offline coverage
 
 | Check | Result for this development target | What it establishes |
 |---|---|---|
