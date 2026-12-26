@@ -26,6 +26,9 @@ public sealed class DuoMod : MelonMod
     private IEnumerator<int> route;
     private DuoKeyboard keyboard;
     private string phase = "init";
+    private PlayPort port;
+    private PlaySession manual;
+    private long nextPlay;
 
     public override void OnInitializeMelon()
     {
@@ -84,11 +87,32 @@ public sealed class DuoMod : MelonMod
                 link.Poll();
                 if (!link.Ready) return;
                 log.Report("duo-linked", true, $"{link.LocalId} {link.PeerId}");
+                if (Environment.GetEnvironmentVariable("HILLCREW_LAB_PLAY") == "1")
+                {
+                    phase = "practice";
+                    manual = new PlaySession(run, me, link);
+                    port = new PlayPort(run, me);
+                    log.Report("play-listening", true, $"player={me}");
+                    return;
+                }
                 phase = "keyboard";
                 keyboard = new DuoKeyboard();
                 trip = new DuoTrip(me, link, keyboard.Set, keyboard.Pressed, log.Report);
                 route = trip.Run().GetEnumerator();
                 phase = "trip";
+                return;
+            }
+            if (manual != null)
+            {
+                long now = Environment.TickCount64;
+                if (now < nextPlay) return;
+                nextPlay = Math.Max(nextPlay + 50, now);
+                var frame = manual.Step(port.Poll());
+                if (frame != null)
+                {
+                    port.Publish(frame);
+                    log.Report("play-ready", true, $"player={me}");
+                }
                 return;
             }
             if (route.MoveNext()) return;
@@ -117,7 +141,15 @@ public sealed class DuoMod : MelonMod
 
     private void Release()
     {
-        try { route?.Dispose(); }
+        try
+        {
+            try { route?.Dispose(); }
+            finally
+            {
+                try { port?.Dispose(); }
+                finally { manual?.Dispose(); port = null; manual = null; }
+            }
+        }
         finally
         {
             route = null;

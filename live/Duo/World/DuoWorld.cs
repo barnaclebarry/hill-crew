@@ -19,7 +19,12 @@ internal sealed class DuoWorld : IDisposable, IWalkingInput, IWaterProbe
         public bool IsServer => LocalPlayer.RawEncoded == 1;
     }
     private sealed record Car(Peer InputAuthority, uint Id, bool HasInputAuthority);
-    private sealed record Player(Car Object, object vehicleBase, object rigidbody);
+    private sealed class Body
+    {
+        public object linearVelocity = Live.Vector(default);
+        public CabPose Cab;
+    }
+    private sealed record Player(Car Object, object vehicleBase, Body rigidbody);
     private sealed record Manager(Runner NetworkRunner)
     {
         public static Manager Instance { get; set; }
@@ -30,6 +35,9 @@ internal sealed class DuoWorld : IDisposable, IWalkingInput, IWaterProbe
     private readonly Manager manager;
     private readonly object driverCab;
     private readonly Truck home;
+    private readonly int me;
+    private readonly bool manual;
+    private WalkAxes axes;
     private Controls controls;
     private bool disposed;
 
@@ -40,21 +48,23 @@ internal sealed class DuoWorld : IDisposable, IWalkingInput, IWaterProbe
     public bool Restored => controls?.Restored == true;
     public float Forward { get; set; }
 
-    public DuoWorld(int me, int driver)
+    public DuoWorld(int me, int driver, bool manual = false)
     {
         if (me is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(me));
-        if (driver is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(driver));
+        if (driver is not (1 or 2) || (manual && driver != 1)) throw new ArgumentOutOfRangeException(nameof(driver));
         if (Manager.Instance != null) throw new InvalidOperationException("Duo course already active");
+        this.me = me;
+        this.manual = manual;
         manager = new Manager(new Runner(new Peer(me)));
         try
         {
-            Create("Floor", Origin with { Y = Origin.Y - .25f }, new Vec(16, .5f, 24));
+            Create("Floor", Origin with { Y = Origin.Y - .25f }, manual ? new Vec(38, .5f, 38) : new Vec(16, .5f, 24));
             for (int i = 1; i <= 2; ++i)
             {
-                var cab = Create("Cab" + i, Origin with { X = Origin.X + (i == driver ? 0 : 3.1f), Y = Origin.Y + .5f });
-                // Scripted moves change the parked transform, without physics forces.
+                float x = i == driver ? 0 : 3.1f;
+                var cab = Create("Cab" + i, Origin with { X = Origin.X + x, Y = Origin.Y + .5f });
                 var car = new Car(new Peer(i), (uint)(100 + i), i == me);
-                var player = new Player(car, cab, new { linearVelocity = Live.Vector(default) });
+                var player = new Player(car, cab, new Body { Cab = new CabPose(x, 0, 0, 0) });
                 manager.SpawnedCharacters.Add(i, player);
                 if (i == driver) driverCab = cab;
                 if (i == me)
@@ -104,8 +114,49 @@ internal sealed class DuoWorld : IDisposable, IWalkingInput, IWaterProbe
     public void Move(float metres)
     {
         if (disposed) throw new ObjectDisposedException(nameof(DuoWorld));
+        if (manual) throw new InvalidOperationException("Scripted travel unavailable while driving");
         if (!float.IsFinite(metres)) throw new ArgumentOutOfRangeException(nameof(metres));
         Place(driverCab, Origin with { Y = Origin.Y + .5f, Z = Origin.Z + metres });
+    }
+
+    private void RequireManual()
+    {
+        if (disposed) throw new ObjectDisposedException(nameof(DuoWorld));
+        if (!manual) throw new InvalidOperationException("Manual controls unavailable on a scripted trip");
+    }
+
+    internal CabPose GetCab(int player)
+    {
+        RequireManual();
+        if (player is not (1 or 2)) throw new ArgumentOutOfRangeException(nameof(player));
+        return manager.SpawnedCharacters[player].rigidbody.Cab;
+    }
+
+    private void ApplyCab(int player, CabPose pose)
+    {
+        RequireManual();
+        if (!pose.Valid) throw new ArgumentOutOfRangeException(nameof(pose));
+        var car = manager.SpawnedCharacters[player];
+        if (car.rigidbody.Cab == pose) return;
+        Place(car.vehicleBase, new Vec(Origin.X + pose.X, Origin.Y + .5f, Origin.Z + pose.Z));
+        if (!Live.Set(Live.Get(car.vehicleBase, "transform"), "eulerAngles", Live.Vector(new Vec(0, pose.Yaw, 0))))
+            throw new MissingMemberException("Duo transform rotation");
+        // GameWorld retains this rigidbody between roster scans. Publish an
+        // actual velocity vector so exit and boarding checks see both directions.
+        float angle = pose.Yaw * MathF.PI / 180;
+        car.rigidbody.linearVelocity = Live.Vector(new Vec(MathF.Sin(angle) * pose.Speed, 0, MathF.Cos(angle) * pose.Speed));
+        car.rigidbody.Cab = pose;
+    }
+
+    internal void SetPeer(CabPose pose) => ApplyCab(3 - me, pose);
+
+    internal void Drive(float throttle, float steer, float delta) =>
+        ApplyCab(me, GetCab(me).Drive(Parked ? 0 : throttle, steer, delta, GetCab(3 - me)));
+
+    internal void Walk(float right, float forward, float yaw, bool jog)
+    {
+        RequireManual();
+        axes = new WalkAxes(right, forward, yaw, jog);
     }
 
     public void Register(CrewBus bus)
@@ -120,11 +171,14 @@ internal sealed class DuoWorld : IDisposable, IWalkingInput, IWaterProbe
         bus.Register<ISeatVisual>(controls);
     }
 
-    WalkAxes IWalkingInput.ReadAxes() => new(0, Forward, 0);
+    WalkAxes IWalkingInput.ReadAxes() => manual ? axes : new WalkAxes(0, Forward, 0);
     bool IWaterProbe.TryDepth(Vec ground, out float metres)
     {
         metres = 0;
-        return MathF.Abs(ground.Y - Origin.Y) < .1f;
+        // The foot motor stops at an unsupported point. Keep a safety margin
+        // inside the collider and leave space to dismount at the driving limit.
+        return MathF.Abs(ground.Y - Origin.Y) < .1f &&
+            (!manual || (MathF.Abs(ground.X - Origin.X) <= 17.5f && MathF.Abs(ground.Z - Origin.Z) <= 17.5f));
     }
 
     // No real camera, input map or brake changes. Each bus owns one lease.

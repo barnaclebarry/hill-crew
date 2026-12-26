@@ -2,6 +2,8 @@
 
 For co-op changes, the [Duo fixture](Duo/README.md) runs two independent copies of the game on one PC. For solo changes, the fastest loop runs the current mod against the previously observed trip. All commands below run from a trusted Windows x64 Git checkout using PowerShell 7.2 or later.
 
+**For manual testing**, double-click [Play-HillCrew.cmd](../Play-HillCrew.cmd) after preparing the lab. The [two practice windows](Play/README.md) follow the running game processes. Use Tab to switch or F5 to reset. Manual sessions are independent of automated results.
+
 ## Choose the smallest useful test
 
 | Change | Fast check | Fresh test before claiming the behavior works |

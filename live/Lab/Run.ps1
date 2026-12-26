@@ -6,13 +6,15 @@ uses two players sharing only a private loopback network. No online session.
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Engine','Boot','Duo')][string]$Suite='Engine',
+    [ValidateSet('Engine','Boot','Duo','Play')][string]$Suite='Engine',
     [ValidateSet('batch','window')][string]$Mode='batch',
     [ValidateRange(30,600)][int]$TimeoutSeconds=210,
     [string]$GameDir,
     [switch]$Refresh,
     [switch]$RebuildImage,
-    [switch]$Json
+    [switch]$Json,
+    [int]$PlayOwner,
+    [string]$PlayLease
 )
 $ErrorActionPreference='Stop'
 if (!$IsWindows) { throw 'Use Docker Desktop with Linux containers on a Windows game development PC.' }
@@ -21,7 +23,18 @@ if (!$IsWindows) { throw 'Use Docker Desktop with Linux containers on a Windows 
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $root=(Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
 $id=[guid]::NewGuid().ToString('N')
-$duo=$Suite -eq 'Duo'
+$play=$Suite -eq 'Play'
+$duo=$Suite -in 'Duo','Play'
+if ($play) {
+    if ($PlayOwner -le 0 -or $PlayLease -cnotmatch '^[a-f0-9]{32}$' -or $Mode -ne 'batch' -or $Json) {
+        throw 'Use Play-HillCrew.cmd to open the two interactive windows.'
+    }
+    $owner=[Diagnostics.Process]::GetProcessById($PlayOwner)
+    $stop=[Threading.EventWaitHandle]::OpenExisting("Local\HillCrew-Play-$PlayLease")
+    function Test-PracticeExit { $owner.HasExited -or $stop.WaitOne(0) }
+    if (Test-PracticeExit) { return }
+    "STAGE|Checking the private game copy"
+}
 if ($duo -and $Mode -eq 'window' -and !$PSBoundParameters.ContainsKey('TimeoutSeconds')) {
     $TimeoutSeconds=480  # software rendering two displays is much slower than batch
 }
@@ -32,6 +45,12 @@ $diag=Join-Path $dir 'build.log'
 $requested=if ($env:DOCKER_HOST){$env:DOCKER_HOST}else{docker context inspect --format '{{.Endpoints.docker.Host}}'}
 Assert-LabEndpoint $requested
 $client=@('--host',$requested)
+if ($play -and !(docker @client info --format '{{.OSType}}' 2>$null)) {
+    'STAGE|Starting Docker Desktop'
+    docker desktop start --timeout 90 *> $diag
+    if ($LASTEXITCODE) { throw 'Start Docker Desktop in Linux container mode and try again.' }
+    if (Test-PracticeExit) { return }
+}
 if ((docker @client info --format '{{.OSType}}') -cne 'linux') { throw 'Expected a local Linux container engine.' }
 $image='hillcrew-lab:wine10-v1'
 $present=docker @client image ls --quiet --no-trunc $image
@@ -44,17 +63,42 @@ if ($LASTEXITCODE -or $imageId -cnotmatch '^sha256:[0-9a-f]{64}$') { throw 'No l
 $capture=@{Refresh=$Refresh}
 if ($GameDir) { $capture.GameDir=$GameDir }
 $cache=& (Join-Path $PSScriptRoot 'Prepare.ps1') @capture
-Assert-LabSnapshot $cache
+if (!$play) { Assert-LabSnapshot $cache }
 if ($cache.Contains(',') -or $fixture.Contains(',')) { throw 'Choose local paths without commas for Docker bind mounts.' }
 
+if ($play) {
+    if (Test-PracticeExit) { return }
+    # The build reads only the checkout and pinned SDK. Check every cached game
+    # file concurrently, and join the verifier before creating either container.
+    "STAGE|Checking the game copy and building Hill Crew"
+    $inventory=Start-ThreadJob -ArgumentList $PSScriptRoot,$cache -ScriptBlock {
+        param($lab,$folder)
+        $ErrorActionPreference='Stop'
+        . (Join-Path $lab '../Native/Transaction.ps1')
+        . (Join-Path $lab 'Support.ps1')
+        Assert-LabSnapshot $folder
+        'verified'
+    }
+}
 # Separate output directories allow simultaneous builds of other revisions.
 $build=Join-Path $dir 'build'
-& (Join-Path $PSScriptRoot '../Engine/Build.ps1') -OutDir $build -Duo:$duo *>> $diag
-$plugin=Join-Path $build 'plugin/HillCrew.dll'
-& (Join-Path $root 'tools/Build-LiveProbe.ps1') -PluginPath $plugin -OutDir "$build/probe" *>> $diag
+try {
+    & (Join-Path $PSScriptRoot '../Engine/Build.ps1') -OutDir $build -Duo:$duo *>> $diag
+    $plugin=Join-Path $build 'plugin/HillCrew.dll'
+    & (Join-Path $root 'tools/Build-LiveProbe.ps1') -PluginPath $plugin -OutDir "$build/probe" *>> $diag
+    if ($play) {
+        $checked=@(Receive-Job -Job $inventory -Wait -ErrorAction Stop)
+        if ($inventory.State -ne 'Completed' -or $checked.Count -ne 1 -or $checked[0] -cne 'verified') {
+            throw 'The private snapshot verification did not finish successfully.'
+        }
+    }
+} finally {
+    if ($play) { Remove-Job -Job $inventory -Force }
+}
 $files=@($plugin,"$build/probe/HillCrew.LiveProbe.dll","$root/config/HillCrew.json","$PSScriptRoot/launch.sh")
 if ($Suite -ne 'Boot') { $files+="$build/HillCrew.EngineTests.dll" }
 if ($duo) { $files+="$build/HillCrew.DuoTests.dll" }
+if ($play) { $files+="$root/live/Play/relay.sh" }
 $digests=[ordered]@{}
 foreach ($file in $files) {
     $leaf=Split-Path $file -Leaf
@@ -76,6 +120,7 @@ function New-LabPlayer([int]$Index,[string]$Partner) {
         '--mount',"type=bind,source=$cache,target=/snapshot,readonly",
         '--mount',"type=bind,source=$fixture,target=/fixture,readonly",
         '--env',"HILLCREW_LAB_RUN=$id",'--env',"HILLCREW_LAB_ENGINE=$engine",
+        '--env',"HILLCREW_LAB_PLAY=$([int]$play)",
         '--env',"HILLCREW_LAB_PEER=$role",'--pull','never',$imageId,'sh','/fixture/launch.sh',$Mode)
     $cid=docker @client @argsList
     if ($LASTEXITCODE -or $cid -cnotmatch '\A[a-f0-9]{64}\z') { throw 'Failed to create an isolated lab container.' }
@@ -114,8 +159,30 @@ function Save-LabPlayer($Player) {
 $players=[Collections.Generic.List[object]]::new()
 $startup=$timer.Elapsed.TotalSeconds
 try {
+    if ($play) {
+        if (Test-PracticeExit) { return }
+        'STAGE|Starting two isolated game processes'
+    }
     New-LabPlayer 1
     if ($duo) { New-LabPlayer 2 $players[0].Id }
+    if ($play) {
+        # This is a manual session. Do not pass its logs through the CI verdict path.
+        # Monitor the viewer's actual process as well as its normal stop signal.
+        if (Test-PracticeExit) { return }
+        "PLAY|$id|$requested|$($players[0].Id)|$($players[1].Id)"
+        while (!(Test-PracticeExit)) {
+            if ($stop.WaitOne(1500)) { break }
+            foreach ($player in $players) {
+                if (Test-PracticeExit) { break }
+                $cid=$player.Id
+                $running=docker @client inspect --format '{{.State.Running}}' $cid
+                if ($LASTEXITCODE -or $running -cne 'true') {
+                    throw "A game stopped. Review artifacts/live/$id/."
+                }
+            }
+        }
+        return
+    }
     $paths=@('/lab/runs/events.jsonl')
     $pattern='plugin-loaded|probe-error'
     if ($engine) {
@@ -147,6 +214,17 @@ try {
     }
     foreach ($player in $players) { Save-LabPlayer $player }
 } finally {
+    if ($play -and $players.Count) {
+        foreach ($player in $players) {
+            try {
+                [void][IO.Directory]::CreateDirectory($player.Folder)
+                $cid=$player.Id
+                docker @client logs $cid *> (Join-Path $player.Folder 'launcher.log')
+                docker @client cp "$($cid):/lab/runs/duo/events.jsonl" (Join-Path $player.Folder 'play.jsonl') 2>$null
+                docker @client cp "$($cid):/lab/game/MelonLoader/Latest.log" (Join-Path $player.Folder 'loader.log') 2>$null
+            } catch { Write-Warning 'Some practice diagnostics were unavailable.' }
+        }
+    }
     # The guest borrows the first player's loopback. Retire that guest first.
     $cleanupFailed=$false
     for ($i=$players.Count-1; $i -ge 0; --$i) {

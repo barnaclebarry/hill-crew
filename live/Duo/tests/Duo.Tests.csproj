@@ -10,7 +10,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="*.cs;../DuoTrip.cs;../Link/*.cs;../Rig/*.cs;../World/*.cs;../../../tests/Foot/UnityFixture.cs" />
+    <Compile Include="*.cs;../DuoTrip.cs;../Link/*.cs;../Manual/*.cs;../../Play/Shared.cs;../Rig/*.cs;../World/*.cs;../../../tests/Foot/UnityFixture.cs" />
     <Reference Include="HillCrew" HintPath="$(PluginPath)" />
   </ItemGroup>
 </Project>
