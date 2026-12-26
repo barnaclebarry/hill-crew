@@ -32,6 +32,34 @@ function Test-PlacementMap($View) {
         !$View.paused -and $View.inputMap -cin 'Driving','UIWithCameraZoomAndOrbit')
 }
 
+function Test-AnchorRegistry($View,$Plan) {
+    $row=Get-AnchorRegistry $View $Plan
+    return ($Plan.anchor -gt 0 -and $row.id -eq $Plan.anchor -and
+        (Get-RescueDistance $row.position $Plan.basePoint) -le .2)
+}
+
+function Set-AnchorPlan($Plan,$Survey,$Pair) {
+    $stock=$Survey[$Plan.driver]
+    $registered=Get-AnchorRegistry $Pair.Host $Plan
+    if (!(Test-PlacementStock $Pair $Plan $true) -or $stock.owner -ne $Plan.owner -or $stock.truck -ne $Plan.truck -or
+        $stock.disabled -or $stock.cable.attached -or $stock.range -le 0 -or $stock.facing.z -lt .9) {
+        throw 'The placed anchor or owner winch is unavailable.'
+    }
+    $rear=@($stock.sockets | Where-Object { $_.local.z -lt -1 -and [math]::Abs($_.local.x) -lt .5 })
+    if ($rear.Count -ne 1 -or $registered.position.z -ge $rear[0].position.z -or
+        (Get-FieldDistanceM $rear[0].position $registered.position) -gt $stock.range) {
+        throw 'No unique rear socket in reach of this placement.'
+    }
+    $Plan.local=$rear[0].local
+    $Plan.origin=$rear[0].position
+    $Plan.socket=$rear[0].index
+    $Plan.basePoint=$registered.position
+    # Route to the object, then bind the exact stock attachment point from
+    # the matching object ID. Its hook is above the terrain placement point.
+    $Plan.end=$Plan.basePoint
+    $Plan.approach=@{x=$Plan.end.x;y=$Plan.end.y;z=$Plan.end.z+.78}
+}
+
 function Invoke-PortableTrial([string]$Dir,$Plan,$Survey) {
     $walker=$Plan.walker
     $Plan.home=$Survey[$walker].truck

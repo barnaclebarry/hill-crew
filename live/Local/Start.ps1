@@ -17,7 +17,7 @@ param(
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
     [Parameter(ParameterSetName='Rescue',Mandatory)][switch]$Rescue,
     [Parameter(ParameterSetName='Rescue')][ValidateSet('Host','Guest')][string]$Driver='Host',
-    [Parameter(ParameterSetName='Rescue')][ValidateSet('Clip','Pull','Portable','Drive')][string]$Until='Pull',
+    [Parameter(ParameterSetName='Rescue')][ValidateSet('Clip','Pull','Portable','Drive','Anchor')][string]$Until='Pull',
     [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
 )

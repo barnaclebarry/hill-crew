@@ -181,12 +181,12 @@ try {
         Assert-Route (Test-RescuePair $pair $plan) "$driver selected"
         $preview=@{hook=@{carrying=$true;ready=$true;truck=$plan.truck;generation=$plan.generation;socket=1
             kind='Tree';objectId=0;end=$target;hand=@{x=4.6;y=1;z=3}}}
-        Assert-Route (Test-TreeInReach $preview $plan) 'settled matching hand preview'
+        Assert-Route (Test-TargetInReach $preview $plan) 'settled matching hand preview'
         $preview.hook.hand.x=4.42
-        Assert-Route (!(Test-TreeInReach $preview $plan)) 'hand out of reach despite feet near tree'
+        Assert-Route (!(Test-TargetInReach $preview $plan)) 'hand out of reach despite feet near tree'
         $preview.hook.hand.x=5
         $preview.hook.objectId=2
-        Assert-Route (!(Test-TreeInReach $preview $plan)) 'wrong object even if hand is near'
+        Assert-Route (!(Test-TargetInReach $preview $plan)) 'wrong object even if hand is near'
         $slot.trees+=@($tree)
         $failed=$false
         try { $null=New-RescuePlan $pair $driver $survey } catch { $failed=$true }
@@ -225,6 +225,28 @@ try {
         }
         $plant.anchor=189
         Assert-Route (Test-PlacementStock $pair $plant $true) 'paid once with matching registry'
+        $rear=@{index=2;local=@{x=0;y=.48;z=-1.87};position=@{x=0;y=1;z=6}}
+        $world.sockets=@($slot,$rear)
+        Set-AnchorPlan $plant $survey $pair
+        Assert-Route ($plant.socket -eq 2 -and $plant.end.z -eq 2) 'unique rear socket and actual portable position'
+        $pair[$walker].hook=@{carrying=$true;ready=$true;truck=$plan.truck;generation=$plan.generation;socket=2
+            kind='Portable';objectId=189;end=@{x=2;y=1.6;z=2};hand=@{x=2;y=2;z=3}}
+        Assert-Route (Test-TargetInReach $pair[$walker] $plant) 'portable hook at correct registered object'
+        $pair[$walker].hook.objectId++
+        Assert-Route (!(Test-TargetInReach $pair[$walker] $plant)) 'different portable at same point'
+        $pair[$walker].hook.objectId--
+        $pair[$walker].hook.kind='Tree'
+        Assert-Route (!(Test-TargetInReach $pair[$walker] $plant)) 'tree is not the charged anchor'
+        $pair[$walker].hook.kind='Portable'
+        $anchor=Get-AnchorRegistry $pair[$walker] $plant
+        $anchor.id++
+        Assert-Route (!(Test-TargetInReach $pair[$walker] $plant)) 'replacement invalidates old preview'
+        $anchor.id--
+        $world.range=2
+        $failed=$false
+        try { Set-AnchorPlan $plant $survey $pair } catch { $failed=$true }
+        Assert-Route $failed 'new anchor beyond range'
+        $world.range=10
         $placement=$pair|ConvertTo-Json -Depth 10 -Compress
         foreach ($change in @({$w.tools.charges++},{$w.tools.placements=0},{$w.inventory.available=1},{$w.inventory.equipped=0},
             {$w.inventory.item++},{$w.tools.chargedItem++},{$w.tools.placedItem++},{$w.tools.chargedOwner++},

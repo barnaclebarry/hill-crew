@@ -64,11 +64,14 @@ function Get-RescueStep($Position,$Goal,[double]$Yaw) {
     return "$size-$direction"
 }
 
-function Test-TreeInReach($View,$Plan) {
+function Test-TargetInReach($View,$Plan) {
     $h=$View.hook
-    return ($h.carrying -and $h.truck -eq $Plan.truck -and $h.generation -eq $Plan.generation -and
-        $h.socket -eq $Plan.socket -and $h.ready -and $h.kind -ceq 'Tree' -and $h.objectId -eq 0 -and
-        (Get-RescueDistance $h.end $Plan.end) -le .2 -and (Get-RescueDistance $h.hand $h.end) -le 1.5)
+    if (!$h.carrying -or $h.truck -ne $Plan.truck -or $h.generation -ne $Plan.generation -or
+        $h.socket -ne $Plan.socket -or !$h.ready -or (Get-RescueDistance $h.hand $h.end) -gt 1.5) { return $false }
+    if ($Plan.anchor) {
+        return ($h.kind -ceq 'Portable' -and $h.objectId -eq $Plan.anchor -and (Test-AnchorRegistry $View $Plan))
+    }
+    return ($h.kind -ceq 'Tree' -and $h.objectId -eq 0 -and (Get-RescueDistance $h.end $Plan.end) -le .2)
 }
 
 function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holding,[switch]$Aim) {
@@ -78,7 +81,7 @@ function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holdi
     for ($i=0; $i -lt 24; $i++) {
         $view=$pair[$role]
         $person=Get-FieldPerson $view $view.me
-        if ($Holding -and (Test-TreeInReach $view $Plan)) { return $pair }
+        if ($Holding -and (Test-TargetInReach $view $Plan)) { return $pair }
         $near=(Get-FieldDistanceM $person $Goal) -le $Radius
         if ($near -and !$Aim) { return $pair }
         # Turning moves the hand by half a metre. Once the walker is on the
@@ -105,6 +108,7 @@ function Test-RescueClip($Pair,$Plan) {
         $car=Get-RescueCar $view $Plan
         $line=$car.cable
         $stock=$car.stock.cable
+        if ($Plan.anchor -and !(Test-AnchorRegistry $view $Plan)) { return $false }
         if (!$line.attached -or $line.id -le 0 -or $line.generation -ne $Plan.generation -or
             ($id -and $line.id -ne $id) -or ($Plan.cable -and $line.id -ne $Plan.cable) -or
             !$stock.attached -or !$stock.fixedPoint -or $stock.state -cne 'AttachedToStaticObject' -or
@@ -112,7 +116,8 @@ function Test-RescueClip($Pair,$Plan) {
             (Get-RescueDistance $stock.socketLocal $Plan.local) -gt .2) { return $false }
         $id=$line.id
     }
-    return ($Pair[$Plan.driver].rig['rig-clip-direct'] -eq $true -and $Pair[$Plan.driver].rig['rig-clip-tree'] -eq $true)
+    $marker=if ($Plan.anchor) { 'rig-clip-portable' } else { 'rig-clip-tree' }
+    return ($Pair[$Plan.driver].rig['rig-clip-direct'] -eq $true -and $Pair[$Plan.driver].rig[$marker] -eq $true)
 }
 
 function Save-RescueCheckpoint([string]$Dir,[string]$Stage,$Pair) {
@@ -157,7 +162,8 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
     try {
         $survey=Invoke-FieldSurvey $Dir
         $start=Get-FieldPair $Dir
-        $plan=New-RescuePlan $start $Driver $survey -Portable:($Until -eq 'Portable')
+        $useTool=$Until -in 'Portable','Anchor'
+        $plan=New-RescuePlan $start $Driver $survey -Portable:$useTool
         $walker=$plan.walker
         $plan.home=$start[$walker].current
         [IO.File]::WriteAllText("$Dir/plan.json",($plan | ConvertTo-Json -Depth 6 -Compress))
@@ -168,18 +174,26 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
         $walking=Wait-FieldFact $Dir 'both walkers at the same exit' { param($s)
             $s[$walker].atMs -gt $start[$walker].atMs+1600 -and (Test-RescueWalker $s $plan $false)
         }
-        if ($Until -eq 'Portable') {
+        if ($useTool) {
             $stage='portable placement'
             $portable=Invoke-PortableTrial $Dir $plan $survey
-            return [ordered]@{driver=$Driver; operator=$walker; portable=$portable; tree='UNRUN'; online='UNRUN'}
+            if ($Until -eq 'Portable') {
+                return [ordered]@{driver=$Driver; operator=$walker; portable=$portable; tree='UNRUN'; online='UNRUN'}
+            }
+            $stage='rear socket for placed anchor'
+            $walking=Get-FieldPair $Dir
+            Set-AnchorPlan $plan $survey $walking
+            [IO.File]::WriteAllText("$Dir/anchor-plan.json",($plan | ConvertTo-Json -Depth 6 -Compress))
         }
-        $stage='front socket'
+        else { $stage='front socket' }
         $from=Get-FieldPerson $walking[$walker] $walking[$walker].me
-        $frontZ=($survey.Host.sockets+$survey.Guest.sockets | ForEach-Object { $_.position.z } | Measure-Object -Maximum).Maximum+1.15
-        $null=Move-RescueWalker $Dir $plan @{x=$from.x;z=$frontZ} .46 $false
-        $null=Move-RescueWalker $Dir $plan @{x=$plan.origin.x;z=$frontZ} .49 $false
-        $null=Move-RescueWalker $Dir $plan @{x=$plan.origin.x;z=$plan.origin.z+.58} .35 $false
-        $free=Wait-FieldFact $Dir 'front pickup on intended truck' { param($s)
+        $extent=$survey.Host.sockets+$survey.Guest.sockets | ForEach-Object { $_.position.z } | Measure-Object -Minimum -Maximum
+        $aisle=if ($useTool) { $extent.Minimum-1.15 } else { $extent.Maximum+1.15 }
+        $pickupZ=if ($useTool) { $plan.origin.z-.58 } else { $plan.origin.z+.58 }
+        $null=Move-RescueWalker $Dir $plan @{x=$from.x;z=$aisle} .46 $false
+        $null=Move-RescueWalker $Dir $plan @{x=$plan.origin.x;z=$aisle} .49 $false
+        $null=Move-RescueWalker $Dir $plan @{x=$plan.origin.x;z=$pickupZ} .35 $false
+        $null=Wait-FieldFact $Dir 'matching pickup on intended truck' { param($s)
             $pick=$s[$walker].hook
             (Test-RescueWalker $s $plan $false) -and $pick.truck -eq $plan.truck -and $pick.socket -eq $plan.socket
         }
@@ -189,20 +203,27 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
             (Test-RescueWalker $s $plan $true) -and $s[$walker].rig['rig-pickup']
         }
         Save-RescueCheckpoint $Dir 'carried' $held
-        $stage='tree approach'
-        $null=Move-RescueWalker $Dir $plan @{x=$plan.approach.x;z=$frontZ} .49 $true
+        $stage=if ($useTool) { 'portable approach' } else { 'tree approach' }
+        if (!$useTool) { $null=Move-RescueWalker $Dir $plan @{x=$plan.approach.x;z=$aisle} .49 $true }
         $null=Move-RescueWalker $Dir $plan $plan.approach .55 $true -Aim
-        $aim=Wait-FieldFact $Dir 'matching stock tree in reach' { param($s)
-            (Test-RescueWalker $s $plan $true) -and (Test-TreeInReach $s[$walker] $plan)
+        $aim=Wait-FieldFact $Dir 'matching stock target in reach' { param($s)
+            (Test-RescueWalker $s $plan $true) -and (Test-TargetInReach $s[$walker] $plan)
         }
+        if ($useTool) { $plan.end=$aim[$walker].hook.end }
         Save-RescueCheckpoint $Dir 'target' $aim
         $stage='attachment'
         Send-FieldAction $Dir $walker clip
         $attached=Wait-FieldFact $Dir 'one matching cable and both physical endpoints' { param($s) Test-RescueClip $s $plan }
         $plan.cable=(Get-RescueCar $attached.Host $plan).cable.id
+        [IO.File]::WriteAllText("$Dir/cable-plan.json",($plan | ConvertTo-Json -Depth 6 -Compress))
         Save-RescueCheckpoint $Dir 'attached' $attached
         $summary=[ordered]@{ driver=$Driver; operator=$walker; truck=$plan.truck; cable=$plan.cable; socket=$plan.socket
             tree='PASS'; loadedWinch='UNRUN'; passengerDrive='UNRUN'; online='UNRUN' }
+        if ($useTool) {
+            $summary.tree='UNRUN'
+            $portable.clip='PASS'
+            $summary.portable=$portable
+        }
         if ($Until -eq 'Clip') { return $summary }
         $stage='loaded winch'
         $summary.loadedWinch=Invoke-LoadedWinch $Dir $plan

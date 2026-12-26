@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using HarmonyLib;
+using HillCrew.Host;
 using Il2Cpp;
 using Il2CppFusion;
 using UnityEngine;
@@ -156,7 +157,24 @@ internal sealed class StockTrace : IDisposable
         Observe("GatherPotentialAnchorPoints", () => new { socket = Socket(__instance, __0), filter = __1, forward = At(__2) }, true);
     private static void UpdateCandidates(VehicleWinchSystem __instance, Transform __0, bool __1, Vector3 __2, int __result) =>
         Observe("UpdatePotentialAnchorPoints", () => new { socket = Socket(__instance, __0), filter = __1,
-            forward = At(__2), added = __result, count = __instance.WorldAnchorPoints.Count }, true);
+            forward = At(__2), added = __result, count = __instance.WorldAnchorPoints.Count,
+            nearPlacement = NearPlacement(__instance) }, true);
+
+    private static List<object> NearPlacement(VehicleWinchSystem system)
+    {
+        if (current.Placements == 0) return null;
+        var p = current.PlacedAt;
+        var placed = new Vector3(p.x, p.y, p.z);
+        var rows = new List<object>();
+        var points = system.WorldAnchorPoints;
+        for (int i = 0; i < points.Count && i < 512 && rows.Count < 8; ++i)
+        {
+            var point = points[i];
+            if (point == null || Vector3.Distance(point.Position, placed) > 2f) continue;
+            rows.Add(new { target = Target(point), registered = Live.StockAnchorId(point) });
+        }
+        return rows;
+    }
     private static void Range(Anchor __0, Vector3 __1, bool __result) =>
         Observe("IsAnchorInRange", () => new { target = Target(__0), from = At(__1), accepted = __result }, true);
     // Disabled filters can have non-finite limits. Preserve them by name in

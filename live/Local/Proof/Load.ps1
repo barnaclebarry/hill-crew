@@ -47,7 +47,8 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After) {
                 $s.atMs-$previous.atMs -gt 450)) -or (!$previous -and $s.atMs -ne $first)) {
             throw "Missing or mismatched $Role cable samples."
         }
-        if (!(Test-CableReading $car $Plan) -or $car.throttle -ne 0 -or $car.stock.release -ne $false -or
+        if (!(Test-CableReading $car $Plan) -or ($Plan.anchor -and !(Test-AnchorRegistry $s $Plan)) -or
+            $car.throttle -ne 0 -or $car.stock.release -ne $false -or
             ($car.operation.id -and ($car.operation.cable -ne $Plan.cable -or $car.operation.player -ne $Plan.people[$Plan.walker]))) {
             throw "Cable, operator, or engine changed on $Role."
         }
