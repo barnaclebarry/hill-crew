@@ -3,6 +3,7 @@
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../Monitor.ps1"
 . "$PSScriptRoot/Exercise.ps1"
+. "$PSScriptRoot/Rescue.ps1"
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('crew-route-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($dir)
 function New-TestSide([bool]$Server) {
@@ -154,6 +155,59 @@ try {
     $p.Host.people[0].seated=$true
     $p.Guest.people[1].x=9
     Assert-Route (!(Test-FieldActor $p Riding)) 'passenger missing on client'
+    $origin=@{x=0;y=0;z=0}
+    Assert-Route ((Get-RescueStep $origin @{x=2;z=0} 0) -eq 'walk-right') 'walk right'
+    Assert-Route ((Get-RescueStep $origin @{x=-2;z=0} 270) -eq 'walk-forward') 'rotate to exit camera'
+    Assert-Route ((Get-RescueStep $origin @{x=-.4;z=0} 90) -eq 'step-back') 'fine approach'
+    Assert-Route (!(Test-RescuePoint @{x=2;y=[double]::NaN;z=5})) 'nonfinite socket'
+    foreach ($driver in 'Host','Guest') {
+        $pair=@{Host=New-TestSide $true; Guest=New-TestSide $false}
+        $target=@{x=6;y=1;z=3}
+        $tree=@{end=$target;clear=$true;inRange=$true;moving=$false;distance=6;ground=@{point=$target}}
+        $slot=@{index=1;position=@{x=0;y=1;z=2};local=@{x=0;y=.45;z=2};trees=@($tree)}
+        $world=@{owner=$pair[$driver].me;truck=$pair[$driver].current;treesLoaded=$true;disabled=$false;range=10
+            facing=@{z=1};cable=@{attached=$false};sockets=@($slot)}
+        foreach ($v in $pair.Values) {
+            $v.rig=@{}
+            foreach ($car in $v.cars) {
+                $car.local=$v.me -eq $car.owner
+                $car.kinematic=!$v.server
+                $car.cable=@{generation=1;attached=$false;id=0}
+                $car.stock=@{cable=@{attached=$false}}
+            }
+        }
+        $survey=@{$driver=$world}
+        $plan=New-RescuePlan $pair $driver $survey
+        Assert-Route (Test-RescuePair $pair $plan) "$driver selected"
+        $slot.trees+=@($tree)
+        $failed=$false
+        try { $null=New-RescuePlan $pair $driver $survey } catch { $failed=$true }
+        Assert-Route $failed 'ambiguous tree'
+        $walker=$plan.walker
+        $pair[$walker].mode='Walking'
+        $pair[$driver].rig=@{'rig-clip-direct'=$true;'rig-clip-tree'=$true}
+        foreach ($v in $pair.Values) {
+            $person=Get-FieldPerson $v $pair[$walker].me
+            $person.seated=$false
+            $car=Get-RescueCar $v $plan
+            $car.cable=@{generation=1;attached=$true;id=15}
+            $car.stock.cable=@{attached=$true;fixedPoint=$true;state='AttachedToStaticObject';length=6
+                socketLocal=$slot.local;end=$target}
+        }
+        $plan.cable=15
+        Assert-Route (Test-RescueClip $pair $plan) "$driver matching native endpoint"
+        $json=$pair|ConvertTo-Json -Depth 9 -Compress
+        foreach ($change in @({$v.run='another'},{$v.pid++},{$v.me++},{$car.id++},{$car.cable.generation++},
+            {$v.rig.prompt=$false},{$car.cable.id++},{$car.stock.cable.end.x+=.3},
+            {$car.stock.cable.socketLocal.y+=.3},{$car.stock.cable.fixedPoint=$false},{$car.stock.cable.attached=$false},
+            {$car.stock.cable.state='Disabled'},{$car.kinematic=$true},{$pair[$driver].rig.Clear()})) {
+            $pair=$json|ConvertFrom-Json -Depth 9 -AsHashtable
+            $v=$pair.Host
+            $car=Get-RescueCar $v $plan
+            & $change
+            Assert-Route (!(Test-RescueClip $pair $plan)) "reject $driver clip after $change"
+        }
+    }
     "PASS $count local route and input isolation checks (synthetic)"
 } finally {
     foreach ($name in 'Host.pid','Guest.pid','Host.json','Guest.json','Host.survey.json','Host.stock.json','Host.stock.ndjson',

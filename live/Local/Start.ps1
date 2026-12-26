@@ -15,6 +15,9 @@ param(
     [Parameter(ParameterSetName='Stock',Mandatory)][switch]$Stock,
     [Parameter(ParameterSetName='Stock')][switch]$ToolsOnly,
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
+    [Parameter(ParameterSetName='Rescue',Mandatory)][switch]$Rescue,
+    [Parameter(ParameterSetName='Rescue')][ValidateSet('Host','Guest')][string]$Driver='Host',
+    [Parameter(ParameterSetName='Rescue')][ValidateSet('Clip')][string]$Until='Clip',
     [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
 )
@@ -24,7 +27,8 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
 }
 . "$PSScriptRoot/FieldFiles.ps1"
 . "$PSScriptRoot/Monitor.ps1"
-if ($Exercise -or $FocusCheck -or $Survey) { . "$PSScriptRoot/Proof/Exercise.ps1" }
+if ($Exercise -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
+if ($Rescue) { . "$PSScriptRoot/Proof/Rescue.ps1" }
 
 function Write-FieldProgress([string]$Line,[int]$Percent) {
     if ($ProgressState) {
@@ -109,7 +113,7 @@ try {
         Write-FieldProgress 'Backing up saves and checking slot 5' 29
         $run=New-FieldTrip $base
         if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base }
-        $mode=if ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
+        $mode=if ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
             elseif ($Stock -and $ToolsOnly){'StockTools'}elseif ($Stock){'Stock'}else{'Live'}
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
@@ -135,7 +139,10 @@ try {
             $result|ConvertTo-Json -Compress|Set-Content -LiteralPath "$run/ready.json"
             Write-FieldProgress 'Ready on Emerald Lake. Click a window or use Alt+Tab.' 100
             if ($ProgressState) { $ProgressState.Ready=$true }
-            if ($Exercise) {
+            if ($Rescue) {
+                Write-FieldProgress "Testing a walking recovery with $Driver driving" 100
+                $result.rescue=Invoke-FieldRescue $run $Driver $Until
+            } elseif ($Exercise) {
                 Write-FieldProgress 'Testing walking, boarding, driving and the hook in both games' 100
                 $result.route=Invoke-FieldExercise $run
             } elseif ($Survey) {
@@ -165,7 +172,7 @@ try {
             $after=Complete-FieldTrip $run
             if ($result -and !$issue) {
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
-                    elseif ($Survey -or $Stock){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check){'PASS'}else{'CLOSED'}
+                    elseif ($Survey -or $Stock){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue){'PASS'}else{'CLOSED'}
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges
                 $result.screenSettingsRestored=$after.resolutionRestored

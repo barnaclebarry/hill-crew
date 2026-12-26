@@ -31,7 +31,7 @@ function Read-FieldView([string]$Path, [bool]$Server, [int]$ExpectedProcess) {
     try {
         $file = Get-Item -LiteralPath $Path
         if ($file.Length -gt 16384) { throw 'Too long.' }
-        $s = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable -Depth 5
+        $s = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable -Depth 8
     } catch { throw 'Cannot read a complete field snapshot.' }
     if ($s -isnot [Collections.IDictionary]) { throw 'Expected a field snapshot.' }
     foreach ($key in 'host','server','running','spawned','inField','both','crew','motor') {

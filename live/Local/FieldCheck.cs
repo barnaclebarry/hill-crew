@@ -59,7 +59,13 @@ internal sealed class FieldCheck : IDisposable
                     if (ctrl != null && !ctrl.Down) { Finish("modifier not ready"); return; }
                     key.Press();
                     held = true;
-                    until = now + (action == "drive" ? 1550 : action.StartsWith("walk") ? 700 : 140);
+                    until = now + (action switch
+                    {
+                        "drive" => 1550, "reel" => 1350, "payout" => 850,
+                        _ when action.StartsWith("walk-") => 700,
+                        _ when action.StartsWith("step-") => 190,
+                        _ => 140
+                    });
                 }
                 else if (held && now >= until)
                 {
@@ -79,22 +85,28 @@ internal sealed class FieldCheck : IDisposable
             if (!exercise && request is not ("exit" or "return")) { log("check rejected: focus test"); return; }
             string field = request switch
             {
-                "drive" or "walk-forward" => "wKey",
-                "walk-back" => "sKey",
-                "walk-left" => "aKey",
-                "walk-right" => "dKey",
+                "drive" or "walk-forward" or "step-forward" => "wKey",
+                "walk-back" or "step-back" => "sKey",
+                "walk-left" or "step-left" => "aKey",
+                "walk-right" or "step-right" => "dKey",
                 "exit" => "eKey",
                 "return" => "homeKey",
                 "board" => "jKey",
                 "pickup" => "gKey",
                 "cancel" => "bKey",
+                "clip" => "cKey",
+                "plant" => "pKey",
+                "reel" => "leftBracketKey",
+                "payout" => "rightBracketKey",
+                "stop" => "backslashKey",
+                "detach" => "xKey",
                 _ => null
             };
             if (field == null) return;
             action = request;
             var keyboard = UnityKey.Keyboard;
             key = new UnityKey(keyboard, field);
-            if (action != "drive" && !action.StartsWith("walk"))
+            if (action is "exit" or "return" or "board" or "pickup" or "cancel" or "clip" or "plant" or "detach")
             {
                 ctrl = new UnityKey(keyboard, "leftCtrlKey");
                 ctrl.Press();

@@ -85,12 +85,14 @@ public sealed class FieldMod : MelonMod
             Note("Read-only save guard installed for disposable slot 5.");
             var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
             bool single = mode is "Stock" or "StockTools";
-            exercise = mode == "Exercise";
+            bool rescue = mode == "Rescue";
+            exercise = rescue || mode == "Exercise";
             supervised = File.Exists(Path.Combine(run, "watch"));
             panes = new FieldPanes(host, Note, exercise || single);
-            proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused);
+            if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance);
+            proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace);
             map = new FieldMap(host, "R1A1_Valley", Note, single);
-            survey = mode == "Survey";
+            survey = rescue || mode == "Survey";
             running = survey || mode is "Live" or "Verify" or "Exercise";
             if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note, exercise);
             if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
@@ -145,7 +147,7 @@ public sealed class FieldMod : MelonMod
             }
             if (now >= next)
             {
-                next = now + 250;
+                next = now + (trace != null && stock == null ? 80 : 250);
                 if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
                     now > stopAt) { Stop("end of run"); return; }
                 if (supervised && DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(run, "watch")) > TimeSpan.FromSeconds(60))
@@ -208,6 +210,7 @@ public sealed class FieldMod : MelonMod
         if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
         check?.Dispose();
         stock?.Dispose();
+        proof?.Dispose();
         trace?.Dispose();
         panes?.Dispose();
         partner?.Dispose();

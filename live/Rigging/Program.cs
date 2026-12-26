@@ -137,7 +137,7 @@ internal static class Program
             f.Tap(ActionKind.CancelHook);
             Check(!f.Results.ContainsKey("rig-cancel"),"preview loss alone insufficient");
             f.Decide(f.Actions.Last());
-            Check(f.Results["rig-cancel"],"approved manual cancel");
+            Check(f.Results["rig-cancel"],"accepted manual cancel");
             f.Take();
             Check(f.Results.Count == 2,"one event per milestone");
         }
@@ -150,7 +150,7 @@ internal static class Program
             f.Decide(clip);
             f.Bus.Emit(new WinchReadback(Other,2,true,4,0,false,false));
             f.Bus.Emit(new WinchReadback(Rig,7,true,10,0,false,false));
-            Check(f.Results.Count == 1,"approval and wrong or unbacked readback insufficient");
+            Check(f.Results.Count == 1,"decision and wrong or unbacked readback insufficient");
             f.Attach();
             Check(f.Results[portable ? "rig-clip-portable" : "rig-clip-tree"],"confirmed target type");
             f.Decide(new Intent(ActionKind.Detach,Rig,Cable:7));
@@ -170,32 +170,33 @@ internal static class Program
         }
     }
 
-    private static void Consent()
+    private static void Direct()
     {
-        foreach (var cancel in new[] { false,true })
+        for (int scenario = 0; scenario < 4; scenario++)
         {
             using var f = new Fixture();
             f.Decide(new Intent(ActionKind.TakeHook,Rig,Target:new Target(1,TargetKind.None,default)),sender:2);
             var request = new Request(1,2,2,new Intent(ActionKind.Clip,Rig,Target:new Target(1,TargetKind.Tree,new Vec(0,1,8))));
-            f.Bus.Emit(new Pending(13,request));
-            f.Decide(new Intent(ActionKind.Approve,Rig,Ref:13));
+            if (scenario == 1) f.Bus.Emit(new Pending(13,request));
+            if (scenario == 2) request = request with { Sender = 3 };
             f.Bus.Emit(new Decision(request,true,"PRIVATE"));
-            Check(!f.Results.Any(),"consent needs attachment");
-            if (cancel) f.Decide(new Intent(ActionKind.CancelHook,Rig),sender:2);
+            Check(!f.Results.Any(),"clip must await attachment");
+            if (scenario == 3)
+                f.Bus.Emit(new Decision(new Request(1,2,3,new Intent(ActionKind.CancelHook,Rig)),true,"PRIVATE"));
             f.Attach();
-            Check(f.Results.ContainsKey("rig-clip-consent") == !cancel,"remote clip consent and cancellation");
+            Check(f.Results.ContainsKey("rig-clip-direct") == (scenario == 0),"direct remote clip and cancellation");
         }
-        for (int scenario = 0; scenario < 6; scenario++)
+        for (int scenario = 0; scenario < 4; scenario++)
         {
             using var f = new Fixture();
-            f.Attach();
-            var request = new Request(1,2,17,new Intent(ActionKind.RequestControl,Rig,Cable:7));
-            if (scenario != 1) f.Bus.Emit(new Pending(42,request));
-            f.Decide(new Intent(scenario == 2 ? ActionKind.Deny : ActionKind.Approve,Rig,Ref:scenario == 3 ? 9u : 42u));
-            f.Bus.Emit(new Control(Rig,7,11,scenario == 4 ? 3 : 2));
-            Check(f.Results.Count == 0,"consent needs original accepted request");
-            f.Bus.Emit(new Decision(request,scenario != 5,"PRIVATE"));
-            Check(f.Results.ContainsKey("rig-driver-consent") == (scenario == 0),"exact approval and operator correlation");
+            if (scenario == 1)
+                f.Bus.Emit(new Pending(42,new Request(1,2,17,new Intent(ActionKind.ReelIn,Rig,Cable:7))));
+            f.Start(scenario == 2 ? 1 : 2);
+            Check(!f.Results.Any(),"a control token alone cannot establish remote movement");
+            if (scenario != 3) f.Samples++;
+            f.Cable = f.Cable with { LengthM = 9 };
+            f.At(1140);
+            Check(f.Results.ContainsKey("rig-remote-control") == (scenario == 0),"direct remote movement only");
         }
     }
 
@@ -203,19 +204,12 @@ internal static class Program
     {
         using (var f = new Fixture(loopback:true))
         {
-            f.Attach();
-            f.Tap(ActionKind.RequestControl);
-            f.Bus.Emit(new Input(ActionKind.ReelIn,true));
-            Check(f.Motor.MergeInput(Rig,7,default,1050).AttachAndPullWinch,"loopback operator active");
-            f.Samples++;
-            f.Cable = f.Cable with { LengthM = 9 };
-            f.At(1140);
-            f.Bus.Emit(new Input(ActionKind.ReelIn,false));
-            Check(f.Motor.MergeInput(Rig,7,default,1150) == default,"loopback released");
-            f.Samples++;
-            f.At(1390);
-            Check(f.Results["rig-key-release"] && f.Results["rig-reel-in"] && f.Results["rig-stop"] &&
-                !f.Results.ContainsKey("rig-driver-consent"),"real solo host order and release");
+            f.Bus.Emit(new ExitCheck(Rig,0,true,default));
+            f.Bus.Emit(new Intent(ActionKind.Exit,Rig));
+            f.Bus.Emit(new Hand(1,new Vec(0,1,0)));
+            f.Tap(ActionKind.TakeHook);
+            f.Tap(ActionKind.CancelHook);
+            Check(f.Results["rig-pickup"] && f.Results["rig-cancel"],"real loopback pickup and cancel");
         }
         using (var f = new Fixture())
         {
@@ -227,6 +221,7 @@ internal static class Program
             Check(f.Results["rig-pay-out"],"observed extend");
             f.Bus.Emit(new Input(ActionKind.PayOut,false));
             f.Bus.Emit(new DriveWinch(Rig,7,11,Direction.Neutral,1670));
+            f.Bus.Emit(new Control(Rig,7,0,0));
             f.Decide(new Intent(ActionKind.Stop,Rig,Ref:11,Cable:7));
             f.At(1520);
             Check(!f.Results.ContainsKey("rig-stop"),"no new driver sample");
@@ -250,6 +245,7 @@ internal static class Program
         {
             f.Reel(2);
             f.Bus.Emit(new DriveWinch(Rig,7,11,Direction.Neutral,1540));
+            f.Bus.Emit(new Control(Rig,7,0,0));
             f.Decide(new Intent(ActionKind.Stop,Rig,Ref:11,Cable:7),sender:2);
             f.Samples++;
             f.Cable = f.Cable with { LengthM = 8.9f };
@@ -261,29 +257,28 @@ internal static class Program
         }
     }
 
-    private static void Revocation()
+    private static void Expiry()
     {
         using (var f = new Fixture())
         {
             f.Reel(2);
-            f.Tap(ActionKind.Revoke);
-            f.Bus.Emit(new Control(Rig,7,0,0));
-            f.Decide(new Intent(ActionKind.Revoke,Rig,Ref:11,Cable:7));
+            f.Bus.Emit(new DriveWinch(Rig,7,11,Direction.Neutral,1540));
+            f.Decide(new Intent(ActionKind.Stop,Rig,Ref:11,Cable:7),sender:2);
             f.Samples++;
             f.At(1390);
-            Check(f.Results["rig-revoke"] && !f.Results.ContainsKey("rig-timeout"),"driver override before deadline");
+            Check(!f.Results.ContainsKey("rig-stop") && !f.Results.ContainsKey("rig-timeout"),"stop must retire active control");
         }
         using (var f = new Fixture())
         {
             f.Reel(2);
             f.At(1409);
-            Check(f.Results.Count == 1,"no early timeout");
+            Check(f.Results.Count == 2 && f.Results["rig-remote-control"] && !f.Results.ContainsKey("rig-timeout"),"no early timeout");
             f.At(1410);
             f.Bus.Emit(new DriveWinch(Rig,7,11,Direction.Neutral,1410));
             f.Bus.Emit(new Control(Rig,7,0,0));
             f.Samples++;
             f.At(1659);
-            Check(f.Results.Count == 1,"hold interval not yet reached");
+            Check(!f.Results.ContainsKey("rig-timeout"),"hold interval not yet reached");
             f.At(1660);
             Check(f.Results["rig-timeout"] && !f.Results.ContainsKey("rig-revoke"),"observed local expiry");
         }
@@ -311,9 +306,9 @@ internal static class Program
     public static void Main()
     {
         Hooks();
-        Consent();
+        Direct();
         Movement();
-        Revocation();
+        Expiry();
         Console.WriteLine($"{checks} managed assertions");
     }
 }

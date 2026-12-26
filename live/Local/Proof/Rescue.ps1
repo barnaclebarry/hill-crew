@@ -1,0 +1,189 @@
+#Requires -Version 7.2
+# Supervised cabin exercise only. Use current Fusion poses to choose the next
+# fixed Unity key. No game object is placed, rotated or moved by the observer.
+function Test-RescuePoint($Point) {
+    if (!$Point) { return $false }
+    foreach ($axis in 'x','y','z') {
+        $value=$Point[$axis]
+        if (($value -isnot [long] -and $value -isnot [double] -and $value -isnot [int]) -or
+            ![double]::IsFinite($value)) { return $false }
+    }
+    return $true
+}
+
+function Get-RescueDistance($A,$B) {
+    if (!(Test-RescuePoint $A) -or !(Test-RescuePoint $B)) { throw 'Missing physical endpoint.' }
+    $x=$A.x-$B.x; $y=$A.y-$B.y; $z=$A.z-$B.z
+    return [math]::Sqrt($x*$x+$y*$y+$z*$z)
+}
+
+function Get-RescueCar($View,$Plan) {
+    $cars=@($View.cars | Where-Object { $_.owner -eq $Plan.owner -and $_.id -eq $Plan.truck })
+    if ($cars.Count -eq 1) { return $cars[0] }
+}
+
+function Test-RescuePair($Pair,$Plan) {
+    if (!(Test-FieldRigs $Pair)) { return $false }
+    foreach ($side in 'Host','Guest') {
+        $view=$Pair[$side]
+        $car=Get-RescueCar $view $Plan
+        if (!$car -or $view.run -cne $Plan.run -or $view.me -ne $Plan.people[$side] -or $view.pid -ne $Plan.pids[$side] -or
+            $view.rig -isnot [Collections.IDictionary] -or ($view.rig.Values -contains $false) -or
+            $car.local -ne ($side -eq $Plan.driver) -or ($side -eq 'Host' -and $car.kinematic -ne $false) -or
+            $car.cable.generation -ne $Plan.generation -or $view.server -ne ($side -eq 'Host') -or
+            $car.stock.cable.attached -isnot [bool] -or $view.cars.Count -ne 2) { return $false }
+    }
+    return ($Pair[$Plan.driver].mode -ceq 'Driving' -and $Pair[$Plan.driver].current -eq $Plan.truck)
+}
+
+function Test-RescueWalker($Pair,$Plan,[bool]$Holding) {
+    if (!(Test-RescuePair $Pair $Plan) -or $Pair[$Plan.walker].mode -cne 'Walking') { return $false }
+    $who=$Plan.people[$Plan.walker]
+    $a=Get-FieldPerson $Pair.Host $who
+    $b=Get-FieldPerson $Pair.Guest $who
+    if ($a.seated -ne $false -or $b.seated -ne $false -or $a.carrying -ne $Holding -or $b.carrying -ne $Holding -or
+        (Get-RescueDistance $a $b) -gt .4) { return $false }
+    $hook=$Pair[$Plan.walker].hook
+    return (!$Holding -or ($hook.carrying -and $hook.truck -eq $Plan.truck -and $hook.socket -eq $Plan.socket -and
+        $hook.generation -eq $Plan.generation))
+}
+
+function Get-RescueStep($Position,$Goal,[double]$Yaw) {
+    $angle=[math]::PI*$Yaw/180
+    $dx=$Goal.x-$Position.x
+    $dz=$Goal.z-$Position.z
+    $right=$dx*[math]::Cos($angle)-$dz*[math]::Sin($angle)
+    $forward=$dx*[math]::Sin($angle)+$dz*[math]::Cos($angle)
+    $size=if ([math]::Max([math]::Abs($right),[math]::Abs($forward)) -gt 1.05) { 'walk' } else { 'step' }
+    $direction=if ([math]::Abs($right) -gt [math]::Abs($forward)) {
+        if ($right -gt 0) { 'right' } else { 'left' }
+    } elseif ($forward -gt 0) { 'forward' } else { 'back' }
+    return "$size-$direction"
+}
+
+function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holding) {
+    $role=$Plan.walker
+    $stuck=0
+    $pair=Wait-FieldFact $Dir 'matching walker' { param($s) Test-RescueWalker $s $Plan $Holding }
+    for ($i=0; $i -lt 24; $i++) {
+        $view=$pair[$role]
+        $person=Get-FieldPerson $view $view.me
+        if ((Get-FieldDistanceM $person $Goal) -le $Radius) { return $pair }
+        $action=Get-RescueStep $person $Goal $view.yaw
+        Send-FieldAction $Dir $role $action
+        $release=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $pair=Wait-FieldFact $Dir 'walker after a movement key' { param($s)
+            $s[$role].atMs -gt $release+250 -and (Test-RescueWalker $s $Plan $Holding)
+        }
+        $next=Get-FieldPerson $pair[$role] $view.me
+        if ((Get-FieldDistanceM $next $person) -lt .08) { $stuck++ } else { $stuck=0 }
+        if ($stuck -ge 2) { throw "Walking route blocked at $action." }
+    }
+    throw 'Walking route did not converge.'
+}
+
+function Test-RescueClip($Pair,$Plan) {
+    if (!(Test-RescueWalker $Pair $Plan $false)) { return $false }
+    $id=0
+    foreach ($view in $Pair.Host,$Pair.Guest) {
+        $car=Get-RescueCar $view $Plan
+        $line=$car.cable
+        $stock=$car.stock.cable
+        if (!$line.attached -or $line.id -le 0 -or $line.generation -ne $Plan.generation -or
+            ($id -and $line.id -ne $id) -or ($Plan.cable -and $line.id -ne $Plan.cable) -or
+            !$stock.attached -or !$stock.fixedPoint -or $stock.state -cne 'AttachedToStaticObject' -or
+            $stock.length -le 0 -or (Get-RescueDistance $stock.end $Plan.end) -gt .2 -or
+            (Get-RescueDistance $stock.socketLocal $Plan.local) -gt .2) { return $false }
+        $id=$line.id
+    }
+    return ($Pair[$Plan.driver].rig['rig-clip-direct'] -eq $true -and $Pair[$Plan.driver].rig['rig-clip-tree'] -eq $true)
+}
+
+function Save-RescueCheckpoint([string]$Dir,[string]$Stage,$Pair) {
+    [IO.File]::WriteAllText("$Dir/$Stage.json",($Pair | ConvertTo-Json -Compress -Depth 10))
+    Write-Host "Observed $Stage in both games."
+}
+
+function New-RescuePlan($Pair,$Driver,$Survey) {
+    $walker=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
+    $world=$Survey[$Driver]
+    if (!$world.treesLoaded -or $world.disabled -or $world.cable.attached -or $world.truck -ne $Pair[$Driver].current -or
+        $world.owner -ne $Pair[$Driver].me -or $world.range -le 0) { throw 'No detached stock driver winch.' }
+    # Use the front point on the starter truck, chosen by its projected local
+    # coordinates. Approach across the unobstructed space ahead of both trucks.
+    $slot=$world.sockets | Sort-Object { $_.local.z } -Descending | Select-Object -First 1
+    if (!$slot -or $slot.local.z -lt 1 -or [math]::Abs($slot.local.x) -gt .5 -or $world.facing.z -lt .9) {
+        throw 'The parked vehicles do not match this cabin route.'
+    }
+    $trees=@($slot.trees | Where-Object {
+        $_.clear -and $_.inRange -and !$_.moving -and $_.ground -and $_.distance -le $world.range -and
+        $_.distance -gt 2 -and $_.end.z -gt $slot.position.z
+    } | Sort-Object distance)
+    if (!$trees.Count) { throw 'No reachable winchable tree ahead of the cabin.' }
+    $tree=$trees[0]
+    $near=@($slot.trees | Where-Object { (Get-RescueDistance $_.end $tree.end) -le .2 })
+    if ($near.Count -ne 1) { throw 'Tree endpoint is ambiguous.' }
+    $car=$Pair[$Driver].cars | Where-Object id -eq $world.truck
+    if ($car.cable.generation -lt 1 -or $car.cable.attached -or $car.cable.id -ne 0) { throw 'No free driver readback.' }
+    return @{
+        driver=$Driver; walker=$walker; owner=$world.owner; truck=$world.truck; generation=$car.cable.generation
+        socket=$slot.index; origin=$slot.position; local=$slot.local; end=$tree.end; approach=$tree.ground.point
+        run=$Pair.Host.run; cable=0; people=@{Host=$Pair.Host.me;Guest=$Pair.Guest.me}
+        pids=@{Host=$Pair.Host.pid;Guest=$Pair.Guest.pid}
+    }
+}
+
+function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
+    $stage='survey'
+    try {
+        $survey=Invoke-FieldSurvey $Dir
+        $start=Get-FieldPair $Dir
+        $plan=New-RescuePlan $start $Driver $survey
+        $walker=$plan.walker
+        [IO.File]::WriteAllText("$Dir/plan.json",($plan | ConvertTo-Json -Depth 6 -Compress))
+        if (!(Test-RescuePair $start $plan)) { throw 'No matching crew and stock readback at the cabin.' }
+        Save-RescueCheckpoint $Dir 'parked' $start
+        $stage='exit'
+        Send-FieldAction $Dir $walker exit
+        $walking=Wait-FieldFact $Dir 'both walkers at the same exit' { param($s)
+            $s[$walker].atMs -gt $start[$walker].atMs+1600 -and (Test-RescueWalker $s $plan $false)
+        }
+        $stage='front socket'
+        $from=Get-FieldPerson $walking[$walker] $walking[$walker].me
+        $frontZ=($survey.Host.sockets+$survey.Guest.sockets | ForEach-Object { $_.position.z } | Measure-Object -Maximum).Maximum+1.15
+        $null=Move-RescueWalker $Dir $plan @{x=$from.x;z=$frontZ} .46 $false
+        $null=Move-RescueWalker $Dir $plan @{x=$plan.origin.x;z=$frontZ} .49 $false
+        $null=Move-RescueWalker $Dir $plan @{x=$plan.origin.x;z=$plan.origin.z+.58} .35 $false
+        $free=Wait-FieldFact $Dir 'front pickup on intended truck' { param($s)
+            $pick=$s[$walker].hook
+            (Test-RescueWalker $s $plan $false) -and $pick.truck -eq $plan.truck -and $pick.socket -eq $plan.socket
+        }
+        $stage='pickup'
+        Send-FieldAction $Dir $walker pickup
+        $held=Wait-FieldFact $Dir 'verified matching hook' { param($s)
+            (Test-RescueWalker $s $plan $true) -and $s[$walker].rig['rig-pickup']
+        }
+        Save-RescueCheckpoint $Dir 'carried' $held
+        $stage='tree approach'
+        $null=Move-RescueWalker $Dir $plan @{x=$plan.approach.x;z=$frontZ} .49 $true
+        $null=Move-RescueWalker $Dir $plan $plan.approach .4 $true
+        $aim=Wait-FieldFact $Dir 'matching stock tree in reach' { param($s)
+            $h=$s[$walker].hook
+            (Test-RescueWalker $s $plan $true) -and $h.ready -and $h.kind -ceq 'Tree' -and $h.objectId -eq 0 -and
+                (Get-RescueDistance $h.end $plan.end) -le .2 -and (Get-RescueDistance $h.hand $h.end) -le 1.5
+        }
+        Save-RescueCheckpoint $Dir 'target' $aim
+        $stage='attachment'
+        Send-FieldAction $Dir $walker clip
+        $attached=Wait-FieldFact $Dir 'one matching cable and both physical endpoints' { param($s) Test-RescueClip $s $plan }
+        $plan.cable=(Get-RescueCar $attached.Host $plan).cable.id
+        Save-RescueCheckpoint $Dir 'attached' $attached
+        $summary=[ordered]@{ driver=$Driver; operator=$walker; truck=$plan.truck; cable=$plan.cable; socket=$plan.socket
+            tree='PASS'; loadedWinch='UNRUN'; passengerDrive='UNRUN'; online='UNRUN' }
+        return $summary
+    } catch {
+        $failure=@{stage=$stage; failure=$_.Exception.Message; pair=(Get-FieldPair $Dir)}
+        [IO.File]::WriteAllText("$Dir/divergence.json",($failure | ConvertTo-Json -Depth 10 -Compress))
+        throw "Rescue stopped at $stage. $($_.Exception.Message)"
+    }
+}

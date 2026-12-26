@@ -8,7 +8,7 @@ function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string
         $stream=[IO.File]::Open($path,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
         if ($stream.Length -gt 16384) { return }
         $reader=[IO.StreamReader]::new($stream)
-        $row=$reader.ReadToEnd() | ConvertFrom-Json -AsHashtable -Depth 6
+        $row=$reader.ReadToEnd() | ConvertFrom-Json -AsHashtable -Depth 8
         if ($row -isnot [Collections.IDictionary] -or $row.atMs -isnot [long] -or $row.pid -isnot [long] -or
             $row.pid -lt 1 -or $row.host -isnot [bool] -or $row.host -ne ($Role -eq 'Host') -or
             $row.run -cne (Split-Path -Leaf $Directory)) { return }

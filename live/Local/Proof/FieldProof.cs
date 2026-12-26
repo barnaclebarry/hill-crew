@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Text.Json;
 using HillCrew.Foot;
+using HillCrew.Hooks;
 using HillCrew.Host;
+using HillCrew.Lab;
 using HillCrew.Net;
 using HillCrew.V1;
 using Il2Cpp;
@@ -16,10 +18,15 @@ using UnityEngine.SceneManagement;
 namespace HillCrew.Local;
 
 /// <summary>Passive main-thread sample. Observe the game even when Hill Crew is not connected yet.</summary>
-internal sealed class FieldProof
+internal sealed class FieldProof : IDisposable
 {
     private readonly bool host;
     private readonly string run;
+    private readonly StockTrace trace;
+    private readonly Rigging rigging = new();
+    private readonly List<IDisposable> records = new();
+    private readonly Dictionary<string, bool> results = new();
+    private ICrew observed;
     private readonly Action<string> log;
     private readonly HashSet<string> reported = new();
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
@@ -34,8 +41,9 @@ internal sealed class FieldProof
     private bool played;
     public bool ReturnedToMenu { get; private set; }
 
-    internal FieldProof(string run, bool host, Action<string> log, Func<bool> foreground, Func<bool> companion)
+    internal FieldProof(string run, bool host, Action<string> log, Func<bool> foreground, Func<bool> companion, StockTrace trace)
     {
+        this.trace = trace;
         this.run = run;
         this.foreground = foreground;
         this.host = host;
@@ -59,6 +67,9 @@ internal sealed class FieldProof
         public float speed { get; init; }
         public float throttle { get; init; }
         public float steering { get; init; }
+        public object stock { get; set; }
+        public object cable { get; set; }
+        public object operation { get; set; }
     }
 
     private sealed class Person
@@ -106,6 +117,8 @@ internal sealed class FieldProof
         public int actors { get; set; }
         public bool hud { get; set; }
         public float yaw { get; set; }
+        public object hook { get; set; }
+        public object rig { get; set; }
     }
 
     // Only game asset and state identifiers. Do not log scene paths, session metadata or player labels.
@@ -135,7 +148,7 @@ internal sealed class FieldProof
             return JsonSerializer.Serialize(new
             {
                 run, host, pid = Environment.ProcessId, atMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                tick = runner.Tick.Raw, driver = FieldSurvey.Driver(player)
+                tick = runner.Tick.Raw, driver = trace == null ? FieldSurvey.Driver(player) : trace.Survey(player)
             });
         }
         return null;
@@ -163,6 +176,11 @@ internal sealed class FieldProof
         ReturnedToMenu = played && s.state == nameof(StateMainMenu);
         InField = s.inField;
         Both = s.both;
+        if (trace != null && s.crew)
+        {
+            trace.Record("field", s);
+            trace.Flush();
+        }
         return JsonSerializer.Serialize(s);
     }
 
@@ -251,11 +269,26 @@ internal sealed class FieldProof
             var input = player.lastConfirmedInput;
             if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z) || !float.IsFinite(v)
                 || !float.IsFinite(input.Throttle) || !float.IsFinite(input.Steering)) continue;
-            s.cars.Add(new Car
+            var car = new Car
             {
                 owner = owner, id = obj.Id.Raw, local = obj.HasInputAuthority, kinematic = body.isKinematic,
                 x = p.x, y = p.y, z = p.z, speed = v, throttle = input.Throttle, steering = input.Steering
-            });
+            };
+            if (trace != null)
+            {
+                if (car.local) trace.Frame(runner, player);
+                var winch = Live.VehicleWinch(player.vehicleBase) as VehicleWinchSystem;
+                car.stock = new
+                {
+                    facing = FieldSurvey.At(body.transform.forward), right = FieldSurvey.At(body.transform.right),
+                    cable = FieldSurvey.Cable(winch), brake = input.Brake,
+                    pull = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.AttachAndPullWinch),
+                    extend = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ExtendWinch),
+                    release = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ReleaseWinch),
+                    portable = FieldSurvey.Portable(authority)
+                };
+            }
+            s.cars.Add(car);
         }
 
         var mine = s.cars.Find(c => c.local);
@@ -286,6 +319,7 @@ internal sealed class FieldProof
         s.crew = s.both && network?.HasHost == true && Paired?.Invoke(network, new object[] { other.owner }) is true;
         s.hud = Live.Get(Live.Get(mod, "overlay"), "priorFont") is int font && font > 0;
         if (!s.both || crew.Module<WalkerModule>() is not WalkerModule walkers) return;
+        if (trace != null && s.crew) ObserveRig(s, active, crew);
         s.trucks = (Live.Get(active, "game") as GameWorld)?.Count ?? 0;
         s.actors = (Live.Get(walkers, "actors") as System.Collections.IDictionary)?.Count ?? 0;
         var camera = Camera.main;
@@ -310,5 +344,70 @@ internal sealed class FieldProof
             if (reported.Add("renderer" + car.owner))
                 log($"Avatar renderer layer {piece.gameObject.layer} shader {Asset(shade?.name?.Replace('/', '-'))} supported {person.supported}");
         }
+    }
+
+    private void ObserveRig(Snapshot s, GameSession active, CrewHost crew)
+    {
+        if (observed == null)
+        {
+            observed = crew.Bus;
+            rigging.Bind(active, observed, (id, ok, detail) =>
+            {
+                results[id] = ok;
+                trace.Record("rig", new { id, ok, detail });
+            });
+            records.Add(observed.On<Pending>(_ => results["prompt"] = false));
+            records.Add(observed.On<Reset>(_ => results["reset"] = false));
+            records.Add(observed.On<MemberLeft>(_ => results["left"] = false));
+            records.Add(observed.On<HillCrew.V1.Input>(key => trace.Record("key", new { key = key.Kind.ToString(), key.Held })));
+            records.Add(observed.On<Decision>(d =>
+            {
+                var r = d.Request;
+                var i = r.Intent;
+                trace.Record("decision", new { r.Sender, r.Sequence, d.Accepted, action = i.Kind.ToString(),
+                    truck = i.Truck.NetworkId, generation = i.Truck.Generation, i.Cable, i.Ref,
+                    socket = i.Target.Socket, kind = i.Target.Kind.ToString(), i.Target.ObjectId, end = Where(i.Target.World) });
+            }));
+            records.Add(observed.On<Control>(c => trace.Record("control", c)));
+            records.Add(observed.On<DriveWinch>(pulse => trace.Record("pulse", pulse)));
+        }
+        if (observed != crew.Bus) { results["changed"] = false; return; }
+        rigging.Tick(observed.Current.NowMs);
+        if (!trace.Complete) results["trace"] = false;
+        s.rig = results;
+        var hooks = crew.Module<HookModule>();
+        var pickup = hooks.Pickup;
+        var line = hooks.Preview;
+        s.hook = new
+        {
+            truck = line?.Socket.Truck.NetworkId ?? pickup?.Truck.NetworkId ?? 0,
+            generation = line?.Socket.Truck.Generation ?? pickup?.Truck.Generation ?? 0,
+            socket = line?.Socket.Index ?? pickup?.Index ?? 0, carrying = line.HasValue,
+            hand = line.HasValue ? Where(line.Value.Hand.World) : null,
+            ready = line?.CanClip == true, problem = line?.Problem.ToString(),
+            kind = line?.Target.Kind.ToString(), objectId = line?.Target.ObjectId,
+            end = line.HasValue ? Where(line.Value.Target.World) : null,
+            plant = line?.PlantSpot is Vec spot ? Where(spot) : null
+        };
+        if (Live.Get(active, "cables") is not Dictionary<Truck, WinchReadback> cables ||
+            Live.Get(active, "control") is not Dictionary<Truck, Control> operations) return;
+        foreach (var car in s.cars)
+            foreach (var (truck, cable) in cables)
+            {
+                if (truck.NetworkId != car.id || truck != cable.Truck || observed.FindTruck(truck) == null) continue;
+                var op = operations.GetValueOrDefault(truck);
+                car.operation = new { id = op.Grant, cable = op.Cable, player = op.Operator };
+                car.cable = new { generation = truck.Generation, id = cable.Cable, attached = cable.Attached,
+                    length = cable.LengthM, normalized = cable.NormalizedTension };
+            }
+
+        static object Where(Vec p) => new { x = p.X, y = p.Y, z = p.Z };
+    }
+
+    public void Dispose()
+    {
+        rigging.Dispose();
+        foreach (var sub in records) sub.Dispose();
+        records.Clear();
     }
 }

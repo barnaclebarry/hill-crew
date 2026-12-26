@@ -132,10 +132,12 @@ function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Ti
     throw "Live exercise did not confirm $Name."
 }
 function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
-        [ValidateSet('exit','walk-forward','board','drive','pickup','cancel','return')][string]$Action) {
+        [ValidateSet('exit','walk-forward','board','drive','pickup','cancel','return',
+            'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
+            'clip','plant','reel','payout','stop','detach')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
     $snapshot=Get-FieldPair $Dir
-    $permitted=$mode -ceq 'Exercise' -or ($mode -ceq 'Verify' -and $Action -cin 'exit','return' -and
+    $permitted=$mode -cin 'Exercise','Rescue' -or ($mode -ceq 'Verify' -and $Action -cin 'exit','return' -and
         (Test-FieldFocus $snapshot $Role))
     if (!$permitted -or (Test-Path -LiteralPath "$Dir/stop") -or !$snapshot) { throw 'Game pair unavailable for automated input.' }
     $log="$Dir/$Role.log"
