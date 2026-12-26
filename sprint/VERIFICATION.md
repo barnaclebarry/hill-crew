@@ -1,4 +1,88 @@
-# Hill Crew 0.2.3 alpha verification
+# Hill Crew 0.3.0 alpha verification
+
+The Windows x64 target is *over the hill* Steam build `27598189`, MelonLoader 0.7.3 and protocol 5. Both players need the same version. See the [controls](../QUICKSTART.md), [test recipes](PLAYTEST.md) and [one-PC setup](../live/Local/README.md). Each player ZIP contains `BUILD.json` with its source commit and plugin digest. Compare the plugin digest to the one below before applying these results to a build.
+
+## What players can do
+
+Players can get out, walk as an articulated human character, board one available passenger seat directly, bring either truck's hook to a tree or a portable anchor and operate it without a driver prompt. The driver retains the wheel. Interactions still require the right vehicle, a reachable point and a current cable. The game controls placement, inventory use, cable load and vehicle motion.
+
+## Measured on Emerald Lake
+
+On 2026-12-26 the [five-session candidate](../tools/Test-Candidate.ps1) passed on the prepared Windows PC with source `1c86743fdca6ab529e9139a37fba3cd8dccbbad2` and player DLL SHA-256 `cb6750bac3580d695ab560d534a8f1fba6f89b0c52e235cfed2cd29bc9832d2b`. Total wall time was 624.1 seconds. This digest also identifies the plugin in the separately run foreground and placement checks below. The public ZIP has its own checksum because it contains the build metadata and player documentation.
+
+Two actual game processes loaded the Emerald Lake cabin and stock trucks under a single signed-in account. They ran Fusion Host and Client over private loopback on one PC. Each run backed up the disposable profile, checked the two game views and closed both processes. Saves, installed mods, configuration and the Steam Cloud cache were unchanged. The launcher restored the screen settings.
+
+**Cabin.** Guest walked 1.53 m, boarded without a driver action and could not drive from the passenger seat. Host measured 5.60 m together and Guest measured 5.59 m. Guest exited, picked up and canceled the hook, returned home and drove 3.20 m independently.
+
+### Four loaded recoveries
+
+In each row the other player handled the line on foot. The two tree recoveries continued through direct boarding, a ride, exit and return. The portable runs tested cancellation and a new placement before the recovery. H and G denote the Host and Guest observations.
+
+| Driver | Point | Length before, in, out | Toward point | Slowest driver stop | Clear samples H / G | Passenger H / G |
+|---|---|---|---:|---:|---:|---|
+| Host | Tree | 7.59 → 6.98 → 7.59 m | 0.2433 m | 166 ms | 13 / 12 | 5.63 / 5.63 m |
+| Guest | Tree | 2.45 → 1.58 → 2.32 m | 0.3257 m | 235 ms | 13 / 12 | 8.21 / 8.21 m reverse |
+| Host | Portable | 9.64 → 9.16 → 9.79 m | 0.4190 m | 132 ms | 12 / 12 | Separate ride run |
+| Guest | Portable | 9.67 → 9.11 → 9.85 m | 0.5245 m | 194 ms | 12 / 13 | Separate ride run |
+
+A pass requires a shortening cable under positive tension, motion toward the selected point above measured parked drift, zero throttle, payout and stable neutral. The driver stop is measured from the driver's own receipt of neutral. Travel time to a remote driver is checked separately. After detach each process must remain clear for at least one second and 25 simulation ticks, without counting repeated client ticks twice. The once-per-second attached-cable refresh is covered by a late-discovery regression. It does not repeat a button press.
+
+The cabin took 101 s. The four recoveries took 125 s, 145 s, 124 s and 128 s in table order.
+
+### Switching windows
+
+The exit and return test verified Guest, then Host, in 79 s. Two additional pulls started in the driver's window, then selected the walker's window for the rest of the recovery. We repeated the test with each driver. Local input on the inactive side stayed paused. The game reported its own `GameHasNoFocus` layer over `Driving`. The active player reeled in, paid out and detached both times. Measured truck motion was 0.237 m and 0.339 m with Host and Guest driving, respectively. The winch stopped within 201 ms and 203 ms of the respective driver's receipt of neutral. The Guest driver received neutral after 428 ms and 343 ms. The server saw the two stops after 505 ms and 450 ms. The simulated lost-input deadline below measures local behavior after the last input.
+
+One earlier approach brought the helper within 0.73 m of a trunk. The mod lost valid footing and returned the helper home. The successful retest used shorter final steps and stopped as soon as the game offered the point, about 1.46 m from the trunk. Leave room around the hook. The safety return remains enabled. The exact cause of the footing loss is unresolved.
+
+## Single-player reference
+
+The [stock exercises](../live/Local/Proof/README.md) observed the game with Hill Crew gameplay disabled. Stock tree and portable runs moved the truck 0.239 m and 0.325 m respectively under positive tension. Those distances belong to the reference starts. The paired tests use independent starts and check a shortening line, tension, displacement above baseline drift, extension and a neutral hold after each stroke.
+
+| Check | Observation on build 27598189 |
+|---|---|
+| Tree | The game supplied a point through the terrain tree list. A collider was unnecessary. The socket passed to the stock attachment method was in truck body space. |
+| Portable | The hook could hit a child collider above the registered kinematic body. Converting the local offset back to world coordinates resolved the endpoint. The observed offset of about 0.943 m is fixture data. |
+| Cancel and confirm | Stock and both on-foot assignments started with one available and one equipped. Cancel kept those counts and created nothing. Confirm consumed one use, left one equipped and registered one object. A second placement was unavailable. |
+| Obstruction | At an obstructed cursor hit, the game failed its clearance check and cleared the target. The solo and walking runs observed 11 and 12 rejected preview frames respectively. A real Submit failed in each, the preview stayed open and cancel left the charge and registry unchanged. |
+
+The [offline replays](../docs/LIVE-REGRESSION.md) cover ambiguous targets, changed bodies, a repeated guest physics tick with a new control message, predicted detach rollback and a late peer discovering an attached cable. Live measurements require fresh sessions.
+
+## Other coverage
+
+| Check | Result |
+|---|---|
+| Offline build | 1,291 assertions, 24 extended linked trips, 17 fixture scripts and six verified assets. The synthetic fixtures include 429 route checks and 58 installer checks. |
+| Additional linked stress | 512 simulated trips, 128 per seed. P1 drove seeds 303015 and 304559. P2 drove seeds 304441 and 305985. All passed with 524,856 stress assertions and a worst simulated input cutoff of 400 ms for each driver. |
+| Isolated Unity lab | 6 boot, 52 engine and 120 Duo checks with 477 packets. Both driving assignments ran on the isolated test connection across 980 steps. |
+| Local assembly bindings | 138 reference hashes and 21 members checked, typed build passed. |
+| Source ZIP | A fresh extraction built with the pinned SDK and loader references reproduced the exact player DLL and passed all nine managed suites without the game installed in the build folder. |
+| Installer | Tested in temporary game directories, including repeat installs, upgrades from 0.2.3, settings preservation, backup and conflict handling. An explicit test folder worked in PowerShell 7 and Windows PowerShell 5.1. An invalid folder stopped installation. A stand-in for Wheel Tuning checked file preservation. |
+| Window switch | Passed in 79 s on `93bcda295c` with the same player DLL. |
+| Focused walker with Host driving | Passed in 117 s on `8ccd935ffa` with the same player DLL. |
+| Focused walker with Guest driving | Passed in 116 s on `bad8514bb4` with the same player DLL. |
+| Obstructed placement on foot | Passed in 90 s on `ebbbe02c29` with the same player DLL. |
+
+The hosted build reports its own results. It has no game installation and labels live checks `UNRUN` in `BUILD.json`. Earlier recorded traces use a different plugin and only count as replay.
+
+## How to repeat
+
+Use a clean checkout. Run `./tools/Invoke-CI.ps1` for the offline gate. The [team workflow](../docs/TEAM.md) lists the smaller checks for each change. For a fresh live run, first set up the [isolated lab](../live/README.md) and [signed-in pair](../live/Local/README.md) with a backed-up disposable slot 5. Close the ordinary game.
+
+```powershell
+pwsh -NoProfile -File ./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json
+```
+
+CI, the Unity lab and the first game pair can start together. Each signed-in pair has exclusive use of the desktop and profile. Check progress in another shell with `./tools/Parallel/Read-Field.ps1`. This reads saved observations and does not launch another game. For a focus change, also run `./live/Local/Start.ps1 -FocusCheck` and the two [foreground winch checks](../live/Local/README.md).
+
+## Remaining playtests
+
+A second PC with a separate Steam account is still needed for online invites, real network delays and simultaneous human steering and winching. The starter kit has one charge, so replacement with multiple charges is untested. Other vehicle interiors, controllers, long-distance streaming and gameplay with Wheel Tuning are unverified for 0.3.0. The route runner sends Unity inputs inside the game. Window selection was tested on the desktop.
+
+<details>
+<summary>Earlier 0.2.3 and 0.2.2 results</summary>
+
+## Hill Crew 0.2.3 alpha verification
 
 The test target is Windows x64, *over the hill* Steam build `27598189`, MelonLoader 0.7.3 and .NET 6. See [QUICKSTART](../QUICKSTART.md) for installation, controls and removal. The release ZIP's `BUILD.json` gives the exact revision, plugin digest, test counts and binding status of that archive.
 
@@ -96,3 +180,5 @@ The private snapshot stays in the development checkout. On another machine use t
 ## Next live checks
 
 Repeat the [solo trial](../live/Native/README.md) for changes to the local input or vehicle paths. For new field coverage start at a reachable tree and then a pre-placed ground anchor. Use the [two-PC trial](../live/Paired/README.md) in both driver roles, including a lost stop, rejoin and travel away from the parked vehicle. Check cab alignment, the camera, terrain streaming and controller behavior separately.
+
+</details>

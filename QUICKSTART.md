@@ -14,9 +14,9 @@ Two real local game processes on Steam build `27598189` passed the Emerald Lake 
 
 ## Install or update on Windows x64
 
-**Download a fresh installer on both PCs for this update.** Older saved scripts fetch the latest mod but keep the earlier Windows networking library. Close the game, download [Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) and double-click it. Save this copy for future updates. Windows may ask you to confirm the unsigned installer. Review the [source](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer) if unsure.
+**Download a fresh installer on both PCs for this update.** Scripts from before 0.2.3 can fetch the latest mod while keeping the earlier Windows networking library. Close the game, download [Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) on each PC. Double-click it to update the usual Steam copy. For a separate test folder, use the command below instead. Save the installer for future updates. Windows may ask you to confirm the unsigned installer. Review the [source](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer) if unsure.
 
-The installer locates the game's Steam library. If it cannot identify a single copy, select `over the hill.exe` in the file picker. To target a separate test copy, set `HILLCREW_GAME_DIR` for the current PowerShell session before running the script.
+The installer locates the game's Steam library. If it cannot identify a single copy, select `over the hill.exe` in the file picker. To target a separate test copy, open PowerShell in the installer folder and replace the example path with your test game folder. Run both commands in the same window.
 
 ```powershell
 $env:HILLCREW_GAME_DIR = 'D:\Games\over the hill test'
@@ -27,7 +27,7 @@ The script downloads the latest published master package and verifies it against
 
 Windows build 2 preserves the full 16-byte label on Fusion messages so the game can recognize co-op traffic. It includes the MIT license and omits the optional Proton shutdown timer. The installer recognizes the previous Hill Crew framework and notice by their exact checksums and backs them up before replacement. It keeps other compatible framework builds, custom settings and unrelated mods. If you supply your own library, check both players have the message fix. The two Windows builds both report version 1.2.0. The bundled `UserLibs/JoofOTHFramework.NOTICE.txt` identifies the build.
 
-Launch through Steam and allow the loader to complete its first-run setup. If a dependency prompt appears, check the [loader requirements](https://github.com/LavaGang/MelonLoader/tree/v0.7.3#requirements). Compare the build number printed by the installer on both PCs. Keep the same framework version on each.
+Start the copy you installed to, through Steam for a normal installation, and allow the loader to complete its first-run setup. If a dependency prompt appears, check the [loader requirements](https://github.com/LavaGang/MelonLoader/tree/v0.7.3#requirements). Compare the build number printed by the installer on both PCs. Keep the same framework version on each.
 
 ## Manual setup for a specific ZIP
 
@@ -45,8 +45,8 @@ Park two trucks side by side on level, dry ground near a stock winch tree. Leave
 
 1. Get out with **Ctrl+E**. Walk to the other truck’s right door and press **Ctrl+J**. The passenger boards immediately and the driver keeps steering.
 2. At rest, get out again. Approach a free socket on either truck. Take the hook with **Ctrl+G**, walk toward a tree and stop as soon as the preview says you can clip. Press **Ctrl+C**. Leave room to step back from the trunk. Look for the cable length.
-3. Hold **[** to pull, release to hold and use **]** to pay out. A friend can work the line while the driver steers. Stop with **backslash** or detach with **Ctrl+X**.
-4. Board again and take a short drive. Stop to get out. Use **Ctrl+Home** to return to your original truck where you left it.
+3. Hold **[** to pull, release to hold and use **]** to pay out. A friend can work the line while the driver steers. **Backslash** stops the motor and leaves the cable attached.
+4. Press **Ctrl+X** and check that the cable has detached. Board again and take a short drive. Stop to get out. Use **Ctrl+Home** to return to your original truck where you left it.
 
 The same controls work solo. Walk to your truck’s left door and press **Ctrl+J** to drive again.
 
