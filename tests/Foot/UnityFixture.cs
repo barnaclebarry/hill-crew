@@ -118,7 +118,7 @@ namespace UnityEngine
 
 namespace UnityEngine.InputSystem
 {
-    public class Button { public bool isPressed; }
+    public class Button { public bool isPressed; public bool wasPressedThisFrame { get; set; } }
     public class Stick
     {
         public Vector2 Value;

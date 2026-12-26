@@ -189,6 +189,9 @@ internal sealed class UnityKeys
     {
         if (current == null) return false;
         if (!controls.TryGetValue(name, out var control)) controls[name] = control = Live.Get(current, name);
-        return Live.Get(control, "isPressed") is true;
+        // A complete press and release can occur between two Unity updates.
+        // Retain the edge for this frame only. The router still gates focus,
+        // suppresses held keys on entry and emits exactly one release.
+        return Live.Get(control, "isPressed") is true || Live.Get(control, "wasPressedThisFrame") is true;
     }
 }

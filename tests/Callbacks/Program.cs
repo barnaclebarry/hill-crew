@@ -50,8 +50,12 @@ internal static class Program
             Check(state.MotorBound && state.Samples == 1, "Harmony postfix observes a real call to the local fixture");
             Check(ordinary.Throttle == .4f && ordinary.Steering == .73f && ordinary.Buttons.Mask == 2,
                 "driving leaves the returned struct intact");
-            Tap(keys.eKey);
+            keys.eKey.wasPressedThisFrame = keys.leftCtrlKey.wasPressedThisFrame = true;
+            Step();
+            keys.eKey.wasPressedThisFrame = keys.leftCtrlKey.wasPressedThisFrame = false;
+            Step();
             var parked = Sample(fixture);
+            Check(parked.Throttle == 0, "a Ctrl+E tap completed between updates still exits once");
             Check(parked.Steering == 0 && parked.Throttle == 0 && parked.Buttons.Mask == 2,
                 "managed outgoing change reaches the caller");
             Check(Sample(stranger).Throttle == .4f && state.Samples == 2, "skip a different instance of the same method");
