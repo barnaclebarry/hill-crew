@@ -85,8 +85,10 @@ public sealed class FieldMod : MelonMod
             Note("Read-only save guard installed for disposable slot 5.");
             var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
             bool single = mode is "Stock" or "StockTools";
-            bool rescue = mode == "Rescue";
-            exercise = rescue || mode == "Exercise";
+            bool rescue = mode is "Rescue" or "FocusedRescue";
+            // FocusedRescue uses the real foreground guard and input map. The
+            // pair exercises the same fixed walker keys without patching Active.
+            exercise = mode is "Rescue" or "Exercise";
             supervised = File.Exists(Path.Combine(run, "watch"));
             panes = new FieldPanes(host, Note, exercise || single);
             if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance);
@@ -94,7 +96,8 @@ public sealed class FieldMod : MelonMod
             map = new FieldMap(host, "R1A1_Valley", Note, single);
             survey = rescue || mode == "Survey";
             running = survey || mode is "Live" or "Verify" or "Exercise";
-            if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note, exercise, rescue);
+            if (exercise || rescue || mode == "Verify")
+                check = new FieldCheck(FileFor(".request"), Note, exercise || rescue, rescue);
             if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
             if (single)
             {

@@ -27,6 +27,7 @@ function Get-RescueCar($View,$Plan) {
 
 function Test-RescuePair($Pair,$Plan) {
     if (!(Test-FieldRigs $Pair)) { return $false }
+    if ($Plan.focusedWalker -and (!(Test-FieldFocus $Pair $Plan.walker) -or !$Pair[$Plan.driver].relaying)) { return $false }
     foreach ($side in 'Host','Guest') {
         $view=$Pair[$side]
         $car=Get-RescueCar $view $Plan
@@ -157,7 +158,7 @@ function New-RescuePlan($Pair,$Driver,$Survey,[switch]$Portable) {
     }
 }
 
-function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
+function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]$FocusedWalker) {
     $stage='survey'
     try {
         $survey=Invoke-FieldSurvey $Dir
@@ -166,6 +167,14 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
         $plan=New-RescuePlan $start $Driver $survey -Portable:$useTool
         $walker=$plan.walker
         $plan.home=$start[$walker].current
+        $plan.focusedWalker=[bool]$FocusedWalker
+        if ($FocusedWalker) {
+            $stage='foreground selection'
+            Write-Host "Select $walker and keep that window focused through the entire walking rescue."
+            $start=Wait-FieldFact $Dir 'focused walker and background driver relay' { param($s)
+                (Test-FieldSelection $s $walker $false) -and (Test-RescuePair $s $plan)
+            } 90
+        }
         [IO.File]::WriteAllText("$Dir/plan.json",($plan | ConvertTo-Json -Depth 6 -Compress))
         if (!(Test-RescuePair $start $plan)) { throw 'No matching crew and stock readback at the cabin.' }
         Save-RescueCheckpoint $Dir 'parked' $start
@@ -227,6 +236,7 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until) {
         if ($Until -eq 'Clip') { return $summary }
         $stage='loaded winch'
         $summary.loadedWinch=Invoke-LoadedWinch $Dir $plan
+        if ($FocusedWalker) { $summary.focusedWalker=$walker }
         if ($Until -eq 'Drive') {
             $stage='board, drive and return'
             $summary.passengerDrive=Invoke-RescueDrive $Dir $plan

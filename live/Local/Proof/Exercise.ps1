@@ -141,7 +141,9 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
     if ($tools -and (!$snapshot -or $mode -cne 'Rescue' -or $snapshot[$Role].mode -cne 'Walking' -or !$snapshot[$Role].tools.active)) {
         throw 'No active stock tool screen for the walking operator.'
     }
-    $permitted=$mode -cin 'Exercise','Rescue' -or ($mode -ceq 'Verify' -and $Action -cin 'exit','return' -and
+    $permitted=$mode -cin 'Exercise','Rescue' -or
+        ($mode -ceq 'FocusedRescue' -and (Test-FieldFocus $snapshot $Role)) -or
+        ($mode -ceq 'Verify' -and $Action -cin 'exit','return' -and
         (Test-FieldFocus $snapshot $Role))
     if (!$permitted -or (Test-Path -LiteralPath "$Dir/stop") -or !$snapshot) { throw 'Game pair unavailable for automated input.' }
     $log="$Dir/$Role.log"

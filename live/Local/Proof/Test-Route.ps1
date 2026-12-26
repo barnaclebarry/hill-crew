@@ -193,6 +193,19 @@ try {
         Assert-Route $failed 'ambiguous tree'
         $walker=$plan.walker
         $pair[$walker].mode='Walking'
+        $foreground=@{focus=$true;paused=$false;mode='Walking';inputMap='UIWithCameraZoomAndOrbit'}
+        $background=@{focus=$false;paused=$true;relaying=$true;mode='Driving';inputMap='No focus';samples=11}
+        $prior=@{samples=10}
+        Assert-Route (Test-RescueFocusSample $foreground $plan $walker $null) 'focused walking window'
+        Assert-Route (Test-RescueFocusSample $background $plan $driver $prior) 'background driver receives fresh samples'
+        foreach ($change in @({$sample.focus=$true},{$sample.relaying=$false},{$sample.inputMap='Driving'},
+            {$sample.samples=10},{$sample.paused=$false},{$sample.mode='Riding'})) {
+            $sample=$background.Clone()
+            & $change
+            Assert-Route (!(Test-RescueFocusSample $sample $plan $driver $prior)) "reject background proof $change"
+        }
+        $foreground.focus=$false
+        Assert-Route (!(Test-RescueFocusSample $foreground $plan $walker $null)) 'walker lost foreground'
         $pair[$driver].rig=@{'rig-clip-direct'=$true;'rig-clip-tree'=$true}
         foreach ($v in $pair.Values) {
             $person=Get-FieldPerson $v $pair[$walker].me

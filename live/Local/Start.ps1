@@ -6,6 +6,11 @@ targets and equipment from the parked drivers. -Stock runs a single private
 game with Hill Crew disabled for a stock trace. Add -ToolsOnly to
 isolate the stock tool UI. -Exercise also drives
 the fixed local route. -FocusCheck waits for a tester to select each window.
+-Rescue -Driver Host -Until Pull uses a walking Guest for a real cable test.
+Add -FocusedWalker to keep the actual foreground checks and manually focus
+the walking window through the entire trial. Drive adds a passenger ride
+after the pull. Portable tests the walking tools UI. Anchor uses that
+placement as the target for a loaded pull at the rear of the truck.
 None of these modes installs a file in Steam's game folder.
 #>
 [CmdletBinding(DefaultParameterSetName='Play')]
@@ -16,12 +21,14 @@ param(
     [Parameter(ParameterSetName='Stock')][switch]$ToolsOnly,
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
     [Parameter(ParameterSetName='Rescue',Mandatory)][switch]$Rescue,
+    [Parameter(ParameterSetName='Rescue')][switch]$FocusedWalker,
     [Parameter(ParameterSetName='Rescue')][ValidateSet('Host','Guest')][string]$Driver='Host',
     [Parameter(ParameterSetName='Rescue')][ValidateSet('Clip','Pull','Portable','Drive','Anchor')][string]$Until='Pull',
     [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
 )
 $ErrorActionPreference='Stop'
+if ($FocusedWalker -and $Until -ne 'Pull') { throw 'Use -FocusedWalker only with -Rescue -Until Pull.' }
 if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
     throw 'Use the signed-in Windows desktop for local game tests.'
 }
@@ -113,7 +120,8 @@ try {
         Write-FieldProgress 'Backing up saves and checking slot 5' 29
         $run=New-FieldTrip $base
         if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base }
-        $mode=if ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
+        $mode=if ($FocusedWalker){'FocusedRescue'}elseif ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}
+            elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
             elseif ($Stock -and $ToolsOnly){'StockTools'}elseif ($Stock){'Stock'}else{'Live'}
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
@@ -141,7 +149,7 @@ try {
             if ($ProgressState) { $ProgressState.Ready=$true }
             if ($Rescue) {
                 Write-FieldProgress "Testing a walking recovery with $Driver driving" 100
-                $result.rescue=Invoke-FieldRescue $run $Driver $Until
+                $result.rescue=Invoke-FieldRescue $run $Driver $Until -FocusedWalker:$FocusedWalker
             } elseif ($Exercise) {
                 Write-FieldProgress 'Testing walking, boarding, driving and the hook in both games' 100
                 $result.route=Invoke-FieldExercise $run

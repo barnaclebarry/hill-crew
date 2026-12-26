@@ -77,7 +77,8 @@ public sealed class Rigging : ILiveCheck
 
     public void Bind(GameSession session, ICrew bus, Action<string, bool, string> report) =>
         Observe(bus, session.Host.Module<HookModule>(), session.Host.Module<WinchModule>(),
-            () => session.MotorBound && !session.Paused ? session.Samples : null, report);
+            () => session.MotorBound && (!session.Paused || Live.Get(session, "relaying") is true)
+                    ? session.Samples : null, report);
 
     internal void Observe(ICrew crew, HookModule hooksModule, WinchModule winchModule,
         Func<int?> freshSamples, Action<string, bool, string> output)

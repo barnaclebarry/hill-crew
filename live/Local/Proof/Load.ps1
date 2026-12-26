@@ -38,6 +38,9 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After) {
         $s=$entry.data
         if ($s.atMs -lt $first) { continue }
         $car=Get-RescueCar $s $Plan
+        if ($Plan.focusedWalker -and !(Test-RescueFocusSample $s $Plan $Role $previous)) {
+            throw "Foreground, gameplay input or background driver relay changed on $Role."
+        }
         if ($s.atMs -gt $last -or $s.run -cne $Plan.run -or $s.run -cne $entry.run -or
             $s.me -ne $Plan.people[$Role] -or $s.pid -ne $Plan.pids[$Role] -or $s.pid -ne $entry.pid -or
             $entry.owner -ne $s.me -or $entry.tick -ne $s.tick -or !$s.crew -or !$s.running -or !$s.both -or
@@ -57,6 +60,16 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After) {
         if ($s.atMs -eq $last) { return }
     }
     throw "Missing final $Role field sample."
+}
+
+function Test-RescueFocusSample($View,$Plan,[string]$Role,$Previous) {
+    if ($Role -eq $Plan.walker) {
+        return ($View.focus -eq $true -and $View.paused -eq $false -and $View.mode -ceq 'Walking' -and
+            $View.inputMap -ceq 'UIWithCameraZoomAndOrbit')
+    }
+    return ($View.focus -eq $false -and $View.paused -eq $true -and $View.relaying -eq $true -and
+        $View.mode -ceq 'Driving' -and $View.inputMap -ceq 'No focus' -and $View.samples -gt 0 -and
+        (!$Previous -or $View.samples -gt $Previous.samples))
 }
 
 function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift) {

@@ -112,6 +112,7 @@ internal sealed class FieldProof : IDisposable
         public bool motor { get; set; }
         public string inputMap { get; set; } = "";
         public bool paused { get; set; } = true;
+        public bool relaying { get; set; }
         public List<Car> cars { get; } = new(2);
         public List<Person> people { get; } = new(2);
         public int trucks { get; set; }
@@ -320,6 +321,7 @@ internal sealed class FieldProof : IDisposable
         s.motor = active.MotorBound;
         s.inputMap = Asset(active.InputMap?.Invoke());
         s.paused = active.Paused;
+        s.relaying = trace != null && Live.Get(active, "relaying") is true;
         var crew = active.Host;
         if (crew?.Complete != true || crew.Bus.Current.Me != s.me || crew.Bus.Current.IsHost != s.server
             || Self?.GetValue(active) is not CrewState state || state.Player != s.me || mine?.id != state.Home.NetworkId) return;
