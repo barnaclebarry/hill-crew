@@ -61,14 +61,15 @@ public sealed partial class NetworkModule : IModule
         if (transport != null)
         {
             Pump(transport,frame.NowMs);
-            VerifyPermissions(frame.NowMs);
+            AuditStrokes(frame.NowMs);
         }
     }
 
     private void View(TruckView view)
     {
         EnsureStarted();
-        if (view.Truck.Generation == 0) return;
+        if (view.Truck.Generation == 0 ||
+            views.TryGetValue(view.Truck,out var prior) && prior.Driver != view.Driver) return;
         views[view.Truck] = view;
         if (view.Driver == me || Paired(view.Driver)) authority?.Observe(view);
     }
@@ -76,9 +77,9 @@ public sealed partial class NetworkModule : IModule
     private void Readback(WinchReadback value)
     {
         if (!views.TryGetValue(value.Truck,out var view) || view.Driver != me) return;
+        if (host && !authority!.Observe(me,value)) return;
         var old = latest.GetValueOrDefault(value.Truck);
         latest[value.Truck] = value;
-        if (host && !authority!.Observe(value)) return;
         if (value.Cable == old.Cable && value.Attached == old.Attached &&
             crew.Current.NowMs < nextReading.GetValueOrDefault(value.Truck)) return;
         nextReading[value.Truck] = crew.Current.NowMs + 125;
@@ -90,11 +91,16 @@ public sealed partial class NetworkModule : IModule
     {
         EnsureStarted();
         var request = new Request(epoch,me,checked(++sequence),intent);
+        if (!Wire.Supported(intent.Kind))
+        {
+            crew.Emit(new Decision(request,false,"Unsupported co-op action"));
+            return;
+        }
         if (host) authority!.Submit(me,request,crew.Current.NowMs);
         else if (Paired(hostId))
         {
-            if (intent.Kind is ActionKind.Revoke or ActionKind.Detach &&
-                permissions.TryGetValue(intent.Truck, out var c) && intent.Ref == c.Grant && intent.Cable == c.Cable &&
+            if (intent.Kind is ActionKind.Stop or ActionKind.Revoke or ActionKind.Detach &&
+                strokes.TryGetValue(intent.Truck, out var c) && intent.Ref == c.Grant && intent.Cable == c.Cable &&
                 (me == c.Operator || views.TryGetValue(intent.Truck, out var v) && v.Driver == me))
                 Deliver(new Control(c.Truck,c.Cable,0,0));
             Send(hostId,request);
@@ -115,7 +121,6 @@ public sealed partial class NetworkModule : IModule
         {
             case CrewState s: crew.Emit(s); break;
             case MemberLeft left: crew.Emit(left); break;
-            case Pending p: crew.Emit(p); break;
             case Decision d: crew.Emit(d); break;
             case DriveWinch w: Motor(w); break;
             case Control c:
@@ -124,8 +129,8 @@ public sealed partial class NetworkModule : IModule
                     running.Remove(c.Truck);
                     crew.Emit(old with { Direction=Direction.Neutral, ExpiresLocalMs=crew.Current.NowMs });
                 }
-                if (c.Grant != 0) permissions[c.Truck] = c;
-                else permissions.Remove(c.Truck);
+                if (c.Grant != 0) strokes[c.Truck] = c;
+                else strokes.Remove(c.Truck);
                 crew.Emit(c);
                 break;
             case WinchReadback w: crew.Emit(w); break;
@@ -146,7 +151,7 @@ public sealed partial class NetworkModule : IModule
         nextReading.Clear();
         nextPose = 0;
         nextAudit = 0;
-        permissions.Clear();
+        strokes.Clear();
         running.Clear();
         authority = null;
         started = false;

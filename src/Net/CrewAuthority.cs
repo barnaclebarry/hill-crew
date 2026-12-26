@@ -19,7 +19,7 @@ internal sealed partial class CrewAuthority
     private readonly Dictionary<Truck, TruckView> trucks = new();
     private readonly Dictionary<(Truck, int), (ExitCheck check, long time)> exits = new();
     private readonly Dictionary<Truck, WinchReadback> cables = new();
-    private readonly Dictionary<Truck, (Control control, Direction direction, long until)> grants = new();
+    private readonly Dictionary<Truck, (Control control, Direction direction, long until)> strokes = new();
     private uint serial;
     private long time;
 
@@ -33,7 +33,7 @@ internal sealed partial class CrewAuthority
     {
         if (now < time) return;
         time = now;
-        foreach (var pair in grants.ToArray())
+        foreach (var pair in strokes.ToArray())
             if (time >= pair.Value.until || !InRange(pair.Value.control.Operator,pair.Key)) Revoke(pair.Key);
         foreach (var pickup in carries.Values.ToArray())
             if (!InRange(pickup.Sender,pickup.Intent.Truck)) Drop(pickup.Sender);
@@ -66,9 +66,10 @@ internal sealed partial class CrewAuthority
 
     public void Observe(ExitCheck check) => exits[(check.Truck,check.Seat)] = (check,time);
 
-    public bool Observe(WinchReadback value)
+    public bool Observe(int reporter, WinchReadback value)
     {
-        if (!trucks.ContainsKey(value.Truck) || value.Attached != (value.Cable != 0) ||
+        if (!trucks.TryGetValue(value.Truck,out var view) || view.Driver != reporter ||
+            value.Attached != (value.Cable != 0) ||
             !float.IsFinite(value.LengthM) || value.LengthM < 0 || !float.IsFinite(value.NormalizedTension))
             return false;
         var old = cables.GetValueOrDefault(value.Truck);
@@ -84,7 +85,7 @@ internal sealed partial class CrewAuthority
         highWater.Remove(player);
         foreach (var state in members.Values) send(player,state);
         foreach (var value in cables.Values) send(player,value);
-        foreach (var grant in grants.Values) send(player,grant.control);
+        foreach (var stroke in strokes.Values) send(player,stroke.control);
         foreach (var pickup in carries.Values) send(player,new Decision(pickup,true,""));
         foreach (var pose in poses.Values) send(player,pose with { Carrying=carries.ContainsKey(pose.Player) });
     }
@@ -128,13 +129,13 @@ internal sealed partial class CrewAuthority
         travel.Remove(player);
         poses.Remove(player);
         Drop(player);
-        foreach (var pair in grants.ToArray())
+        foreach (var pair in strokes.ToArray())
             if (pair.Value.control.Operator == player) Revoke(pair.Key);
     }
 
     private void Revoke(Truck truck)
     {
-        if (!grants.Remove(truck, out var old)) return;
+        if (!strokes.Remove(truck, out var old)) return;
         var c = old.control;
         send(trucks[truck].Driver, new DriveWinch(truck, c.Cable, c.Grant, Direction.Neutral, time));
         send(null, new Control(truck, c.Cable, 0, 0));
@@ -167,8 +168,9 @@ internal sealed partial class CrewAuthority
         var position = m.Mode == Mode.Walking ? m.Position : trucks[m.Current].Position;
         var readback = cables.GetValueOrDefault(key);
         uint cable = readback.Attached ? readback.Cable : 0;
-        var c = grants.GetValueOrDefault(key).control;
-        bool validGrant = c.Grant != 0 && c.Operator == player && c.Grant == i.Ref && c.Cable == i.Cable;
+        var stroke = strokes.GetValueOrDefault(key);
+        var c = stroke.control;
+        bool matches = c.Grant != 0 && c.Grant == i.Ref && c.Cable == i.Cable;
         switch (i.Kind)
         {
             case ActionKind.Board:
@@ -182,7 +184,8 @@ internal sealed partial class CrewAuthority
                     Home(player, key);
                     break;
                 }
-                if (i.Seat != 1 || members[driver].Mode != Mode.Driving ||
+                var keeper = members[driver];
+                if (i.Seat != 1 || keeper.Home != key || keeper.Current != key || keeper.Mode == Mode.Riding ||
                     members.Values.Any(x => x.Current == key && x.Mode == Mode.Riding))
                     return Reject("Passenger seat unavailable");
                 ClearAssignments(player);
@@ -218,32 +221,32 @@ internal sealed partial class CrewAuthority
             case ActionKind.PayOut:
                 if (cable == 0 || i.Cable != cable) return Reject("Cable changed");
                 if (!InRange(player,key)) return Reject("Move closer to the truck");
+                var direction = i.Kind == ActionKind.ReelIn ? Direction.In : Direction.Out;
                 // The key-down itself starts a stroke. Only subsequent pulses
                 // use its ID. Dropped or delayed pulses cannot restart a stroke.
                 if (i.Ref == 0)
                 {
                     if (c.Grant != 0) return Reject("Winch already moving");
-                    if (grants.Values.Any(x => x.control.Operator == player))
+                    if (strokes.Values.Any(x => x.control.Operator == player))
                         return Reject("Release the other winch first");
                     c = new Control(key,cable,checked(++serial),player);
-                    grants[key] = (c,Direction.Neutral,time+DeadmanMs);
                     send(null,c);
                 }
-                else if (!validGrant) return Reject("Winch command expired");
-                var direction = i.Kind == ActionKind.ReelIn ? Direction.In : Direction.Out;
-                grants[key] = (c,direction,time+DeadmanMs);
+                else if (!matches || c.Operator != player || direction != stroke.direction)
+                    return Reject("Winch command expired or direction changed");
+                strokes[key] = (c,direction,time+DeadmanMs);
                 send(driver,new DriveWinch(key,cable,c.Grant,direction,time+DeadmanMs));
                 break;
             case ActionKind.Stop:
                 if (cable == 0 || i.Cable != cable) return Reject("Cable changed");
-                if (!validGrant && !(i.Ref == 0 && (owner || c.Operator == player)))
+                // A quick release can precede the round trip that returns the
+                // stroke ID. Other nearby crew must identify the exact stroke.
+                if (i.Ref == 0 ? !owner && c.Operator != player : !matches || !InRange(player,key))
                     return Reject("Winch command expired");
                 Revoke(key);
                 break;
             case ActionKind.Revoke:
-                if (!validGrant && (!owner || (i.Cable != 0 && i.Cable != cable) ||
-                    (i.Ref != 0 && (i.Ref != c.Grant || i.Cable != c.Cable))))
-                    return Reject("No control");
+                if (!matches || !owner && c.Operator != player) return Reject("Winch command expired");
                 Revoke(key);
                 break;
             case ActionKind.Detach:

@@ -14,16 +14,10 @@ internal static partial class Program
         s.Host.Emit(Cable);
         s.Guest.Emit(new Intent(ActionKind.Board,A,1));
         s.Step(1);
-        s.Host.Emit(new Intent(ActionKind.Approve,A,Ref:s.Host.Last<Pending>().Id));
-        s.Step(2);
-        s.Guest.Emit(new Intent(ActionKind.RequestControl,A,Cable:7));
-        s.Step(3);
-        s.Host.Emit(new Intent(ActionKind.Approve,A,Ref:s.Host.Last<Pending>().Id));
-        s.Step(4);
-        var pull = new Intent(ActionKind.ReelIn,A,Ref:s.Guest.Last<Control>().Grant,Cable:7);
+        var pull = new Intent(ActionKind.ReelIn,A,Cable:7);
         s.Guest.Emit(pull);
         s.Step(5);
-        return pull;
+        return pull with {Ref=s.Guest.Last<Control>().Grant};
     }
 
     static void LifecycleTests()
@@ -43,7 +37,7 @@ internal static partial class Program
             s.Host.At(12);
             returning.At(12);
             Check(returning.Last<CrewState>().Mode == Mode.Driving && !returning.All<Control>().Any(),
-                "rejoin starts at home without grant");
+                "rejoin starts at home with no active stroke");
             int before = s.Host.All<Decision>().Length;
             s.H.Inbox.Enqueue(stale);
             s.Host.At(13);
@@ -51,12 +45,12 @@ internal static partial class Program
                 s.Host.Last<DriveWinch>().Direction == Direction.Neutral,"old link rejected");
             returning.Emit(new Intent(ActionKind.Board,A,1));
             s.Host.At(14);
-            Check(s.Host.All<Pending>().Length == 3,"new connection can request vacated seat");
+            Check(s.Host.Last<CrewState>() is {Player:2, Mode:Mode.Riding},"new connection can take vacated seat");
         }
         using (var s = new Session())
         {
             var pull = Pulling(s);
-            s.Host.Emit(new Intent(ActionKind.Revoke,A,Cable:7));
+            s.Host.Emit(new Intent(ActionKind.Revoke,A,Ref:pull.Ref,Cable:7));
             Check(s.Host.Last<DriveWinch>().Direction == Direction.Neutral,"immediate override");
             s.Guest.Emit(pull);
             s.Step(6);
@@ -83,7 +77,7 @@ internal static partial class Program
                 "guest-only reload negotiates new session and revokes old assignment");
             s.Guest.Emit(new Intent(ActionKind.Board,A,1));
             s.Step(1013);
-            Check(s.Host.All<Pending>().Length == 3,"guest-only reload can board");
+            Check(s.Host.Last<CrewState>() is {Player:2, Mode:Mode.Riding},"guest-only reload can board");
         }
         using (var s = new Session())
         {
@@ -108,18 +102,18 @@ internal static partial class Program
                 s.Guest.Last<Control>().Grant == 0,"migration drops assignments and stale epoch");
             s.Host.Emit(new Intent(ActionKind.Board,B,1));
             s.Step(9);
-            Check(s.Guest.Last<Pending>().Request.Epoch == 6,"new host accepts fresh traffic");
+            Check(s.Guest.Last<Decision>().Request.Epoch == 6 && s.Guest.Last<Decision>().Accepted,
+                "new host accepts fresh traffic");
         }
         using (var s = new Session())
         {
             s.Guest.Emit(new Intent(ActionKind.Board,A,1));
             s.Step(1);
-            // Keep the link healthy while the driver leaves the prompt unanswered.
+            // A healthy quiet connection must keep the passenger seated.
             for (int ms=1000;ms<=10000;ms+=1000) s.Step(ms);
             s.Step(10001);
-            Check(!s.Guest.Last<Decision>().Accepted,"unanswered request times out");
-            s.Host.Emit(new Intent(ActionKind.Approve,A,Ref:s.Host.Last<Pending>().Id));
-            Check(!s.Host.Last<Decision>().Accepted,"expired approval cannot act");
+            Check(s.Guest.Last<CrewState>().Mode == Mode.Riding && s.Guest.All<Decision>().Length == 1,
+                "no timed second step to keep a passenger seated");
         }
         var sent = new List<object>();
         var auth = new CrewAuthority(5,(_,message)=>sent.Add(message));
@@ -127,10 +121,8 @@ internal static partial class Program
         auth.Observe(new TruckView(B,2,default,0));
         auth.Observe(new TruckView(new Truck(103,1),3,default,0));
         var board = new Request(5,2,1,new Intent(ActionKind.Board,A,1));
-        auth.Submit(2,board,0);
-        var prompt = sent.OfType<Pending>().Last();
-        Check(!auth.Submit(3,board with {Sender=3},1),"one pending request per driver");
-        auth.Submit(1,new Request(5,1,1,new Intent(ActionKind.Approve,A,Ref:prompt.Id)),2);
+        Check(auth.Submit(2,board,0),"first passenger takes the seat directly");
+        Check(!auth.Submit(3,board with {Sender=3},1),"second passenger cannot take the same seat");
         Check(!auth.Submit(3,board with {Sender=3,Sequence=2},3),"one rider per seat");
         Check(!auth.Walk(2,new Pose(2,default,0,0,false)),"rider cannot move by pose");
         auth.Observe(new ExitCheck(A,1,true,default));
@@ -146,31 +138,32 @@ internal static partial class Program
         Check(sent.OfType<Decision>().Last().Request.Intent.Kind == ActionKind.CancelHook,
             "moving out of range releases unfastened hook");
         auth.Observe(new TruckView(A,1,default,0));
-        auth.Observe(Cable);
-        Check(auth.Submit(2,new Request(5,2,4,new Intent(ActionKind.RequestControl,A,Cable:7)),7),
+        auth.Observe(1,Cable);
+        Check(auth.Submit(2,new Request(5,2,4,new Intent(ActionKind.ReelIn,A,Cable:7)),7),
             "request after automatic cancel preserves client sequence");
-        auth.Submit(1,new Request(5,1,2,new Intent(ActionKind.Approve,A,Ref:sent.OfType<Pending>().Last().Id)),8);
-        var granted = sent.OfType<Control>().Last();
-        Check(granted.Operator == 2 && granted.Grant != 0,"guest assigned");
+        var stroke = sent.OfType<Control>().Last();
+        Check(stroke.Operator == 2 && stroke.Grant != 0,"guest operating");
         auth.Observe(new TruckView(A,1,new Vec(80,0,0),0));
         auth.Tick(9);
-        Check(sent.OfType<Control>().Last().Grant == 0,"range revokes winch grant");
+        Check(sent.OfType<Control>().Last().Grant == 0,"range stops winching");
         auth.Observe(new TruckView(A,1,default,0));
-        auth.Submit(1,new Request(5,1,3,new Intent(ActionKind.RequestControl,A,Cable:7)),10);
-        Check(!auth.Submit(1,new Request(5,1,4,new Intent(ActionKind.Stop,A,Ref:granted.Grant,Cable:7)),11)
+        auth.Submit(1,new Request(5,1,3,new Intent(ActionKind.ReelIn,A,Cable:7)),10);
+        Check(!auth.Submit(1,new Request(5,1,4,new Intent(ActionKind.Stop,A,Ref:stroke.Grant,Cable:7)),11)
               && sent.OfType<Control>().Last().Operator == 1,"old stop cannot revoke a replacement assignment");
-        auth.Observe(new WinchReadback(A,0,false,0,0,false,false));
+        auth.Observe(1,new WinchReadback(A,0,false,0,0,false,false));
         auth.Observe(new ExitCheck(B,0,true,default));
         auth.Submit(2,new Request(5,2,5,new Intent(ActionKind.ReturnHome,B)),12);
         auth.Submit(2,new Request(5,2,6,new Intent(ActionKind.Exit,B)),13);
         auth.Submit(2,new Request(5,2,7,pickup),14);
         var nearby = Tree with {World=Socket.World};
-        auth.Submit(2,new Request(5,2,8,new Intent(ActionKind.Clip,A,Target:nearby)),15);
-        Check(sent.OfType<Pending>().Last().Request.Intent.Kind == ActionKind.Clip,
-            "non-passenger requires driver consent before clipping");
+        var clip = new Request(5,2,8,new Intent(ActionKind.Clip,A,Target:nearby));
+        Check(auth.Submit(2,clip,15) && sent.OfType<Decision>().Last().Accepted,
+            "walker from their own truck can clip a friend's hook");
+        int n=sent.Count;
+        Check(!auth.Submit(2,clip,15) && sent.Count==n,"duplicate clip cannot execute again");
         auth.Submit(2,new Request(5,2,9,new Intent(ActionKind.CancelHook,A)),16);
-        Check(!auth.Submit(1,new Request(5,1,5,new Intent(ActionKind.Approve,A,Ref:sent.OfType<Pending>().Last().Id)),17),
-            "cancel releases pending clip");
+        Check(!auth.Submit(2,clip with {Sequence=10},17),"cancel invalidates later clips");
+        WalkingOwner();
         var bytes = Wire.Encode(new Wire.Packet(5,23,1,new Decision(board,true,"test")));
         Check(Enumerable.Range(0,bytes.Length).All(i => !Wire.TryDecode(bytes[..i],out _)) &&
               !Wire.TryDecode(bytes.Append((byte)0).ToArray(),out _) &&

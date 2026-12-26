@@ -7,27 +7,27 @@ namespace NetworkTests;
 
 internal static partial class Program
 {
-    private static void GrantTests()
+    private static void StrokeTests()
     {
         using (var s = new Session())
         {
             var request = Pulling(s);
-            var grant = s.Host.Last<Control>();
+            var stroke = s.Host.Last<Control>();
             s.Guest.Emit(request);
             var outgoing = s.H.Inbox.Dequeue();
             Check(Wire.TryDecode(outgoing.Bytes, out var fromGuest), "decode fixture command");
-            s.H.Inbox.Enqueue(outgoing with { Bytes = Wire.Encode(fromGuest with { Value = new Wire.Audit(grant, true) }) });
+            s.H.Inbox.Enqueue(outgoing with { Bytes = Wire.Encode(fromGuest with { Value = new Wire.Audit(stroke, true) }) });
             s.Host.At(10);
-            Check(s.Host.Last<Control>() == grant && s.Host.Last<DriveWinch>().Direction == Direction.In,
+            Check(s.Host.Last<Control>() == stroke && s.Host.Last<DriveWinch>().Direction == Direction.In,
                 "a peer cannot revoke host control using an audit reply");
             s.Host.At(260);
             var query = s.G.Inbox.Dequeue();
             Check(Wire.TryDecode(query.Bytes, out var fromHost) && fromHost.Value is Wire.Audit { Retired: false } a &&
-                  a.Expected == grant, "idle link verifies the exact authorization");
-            var old = grant with { Grant = grant.Grant + 123u };
+                  a.Expected == stroke, "idle link verifies the exact active stroke");
+            var old = stroke with { Grant = stroke.Grant + 123u };
             s.G.Inbox.Enqueue(query with { Bytes = Wire.Encode(fromHost with { Value = new Wire.Audit(old, true) }) });
             s.Guest.At(70260);
-            Check(s.Guest.Last<Control>() == grant, "a delayed reply for another grant cannot revoke this one");
+            Check(s.Guest.Last<Control>() == stroke, "a delayed reply for another stroke cannot revoke this one");
             s.Step(404);
             Check(s.Host.Last<DriveWinch>().Direction == Direction.In, "verification does not shorten a valid pull");
             s.Step(405);
@@ -63,6 +63,6 @@ internal static partial class Program
         var bytes = Wire.Encode(new Wire.Packet(1, 2, 3, new Wire.Audit(new Control(A, 7, 9, 2), true)));
         bytes[0] = 3;
         Check(!Wire.TryDecode(bytes, out _), "old protocol cannot negotiate the new command channel");
-        System.Console.WriteLine("Grant reconciliation, command-only keepalive, one-way loss and rejoin PASS");
+        System.Console.WriteLine("Stroke reconciliation, command-only keepalive, one-way loss and rejoin PASS");
     }
 }
