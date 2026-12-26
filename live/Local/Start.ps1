@@ -56,7 +56,7 @@ function Get-RunningField([string]$Directory,$Children) {
     $was=$null
     $consecutive=0
     while ($timer.Elapsed.TotalSeconds -lt 240) {
-        if ($ProgressState.Cancelled -or [IO.File]::Exists("$Directory/stop")) { return }
+        if (${ProgressState}?['Cancelled'] -or [IO.File]::Exists("$Directory/stop")) { return }
         foreach ($side in 'Host','Guest') {
             if ($Children[$side].HasExited) { throw "$side closed before the pair was ready. Check Steam, then retry." }
         }
@@ -122,7 +122,7 @@ try {
     }
     Write-FieldProgress 'Verifying both private game copies' 14
     $base=& "$PSScriptRoot/Prepare.ps1"
-    if (!$ProgressState.Cancelled) {
+    if (!${ProgressState}?['Cancelled']) {
         Write-FieldProgress 'Backing up saves and checking slot 5' 29
         $run=New-FieldTrip $base
         if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base }
@@ -166,7 +166,7 @@ try {
             } elseif ($FocusCheck) {
                 $result.switches=Invoke-FieldFocus $run
             } elseif (!$Check) {
-                while (!$ProgressState.Cancelled -and !$launched.Host.HasExited -and !$launched.Guest.HasExited -and
+                while (!${ProgressState}?['Cancelled'] -and !$launched.Host.HasExited -and !$launched.Guest.HasExited -and
                        ![IO.File]::Exists("$run/stop")) {
                     [IO.File]::SetLastWriteTimeUtc("$run/watch",[DateTime]::UtcNow)
                     Start-Sleep -Milliseconds 650
