@@ -95,6 +95,8 @@ internal sealed class FieldProof
         public uint current { get; set; }
         public int samples { get; set; }
         public bool motor { get; set; }
+        public string inputMap { get; set; } = "";
+        public bool paused { get; set; } = true;
         public List<Car> cars { get; } = new(2);
         public List<Person> people { get; } = new(2);
         public string prompt { get; set; } = "";
@@ -252,6 +254,8 @@ internal sealed class FieldProof
         active.PairedWindowFocused = companion;
         s.samples = active.Samples;
         s.motor = active.MotorBound;
+        s.inputMap = Asset(active.InputMap?.Invoke());
+        s.paused = active.Paused;
         var crew = active.Host;
         if (crew?.Complete != true || crew.Bus.Current.Me != s.me || crew.Bus.Current.IsHost != s.server
             || Self?.GetValue(active) is not CrewState state || state.Player != s.me || mine?.id != state.Home.NetworkId) return;

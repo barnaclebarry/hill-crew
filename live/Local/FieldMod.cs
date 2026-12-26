@@ -88,7 +88,7 @@ public sealed class FieldMod : MelonMod
             proof = new FieldProof(host, Note, PartnerFocused);
             map = new FieldMap(host, "R1A1_Valley", Note);
             running = mode is "Live" or "Verify" or "Exercise";
-            if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note);
+            if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note, exercise);
             if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
             if (running)
             {

@@ -59,6 +59,16 @@ try {
     try { Send-FieldAction $dir Guest exit }
     catch { if ($_.Exception.Message -ne 'Game pair unavailable for automated input.') {throw}; $denied=$true }
     Assert-Route ($denied -and !(Test-Path -LiteralPath "$dir/Guest.request")) 'manual session rejects inputs'
+    $p.Guest.focus=$true; $p.Guest.paused=$false; $p.Guest.inputMap='Driving'
+    $p.Host.focus=$false; $p.Host.paused=$true; $p.Host.inputMap='No focus'
+    Assert-Route (Test-FieldSelection $p Guest $false) 'guest focused and host paused'
+    Assert-Route (!(Test-FieldFocus $p Host)) 'background controls'
+    $p.Host.paused=$false
+    Assert-Route (!(Test-FieldFocus $p Guest)) 'both active'
+    $p.Host.paused=$true
+    $p.Guest.inputMap='Pause'
+    Assert-Route (!(Test-FieldFocus $p Guest)) 'a menu is open'
+    $p.Guest.inputMap='Driving'
     $p.Host.cars[1].x=2000
     Assert-Route (!(Test-FieldSpawn $p)) 'intermediate guest spawn'
     $p.Host.cars[1].x=5
@@ -81,6 +91,7 @@ try {
     $p.Guest.mode='Walking'
     foreach ($side in $p.Guest,$p.Host) { $side.people[1].seated=$false }
     Assert-Route (Test-FieldActor $p Walking) 'guest on foot'
+    Assert-Route (Test-FieldSelection $p Guest $true) 'only the selected player exited'
     $p.Host.people[1].visible=$false
     Assert-Route (!(Test-FieldActor $p Walking)) 'invisible remote guest'
     $p.Host.people[1].visible=$true

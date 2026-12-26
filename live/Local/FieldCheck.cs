@@ -9,14 +9,16 @@ namespace HillCrew.Local;
 internal sealed class FieldCheck : IDisposable
 {
     private readonly string command;
+    private readonly bool exercise;
     private readonly Action<string> log;
     private long next, until;
     private UnityKey ctrl, key;
     private string action;
     private bool held, releasing;
 
-    public FieldCheck(string file, Action<string> log)
+    public FieldCheck(string file, Action<string> log, bool exercise)
     {
+        this.exercise = exercise;
         this.log = log;
         command = file;
     }
@@ -74,6 +76,7 @@ internal sealed class FieldCheck : IDisposable
             File.Delete(command);
             var age = DateTime.UtcNow - stamp;
             if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
+            if (!exercise && request is not ("exit" or "return")) { log("check rejected: focus test"); return; }
             string field = request switch
             {
                 "drive" or "walk-forward" => "wKey",

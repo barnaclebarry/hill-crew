@@ -45,10 +45,54 @@ function Test-FieldStill($Before,$After,[int]$Owner) {
     return $true
 }
 
+# Match the foreground window and Hill Crew's native input state. Never activate
+# a window here. A tester picks a player and retains the keyboard at all times.
+function Test-FieldFocus($Pair,[ValidateSet('Host','Guest')][string]$Role) {
+    if (!$Pair) { return $false }
+    $other=if ($Role -eq 'Guest') { 'Host' } else { 'Guest' }
+    $active=$Pair[$Role]; $idle=$Pair[$other]
+    return ($active.focus -and !$active.paused -and $active.inputMap -cin 'Driving','UIWithCameraZoomAndOrbit' -and
+        !$idle.focus -and $idle.paused -and $idle.inputMap -ceq 'No focus')
+}
+function Test-FieldSelection($Pair,[string]$Role,[bool]$Walking) {
+    if (!(Test-FieldRigs $Pair) -or !(Test-FieldFocus $Pair $Role) -or !(Test-FieldParked $Pair)) { return $false }
+    $owner=$Pair[$Role].me
+    foreach ($view in $Pair.Host,$Pair.Guest) {
+        $onFoot=$Walking -and $view.me -eq $owner
+        if ($view.mode -cne $(if ($onFoot) { 'Walking' } else { 'Driving' })) { return $false }
+        foreach ($person in $view.people) {
+            if ($person.seated -ne !($Walking -and $person.owner -eq $owner)) { return $false }
+        }
+    }
+    return $true
+}
+function Invoke-FieldFocus([string]$Dir) {
+    foreach ($role in 'Guest','Host') {
+        Write-Host "Select $role. Keep this window focused until the driver returns."
+        $start=Wait-FieldFact $Dir "$role foreground controls" {
+            param($s) Test-FieldSelection $s $role $false
+        } 90
+        Send-FieldAction $Dir $role exit
+        $null=Wait-FieldFact $Dir "$role exit with other driver seated" {
+            param($s) Test-FieldSelection $s $role $true
+        }
+        Send-FieldAction $Dir $role return
+        $end=Wait-FieldFact $Dir "$role return and controls" {
+            param($s) Test-FieldSelection $s $role $false
+        }
+        foreach ($owner in $start.Guest.me,$start.Host.me) {
+            if (!(Test-FieldStill $start $end $owner)) { throw 'A parked vehicle moved during the window switch.' }
+        }
+        Write-Host "$role controls verified."
+    }
+    return @{status='PASS';switchOrder='Guest,Host';pausedPeer=$true;input='focused Unity keyboard'}
+}
+
 function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Timeout=8) {
     $watch=[Diagnostics.Stopwatch]::StartNew()
     do {
         if (Test-Path -LiteralPath "$Dir/stop") { throw 'Live exercise stopped.' }
+        [IO.File]::SetLastWriteTimeUtc("$Dir/watch",[DateTime]::UtcNow)
         $pair=Get-FieldPair $Dir
         if ($pair -and (& $Accept $pair)) { return $pair }
         Start-Sleep -Milliseconds 145
@@ -57,8 +101,11 @@ function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Ti
 }
 function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
         [ValidateSet('exit','walk-forward','board','approve','drive','pickup','cancel','return')][string]$Action) {
-    if ([IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Exercise' -or
-        (Test-Path -LiteralPath "$Dir/stop") -or !(Get-FieldPair $Dir)) { throw 'Game pair unavailable for automated input.' }
+    $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
+    $snapshot=Get-FieldPair $Dir
+    $permitted=$mode -ceq 'Exercise' -or ($mode -ceq 'Verify' -and $Action -cin 'exit','return' -and
+        (Test-FieldFocus $snapshot $Role))
+    if (!$permitted -or (Test-Path -LiteralPath "$Dir/stop") -or !$snapshot) { throw 'Game pair unavailable for automated input.' }
     $log="$Dir/$Role.log"
     $before=[IO.FileInfo]::new($log).Length
     $pending="$Dir/$Role.tmp"
