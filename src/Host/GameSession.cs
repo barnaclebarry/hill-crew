@@ -47,8 +47,15 @@ public sealed class GameSession : IDisposable
     public string Status => status;
     public string InputDescription { get; set; } = "";
     public Func<string> InputMap { get; set; }
-    // Optional local multi-window host. Never enables keyboard sampling in a background window.
-    public Func<bool> PairedWindowFocused { get; set; }
+    private Func<bool> PairedWindowFocused { get; set; }
+
+    // Optional local multi-window session. Normal Steam play uses Unity focus.
+    public void SetLocalWindows(Func<bool> foreground, Func<bool> companion)
+    {
+        if (active.Target is not UnityKeys keys) return;
+        keys.Foreground = foreground;
+        PairedWindowFocused = companion;
+    }
     private bool relaying;
     public int Samples { get; private set; }
 

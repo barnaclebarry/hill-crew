@@ -146,10 +146,14 @@ internal sealed class UnityKeys
     private readonly Dictionary<string, object> controls = new();
     private object current;
     public string ModeName { get; private set; } = "Waiting for input";
+    internal Func<bool> Foreground { get; set; }
 
     public bool Active(bool usingOrbit)
     {
-        if (Live.Get(application, "isFocused") is not true) { ModeName = "No focus"; return false; }
+        // A second Unity process can start with isFocused set until its first
+        // activation change. Optional native focus can veto but never grant it.
+        if (Live.Get(application, "isFocused") is not true || Foreground?.Invoke() == false)
+        { ModeName = "No focus"; return false; }
         return ReadControls(usingOrbit);
     }
 

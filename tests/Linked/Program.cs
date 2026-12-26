@@ -133,7 +133,9 @@ internal static partial class Program
         Check(d.Read("clip") == "1" && p.Read("clip") == "0" && p.Read("hud").Contains("Cable"), "only input owner commits clip and reports cable");
         Tap(p, "r");
         Check(d.Read("hud").Contains("operate your winch"), "operator prompt reaches driver");
-        p.Key("companion", true); p.Key("focus", false); Advance(2);
+        p.Key("companion", true); Advance(2);
+        Check(p.Read("hud").Contains("paused"), "native foreground vetoes stale Unity focus at startup");
+        p.Key("focus", false); Advance(2);
         Tap(d, "y");
         p.Key("focus", true); p.Key("companion", false); Advance(2);
         d.Key("companion", true); d.Key("focus", false); Advance(2);

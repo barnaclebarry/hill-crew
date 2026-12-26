@@ -80,8 +80,9 @@ namespace HillCrew.Local
             window.Generation++;
             window.Foreground = true;
             panes.Update(501);
-            Check(panes.Focused && window.Calls == 0, "both focus checks match");
+            Check(panes.Focused && panes.IsForeground() && window.Calls == 0, "both focus checks match");
             window.Foreground = false;
+            Check(!panes.IsForeground(), "focus veto does not wait until the next update");
             panes.Update(502);
             Check(!panes.Focused, "foreground loss immediate");
             window.Foreground = true;

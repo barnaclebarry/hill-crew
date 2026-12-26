@@ -30,12 +30,13 @@ internal sealed class FieldProof
     private IntPtr runnerId;
     private long rescanAt;
 
-    private readonly Func<bool> companion;
+    private readonly Func<bool> foreground, companion;
     private bool played;
     public bool ReturnedToMenu { get; private set; }
 
-    internal FieldProof(bool host, Action<string> log, Func<bool> companion)
+    internal FieldProof(bool host, Action<string> log, Func<bool> foreground, Func<bool> companion)
     {
+        this.foreground = foreground;
         this.host = host;
         this.log = log;
         this.companion = companion;
@@ -251,7 +252,7 @@ internal sealed class FieldProof
         var mod = Melon<CrewMod>.Instance;
         if (mod == null || !mod.Registered || Session?.GetValue(mod) is not GameSession active
             || active.Solo || !Live.Same(active.Runner, runner)) return;
-        active.PairedWindowFocused = companion;
+        active.SetLocalWindows(foreground, companion);
         s.samples = active.Samples;
         s.motor = active.MotorBound;
         s.inputMap = Asset(active.InputMap?.Invoke());

@@ -85,7 +85,7 @@ public sealed class FieldMod : MelonMod
             exercise = mode == "Exercise";
             supervised = File.Exists(Path.Combine(run, "watch"));
             panes = new FieldPanes(host, Note, exercise);
-            proof = new FieldProof(host, Note, PartnerFocused);
+            proof = new FieldProof(host, Note, exercise ? null : panes.IsForeground, PartnerFocused);
             map = new FieldMap(host, "R1A1_Valley", Note);
             running = mode is "Live" or "Verify" or "Exercise";
             if (exercise || mode == "Verify") check = new FieldCheck(FileFor(".request"), Note, exercise);

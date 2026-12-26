@@ -26,6 +26,7 @@ internal sealed class FieldPanes : IDisposable
     }
 
     public bool Focused { get; private set; }
+    public bool IsForeground() => !disposed && window.Foreground;
     public void SizeChanged()
     {
         applied = false;
