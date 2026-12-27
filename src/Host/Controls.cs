@@ -14,6 +14,13 @@ public sealed class CrewSettings
     public bool ShowHints { get; set; } = true;
     public bool Diagnostics { get; set; }
     public string Help { get; set; } = "F9";
+    // These local controls also apply when a previous install retains its original JSON.
+    public Dictionary<string, string> Controls { get; set; } = DefaultControls();
+    internal static Dictionary<string, string> DefaultControls() => new()
+    {
+        ["Use"]="E", ["Menu"]="Q", ["View"]="B", ["Sprint"]="LeftShift",
+        ["Jump"]="Space", ["Reel"]="R", ["Pay"]="T", ["Cancel"]="X"
+    };
     public Dictionary<string, string> Keys { get; set; } = new()
     {
         ["Exit"] = "Ctrl+E", ["Board"] = "Ctrl+J", ["ReturnHome"] = "Ctrl+Home",
@@ -56,6 +63,14 @@ public sealed class CrewSettings
             defaults["Board"] = "Ctrl+" + key;
         }
         settings.Keys = defaults;
+        if (settings.Controls == null) throw new InvalidDataException("Missing Controls.");
+        var local = DefaultControls();
+        foreach (var pair in settings.Controls)
+        {
+            if (!local.ContainsKey(pair.Key)) throw new InvalidDataException("Unknown local control " + pair.Key);
+            local[pair.Key] = pair.Value;
+        }
+        settings.Controls = local;
         return settings;
     }
 
@@ -89,6 +104,8 @@ public sealed class ControlRouter
             throw new InvalidDataException("Use distinct base keys for Hill Crew actions and help.");
     }
 
+    internal static string KeyName(string name) => Resolve(null, name).Key;
+
     private static Binding Resolve(ActionKind? action, string text)
     {
         text = text?.Trim() ?? "";
@@ -100,6 +117,8 @@ public sealed class ControlRouter
             "," => "commaKey", "." => "periodKey", "/" => "slashKey", "-" => "minusKey", "=" => "equalsKey",
             "home" or "end" or "insert" or "delete" or "space" or "tab" or "enter" or "backspace" => token + "Key",
             "pageup" => "pageUpKey", "pagedown" => "pageDownKey",
+            "leftshift" or "shift" => "leftShiftKey", "rightshift" => "rightShiftKey",
+            "leftalt" => "leftAltKey", "rightalt" => "rightAltKey",
             _ when token.Length == 1 && token[0] is >= 'a' and <= 'z' => token + "Key",
             _ when token.Length == 1 && token[0] is >= '0' and <= '9' => "digit" + token + "Key",
             _ when token.StartsWith('f') && int.TryParse(token[1..], out var n) && n is >= 1 and <= 12 => "f" + n + "Key",
