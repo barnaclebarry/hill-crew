@@ -67,6 +67,7 @@ public sealed partial class GameSession
         CloseMenu();
         EndLevers();
         offers.Clear();
+        ClearRings();
         placementPress=false;
         displayed=null;
         feet=null;

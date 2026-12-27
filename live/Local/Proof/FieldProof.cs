@@ -133,6 +133,7 @@ internal sealed class FieldProof : IDisposable
         public object offer { get; set; }
         public object motion { get; set; }
         public object picker { get; set; }
+        public object rings { get; set; }
         public object view { get; set; }
         public object rig { get; set; }
         public object tools { get; set; }
@@ -391,6 +392,7 @@ internal sealed class FieldProof : IDisposable
                 p.Object.Id.Raw == state.Home.NetworkId);
             s.view = ViewTrial.Sample(player);
             s.picker = PickerTrial.Sample(player, active);
+            s.rings = ViewTrial.Rings(active);
             if (active.Offered is Intent shown)
                 s.offer = new
                 {

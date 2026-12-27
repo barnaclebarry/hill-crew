@@ -219,6 +219,7 @@ public sealed partial class CrewMod
         try { overlay.Draw(session.Lines(),session); }
         catch (Exception e)
         {
+            overlay?.Dispose();
             overlay = null;
             LoggerInstance.Warning("HUD disabled: " + e.GetBaseException().Message);
         }
@@ -233,6 +234,7 @@ public sealed partial class CrewMod
             bridge?.Dispose();
             bridge = null;
             session = null;
+            overlay?.Dispose();
             overlay = null;
             StopCamera();
             if (patched) HarmonyInstance.UnpatchSelf();

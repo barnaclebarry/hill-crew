@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -209,6 +210,38 @@ internal static class ViewTrial
         }
     }
 
+    // Only a supervised Controls run can ask for a screenshot. Record the last
+    // completed paint rather than recomputing projection or simulating input.
+    private static readonly ViewPickerFrames ringFrames = new();
+    internal static object Rings(GameSession session)
+    {
+        var result = new List<object>();
+        if (Live.Get(session, "Painted") is not System.Collections.IEnumerable paint) return result;
+        foreach (var entry in paint)
+        {
+            if (Live.Get(entry, "Point") is not Intent p || Live.Get(entry, "Screen") is not Vec s) continue;
+            result.Add(new
+            {
+                kind = p.Kind.ToString(), truck = p.Truck.NetworkId, generation = p.Truck.Generation,
+                socket = p.Target.Socket, type = p.Target.Kind.ToString(), objectId = p.Target.ObjectId,
+                destination = p.Target.Destination.NetworkId, destinationGeneration = p.Target.Destination.Generation,
+                destinationSocket = p.Target.DestinationSocket, x = s.X, y = s.Y, depth = s.Z,
+                style = Live.Get(entry, "Style")?.ToString(), textured = Live.Get(entry, "Textured") is true
+            });
+        }
+        return result;
+    }
+
+    private static void WatchRings(string request)
+    {
+        var session = Session;
+        if (session is not { Scripted:true, Paused:false, ShowCrosshair:true } || session.Picker.Open ||
+            Live.Get(session, "Painted") is not System.Collections.IList { Count:>0 } painted) return;
+        string frame = session.Offered is Intent offer && offer.Kind is ActionKind.TakeHook or ActionKind.Clip ?
+            offer.Kind.ToString() : Live.Get(painted[0], "Point") is Intent { Kind: ActionKind.Clip } ? "Carrying" : "Approach";
+        ringFrames.ObserveRings(request, frame, ScreenCapture.CaptureScreenshot);
+    }
+
     private static Capture current;
     private static readonly ViewPickerFrames pickerFrames = new();
     private static CrewHost pickerHost;
@@ -236,6 +269,7 @@ internal static class ViewTrial
     internal static void Tick(string request, bool allowed)
     {
         WatchPicker(request, allowed);
+        if (allowed && current == null) WatchRings(request);
         if (current != null) { current.Update(allowed); return; }
         if (!File.Exists(request)) return;
         var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(request);

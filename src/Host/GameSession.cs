@@ -265,6 +265,7 @@ public sealed partial class GameSession : IDisposable
         StatusChanged(connected ? game.Status : "Waiting for a compatible host");
         if (releaseWalkKeys && connected && !paused && !MovingOnFoot()) releaseWalkKeys = false;
         AfterFrame(connected);
+        UpdateRings();
         hooks.Highlight(ShowCrosshair && !Picker.Open && buttons.Bound(LocalButton.Use) ? displayed : null);
     }
 
