@@ -314,7 +314,8 @@ internal sealed class FieldProof : IDisposable
                     pull = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.AttachAndPullWinch),
                     extend = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ExtendWinch),
                     release = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ReleaseWinch),
-                    portable = FieldSurvey.Portable(authority)
+                    portable = FieldSurvey.Portable(authority),
+                    tow = controls ? TowTrial.Sample(winch, players) : null
                 };
             }
             s.cars.Add(car);
@@ -323,7 +324,8 @@ internal sealed class FieldProof : IDisposable
         var mine = s.cars.Find(c => c.local);
         var other = s.cars.Find(c => !c.local);
         bool toolUi = trace != null && s.state is nameof(StateSelectTool) or nameof(StatePortableWinchAnchorPositioning);
-        s.inField = mine != null && (s.state == nameof(StateGame) || toolUi) && s.area.Length > 0 && s.scene.Length > 0;
+        bool selecting = controls && s.state is nameof(StateCarWinchPointSelection) or nameof(StateWorldWinchPointSelection);
+        s.inField = mine != null && (s.state == nameof(StateGame) || toolUi || selecting) && s.area.Length > 0 && s.scene.Length > 0;
         s.both = s.inField && s.cars.Count == 2 && other != null && mine.id != other.id;
         try { ObserveMod(s, runner, mine, other); }
         catch (Exception e) { Report("mod", e); }
@@ -394,7 +396,8 @@ internal sealed class FieldProof : IDisposable
                 {
                     kind = shown.Kind.ToString(), truck = shown.Truck.NetworkId, generation = shown.Truck.Generation,
                     seat = shown.Seat, socket = shown.Target.Socket, type = shown.Target.Kind.ToString(),
-                    objectId = shown.Target.ObjectId, x = shown.Target.World.X, y = shown.Target.World.Y,
+                    objectId = shown.Target.ObjectId, destination = shown.Target.Destination.NetworkId,
+                    destinationSocket = shown.Target.DestinationSocket, x = shown.Target.World.X, y = shown.Target.World.Y,
                     z = shown.Target.World.Z, prompt = active.UsePrompt
                 };
             if (state.Mode == Mode.Walking)

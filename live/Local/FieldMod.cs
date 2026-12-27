@@ -197,6 +197,7 @@ public sealed class FieldMod : MelonMod
             bool allowed = proof.Both && (exercise || panes.Focused) && selected && link?.Ready == true;
             check?.Tick(allowed);
             if (controls) ViewTrial.Tick(FileFor(".view"), allowed);
+            if (controls) TowTrial.Tick(FileFor(".tow"), allowed);
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
             if (selected) map.Tick(windowed && running && hostReady);
             if (host && !announced && link?.Ready == true && proof.CanJoin)
@@ -217,6 +218,7 @@ public sealed class FieldMod : MelonMod
     public override void OnApplicationQuit()
     {
         if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
+        if (controls) TowTrial.Dispose();
         check?.Dispose();
         stock?.Dispose();
         proof?.Dispose();
