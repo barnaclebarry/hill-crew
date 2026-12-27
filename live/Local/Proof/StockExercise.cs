@@ -216,6 +216,35 @@ internal sealed class StockExercise : IDisposable
         return ready.Count == 1 ? ready[0] : null;
     }
 
+    // Observe the same map order that UnityKeys uses. StateGame can remain
+    // on top while the registered vehicle radial is already accepting input.
+    private void RadialMaps(RadialMenu menu, bool tools, string phase)
+    {
+        try
+        {
+            var maps = GameInput.GetActiveMaps();
+            var order = new List<string>();
+            for (int i = 0; maps != null && i < maps.Length && i < 12; ++i)
+                order.Add(FieldProof.Asset(maps[i].ToString()));
+            object current = GameInput.CurrentMap;
+            string fallback = Live.Get(current, "HasValue") is false ? "" :
+                FieldProof.Asset((Live.Get(current, "Value") ?? Live.Get(current, "value") ?? current)?.ToString());
+            trace.Record("radial maps", new
+            {
+                phase, tools, held = key.Down, game = Top<StateGame>() != null,
+                open = menu != null && menu.isOpen, active = menu != null && menu.isActiveAndEnabled,
+                bound = menu != null && Live.Same(menu.localPlayerCarWinchSystem, winch) &&
+                    Live.Same(menu.localPlayerVehicleInput, winch.vehicleInput),
+                maps = order, current = fallback, top = order.Count == 0 ? fallback : order[0],
+                driving = GameInput.IsMapActive(GameInput.Map.Driving)
+            });
+        }
+        catch (Exception e)
+        {
+            trace.Record("radial maps", new { phase, tools, error = e.GetBaseException().GetType().Name });
+        }
+    }
+
     private IEnumerable<Wait> OpenMenu(bool tools)
     {
         var action = tools ? Keys.m_RadialMenu_ToolsMenuAction : Keys.m_RadialMenu_WinchAction;
@@ -239,18 +268,23 @@ internal sealed class StockExercise : IDisposable
         trace.Record("control", new { purpose = "open radial", binding = field });
         if (field == null) throw new MissingMemberException();
         key = new UnityKey(UnityKey.Keyboard, field);
+        RadialMaps(menu, tools, "before");
         key.Press();
         yield return Until("open radial", () => key.Down && menu != null && menu.isActiveAndEnabled && menu.isOpen, 2200);
+        RadialMaps(menu, tools, "open");
         yield return Delay("radial UI", 300);
         if (!key.Down || !menu.isOpen || !menu.isActiveAndEnabled || !Live.Same(menu.localPlayerCarWinchSystem, winch) ||
             !Live.Same(menu.localPlayerVehicleInput, winch.vehicleInput)) throw new InvalidOperationException();
+        RadialMaps(menu, tools, "before action");
         trace.Record("radial action", new { tools, shortcut = Binding(action) });
         if (tools) menu.PerformToolsMenuAction();
         else menu.PerformWinchAction();
         // Do not also execute a hovered item when the held menu closes.
         if (menu != null && menu.isOpen) menu.CloseRadialMenu(false);
+        RadialMaps(menu, tools, "closed");
         key.Release();
         yield return Until("release radial", () => key.Up, 700);
+        RadialMaps(menu, tools, "released");
         key = null;
     }
 
