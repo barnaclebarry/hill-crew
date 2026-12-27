@@ -313,7 +313,7 @@ namespace HillCrew.Foot
                 }
                 else
                 {
-                    // B sends even stationary poses every 100 ms. Retire a missing peer
+                    // A stationary walker refreshes every 400 ms. Retire a missing peer
                     // after a generous grace interval. The next valid pose restores it.
                     if (frame.NowMs-actor.LastPose>3000) { Hide(actor); continue; }
                     var pose=actor.Remote.Sample(frame.NowMs);

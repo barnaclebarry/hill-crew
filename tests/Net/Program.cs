@@ -20,6 +20,7 @@ internal static partial class Program
     static void Main()
     {
         Decisions();
+        PoseTests();
         ManualSelection();
         Solo();
         TransportTests();

@@ -98,13 +98,30 @@ internal sealed partial class CrewAuthority
 
 public sealed partial class NetworkModule
 {
-    private long nextPose;
+    private (Pose Value,long At)? lastPose;
 
     private void LocalWalk(LocalPose update)
     {
-        if (!started || update.Value.Player != me || crew.Current.NowMs < nextPose) return;
-        nextPose = crew.Current.NowMs + 100;
-        if (host) authority!.Walk(me,update.Value);
-        else Send(hostId,update.Value);
+        var pose = update.Value;
+        if (!started || pose.Player != me) return;
+        long now = crew.Current.NowMs;
+        if (lastPose is { } sent)
+        {
+            // Stationary duplicates share a reliable stream with motor releases.
+            // Stay below RemoteMotion's 600 ms reset. Compare with the last send
+            // so a turn, carry change or vertical step can resume at 10 Hz.
+            int interval = pose.SpeedMps == 0 && pose == sent.Value ? 400 : 100;
+            if (now - sent.At < interval) return;
+        }
+        if (host)
+        {
+            if (!authority!.Walk(me,pose)) return;
+        }
+        else
+        {
+            if (!Paired(hostId)) return;
+            Send(hostId,pose);
+        }
+        lastPose = (pose,now);
     }
 }
