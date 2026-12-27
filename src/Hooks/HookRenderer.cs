@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using HillCrew.Hands;
 using HillCrew.Host;
 using HillCrew.V1;
 
@@ -10,6 +11,10 @@ namespace HillCrew.Hooks;
 // joint, native winch or tracked network object. Destroy only our own objects.
 internal sealed class HookRenderer
 {
+    private readonly ICrew? bus;
+    internal HookRenderer() { }
+    internal HookRenderer(ICrew bus) => this.bus = bus;
+
     private sealed record Stroke(object Owner, object Renderer);
     private sealed class Rope
     {
@@ -100,6 +105,8 @@ internal sealed class HookRenderer
         if (!ropes.TryGetValue(hint.Hand.Player, out var rope)) ropes[hint.Hand.Player] = rope = new Rope();
         Span<Vec> path = stackalloc Vec[13];
         hint.Sample(path);
+        if ((bus as IServiceProvider)?.GetService(typeof(Equipment)) is Equipment equipment &&
+            equipment.CarryGrip(hint.Hand.Player, out var grip, out _)) path[^1] = grip;
         var line = Ensure(ref rope.Line, "carried line", path.Length, .022f);
         Paint(line, hint.CanClip ? green : orange);
         for (int i = 0; i < path.Length; i++)
