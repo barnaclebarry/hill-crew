@@ -43,6 +43,49 @@ internal sealed partial class Preview
         }
     }
 
+    private static void ContactChecks()
+    {
+        int samples=0;
+        float gloveError=0,displayError=0;
+        foreach(int fps in new[]{30,60,120})
+        foreach(float yaw in new[]{-135f,0,90})
+        foreach(float pitch in new[]{-82f,-45,0,45,82})
+        foreach(bool hook in new[]{true,false})
+        {
+            var rig=new HumanRig(1);
+            var reference=new HumanRig(1);
+            var hand=new HandMotion();
+            var actor=new Pose(1,new(21,4,-36),yaw,0,hook);
+            float dt=1f/fps;
+            for(int k=0;k<fps*2;k++)
+            {
+                int ms=1000*k/fps;
+                var button=ms<700?Direction.In:ms<1300?Direction.Out:Direction.Neutral;
+                var pose=hand.Sample(actor,pitch,true,dt,!hook,Panel.Ready,button,button,ms>1580,ms);
+                rig.SetCarryDisplay(pose.CarryDisplay,pitch);
+                rig.SetEquipment(pose.Raised,new(pose.Center,pose.Rotation),pose.ThumbPad,pose.IndexPad);
+                rig.Walk(actor,dt);
+                reference.Walk(actor,dt);
+                if(Vector3.Distance(V(reference.Hand),V(rig.Hand))>.0001f)
+                    throw new InvalidOperationException("View-dependent hand authority.");
+                if(ms<400) continue;
+                var requested=hook?V(pose.CarryDisplay.Value):
+                    V(pose.Center)+Vector3.Transform(HandSpace.Grip,pose.Rotation);
+                var shift=V(rig.CarryDisplay.World)-requested;
+                displayError=MathF.Max(displayError,shift.Length());
+                samples++;
+                if(hook) continue;
+                float index=Vector3.Distance(V(rig.RightIndexPad.World),V(pose.IndexPad)+shift);
+                float thumb=Vector3.Distance(V(rig.RightThumbPad.World),V(pose.ThumbPad)+shift);
+                gloveError=MathF.Max(gloveError,MathF.Max(thumb,index));
+            }
+        }
+        Console.WriteLine($"Contact check: {samples} samples, worst pad {1000*gloveError:0.000} mm, " +
+            $"display adjustment {1000*displayError:0.000} mm");
+        if(!float.IsFinite(gloveError+displayError) || gloveError>.001f || displayError>.025f)
+            throw new InvalidOperationException("Equipment contact out of tolerance.");
+    }
+
     private static void Equipment(string folder)
     {
         var still=Still();
