@@ -32,6 +32,8 @@ public static partial class Program
         Test(WalkCorridor("lateLip",0,1000),"a distant plan checks the last ridge before entering its approach");
         Test(WalkCorridor("decoy",-1.77237f,1000),"pass a short southern spur and return by the northern contour");
         Test(WalkCorridor("border",-1.77237f,1000),"a closed northern contour still blocks the kilometre");
+        Test(WalkCorridor("elbow",-1.77237f,1000),"take an earlier northwest elbow before the short ridge and return");
+        Test(WalkCorridor("ravine",-1.77237f,1000),"a truncated northwest elbow cannot certify the kilometre");
         TightCorners();
         var stationary=new TraversePath();
         var plane=new Surface();
@@ -79,7 +81,7 @@ public static partial class Program
         if (valley) p=new Vec(-178,0,588);
         if (scene is "southExit" or "noExit") p=new Vec(-1.8287f,0,5.7334f);
         if (scene=="lateLip") p=new Vec(0,0,614);
-        bool enclosed=scene is "closed" or "sealed" or "noExit" or "border";
+        bool enclosed=scene is "closed" or "sealed" or "noExit" or "border" or "ravine";
         var trail=new List<Vec> { p };
         // Start on a tip with no acceptable 5 m or 2.5 m grid link. A
         // previously walked 41-degree ramp leads back to a narrow turn.
@@ -103,6 +105,7 @@ public static partial class Program
         {
             FloorAt=q=>scene switch
             {
+                "elbow" or "ravine" when MathF.Abs(q.X-p.X)>=390 || MathF.Abs(q.Z-p.Z)>=390 => null,
                 "offset" when p.Z<958 && q.Z>984.5f => null,
                 "stream" when Gap(p,q)>97 => null,
                 _ when valley && (MathF.Abs(q.X-p.X)>=225 || MathF.Abs(q.Z-p.Z)>=225) => null,
@@ -113,6 +116,13 @@ public static partial class Program
             },
             Clear=q=>scene switch
             {
+                // A live walk stopped near (-233,+878) on this approach.
+                // Both synthetic trails offer an earlier turn. Only the first
+                // continues beyond the survey window and out to a kilometre.
+                "elbow" or "ravine" =>
+                    q.Z is >-154 and <6 && MathF.Abs(q.X-.48f*q.Z)<29 ||
+                    q.Z is >-3 and <879 && MathF.Abs(q.X+.25f*q.Z)<22 ||
+                    q.X < -140 && (scene=="elbow" || q.X> -350) && MathF.Abs(q.Z-632+.6f*(q.X+150))<6,
                 // A southern dead end near (-74,-154) and two failed northern
                 // approaches inspired this synthetic fork. Only the first
                 // case has a walkable shelf leading around the northern tip.

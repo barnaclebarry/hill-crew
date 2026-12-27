@@ -72,9 +72,10 @@ internal sealed class TraversePath
         origin=home;
         start=p;
         firstRange=Range(home,p);
-        // The northern trail reached a real fork at 840-846 m. Reuse the
-        // 150 m cabin opening and the next 225 m legs up to that junction.
-        approach=north && firstRange<800;
+        // Waiting until 845 m to turn committed the walk to the short
+        // ridge at 908 m. Survey the side trails from the earlier bend,
+        // before the steep shoulder at 690-710 m.
+        approach=north && firstRange<585;
         longWalk=goal==1000 && (!approach || firstRange>=24);
         // Three walks hit obstacles 214-220 m west and 953-963 m north of
         // the parked truck. Seek another branch from the cabin.
@@ -93,7 +94,7 @@ internal sealed class TraversePath
         // Look for the full route while alternative exits are still near.
         // A limited terrain horizon still publishes a checked partial leg.
         target=!longWalk ? MathF.Min(goal+2,firstRange+150) :
-            approach ? MathF.Min(850,firstRange+225) : goal+2;
+            approach ? MathF.Min(615,firstRange+225) : goal+2;
         float angle=yaw*MathF.PI/180;
         sin=MathF.Sin(angle);
         cos=MathF.Cos(angle);
@@ -134,6 +135,10 @@ internal sealed class TraversePath
             float merit=longWalk ? 1.6f*gain+.9f*MathF.Min(280,Range(start,q))
                                 : 1.85f*gain+1.35f*seed;
             if (longWalk && !approach && !rim) merit+=(north ? .7f : 1.65f)*(away-spurGap);
+            // A northwest diagonal from the earlier bend can reach the
+            // target south of the blocked tip. Prefer that flank without
+            // excluding eastern routes or crediting any extra distance.
+            if (north && !approach && !rim) merit+=Math.Clamp(start.X-q.X,0,220);
             float priority=parent.Cost+length+turn-merit;
             frontier.Enqueue(new Edge(parent,c,i,length),priority);
         }
