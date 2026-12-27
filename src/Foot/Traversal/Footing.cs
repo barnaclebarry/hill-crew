@@ -13,8 +13,12 @@ public readonly record struct TraversalSample(TraversalPhase Phase, Vec LastSafe
 }
 
 // The rig consumes relative floor heights, never a networked or predicted controller.
-public readonly record struct FootingSample(float LeftRise, float RightRise, float Climb)
+public readonly record struct FootingSample(float LeftRise, float RightRise, float Climb,
+    float Mantle=0,float Height=0,float Heading=0)
 {
+    internal static FootingSample Brace(Vec from,Vec end,float progress) =>
+        new(0,0,1,progress,end.Y-from.Y,MathF.Atan2(end.X-from.X,end.Z-from.Z)*180/MathF.PI);
+
     public static FootingSample For(IFootGround ground, Pose pose, float climb)
     {
         float Rise(float side)

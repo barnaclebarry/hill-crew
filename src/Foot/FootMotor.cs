@@ -50,6 +50,7 @@ namespace HillCrew.Foot
         {
             Pose = new Pose(player,feet,yaw,0,false);
             StopInput();
+            climbing=null;
             Grounded=true;
             jumping=false;
             grace=Grace;
@@ -86,6 +87,7 @@ namespace HillCrew.Foot
                     float target = MathF.Atan2(desired.X,desired.Z) * 180 / MathF.PI;
                     yaw = FootMath.Angle(yaw, target, 1-MathF.Exp(-22*h));
                 }
+                if ((climbing.HasValue || buffered>0) && Mantle(world,port,ref feet,desired,axes,carrying,h)) continue;
                 if (Grounded || Traversal.Phase==TraversalPhase.Waiting) velocity=desired;
                 else
                 {
@@ -223,9 +225,9 @@ namespace HillCrew.Foot
         // A missing tile, deep water or a rejected bank does not imply a lost
         // player. Stop vertical motion and retry a short, clear step next frame.
         // An unsupported jump can retreat only to still-valid takeoff ground.
-        private void WaitForGround(IFootGround world, IFootPort port, ref Vec feet)
+        private void WaitForGround(IFootGround world, IFootPort port, ref Vec feet,bool retreat=false)
         {
-            if (jumping && FootMath.DistanceSquared(feet,lastSafe)<=25 &&
+            if ((jumping || retreat) && FootMath.DistanceSquared(feet,lastSafe)<=25 &&
                 world.TryFloor(lastSafe,out var prior) && Trail.Standable(world,lastSafe,prior) &&
                 MathF.Abs(prior.Height-lastSafe.Y)<=SupportSlack(prior) &&
                 world.CanStand(lastSafe,ExitSolver.Radius,ExitSolver.Height))
@@ -248,6 +250,7 @@ namespace HillCrew.Foot
         private long received;
         private bool hasSample;
         private float liftFrom, liftTo;
+        public float Climb { get; private set; }
         public Vec Travel => new(to.Position.X-from.Position.X,0,to.Position.Z-from.Position.Z);
 
         public void Start(Pose initial)
@@ -255,6 +258,7 @@ namespace HillCrew.Foot
             from = to = initial;
             hasSample = false;
             liftFrom=liftTo=0;
+            Climb=0;
         }
 
         // A remote pose already includes foot elevation. Use only a visual terrain
@@ -264,8 +268,10 @@ namespace HillCrew.Foot
             if (!FootMath.Valid(next.Position) || !float.IsFinite(next.Yaw) ||
                 !(next.SpeedMps >= 0 && next.SpeedMps <= 9) || next.Player!=to.Player ||
                 (hasSample && now<received)) return false;
-            float lift=terrain.TryFloor(next.Position,out var floor) && ExitSolver.Walkable(floor)
-                ? Math.Clamp(next.Position.Y-floor.Height,0,1) : 0;
+            bool supported=terrain.TryFloor(next.Position,out var floor) && Trail.Supports(floor);
+            Climb=supported && !ExitSolver.Walkable(floor) && MathF.Abs(next.Position.Y-floor.Height)<=.25f
+                ? Math.Clamp((Trail.Angle(floor)-32)/20,.4f,1) : 0;
+            float lift=supported && Climb==0 ? Math.Clamp(next.Position.Y-floor.Height,0,1) : 0;
             from = Sample(now);
             liftFrom=Lift(now);
             if (!hasSample || now-received > 600 || FootMath.DistanceSquared(from.Position,next.Position)>9)

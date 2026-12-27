@@ -80,7 +80,110 @@ namespace HillCrew.Foot.Tests
             ground.FloorAt=p=>new Floor(-.65f,1);
             Test(Move(forward).Position.X>edge.X && motor.Grounded,"movement resumes when terrain loads");
             TrailTests();
+            MantleTests();
             SurfaceLossTests();
+        }
+
+        private static void MantleTests()
+        {
+            // Same usable ray window as UnityFootPort. A top above the normal
+            // walking ray needs the higher deliberate reach sample.
+            Scene Step(float rise,float depth=4,float width=4,float water=0,float slope=1)
+            {
+                var s=new Scene();
+                s.FloorAt=p=>
+                {
+                    bool top=p.Z>=.48f && p.Z<=.48f+depth && MathF.Abs(p.X)<width/2;
+                    float y=top ? rise : 0;
+                    if (p.Y+.48f<y || p.Y-1.46f>y) return null;
+                    return new Floor(y,top ? slope : 1,top ? water : 0);
+                };
+                s.Clear=p=>p.Z<=.18f || p.Y>=rise-.03f;
+                s.SetBody(true,default);
+                return s;
+            }
+            bool Valid(Scene scene,bool carry=false) => Ledge.TryLanding(scene,default,new Vec(0,0,1),carry,out _);
+            Test(!Valid(Step(.32f)) && Valid(Step(.33f)) && Valid(Step(1.10f)) && !Valid(Step(1.11f)),
+                "finite step between ordinary walking and a tall wall");
+            Test(Valid(Step(.74f),true) && !Valid(Step(.75f),true),"a hook leaves one hand to brace");
+            Test(!Valid(Step(.9f,width:.32f)) && !Valid(Step(.9f,depth:.46f)),"both boots fit the landing");
+            Test(!Valid(Step(.85f,water:.43f)) && !Valid(Step(.8f,slope:.70f)),"steep or submerged landing");
+            var roof=Step(1);
+            roof.Clear=p=>p.Y<.77f || p.Z>.24f;
+            Test(!Valid(roof),"head clearance throughout lift");
+            roof.Clear=p=>p.Z<.38f || p.Z>.43f;
+            Test(!Valid(roof),"narrow overhang across the path despite a clear endpoint");
+            var gap=Step(.9f);
+            var prior=gap.FloorAt;
+            gap.FloorAt=p=>p.Z>.25f && p.Z<.45f ? null : prior(p);
+            Test(!Valid(gap),"no reaching over missing ground");
+
+            foreach (int hz in new[]{30,60,120})
+            {
+                foreach (bool carry in new[]{false,true})
+                {
+                    float height=carry ? .68f : 1.04f;
+                    var scene=Step(height);
+                    var motor=new FootMotor();
+                    motor.Start(2,default,0);
+                    bool seen=false,continuous=true;
+                    float progress=0;
+                    for (int i=0;i<hz+4;i++)
+                    {
+                        var previous=scene.Feet;
+                        var axes=new WalkAxes(0,i==0 ? 1 : 0,0,false,true);
+                        var p=motor.Step(1f/hz,axes,carry,scene,scene,i==0 ? 0 : 90);
+                        continuous &= p.Position==scene.Feet && p.Carrying==carry &&
+                            FootMath.DistanceSquared(previous,scene.Feet)<.036f;
+                        if (motor.Traversal.Phase==TraversalPhase.Mantle)
+                        {
+                            seen=true;
+                            continuous &= !motor.Grounded && motor.Traversal.Progress>=progress &&
+                                motor.Traversal.Climb==1 && motor.Traversal.LastSafeFeet==default &&
+                                motor.Brace.Mantle==motor.Traversal.Progress && Near(motor.Brace.Height,height) &&
+                                Near(motor.Brace.Heading,0) && (i==0 || p.Yaw==90);
+                            progress=motor.Traversal.Progress;
+                        }
+                    }
+                    Test(continuous && seen && progress>.92f && motor.Grounded && scene.Starts==1 &&
+                        Near(scene.Feet.Y,height) && Near(scene.Feet.Z,.81f),
+                        $"continuous supported lift, {hz} Hz, carry={carry}, {scene.Feet}");
+                    scene.Clear=_=>true;
+                    for (int i=0;i<hz;i++) motor.Step(1f/hz,new WalkAxes(0,-1,0),carry,scene,scene);
+                    Test(motor.Grounded && scene.Feet.Z<0 && Near(scene.Feet.Y,0),"land safely after walking down");
+                }
+                foreach (string interruption in new[]{"Hook","Unload","Block","Back"})
+                {
+                    var scene=Step(1.02f);
+                    var motor=new FootMotor();
+                    motor.Start(2,default,0);
+                    motor.Step(1f/hz,new WalkAxes(0,1,0,false,true),false,scene,scene);
+                    for(int i=0;i<hz/4;i++) motor.Step(1f/hz,default,false,scene,scene);
+                    Test(motor.Traversal.Phase==TraversalPhase.Mantle && scene.Feet.Y>.38f,"lift began");
+                    if (interruption=="Unload") scene.FloorAt=p=>p.Z<.48f ? new Floor(0,1) : null;
+                    if (interruption=="Block") scene.Clear=p=>p.Z<.18f || p.Z>.38f;
+                    for (int i=0;i<hz;i++)
+                        motor.Step(1f/hz,new WalkAxes(0,interruption=="Back" && i==0 ? -1 : 0,0),
+                            interruption=="Hook",scene,scene);
+                    Test(motor.Grounded && scene.Starts==1 && Near(scene.Feet.Y,0) && Near(scene.Feet.Z,0),
+                        $"reverse interrupted lift, {interruption}, {hz} Hz");
+                }
+                var high=Step(1.4f);
+                var fall=new FootMotor();
+                fall.Start(2,default,0);
+                bool mantle=false;
+                for(int i=0;i<hz*3;i++)
+                {
+                    fall.Step(1f/hz,new WalkAxes(0,1,0,true,i%3==0),false,high,high);
+                    mantle |= fall.Traversal.Phase==TraversalPhase.Mantle;
+                }
+                Test(!mantle && high.Feet.Z<=.18f,"no wall ascent by repeated forward jumps");
+            }
+            var bank=new Scene {FloorAt=p=>new Floor(p.Z,.7071f)};
+            var peer=new RemoteMotion();
+            peer.Start(new Pose(1,default,0,0,false));
+            Test(peer.Accept(new Pose(1,new Vec(0,1.14f,1),0,1,false),250,bank) &&
+                peer.Climb>.5f && !peer.Airborne(250),"peer braces on a steep bank instead of floating");
         }
 
         private static void SurfaceLossTests()

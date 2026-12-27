@@ -98,6 +98,7 @@ namespace HillCrew.Foot
         public bool Grounded => bodyOwner.HasValue && motor.Grounded;
         public TraversalSample Traversal => bodyOwner.HasValue ? motor.Traversal : default;
         public Action<HumanRig,float,float,float> SetFooting { get; set; }
+        public Action<HumanRig,FootingSample> SetContacts { get; set; }
         public Action<HumanRig,Pose> PrepareEquipment { get; set; }
 
         // The local view can arrive after this frame's simulation. Change the
@@ -302,8 +303,9 @@ namespace HillCrew.Foot
                     try
                     {
                         var pose=Advance(actor,frame);
-                        Prepare(actor.Rig,pose,motor.Grounded,motor.Traversal.Climb);
-                        actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,!motor.Grounded);
+                        Prepare(actor.Rig,pose,motor.Grounded,motor.Traversal.Climb,motor.Brace);
+                        actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,
+                            !motor.Grounded && motor.Traversal.Phase!=TraversalPhase.Mantle);
                         crew.Emit(new LocalPose(pose));
                         crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + 1.55f }, pose.Yaw));
                     }
@@ -328,22 +330,23 @@ namespace HillCrew.Foot
                     // A delayed or lost motion sample must never undo pickup or cancel.
                     bool airborne=actor.Remote.Airborne(frame.NowMs);
                     pose=pose with { Carrying=actor.Hook.HasValue };
-                    Prepare(actor.Rig,pose,!airborne,0);
+                    Prepare(actor.Rig,pose,!airborne,actor.Remote.Climb);
                     actor.Rig.Walk(pose,frame.DeltaSeconds,actor.Remote.Travel,airborne);
                 }
                 Show(actor);
             }
         }
 
-        private void Prepare(HumanRig rig,Pose pose,bool grounded,float climb)
+        private void Prepare(HumanRig rig,Pose pose,bool grounded,float climb,FootingSample brace=default)
         {
             if (PrepareEquipment!=null)
                 try { PrepareEquipment(rig,pose); } catch (Exception e) { Report(e); }
-            if (SetFooting==null) return;
+            if (SetFooting==null && SetContacts==null) return;
             try
             {
-                var contact=grounded ? FootingSample.For(ground,pose,climb) : default;
-                SetFooting(rig,contact.LeftRise,contact.RightRise,contact.Climb);
+                var contact=brace.Mantle>0 ? brace : grounded ? FootingSample.For(ground,pose,climb) : default;
+                if (SetContacts!=null) SetContacts(rig,contact);
+                else SetFooting(rig,contact.LeftRise,contact.RightRise,contact.Climb);
             }
             catch (Exception e) { Report(e); }
         }
