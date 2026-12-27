@@ -20,6 +20,10 @@ public static partial class Program
         Test(WalkCorridor("dogleg",0,350),"inward traverse around a ridge before gaining distance");
         Test(WalkCorridor("fork",0,1000),"recognize a terminal spur before passing the last junction");
         Test(WalkCorridor("retreat",0,1000),"back out of a narrow tip onto a side route and return");
+        foreach (string scene in new[] { "lip","mirror" })
+            Test(WalkCorridor(scene,0,1000),$"final kilometre leg around {scene} and back");
+        Test(WalkCorridor("shelf",-1.77f,1000),"a 145 m flank leads to a supported return");
+        Test(WalkCorridor("sealed",0,1000),"a sealed kilometre approach must time out without success");
         TightCorners();
         var stationary=new TraversePath();
         var plane=new Surface();
@@ -60,6 +64,9 @@ public static partial class Program
         var path=new TraversePath();
         // A 120 m inward leg at 5.4 m/s outlasts the 19 s radial watchdog.
         var p=scene=="dogleg" ? new Vec(120,0,200) : scene=="fork" ? new Vec(0,0,760) : new Vec(-1.3f,0,6);
+        if (scene is "lip" or "mirror" or "sealed") p=new Vec(0,0,971);
+        if (scene=="shelf") p=new Vec(-217,0,946.5f);
+        bool enclosed=scene is "closed" or "sealed";
         var trail=new List<Vec> { p };
         // Start on a tip with no acceptable 5 m or 2.5 m grid link. A
         // previously walked 41-degree ramp leads back to a narrow turn.
@@ -91,6 +98,15 @@ public static partial class Program
             },
             Clear=q=>scene switch
             {
+                // A narrow obstruction between the old 62.5 cm probes.
+                // Each side needs a different 20 m detour, then a return.
+                "lip" => q.Z is <987.37f or >987.66f || q.X>20,
+                "mirror" => q.Z is <987.37f or >987.66f || q.X< -20,
+                // The far corner falls short. A longer approach starts
+                // over 120 m inward across a wide, fully supported shelf.
+                "shelf" => q.X is > -249 and < -33 && q.Z>668 &&
+                    (q.X>= -72 || q.Z<840 || q.X< -80 && q.Z<963),
+                "sealed" => MathF.Abs(q.X)<12 && q.Z is >903 and <987.3f,
                 "cliff" => !(q.X< -90 && q.Z is > -32 and < 132 || q.Z>231 && q.X> -42 || q.Z>130 && q.X>20),
                 "changed" when changed => !(q.X is < -45 and > -50 && q.Z is < 90 and > -22),
                 "closed" => MathF.Abs(q.X)<=16 && MathF.Abs(q.Z)<=16,
@@ -127,11 +143,12 @@ public static partial class Program
                 heading=-1;
             }
             if (!outward && Gap(trail[0],p)<1.3f)
-                return scene!="closed" && (scene!="changed" || path.Detours>0) &&
-                    (scene!="retreat" || path.Retreats==1);
+                return !enclosed && (scene!="changed" || path.Detours>0) &&
+                    (scene!="retreat" || path.Retreats==1) &&
+                    (scene is not ("lip" or "mirror") || path.Detours==0 && path.Plans==1);
             float gain=outward ? radius : goal+1-radius;
             if (gain>best+.4f) { best=gain; progressAt=ms; }
-            if (ms-progressAt>19000) return scene=="closed" && outward && path.Samples>0;
+            if (ms-progressAt>19000) return enclosed && outward && path.Samples>0;
             if (outward)
             {
                 if (Gap(trail[^1],p)>=1.4f) trail.Add(p);

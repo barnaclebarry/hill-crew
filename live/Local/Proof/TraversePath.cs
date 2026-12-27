@@ -39,7 +39,7 @@ internal sealed class TraversePath
     private Vec start,origin;
     private float sin,cos,firstRange,target,bestGap;
     private Node farthest;
-    private bool longWalk,retreating;
+    private bool longWalk,retreating,rim,broaden;
     private float spacing;
     private long retry;
     public int Retreats { get; private set; }
@@ -76,7 +76,10 @@ internal sealed class TraversePath
         longWalk=goal>=1000 && firstRange>=24;
         // Resolve narrow gaps near the rim without doubling the cost of
         // the entire walk. Progress still uses the same 5 m cells.
-        spacing=longWalk && goal-firstRange<60 ? Grid*.5f : Grid;
+        bool fine=longWalk && goal-firstRange<60;
+        rim=goal==1000 && fine;
+        spacing=fine && !(rim && broaden) ? Grid*.5f : Grid;
+        broaden=false;
         retreating=false;
         // Avoid committing to a blind ridge on the last leg. When the
         // remaining distance is short, seek a complete way through first.
@@ -125,11 +128,16 @@ internal sealed class TraversePath
         reached=null;
         var a=edge.From.Foot;
         var dest=At(edge.Cell);
-        int count=(int)MathF.Ceiling(edge.Length/.78f);
+        // Two projected finishes hit clearance at 987 m. Near the end
+        // of the kilometre, use half a capsule radius between samples
+        // to catch narrow obstructions between ordinary probes.
+        bool close=rim && target-Range(origin,a)<24;
+        float stride=close ? ExitSolver.Radius*.5f : .78f;
+        int count=(int)MathF.Ceiling(edge.Length/stride);
         float step=edge.Length/count,cost=edge.Length;
         // The last ridge can exceed 36 degrees even on a walkable floor.
         // Keep the native slope and capsule tests on every sample.
-        float grade=spacing<Grid ? .84f : .72f;
+        float grade=spacing<Grid || rim ? .84f : .72f;
         float y=a.Y;
         for(int i=1;i<=count;i++)
         {
@@ -145,7 +153,11 @@ internal sealed class TraversePath
             cost+=MathF.Abs(f.Height-y)*.85f+(1-f.NormalY)*step;
             y=f.Height;
         }
-        reached=new Node(edge.Cell,dest with { Y=y },edge.From,edge.Direction,edge.From.Cost+cost);
+        var foot=dest with { Y=y };
+        // Prefer room to retrace the turn. A narrow but supported
+        // waypoint remains usable if there is no wider alternative.
+        if (close && !ground.CanStand(foot,2*ExitSolver.Radius,ExitSolver.Height)) cost+=Grid;
+        reached=new Node(edge.Cell,foot,edge.From,edge.Direction,edge.From.Cost+cost);
         return true;
     }
 
@@ -185,6 +197,10 @@ internal sealed class TraversePath
         // A partial path may end at a cliff or at the edge of streamed
         // terrain. Re-expand from an earlier junction while alternate paths
         // are still available, instead of walking to the very tip.
+        // A fine search can use its whole budget inside the same pocket.
+        // Try one normal-grid plan next to reach a more distant junction.
+        // Only waypoint spacing changes, never the ground checks or clock.
+        broaden=rim && spacing<Grid && frontier.Count>0;
         if (farthest.Parent==null) { frontier.Clear(); return; }
         if (longWalk)
         {
