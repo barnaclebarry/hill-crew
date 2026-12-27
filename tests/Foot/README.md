@@ -29,6 +29,12 @@ The simulated Unity checks exercise keyboard, gamepad, scaled time, heading, gro
 - Ground probes exclude triggers, moving rigidbodies, layer 2 and the named Water layer. `WaterBodyRegistry.TryGetWaterSurface` supplies the surface elevation, with a separate ray and volume overlap as a fallback when the binding is absent. A registered `IWaterProbe` takes priority. Invalid depth blocks the exit.
 - Default door centres are 1.65 m to either side and 0.18 m forward from the vehicle root, with a 2.8 m rear fallback. The full capsule is 1.82 m tall and 0.30 m in radius. Limits are 0.35 m/s for exiting, 42 degrees for slopes, 0.32 m for a step and 0.42 m of water. These are provisional tuning choices.
 
+## Field motion observation
+
+Run `./tests/Foot/Test-MotionTrial.ps1` to replay synthetic PowerShell cases. The test reads both JSON object and dictionary forms, checks 50 and 100 ms sampling, and rejects altered input, clocks, identities, hand or capsule drift, camera swings and incomplete jumps.
+
+The coordinator collects `MotionTrial.Sample(player, active)` in the field snapshot for the controls run. Dot-source `live/Local/Proof/MotionTrial.ps1` and call `Measure-CrewMotionTrial -Rows $rows` with the complete first-person interval from a single walking player. Begin at rest on clear flat ground with no mouse movement. Walk for at least 300 ms, sprint for 350 ms, stop for 200 ms, hold Space for 1.1 seconds and remain still for 250 ms after release. Sample approximately every 50 ms. For `-RequireDirections`, include each cardinal direction before sprinting. The reader measures stable intervals and compares keyboard state, actual capsule displacement, body heading, rendered camera, glove, torso and landing. The caller establishes the candidate and the provenance of the trace. Measurements from synthetic or historical data never count as a live result.
+
 ## Pending isolated live checks
 
 The isolated Unity fixture verified ground, an avatar, walking, a blocking wall, a moving seat and cleanup. The signed-in solo trip verified a dry exit, hand pose, short walk and driver return. Use [the playtest matrix](../../sprint/PLAYTEST.md) for the remaining combinations below.
