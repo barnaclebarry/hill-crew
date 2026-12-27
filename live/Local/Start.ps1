@@ -5,6 +5,8 @@ play. -Check loads and verifies the pair then closes. -Survey reads stock
 targets and equipment from the parked drivers. -Stock runs a single private
 game with Hill Crew disabled for a stock trace. Add -ToolsOnly to
 skip the tree and exercise the placed anchor from the rear socket.
+-Tow -Driver Host runs the vehicle to vehicle check. Add -Baseline for seated stock selection.
+-Traverse -DistanceM 50 tests the walking player with the other player seated.
 -Controls -Driver Host runs the paired 0.4 checks with Guest on foot.
 Use -Trial Walk|Cabin|Picker to rerun a single stage. Picker can exercise
 the walker's -Own truck and -Portable inventory.
@@ -29,6 +31,10 @@ param(
     [Parameter(ParameterSetName='Stock')][switch]$ToolsOnly,
     [Parameter(ParameterSetName='Stock')][Parameter(ParameterSetName='Rescue')][switch]$InvalidGround,
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
+    [Parameter(ParameterSetName='Tow',Mandatory)][switch]$Tow,
+    [Parameter(ParameterSetName='Tow')][switch]$Baseline,
+    [Parameter(ParameterSetName='Traverse',Mandatory)][switch]$Traverse,
+    [Parameter(ParameterSetName='Traverse')][ValidateSet(50,65,250,1000)][int]$DistanceM=50,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
@@ -36,6 +42,7 @@ param(
     [Parameter(ParameterSetName='Rescue',Mandatory)][switch]$Rescue,
     [Parameter(ParameterSetName='Rescue')][switch]$DirectUse,
     [Parameter(ParameterSetName='Rescue')][switch]$FocusedWalker,
+    [Parameter(ParameterSetName='Tow')][Parameter(ParameterSetName='Traverse')]
     [Parameter(ParameterSetName='Controls')][Parameter(ParameterSetName='Rescue')][ValidateSet('Host','Guest')][string]$Driver='Host',
     [Parameter(ParameterSetName='Rescue')][ValidateSet('Clip','Pull','Portable','Drive','Anchor')][string]$Until='Pull',
     [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
@@ -55,9 +62,12 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
 }
 . "$PSScriptRoot/FieldFiles.ps1"
 . "$PSScriptRoot/Monitor.ps1"
-if ($Exercise -or $Controls -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
-if ($Exercise -or $Rescue -or $Controls) { . "$PSScriptRoot/Proof/Rescue.ps1" }
-if ($Controls) { . "$PSScriptRoot/Proof/Controls.ps1" }
+$scriptedControls=$Controls -or $Traverse -or $Tow
+if ($Exercise -or $scriptedControls -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
+if ($Exercise -or $Rescue -or $scriptedControls) { . "$PSScriptRoot/Proof/Rescue.ps1" }
+if ($scriptedControls) { . "$PSScriptRoot/Proof/Controls.ps1" }
+if ($Tow) { . "$PSScriptRoot/Proof/TowTrial.ps1" }
+if ($Traverse) { . "$PSScriptRoot/Proof/TraverseTrial.ps1" }
 if ($DirectUse) {
     . "$PSScriptRoot/Proof/ViewTrial.ps1"
     . "$PSScriptRoot/Proof/CarryUse.ps1"
@@ -147,12 +157,14 @@ try {
         $run=New-FieldTrip $base
         if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base }
         $mode=if ($InvalidGround -and $Stock){'StockGround'}elseif ($InvalidGround){'RescueGround'}
-            elseif ($Controls -or $DirectUse){'Controls'}elseif ($FocusedWalker){'FocusedRescue'}elseif ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}
+            elseif ($scriptedControls -or $DirectUse){'Controls'}elseif ($FocusedWalker){'FocusedRescue'}elseif ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}
             elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
             elseif ($Stock -and $ToolsOnly){'StockTools'}elseif ($Stock){'Stock'}else{'Live'}
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
+        if ($Tow) { [IO.File]::WriteAllText("$run/tow.txt",$(if ($Baseline){'Baseline'}else{'Walker'})) }
+        if ($Traverse) { [IO.File]::WriteAllText("$run/traverse",$Driver) }
         [IO.File]::WriteAllText("$run/watch",'active')
         [IO.File]::WriteAllText("$run/revision.txt",$sha)
         $initial=$null
@@ -174,7 +186,20 @@ try {
             $result|ConvertTo-Json -Compress|Set-Content -LiteralPath "$run/ready.json"
             Write-FieldProgress 'Ready on Emerald Lake. Click a window or use Alt+Tab.' 100
             if ($ProgressState) { $ProgressState.Ready=$true }
-            if ($Controls) {
+            if ($Tow) {
+                Write-FieldProgress "Testing vehicle attachment with $Driver as source" 100
+                $result.tow=Invoke-TowTrial $run $Driver -Baseline:$Baseline
+                if ($result.tow.status -cne 'PASS' -or !$result.tow.release -or
+                    $result.tow.driver -cne $Driver -or $result.tow.route -cne $(if ($Baseline){'Baseline'}else{'Walker'}) -or
+                    !$result.tow.source -or !$result.tow.destination -or $result.tow.source -eq $result.tow.destination) {
+                    throw 'Missing or mismatched vehicle attachment observations.'
+                }
+            } elseif ($Traverse) {
+                Write-FieldProgress "Testing walking at $DistanceM metres with $Driver driving" 100
+                $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM
+                if ($result.traverse.status -cne 'PASS' -or $result.traverse.driver -cne $Driver -or
+                    $result.traverse.targetM -ne $DistanceM) { throw 'Missing or incomplete traversal observations.' }
+            } elseif ($Controls) {
                 Write-FieldProgress "Checking the $Trial controls route with $Driver driving" 100
                 $result.controls=Invoke-FieldControls $run $Driver $Trial -Portable:$Portable -Own:$Own
             } elseif ($Rescue) {
@@ -212,7 +237,7 @@ try {
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
                     elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
                     elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}
-                    elseif ($Survey -or $Stock){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $Controls){'PASS'}else{'CLOSED'}
+                    elseif ($Survey -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges
                 $result.screenSettingsRestored=$after.resolutionRestored
