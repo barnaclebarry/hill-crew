@@ -126,6 +126,12 @@ namespace HillCrew.Foot.Tests
                     var scene=Step(height);
                     var motor=new FootMotor();
                     motor.Start(2,default,0);
+                    var observer=new RemoteMotion();
+                    observer.Start(motor.Pose);
+                    int peerChecks=0;
+                    var visible=new Surface{FloorAt=scene.FloorAt,Clear=_=>{peerChecks++;return true;}};
+                    observer.Accept(motor.Pose,0,visible);
+                    bool observed=false;
                     bool seen=false,continuous=true;
                     float progress=0;
                     for (int i=0;i<hz+4;i++)
@@ -133,6 +139,11 @@ namespace HillCrew.Foot.Tests
                         var previous=scene.Feet;
                         var axes=new WalkAxes(0,i==0 ? 1 : 0,0,false,true);
                         var p=motor.Step(1f/hz,axes,carry,scene,scene,i==0 ? 0 : 90);
+                        int time=(i+1)*1000/hz;
+                        if (time%100==0) observer.Accept(p,time,visible);
+                        var held=observer.Brace(observer.Sample(time).Position,time);
+                        observed|=held.Mantle>.47f && held.Lip is Vec rim && Near(rim.Z,.49f) &&
+                            Near(rim.Y,height) && Near(held.Heading,0);
                         continuous &= p.Position==scene.Feet && p.Carrying==carry &&
                             FootMath.DistanceSquared(previous,scene.Feet)<.036f;
                         if (motor.Traversal.Phase==TraversalPhase.Mantle)
@@ -149,6 +160,8 @@ namespace HillCrew.Foot.Tests
                     Test(continuous && seen && progress>.92f && motor.Grounded && scene.Starts==1 &&
                         Near(scene.Feet.Y,height) && Near(scene.Feet.Z,.81f),
                         $"continuous supported lift, {hz} Hz, carry={carry}, {scene.Feet}");
+                    Test(observed && peerChecks==1 && observer.Brace(scene.Feet,2000)==default,
+                        $"remote bracing uses the observed lift and a single pad check, {hz} Hz, carry={carry}, checks={peerChecks}");
                     scene.Clear=_=>true;
                     for (int i=0;i<hz;i++) motor.Step(1f/hz,new WalkAxes(0,-1,0),carry,scene,scene);
                     Test(motor.Grounded && scene.Feet.Z<0 && Near(scene.Feet.Y,0),"land safely after walking down");
@@ -179,6 +192,34 @@ namespace HillCrew.Foot.Tests
                     mantle |= fall.Traversal.Phase==TraversalPhase.Mantle;
                 }
                 Test(!mantle && high.Feet.Z<=.18f,"no wall ascent by repeated forward jumps");
+                // Jump beside a real, reachable shelf. Vary when the player
+                // begins moving in flight and where in the 10 Hz pose stream
+                // takeoff lands. A late forward input must not imply a lift.
+                bool falseBrace=false,landed=true;
+                foreach (float rise in new[]{.35f,.52f,.68f,.74f,.8f,.86f,.96f})
+                for (int delay=1;delay<=hz/2;delay++)
+                for (int shift=0;shift<hz/10;shift++)
+                {
+                    var scene=Step(rise);
+                    var motor=new FootMotor();
+                    motor.Start(2,default,0);
+                    var remote=new RemoteMotion();
+                    remote.Start(motor.Pose);
+                    for (int i=0;i<hz;i++)
+                    {
+                        int time=i*1000/hz;
+                        var local=motor.Step(1f/hz,new WalkAxes(0,i>=delay ? 1 : 0,0,true,i==0),false,scene,scene);
+                        if ((i+shift)%(hz/10)==0) remote.Accept(local,time,scene);
+                        if (remote.Brace(remote.Sample(time).Position,time).Mantle>0)
+                        {
+                            if (!falseBrace) Console.WriteLine($"Unexpected brace at {hz} Hz rise={rise} delay={delay} shift={shift} t={time} {local}");
+                            falseBrace=true;
+                        }
+                    }
+                    landed &= motor.Grounded && scene.Starts==1;
+                }
+                Test(!falseBrace,$"ordinary jumps near a ledge never request a remote brace at {hz} Hz");
+                Test(landed,$"late forward input always lands on one of the two verified surfaces at {hz} Hz");
             }
             var bank=new Scene {FloorAt=p=>new Floor(p.Z,.7071f)};
             var peer=new RemoteMotion();

@@ -336,9 +336,10 @@ namespace HillCrew.Foot
                     if (!FootMath.Valid(pose.Position)) continue;
                     // The ordered host decision also arrives in a late join snapshot.
                     // A delayed or lost motion sample must never undo pickup or cancel.
-                    bool airborne=actor.Remote.Airborne(frame.NowMs);
+                    var brace=actor.Remote.Brace(pose.Position,frame.NowMs);
+                    bool airborne=actor.Remote.Airborne(frame.NowMs) && brace.Mantle==0;
                     pose=pose with { Carrying=actor.Hook.HasValue };
-                    Prepare(actor.Rig,pose,!airborne,actor.Remote.Climb);
+                    Prepare(actor.Rig,pose,!airborne,actor.Remote.Climb,brace);
                     actor.Rig.Walk(pose,frame.DeltaSeconds,actor.Remote.Travel,airborne);
                 }
                 Show(actor);

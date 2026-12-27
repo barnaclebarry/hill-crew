@@ -10,12 +10,15 @@ public static class Ledge
 {
     public const float OneHandRise=.74f;
     public const float MaxRise=1.10f;
-    private const float Padding=.065f;
+    internal const float Padding=.065f;
 
     public static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing) =>
         TryLanding(world,from,direction,carrying,out landing,out _);
 
     internal static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge)
+        => TryPad(world,from,direction,carrying,out landing,out edge) && ClearPath(world,from,landing);
+
+    internal static bool TryPad(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge)
     {
         landing=edge=default;
         float length=MathF.Sqrt(direction.X*direction.X+direction.Z*direction.Z);
@@ -40,7 +43,7 @@ public static class Ledge
                 top.Height-from.Y<=ExitSolver.MaxStep || top.Height-from.Y>limit ||
                 MathF.Abs(top.Height-lip.Height)>.13f) return false;
             pad=pad with { Y=top.Height };
-            if (!Supported(world,pad) || !ClearPath(world,from,pad)) return false;
+            if (!Supported(world,pad)) return false;
             landing=pad;
             edge=At(reach) with { Y=lip.Height };
             return true;
@@ -74,6 +77,54 @@ public static class Ledge
         for (int i=0;i<=steps;i++)
             if (!world.CanStand(Along(from,end,i/(float)steps),ExitSolver.Radius,ExitSolver.Height)) return false;
         return true;
+    }
+}
+
+// The remote pose stream carries the actual root and speed, not an action
+// flag. Only brace after a measured stationary lift followed by faster
+// horizontal acceleration than the jump motor permits on a matching ledge.
+// This never predicts movement or authorizes an action. Probe the pad once
+// at the transition, without repeating the local capsule sweep.
+internal struct ObservedLedge
+{
+    private Vec start,end,lip;
+    private long raisedUntil,braceUntil;
+
+    public void Record(Pose old,Pose next,long now,long elapsed,IFootGround world,float? ground)
+    {
+        if (elapsed>600) this=default;
+        if (now<braceUntil)
+        {
+            if (!ground.HasValue || next.Position.Y<end.Y+.02f) braceUntil=0;
+            return;
+        }
+        if (ground.HasValue && next.SpeedMps<.08f && old.SpeedMps<.08f &&
+            next.Position.Y-ground.Value>.22f && next.Position.Y-old.Position.Y>.035f &&
+            MathF.Abs(next.Position.X-old.Position.X)<.01f && MathF.Abs(next.Position.Z-old.Position.Z)<.01f)
+        {
+            start=next.Position with { Y=ground.Value };
+            raisedUntil=now+280;
+            return;
+        }
+        if (now>=raisedUntil || elapsed is <45 or >175 ||
+            next.SpeedMps-old.SpeedMps<=FootMotor.AirAcceleration*elapsed*.001f+.22f ||
+            MathF.Abs(next.Position.Y-old.Position.Y)>.16f) return;
+        raisedUntil=0;
+        var direction=new Vec(next.Position.X-start.X,0,next.Position.Z-start.Z);
+        if (!Ledge.TryPad(world,start,direction,next.Carrying,out end,out lip) ||
+            old.Position.Y<end.Y-.015f || MathF.Abs(next.Position.Y-end.Y-Ledge.Padding)>.035f) return;
+        braceUntil=now+530;
+    }
+
+    public FootingSample Sample(Vec feet,long now)
+    {
+        if (now>=braceUntil || MathF.Abs(feet.Y-end.Y-Ledge.Padding)>.09f) return default;
+        float x=end.X-start.X,z=end.Z-start.Z;
+        float t=((feet.X-start.X)*x+(feet.Z-start.Z)*z)/(x*x+z*z);
+        if (t is <0 or >=.999f || MathF.Abs((feet.X-start.X)*z-(feet.Z-start.Z)*x)>.095f) return default;
+        // Invert the smoothstep on the observed lateral part of the lift.
+        float u=.5f-MathF.Sin(MathF.Asin(1-2*t)/3);
+        return FootingSample.Brace(start,end,.47f+.45f*u,lip);
     }
 }
 

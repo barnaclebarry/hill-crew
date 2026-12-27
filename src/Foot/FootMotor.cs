@@ -25,7 +25,8 @@ namespace HillCrew.Foot
     internal sealed partial class FootMotor
     {
         private const float Walk = 2.15f, Sprint = 5.4f, Gravity = 18f;
-        private const float MaxDrop = 1.2f, Launch = 5.6f, AirAcceleration = 8;
+        private const float MaxDrop = 1.2f, Launch = 5.6f;
+        internal const float AirAcceleration = 8;
         private const float Grace = .10f, Buffer = .12f;
         private float vertical, unsupportedFor, grace, buffered, takeoffY, flightTime;
         private bool jumpHeld, jumping;
@@ -120,6 +121,15 @@ namespace HillCrew.Foot
                     vertical=0;
                     safe=Slide(world,port,ref feet,x,z,0);
                 }
+                // On descent the toe can already touch the upper surface
+                // before the central floor ray reaches it. Let a clear,
+                // level stride finish that landing without sinking into the lip.
+                if (!safe && dy<0 && jumping && groundFailure==null && LandingAhead(world,feet,x,z) &&
+                    TryStep(world,port,ref feet,x,z,0))
+                {
+                    safe=true;
+                    vertical=0;
+                }
                 if (!safe && groundFailure!=null)
                 {
                     WaitForGround(world,port,ref feet);
@@ -144,6 +154,16 @@ namespace HillCrew.Foot
             Travel=new Vec(dx,0,dz);
             float measured = dt == 0 ? 0 : MathF.Min(Sprint, MathF.Sqrt(dx*dx+dz*dz)/dt);
             return Pose = Pose with { Position=feet, Yaw=yaw, SpeedMps=measured, Carrying=carrying };
+        }
+
+        private static bool LandingAhead(IFootGround world,Vec feet,float x,float z)
+        {
+            float step=MathF.Sqrt(x*x+z*z);
+            if (step<.00001f) return false;
+            float reach=ExitSolver.Radius/step;
+            var toe=feet with { X=feet.X+x*reach,Z=feet.Z+z*reach };
+            return world.TryFloor(toe,out var floor) && ExitSolver.Walkable(floor) &&
+                MathF.Abs(feet.Y-floor.Height)<=.09f;
         }
 
         // Retry clear components without advancing time or applying gravity twice.
@@ -250,6 +270,8 @@ namespace HillCrew.Foot
         private long received;
         private bool hasSample;
         private float liftFrom, liftTo;
+        private ObservedLedge ledge;
+        public FootingSample Brace(Vec feet,long now) => ledge.Sample(feet,now);
         public float Climb { get; private set; }
         public Vec Travel => new(to.Position.X-from.Position.X,0,to.Position.Z-from.Position.Z);
 
@@ -259,6 +281,7 @@ namespace HillCrew.Foot
             hasSample = false;
             liftFrom=liftTo=0;
             Climb=0;
+            ledge=default;
         }
 
         // A remote pose already includes foot elevation. Use only a visual terrain
@@ -269,6 +292,7 @@ namespace HillCrew.Foot
                 !(next.SpeedMps >= 0 && next.SpeedMps <= 9) || next.Player!=to.Player ||
                 (hasSample && now<received)) return false;
             bool supported=terrain.TryFloor(next.Position,out var floor) && Trail.Supports(floor);
+            ledge.Record(to,next,now,hasSample ? now-received : 0,terrain,supported ? floor.Height : null);
             Climb=supported && !ExitSolver.Walkable(floor) && MathF.Abs(next.Position.Y-floor.Height)<=.25f
                 ? Math.Clamp((Trail.Angle(floor)-32)/20,.4f,1) : 0;
             float lift=supported && Climb==0 ? Math.Clamp(next.Position.Y-floor.Height,0,1) : 0;
