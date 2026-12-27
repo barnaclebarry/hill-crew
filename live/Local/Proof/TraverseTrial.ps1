@@ -366,6 +366,14 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0,$A
         elseif ($turn -gt .09) { if ($coast) {'rollRight'} else {'right'} }
         elseif ($turn -lt -.09) { if ($coast) {'rollLeft'} else {'left'} }
         elseif ($coast) { 'coast' } else { 'ahead' }
+    # A stopped comparison truck can be aimed at the crest but settled
+    # just outside the walked line. Correct only from measured contact.
+    if ($command -ceq 'ahead' -and $Axle -and !$onLine -and [math]::Abs($Axle.signedSide) -ge 1.35 -and
+        $Axle.along -ge 0 -and $Axle.along -lt $length -and $Axle.grade -gt 0 -and
+        $Confirmed.throttle -gt .55 -and $Car.speed -ge 0 -and $Car.speed -lt .05 -and
+        $heading -gt .84 -and [math]::Abs($YawRate) -lt .035) {
+        $command=if ($Axle.signedSide -gt 0) { 'left' } else { 'right' }
+    }
     return [ordered]@{
         command=$command; along=$along; side=$side; heading=$heading; y=$Car.y
         throttle=$Confirmed.throttle; speed=$Car.speed; angle=$angle; rate=$YawRate

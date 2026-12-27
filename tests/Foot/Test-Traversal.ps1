@@ -195,6 +195,25 @@ foreach ($shift in .39,.01) {
 }
 Write-Output 'PASS actual oblique tyre projection and a one-centimetre boundary crossing.'
 
+# A measured full-throttle stall ended 3.39 cm outside the strip with
+# the crest inside the steering deadband. Replay in bank-relative metres.
+foreach ($sign in 1,-1) {
+    $stalled=@{x=$sign*1.947019;y=1.00325;z=1.709309;speed=.000083;throttle=1
+        stock=@{facing=@{x=$sign*(-.354978);y=.632261;z=.688649}}}
+    $miss=@{matched=$false;signedSide=$sign*1.383873;side=1.383873;along=2.823078;grade=38.026}
+    $sample=Get-ClimbDriveSample $bank $stalled $stalled 0 $miss
+    $toward=if ($sign -gt 0) { 'left' } else { 'right' }
+    if ($sample.command -cne $toward -or $sample.stopped) { throw 'Failed to steer into the strip.' }
+    $inside=$miss.Clone()
+    $inside.matched=$true; $inside.side=1.34; $inside.signedSide=$sign*1.34
+    $good=Get-ClimbDriveSample $bank $stalled $stalled 0 $inside
+    $idle=Get-ClimbDriveSample $bank $stalled @{throttle=0} 0 $miss
+    if ($good.command -cne 'ahead' -or !$good.stopped -or $idle.command -cne 'ahead' -or $idle.stopped) {
+        throw 'Changed a valid stall or steered without confirmed throttle.'
+    }
+}
+Write-Output 'PASS measured and mirrored misses, aligned stalls and neutral observer input.'
+
 # Actual approach, projected into a bank-relative reference frame. Saturated
 # steering here went on to unload a front wheel and slide across the face.
 $edge=$tilted.Clone()
