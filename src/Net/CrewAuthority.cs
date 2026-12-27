@@ -236,6 +236,10 @@ internal sealed partial class CrewAuthority
                     return Reject("Winch command expired or direction changed");
                 strokes[key] = (c,direction,time+DeadmanMs);
                 send(driver,new DriveWinch(key,cable,c.Grant,direction,time+DeadmanMs));
+                // A renewal changes only the driver's deadline. Broadcasting an
+                // extra Decision for every pulse queues traffic ahead of Stop.
+                // Keep the press, release and all rejection notifications.
+                if (i.Ref != 0) return true;
                 break;
             case ActionKind.Stop:
                 if (cable == 0 || i.Cable != cable) return Reject("Cable changed");
