@@ -34,26 +34,29 @@ The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hi
 ## Winch by hand
 
 1. **Park both trucks.** Approach either truck with empty hands. Free hook points appear as circles. A **broken white circle** guides you closer. A **solid white circle** is within reach. The **larger gold circle with a dot** is your target. If icons can't draw, look for `o` and `[+]`.
-2. **Aim and press E** at the pickup prompt. A loose rope moves with your glove. It won't pull the truck yet. The display shows how much cable is left and the circles switch to possible destinations.
-3. **Walk to the other end.** Look for a circle on a winchable tree or stump, a placed ground anchor, a fixed scenery anchor or a free socket on another truck. Aim and press **E** at the clip prompt. If the line is blocked, too long or the target moved, reposition and aim again.
+2. **Aim and press E** at the pickup prompt. Get your hand within **1.5 m** for pickup or clipping. The loose rope follows your glove. You can walk with it, but you can't sprint. It won't pull the truck yet. The display shows how much cable is left and the circles switch to possible destinations.
+3. **Walk to the other end.** Look for a circle on a winchable tree or stump, a placed ground anchor, a fixed scenery anchor or a free socket on another truck. Aim and press **E** at the clip prompt. If the path is blocked or the target moves, reposition and aim again. Walking beyond the cable length drops the hook. Return to the truck and pick it up again.
 4. **Check the driver number, length and tension.** The remote favors your last attached truck, then the nearest truck with a cable in range. Step clear of the truck and line. Hold **R** to reel in or **T** to pay out. Watch the gloved hand press the remote and check the cable length for movement. Release both keys to stop before reversing or handing over.
 5. **Press X** with the menu closed to drop a loose hook or detach the selected cable. Releasing the motor keys leaves the line attached.
 
-One player can work a cable at a time. Stay within **60 m of its truck** to use the remote. The truck's own cable length limits where you can attach. You can keep exploring on foot beyond remote range.
+**Taking turns.** Keep the cable attached and check the same driver number on both screens. Release both motor keys. When the **is winching** message clears, the next player can press **R** or **T** on foot. The driver of the truck with the winch can use `[` or `]` from the seat.
+
+The remote works within **60 m of the truck with the winch**. The truck’s cable length limits where you can attach. You can keep exploring on foot beyond remote range.
 
 ### Choose points from a distance
 
-Tap **Q** on foot. Aim, scroll or use **A**, **D** or **Tab** to cycle. The gold dot marks the current choice. Press **E** or left-click to confirm the truck socket, then the destination. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
+Tap **Q** on foot. Aim, scroll or use **A**, **D** or **Tab** to cycle. A gold dot marks a choice in view. If it’s offscreen, use the direction beside its name to turn toward it. Press **E** or left-click to confirm the truck socket, then the destination. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
 
 ### Place a portable anchor
 
-Equip an anchor with a charge available. Hold **Q**, point right or tap **D** for **Tools**, then release **Q**. Select the anchor in the game's menu. Aim at clear ground and tap **E** once on a valid preview or use the game's cancel control. Placement spends one charge. Connect by hand or with **Q**. Reusing the point costs nothing.
+Equip a charged anchor on **your own truck**, even when you plan to use a friend's winch. Hold **Q**, point right or tap **D** for **Tools**, then release **Q**. Select the anchor in the game's menu. Aim at clear ground and tap **E** once on a valid preview or use the game's cancel control. Placement spends one charge. Connect by hand or with **Q**. Reusing the point costs nothing.
 
 **While seated**, the driver keeps the game's controls and **Q** wheel. Hold `[` to reel or `]` to pay out. Release to stop. **Ctrl+X** detaches.
 
 ## If something goes wrong
 
 - **Waiting for a compatible host** or no Guest panel. Compare installer IDs and check `UserLibs/JoofOTHFramework.NOTICE.txt` on both PCs. Windows builds 1 and 2 both report 1.2.0. Build 2 fixes co-op messages. Rejoin after restarting both games. If using your own compatible framework, check it includes the full 16-byte message label fix.
+- **No pickup circles.** Ask the driver to close the stock winch menu and free any attached cable. Move close to a free socket and face it.
 - **No movement or stuck controls.** Release both winch keys after a menu, lost focus or a range change. Return within range and press again. The motor stops after 400 ms without a fresh command. Five seconds without mod communication can return a passenger to their truck. Rejoin and board again.
 - **Zero input samples.** Give the mod five seconds of active play to retry. Use the driver's stock winch until the count rises. If a door or landing is blocked, reposition the truck. If controls or camera stay stuck, end the session. For troubleshooting, set `Diagnostics` to true and record the game build, truck, step and Hill Crew messages. Omit account IDs and room codes.
 - **Roll back or remove.** Close the game. Restore a previous `UserData/HillCrew/Backups/HillCrew-*.bak` as `Mods/HillCrew.dll` or remove only that DLL. Leave shared dependencies in place. To undo a framework upgrade, restore the matching `JoofOTHFramework.dll-*.bak` and `JoofOTHFramework.NOTICE.txt-*.bak` from the same backup folder to their original names under `UserLibs`. Match the final identifier. Windows build 1 restores the message bug.
