@@ -14,7 +14,7 @@ $id = '1' * 32
 $dir = Join-Path $candidates $id
 [void][IO.Directory]::CreateDirectory($scripts)
 [void][IO.Directory]::CreateDirectory($dir)
-foreach ($name in 'Candidate.ps1','Controls.ps1','Read-Field.ps1') {
+foreach ($name in 'Candidate.ps1','Controls.ps1','Recovery.ps1','Read-Field.ps1') {
     [IO.File]::Copy((Join-Path $PSScriptRoot $name),(Join-Path $scripts $name))
 }
 $reader = Join-Path $scripts 'Read-Field.ps1'
@@ -322,6 +322,26 @@ Assert-CrewDigest ($rows.'Drive-Host'.status -eq 'RECORDED' -and $rows.'Drive-Gu
 Write-CrewFieldFixture Drive-Guest (New-CrewRecovery Host Drive -DirectUse)
 Assert-CrewDigest ((Read-CrewFixture).routes.'Drive-Guest'.status -eq 'UNVERIFIED') 'wrong driver'
 
+# New field challenges share the session and DLL verification of the other logs.
+$missing=& $reader -Id ('f' * 32) -RunControls -Recovery -Json | ConvertFrom-Json -AsHashtable
+Assert-CrewDigest ($missing.routes.Count -eq 16) 'all release routes listed'
+$load=@{pullM=.49;payM=.58;peak=19358.2;towardM=.24;idleM=.001;released=13}
+$tow=$pair+@{hands=$equipment;tow=@{status='PASS';route='Hand';driver='Host';operator='Guest';release=$true
+    source=12;sourceSocket=4;destination=11;destinationSocket=3;online='UNRUN'
+    pullM=.49;payM=.58;towardM=.24;peers=@{Host=$load;Guest=$load}}}
+Write-CrewFieldFixture TowE-Host $tow
+Write-CrewFieldFixture TowQ-Host $tow
+$walk=$pair+@{traverse=@{status='PASS';driver='Host';walker='Guest';targetM=65;reachedM=65.4;furthestM=65.4
+    homewardM=63.24;maxPeerGapM=.37;checks=302;driveAwayM=7.3;stationary='PASS';milestones=@(50,59,61)
+    peerVisible=$true;returnReason='Ctrl+Home after arrival';motorBoundary='UNRUN';scramble='UNRUN';mantle='UNRUN'
+    farPeer='Visible';farGapM=.002;farFloorGapM=0}}
+Write-CrewFieldFixture Traverse-Host $walk
+'Observed climb-crest in both games.','Observed PRIVATE in both games.' | Set-Content "$dir/Climb-Host.log"
+$rows=(Read-CrewFixture).routes
+Assert-CrewDigest ($rows.'TowE-Host'.status -eq 'RECORDED' -and $rows.'TowE-Host'.towardM -eq .24 -and
+    $rows.'TowQ-Host'.status -eq 'UNVERIFIED') 'tow assignment isolated'
+Assert-CrewDigest ($rows.'Traverse-Host'.status -eq 'RECORDED' -and $rows.'Traverse-Host'.checks -eq 302 -and
+    $rows.'Climb-Host'.checkpoint -ceq 'climb-crest') 'walk and climb progress'
 $partial = '2' * 32
 $work = Join-Path $candidates $partial
 [void][IO.Directory]::CreateDirectory($work)
