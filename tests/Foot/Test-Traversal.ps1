@@ -172,6 +172,29 @@ foreach ($fault in 'one','rear','wrong','far','side') {
 }
 Write-Output 'PASS a 42.29 degree pitched truck, horizontal yaw projection and five invalid contact samples.'
 
+# Actual cabin stall translated to local metres. The chassis was outside
+# the strip. The nearer front tyre and the loaded axle centre were inside.
+$skew=@{start=$bank.start;top=@{x=-4.0969;y=4.3928;z=2.7243};axis=@{x=-.832703;y=0;z=.55372}}
+$nose=@{id=42;x=-.7723;y=1.2682;z=2.3239;speed=.0321;throttle=1
+    stock=@{facing=@{x=-.73247;y=.676673;z=.074846}}}
+$feet=$stamp.Clone()
+$feet.patches=@(
+    @{local=$leftTyre.local;point=@{x=-2.0363;y=2.0562;z=1.705};normal=@{x=.704979;y=.70873;z=-.026579}}
+    @{local=$rightTyre.local;point=@{x=-1.8909;y=2.0257;z=3.2079};normal=@{x=.66666;y=.740689;z=-.083333}}
+)
+$landed=Get-ClimbAxle $skew $nose $feet
+$stop=Get-ClimbDriveSample $skew $nose $nose .101 $landed
+if (!$stop.stopped -or $stop.side -lt 1.5 -or [math]::Abs($landed.signedSide-.9582) -gt .001 -or
+    [math]::Abs($landed.along-2.9953) -gt .001 -or [math]::Abs($landed.grade-39.69) -gt .01 -or
+    [math]::Abs($stop.yaw+27.79) -gt .01) { throw 'Misread the angled front tyre contacts.' }
+# The second run came within 11 mm of the 1.35 m edge. Cross it in
+# one-centimetre increments while the nearer tyre stays on the bank.
+foreach ($shift in .39,.01) {
+    foreach ($p in $feet.patches) { $p.point.x+=$shift*$skew.axis.z; $p.point.z-=$shift*$skew.axis.x }
+    if ((Get-ClimbAxle $skew $nose $feet).matched -ne ($shift -eq .39)) { throw 'Rounded the strip boundary.' }
+}
+Write-Output 'PASS actual oblique tyre projection and a one-centimetre boundary crossing.'
+
 # Actual approach, projected into a bank-relative reference frame. Saturated
 # steering here went on to unload a front wheel and slide across the face.
 $edge=$tilted.Clone()
