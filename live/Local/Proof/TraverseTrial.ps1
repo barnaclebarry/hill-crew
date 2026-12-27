@@ -299,7 +299,7 @@ function Get-ClimbAxle($Course,$Car,$Sample) {
     if ($front.Count -ne 2 -or $front[0].local.x*$front[1].local.x -ge 0) { return }
     $a=$Course.axis
     $distance=Get-FieldDistanceM $Course.start $Course.top
-    $along=$cross=0.0
+    $along=$cross=$normalLong=$normalUp=0.0
     $touch=$false
     foreach ($patch in $front) {
         $x=$patch.point.x-$Course.start.x
@@ -308,10 +308,13 @@ function Get-ClimbAxle($Course,$Car,$Sample) {
         $side=$x*$a.z-$z*$a.x
         $along+=$d*.5
         $cross+=$side*.5
+        $normalLong+=$patch.normal.x*$a.x+$patch.normal.z*$a.z
+        $normalUp+=$patch.normal.y
         if ($d -ge 0 -and $d -lt $distance -and [math]::Abs($side) -lt 1.35 -and
             $patch.point.y -ge $Course.start.y-.2 -and $patch.point.y -lt $Course.top.y+.18) { $touch=$true }
     }
     return [ordered]@{along=$along;side=[math]::Abs($cross);frame=$Sample.frame
+        signedSide=$cross;grade=[math]::Atan2(-$normalLong,$normalUp)*180/[math]::PI
         matched=($touch -and $along -ge 0 -and $along -lt $distance -and [math]::Abs($cross) -lt 1.35)}
 }
 
@@ -324,7 +327,8 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0,$A
     $x=$Car.x-$Course.start.x
     $z=$Car.z-$Course.start.z
     $along=$x*$a.x+$z*$a.z
-    $side=[math]::Abs($x*$a.z-$z*$a.x)
+    $lateral=$x*$a.z-$z*$a.x
+    $side=[math]::Abs($lateral)
     $length=Get-FieldDistanceM $Course.start $Course.top
     # Pitch is not yaw. At a measured 42.29 degrees of pitch even a perfectly
     # aligned vehicle has less than .74 horizontal forward magnitude.
@@ -341,26 +345,33 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0,$A
         $shift=$Course.truckGuide[$i]+($Course.truckGuide[$j]-$Course.truckGuide[$i])*($index-$i)
         $tx=$Course.start.x+($distance-$Course.truckLength)*$a.x+$shift*$a.z-$Car.x
         $tz=$Course.start.z+($distance-$Course.truckLength)*$a.z-$shift*$a.x-$Car.z
-    } elseif ($along -gt -2.5) {
-        $look=[math]::Min($length,$along+3.1)
-        $tx=$Course.start.x+$look*$a.x-$Car.x
-        $tz=$Course.start.z+$look*$a.z-$Car.z
+    } elseif ($along -gt -1.55 -and $side -lt 1.15) {
+        # Once over the toe, track the bank heading. Chasing the centre
+        # from a 0.5 m offset held full lock through the loaded front
+        # suspension and swung the real truck 80 degrees across the hill.
+        $tx=$a.x
+        $tz=$a.z
     }
     $angle=[math]::Atan2($tx*$f.z-$tz*$f.x,$tx*$f.x+$tz*$f.z)
-    $limit=if ([math]::Abs($angle) -gt .55) { 3.5 } elseif ($guided) { 4.3 } else { 6 }
+    $approach=$along -ge -6 -and $along -lt -1.8
+    $limit=if ($approach) { 3.1 } elseif ([math]::Abs($angle) -gt .55) { 3.5 } elseif ($guided) { 4.3 } else { 6 }
     # A turn takes several samples to unwind. Anticipate continued rotation
     # and keep steering when coasting instead of drifting across the approach.
     $lead=if ($along -gt -2.5) { .48 } else { .36 }
     $turn=$angle-$lead*$YawRate
     $onLine=$Axle -and $Axle.matched
-    $coast=$Car.speed -gt $limit -and $along -lt -4
-    $command=if ($turn -gt .09) { if ($coast) {'rollRight'} else {'right'} }
+    $coast=$Car.speed -gt $limit -and ($guided -or $approach -or $along -lt -4)
+    $straight=$along -gt -1.55 -and $side -lt 1.15 -and $heading -gt .98 -and [math]::Abs($YawRate) -lt .6
+    $command=if ($straight) { 'ahead' }
+        elseif ($turn -gt .09) { if ($coast) {'rollRight'} else {'right'} }
         elseif ($turn -lt -.09) { if ($coast) {'rollLeft'} else {'left'} }
         elseif ($coast) { 'coast' } else { 'ahead' }
     return [ordered]@{
         command=$command; along=$along; side=$side; heading=$heading; y=$Car.y
         throttle=$Confirmed.throttle; speed=$Car.speed; angle=$angle; rate=$YawRate
+        signedSide=$lateral; steering=$Confirmed.steering
         axle=$Axle; pitch=[math]::Atan2($f.y,$horizontal)*180/[math]::PI
+        yaw=[math]::Atan2($f.x*$a.z-$f.z*$a.x,$f.x*$a.x+$f.z*$a.z)*180/[math]::PI
         entered=($along -gt -3.15 -and $along -lt .5 -and $side -lt 1.35 -and $heading -gt .74 -and $Car.speed -gt .4)
         crossed=($along -ge $length+.20 -and $side -lt 2 -and $Car.y -ge $Course.top.y-.3)
         stopped=($along -gt -3.15 -and $along -lt $length -and $onLine -and $heading -gt .74 -and
@@ -452,6 +463,8 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
                     $Report.axleAlongM=[math]::Round($axle.along,2)
                     $Report.truckPitchDeg=[math]::Round($step.pitch,1)
                     $Report.truckYawAlignment=[math]::Round($step.heading,3)
+                    $Report.truckYawDeg=[math]::Round($step.yaw,2)
+                    $Report.tyreGradeDeg=[math]::Round($axle.grade,2)
                     Save-RescueCheckpoint $Dir 'climb-truck' $pair
                     break
                 }

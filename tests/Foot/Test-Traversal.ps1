@@ -150,8 +150,13 @@ $stamp=@{stage='Truck';frame=12;truck=42;patches=@($leftTyre,$rightTyre)}
 $contact=Get-ClimbAxle $bank $tilted $stamp
 $onBank=Get-ClimbDriveSample $bank $tilted $tilted 0 $contact
 if (!$onBank.stopped -or $onBank.entered -or !$contact.matched -or
+    [math]::Abs($onBank.yaw+26.65) -gt .1 -or [math]::Abs($contact.grade-42.97) -gt .1 -or
     [math]::Abs($onBank.heading-.894) -gt .002 -or [math]::Abs($onBank.pitch-42.29) -gt .1 -or
     (Get-ClimbDriveSample $bank $tilted).stopped) { throw 'Confused slope pitch, yaw or missing tyre contact.' }
+$descending=$stamp.Clone()
+$descending.patches=@($leftTyre.Clone(),$rightTyre.Clone())
+foreach ($w in $descending.patches) { $w.normal=@{x=0;y=.73;z=.68} }
+if ((Get-ClimbAxle $bank $tilted $descending).grade -ge 0) { throw 'Lost the sign of a downhill tyre normal.' }
 foreach ($fault in 'one','rear','wrong','far','side') {
     $bad=$stamp.Clone()
     $patch=$leftTyre.Clone()
@@ -166,6 +171,24 @@ foreach ($fault in 'one','rear','wrong','far','side') {
     if ((Get-ClimbAxle $bank $tilted $bad).matched) { throw "Accepted bad front contact $fault." }
 }
 Write-Output 'PASS a 42.29 degree pitched truck, horizontal yaw projection and five invalid contact samples.'
+
+# Actual approach, projected into a bank-relative reference frame. Saturated
+# steering here went on to unload a front wheel and slide across the face.
+$edge=$tilted.Clone()
+$edge.x=.30
+$edge.z=-3.34
+$edge.speed=3.62
+$edge.stock=@{facing=@{x=-.30;y=.09;z=.9496}}
+$braking=Get-ClimbDriveSample $bank $edge $edge .55
+if ($braking.command -notin 'coast','rollLeft','rollRight') { throw 'Did not coast on final approach.' }
+$edge.x=.84
+$edge.z=.80
+$edge.speed=3.52
+$edge.stock=@{facing=@{x=.105;y=.64;z=.7612}}
+if ((Get-ClimbDriveSample $bank $edge $edge .02).command -cne 'ahead') { throw 'Held lock up the bank.' }
+$edge.x=1.48
+if ((Get-ClimbDriveSample $bank $edge $edge .02).command -cne 'left') { throw 'Failed to correct a lateral miss.' }
+Write-Output 'PASS measured bank approach, straight ascent and lateral correction.'
 
 # At the first real approach obstruction, the truck was within 21 cm of
 # the line with full throttle and zero speed, but 22 m short of the bank.
