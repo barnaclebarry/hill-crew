@@ -48,6 +48,41 @@ internal static partial class Program
         return Mod.HarmonyInstance.Sample(player);
     }
 
+    private static void LateRevoke(Request stop)
+    {
+        // Focused field replay. A late audit can ask for cleanup after the
+        // actual Stop was already accepted on this cable and grant.
+        const string expired = "Winch command expired";
+        var bus = Session.Host.Bus;
+        bool ErrorVisible()
+        {
+            GUI.Text.Clear();
+            Mod.OnGUI();
+            return GUI.Text.Contains(expired);
+        }
+        var settings = (CrewSettings)Live.Get(Session, "settings");
+        var diagnostics = settings.Diagnostics;
+        var revoke = stop with { Sequence = stop.Sequence + 1, Intent = stop.Intent with { Kind = ActionKind.Revoke } };
+        int observed = 0;
+        using var watch = bus.On<Decision>(d => { if (d.Request == revoke && !d.Accepted) observed++; });
+        try
+        {
+            settings.Diagnostics = false;
+            int logs = Mod.LoggerInstance.Lines.Count;
+            bus.Emit(new Decision(revoke, false, expired));
+            Assert(observed == 1 && !ErrorVisible() && Mod.LoggerInstance.Lines.Count == logs,
+                "accepted stop followed by rejected automatic revoke stays quiet on the walking HUD");
+            settings.Diagnostics = true;
+            bus.Emit(new Decision(revoke, false, expired));
+            Assert(observed == 2 && !ErrorVisible() &&
+                Mod.LoggerInstance.Lines.Skip(logs).Any(s => s.Contains("Revoke") && s.Contains(expired)),
+                "automatic cleanup rejection remains observable in diagnostics");
+            bus.Emit(new Decision(stop with { Sequence = revoke.Sequence + 1 }, false, expired));
+            Assert(ErrorVisible(), "a rejected user stop still displays the same error");
+        }
+        finally { settings.Diagnostics = diagnostics; }
+    }
+
     private static void WinchMounts()
     {
         var vehicle = Local.vehicleBase;
@@ -226,9 +261,16 @@ internal static partial class Program
         K.tKey.isPressed = true;
         Frame();
         Assert(Sample(Local).Buttons.Mask==34,"on-foot T writes native pay out without opening Feedback");
-        K.tKey.isPressed = false;
-        Frame();
+        Request stop = default;
+        using (Session.Host.Bus.On<Decision>(d =>
+            { if (d.Accepted && d.Request.Intent.Kind == ActionKind.Stop) stop = d.Request; }))
+        {
+            K.tKey.isPressed = false;
+            Frame();
+        }
         Assert(Sample(Local).Buttons.Mask==2,"context pay release returns to neutral");
+        Assert(stop.Intent.Ref > 0 && stop.Intent.Cable > 0, "pay release retires the live grant and cable");
+        LateRevoke(stop);
         K.leftBracketKey.isPressed = true;
         Frame();
         Assert(Sample(Local).Buttons.Mask == 10, "held pull writes only its network bit");

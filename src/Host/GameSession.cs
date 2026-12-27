@@ -124,8 +124,14 @@ public sealed partial class GameSession : IDisposable
         });
         bus.On<Decision>(d =>
         {
-            if (d.Request.Sender != world.Me) return;
-            if (!d.Accepted) { Inform(d.Reason); return; }
+            if (d.Request.Sender != world.Me || d.Accepted) return;
+            // An automatic audit can revoke a grant the player's Stop already retired.
+            if (d.Request.Intent.Kind == ActionKind.Revoke)
+            {
+                if (settings.Diagnostics) log($"Winch | Revoke rejected | {d.Reason}");
+                return;
+            }
+            Inform(d.Reason);
         });
         host.Start();
         if (!host.Complete) throw new InvalidOperationException("Incomplete crew modules");
