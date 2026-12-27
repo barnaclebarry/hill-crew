@@ -14,6 +14,7 @@ public sealed partial class Equipment : IDisposable
         internal readonly HandMotion Motion = new();
         internal HandPose Pose;
         internal bool Carrying;
+        internal bool? Loose;
         internal Vec? Grip;
         internal Quaternion Rotation;
         internal Vec Thumb, Index;
@@ -193,7 +194,9 @@ public sealed partial class Equipment : IDisposable
             a.Stop();
             a.Cable = 0;
         }
-        a.Carrying = actor.Carrying && !ready;
+        // HookModule removes the visual line on local cancel, before the host
+        // confirms the matching walk pose. A delayed pose must not recreate a hook.
+        a.Carrying = (a.Loose ?? actor.Carrying) && !ready;
         var motor = ready && Now - r.Changed <= 180 ? r.Motion : Direction.Neutral;
         bool releasing = a.Release > Now && !paused;
         var panel = a.Rejected > Now ? Panel.Rejected : releasing ? Panel.Release : !ready ? Panel.Off :
@@ -228,10 +231,27 @@ public sealed partial class Equipment : IDisposable
         return false;
     }
 
+    internal void ShowHook(int player)
+    {
+        if (disposed || seated.Contains(player)) return;
+        var a = Get(player);
+        if (a.Loose == true) return;
+        a.Loose = true;
+        // Pickup can also arrive between Walk and rendering. Pin to the solved
+        // hand immediately, even if the reach animation begins on the next tick.
+        if (a.Carrying || !a.Grip.HasValue) return;
+        a.Carrying = true;
+        a.Pose = default(HandPose) with { Phase = Gesture.Hook };
+        Draw(player, a);
+    }
+
     internal void ReleaseHook(int player)
     {
-        if (!actors.TryGetValue(player, out var a) || !a.Carrying) return;
+        if (!actors.TryGetValue(player, out var a)) return;
+        a.Loose = false;
+        if (!a.Carrying) return;
         a.Carrying = false;
+        a.Pose = default;
         Hide(player);
     }
 

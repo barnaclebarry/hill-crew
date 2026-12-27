@@ -126,7 +126,7 @@ internal static class Projection
         bus.Register(equipment);
         var renderer = new HookRenderer(bus);
         var truck = new Truck(4, 1);
-        var pose = new Pose(7, default, 0, 0, true);
+        var pose = new Pose(7, default, 0, 0, false);
         var hint = new HookLine(new Hand(7, new(1, 1, 1)), new(truck, 1, new(0, .3f, 0), 14), default, HookProblem.NoAnchor);
         var grip = new Vec(.22f, 1.328f, .45f);
         void Wait(int frames)
@@ -140,6 +140,18 @@ internal static class Projection
         }
         Wait(1);
         renderer.Show(hint);
+        Require(All<MeshRenderer>().Length == 1, "pickup reaches the glove before the next walking pose");
+        pose = pose with { Carrying = true };
+        Wait(2);
+        renderer.Hide(7);
+        Wait(4); // Guest trace, cancel entered 79 ms before the host confirmation.
+        Require(All<LineRenderer>().Length == 0 && All<MeshRenderer>().Length == 0 &&
+            !equipment.CarryGrip(7, out _, out _), "stale carry pose revived a cancelled hook");
+        pose = pose with { Carrying = false };
+        Wait(2);
+        renderer.Show(hint);
+        pose = pose with { Carrying = true };
+        Wait(1);
         var line = All<LineRenderer>().Single();
         Require(line.generateLightingData && line.Path[0].y == .3f &&
             MathF.Abs(line.Path[12].z - (grip.Z - .102f)) < .0001f, "braided line pins");

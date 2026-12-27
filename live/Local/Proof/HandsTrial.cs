@@ -138,7 +138,7 @@ internal static class HandsTrial
 
     private static CrewHost watching;
     private static IDisposable observer;
-    private static long hookStarted = -1;
+    private static long hookStarted = -1, readyStarted = -1;
     private static readonly HashSet<string> shots = new(StringComparer.Ordinal);
 
     // Called only by the supervised Controls runner. Queue at most seven end-of-frame
@@ -149,7 +149,7 @@ internal static class HandsTrial
         if (next == watching) return;
         observer?.Dispose();
         watching = next;
-        hookStarted = -1;
+        hookStarted = readyStarted = -1;
         observer = next?.Bus.On<RenderView>(_ =>
         {
             try
@@ -162,14 +162,17 @@ internal static class HandsTrial
                 if (Live.Get(Field(view, "models", self.Player), "EyeView") is not true) return;
                 if (pose.Phase != Gesture.Hook) hookStarted = -1;
                 else if (hookStarted < 0) hookStarted = next.Bus.Current.NowMs;
+                if (pose.Raised < .99f || pose.Phase != Gesture.Idle) readyStarted = -1;
+                else if (readyStarted < 0) readyStarted = next.Bus.Current.NowMs;
                 string cue = pose switch
                 {
-                    { Phase: Gesture.Hook } when next.Bus.Current.NowMs - hookStarted >= 220 => "Hook",
+                    // Give the stock temporal image history a few frames to settle after the reach.
+                    { Phase: Gesture.Hook } when next.Bus.Current.NowMs - hookStarted >= 440 => "Hook",
                     { Phase: Gesture.Drawing, Raised: > .35f and < .85f } => "Draw",
                     { Raised: >= .99f, InTravel: >= .98f } => "In",
                     { Raised: >= .99f, OutTravel: >= .98f } => "Out",
                     { Raised: >= .99f, ReleaseTravel: >= .98f } => "Release",
-                    { Raised: >= .99f, Phase: Gesture.Idle } => "Ready",
+                    { Raised: >= .99f, Phase: Gesture.Idle } when next.Bus.Current.NowMs - readyStarted >= 150 => "Ready",
                     { Raised: 0 } when next.Module<HookModule>().Pickup.HasValue => "Pickup",
                     _ => null
                 };

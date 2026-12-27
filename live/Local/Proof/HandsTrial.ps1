@@ -14,19 +14,39 @@ function Read-HandsTrial {
     if ((Get-Item -LiteralPath $path).Length -gt 64MB -or $FromMs -lt 0 -or $ToMs -lt $FromMs) {
         throw 'Invalid equipment trace range.'
     }
+    $events = [Collections.Generic.List[object]]::new()
+    $rows = [Collections.Generic.List[object]]::new()
+    $before = $null
     foreach ($line in (Get-Content -LiteralPath $path -ReadCount 0)) {
-        if (!$line.Contains('"action":"field"')) { continue }
+        if ($line -cnotmatch '"action":"(field|key|decision|control)"') { continue }
         if ($line -match '^\{[^{}]*"atMs":(\d+)' -and [long]$Matches[1] -lt $FromMs) { continue }
         $entry = $line | ConvertFrom-Json -AsHashtable -Depth 15
         $v = $entry.data
+        if ($entry.action -cne 'field') {
+            if ($entry.action -cin 'key','decision','control') { $events.Add($entry) }
+            continue
+        }
         if ($v.atMs -gt $ToMs) { break }
-        if ($entry.action -cne 'field' -or $v.atMs -lt $FromMs -or $v.mode -cne 'Walking') { continue }
+        if ($v.atMs -lt $FromMs) { continue }
+        if ($v.mode -cne 'Walking') { $before=$v; continue }
         if ($entry.owner -ne $v.me -or $entry.pid -ne $v.pid -or $entry.run -cne $v.run -or
             $v.host -ne ($Role -eq 'Host') -or $entry.atMs -lt $v.atMs) {
             throw "Wrong $Role source for equipment trial."
         }
-        $v
+        if (!$v.hands -and $before) { $v['seatBefore']=$before }
+        $before=$null
+        $rows.Add($v)
         if ($v.atMs -eq $ToMs) { break }
+    }
+    # Keep every walking row. Only attach nearby key, decision and grant records
+    # to the two kinds of transition which can straddle a render pass.
+    foreach ($v in $rows) {
+        $h=$v.hands
+        if (!$h -or ($h.phase -ceq 'Held' -and $h.button -ceq 'Neutral' -and $h.releaseMm -lt 3.9)) {
+            $v['handEvents']=@($events.Where({ $_.run -ceq $v.run -and $_.pid -eq $v.pid -and
+                $_.owner -eq $v.me -and $_.atMs -ge $v.atMs-450 -and $_.atMs -le $v.atMs+200 }))
+        }
+        $v
     }
 }
 
@@ -45,18 +65,69 @@ function Measure-HandsTrial {
         return ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [single]) -and
             [double]::IsFinite($Value)
     }
+    function Test-SeatChange($v,$next) {
+        # The host can publish Walking after the seat skin was retired but
+        # before the next walk tick. Require a real Exit and both sides of it.
+        if ($v -isnot [Collections.IDictionary] -or !$v.Contains('seatBefore') -or !$next -or
+            !$next.hands -or !$next.motion -or $v.motion -or $v.hook.carrying) { return $false }
+        $prev=$v.seatBefore
+        $person=@($prev.people.Where({ $_.owner -eq $v.me -and $_.seated -and $_.mesh }))
+        $arrived=@($next.people.Where({ $_.owner -eq $v.me -and !$_.seated -and $_.mesh }))
+        $key=@($v.handEvents.Where({ $_.action -ceq 'key' -and $_.data.key -ceq 'Exit' -and
+            $_.data.Held -eq $true -and $_.atMs -le $v.atMs }))
+        $exit=@($v.handEvents.Where({ $_.action -ceq 'decision' -and $_.data.action -ceq 'Exit' -and
+            $_.data.Sender -eq $v.me -and $_.data.Accepted -eq $true -and $_.data.truck -eq $prev.current -and
+            $_.data.generation -eq $prev.view.generation -and $_.atMs -ge $prev.atMs -and $_.atMs -le $next.atMs }))
+        return $prev.run -ceq $v.run -and $prev.pid -eq $v.pid -and $prev.me -eq $v.me -and
+            $next.run -ceq $v.run -and $next.pid -eq $v.pid -and $next.me -eq $v.me -and
+            $prev.mode -cin 'Driving','Riding' -and $prev.crew -and $prev.both -and !$prev.paused -and
+            $prev.atMs -lt $v.atMs -and $v.atMs -lt $next.atMs -and $next.atMs-$prev.atMs -le 350 -and
+            $person.Count -eq 1 -and $arrived.Count -eq 1 -and !$v.people.Where({$_.owner -eq $v.me}) -and
+            $key.Count -eq 1 -and $exit.Count -eq 1 -and $exit[0].atMs -ge $key[0].atMs -and
+            $next.mode -ceq 'Walking' -and $next.crew -and $next.both -and !$next.paused -and
+            $next.motion.frame -eq $next.hands.frame -and $next.hands.tool -ceq 'None' -and !$next.hands.loose
+    }
+    function Test-ButtonLift($prev,$row,$next,$direction) {
+        # Input can neutralize the grant within one frame of the previous
+        # fully pressed mesh. Check that exact grant and the next render.
+        if (!$prev -or !$next -or !$prev.hands -or !$next.hands -or
+            $row -isnot [Collections.IDictionary] -or !$row.Contains('handEvents')) { return $false }
+        $h=$row.hands
+        $key=if ($direction -ceq 'In') { 'ReelIn' } else { 'PayOut' }
+        $up=@($row.handEvents.Where({ $_.action -ceq 'key' -and $_.data.key -ceq $key -and
+            $_.data.Held -eq $false -and $_.atMs -gt $prev.atMs -and
+            $_.atMs -ge $row.atMs-40 -and $_.atMs -le $row.atMs }))
+        $stop=@($row.handEvents.Where({ $_.action -ceq 'control' -and $_.data.Grant -eq 0 -and
+            $_.data.Operator -eq 0 -and $_.data.Cable -eq $h.cable -and $_.data.Truck.NetworkId -eq $h.truck -and
+            $_.data.Truck.Generation -eq $h.generation -and $_.atMs -ge $row.atMs-40 -and $_.atMs -le $row.atMs }))
+        return $up.Count -eq 1 -and $stop.Count -eq 1 -and $prev.hands.button -ceq $direction -and
+            $prev.hands.operating -and $prev.hands.cable -eq $h.cable -and $next.hands.cable -eq $h.cable -and
+            $prev.hands.truck -eq $h.truck -and $next.hands.truck -eq $h.truck -and
+            $next.atMs-$row.atMs -le 200 -and $next.atMs -gt $row.atMs -and
+            $next.crew -and $next.both -and !$next.paused -and $next.mode -ceq 'Walking' -and
+            !$h.operating -and !$next.hands.operating -and $next.hands.button -ceq 'Neutral' -and
+            ($next.hands.inMm+$next.hands.outMm) -lt .05
+    }
     $count = $hook = $draw = $neutral = $pull = $pay = $trigger = $gone = $inMotor = $outMotor = $stalled = 0
     $worstRig = $worstButton = $worstLine = $maxSag = 0.0
     $initial = $prior = $null
-    foreach ($row in $Rows) {
+    $seatEdges = $keyEdges = 0
+    for ($i=0; $i -lt $Rows.Count; ++$i) {
+        $row=$Rows[$i]
+        $next=if ($i+1 -lt $Rows.Count) { $Rows[$i+1] }
         if ($row.mode -cne 'Walking' -or $row.paused -or !$row.crew -or !$row.both) { continue }
         $h = $row.hands
-        if (!$h) { throw "Missing rendered hand sample at $($row.atMs)." }
+        if (!$h) {
+            if (!(Test-SeatChange $row $next)) { throw "Missing rendered hand sample at $($row.atMs)." }
+            ++$seatEdges
+            continue
+        }
         if (!$initial) { $initial = $row }
         if (!$initial.run -or $initial.run -cne $row.run -or $initial.pid -ne $row.pid -or $initial.me -ne $row.me -or
             $row.me -ne $h.owner -or $row.me -le 0 -or $row.pid -le 0 -or $row.state -cne 'StateGame' -or
             $h.frame -le 0 -or $h.ms -lt 0 -or ($prior -and ($h.frame -le $prior.hands.frame -or
             $h.ms -lt $prior.hands.ms -or $row.atMs -le $prior.atMs))) { throw 'Mixed, stale or unordered equipment samples.' }
+        $prev = $prior
         $prior = $row
         ++$count
         foreach ($key in 'glove','drawn','visible','eye','onScreen','keys','loose','lineDrawn','attached','operating','stalled','slipping') {
@@ -114,6 +185,12 @@ function Measure-HandsTrial {
         } elseif ($h.releaseMm -ge 3.9 -and $h.lamp -ceq 'Release') {
             ++$trigger
             $contact = $h.contactReleaseMm
+        } elseif ($h.button -ceq 'Neutral' -and $h.attached -and ($h.inMm -ge 3.9 -or $h.outMm -ge 3.9)) {
+            $direction=if ($h.inMm -ge 3.9) { 'In' } else { 'Out' }
+            if (Test-ButtonLift $prev $row $next $direction) {
+                $contact = $h.("contact"+$direction+"Mm")
+                ++$keyEdges
+            }
         }
         if ($contact -lt 0 -or $contact -gt 5) { throw "Wrong finger, button or readback at $($h.frame)." }
         $worstButton = [Math]::Max($worstButton,[double]$contact)
@@ -130,6 +207,7 @@ function Measure-HandsTrial {
         throw 'No simultaneous button contact and matching native cable motion.'
     }
     [pscustomobject]@{
+        seatTransitions=$seatEdges; buttonLifts=$keyEdges
         samples=$count; hook=$hook; drawing=$draw; neutral=$neutral; pressedIn=$pull; pressedOut=$pay; release=$trigger
         stowed=$gone; reeling=$inMotor; payingOut=$outMotor; stalled=$stalled; peakSagM=[Math]::Round($maxSag,3)
         maxRigMm=$worstRig; maxContactMm=$worstButton; maxPinMm=$worstLine

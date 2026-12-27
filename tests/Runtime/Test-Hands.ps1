@@ -101,3 +101,65 @@ $repeat = Measure-HandsTrial @criteria
 if ($repeat.samples -ne 7 -or $repeat.maxPinMm -ne .3) { throw 'Trace replay lost samples' }
 if (@(Read-HandsTrial -Dir $trace -Role Host -FromMs 300 -ToMs 500).Count -ne 3) { throw 'Wrong replay range' }
 'PASS bounded equipment trace reader'
+
+# Captured failure shapes from the Guest controls run. Preserve the 103/96 ms
+# seat transition and the one-millisecond gap between key-up and field sampling.
+function New-HandsEvent($Time,$Kind,$Data) {
+    [ordered]@{run='test'; pid=21; owner=5; atMs=$Time; action=$Kind; data=$Data}
+}
+function Copy-HandsRow($Row) { $Row | ConvertTo-Json -Depth 7 | ConvertFrom-Json -AsHashtable }
+function Test-HandsRefusal($Samples,[string]$Reason) {
+    try { $null=Measure-HandsTrial -Rows $Samples } catch { return }
+    throw "Accepted invalid transition: $Reason"
+}
+$driver = Copy-HandsRow $rows[0]
+$driver.mode='Driving'; $driver.current=2; $driver.view=@{generation=1}
+$driver.people=@(@{owner=5; mesh=$true; seated=$true})
+$gap = Copy-HandsRow $rows[0]
+$gap.atMs=203; $gap.hands=$null; $gap.motion=$null
+$gap.hook=@{carrying=$false}; $gap.people=@(@{owner=8;mesh=$true;seated=$true})
+$arrive = Copy-HandsRow $rows[6]
+$arrive.atMs=299; $arrive.hands.ms=299; $arrive.motion=@{frame=7}
+$arrive.people=@(@{owner=5; mesh=$true; seated=$false})
+$held = Copy-HandsRow $rows[3]
+$held.hands.frame=13
+$edge = Copy-HandsRow $held
+$edge.atMs=488; $edge.hands.ms=488; $edge.hands.frame=18; $edge.hands.button='Neutral'; $edge.hands.operating=$false
+$idle = Copy-HandsRow $rows[2]
+$idle.atMs=586; $idle.hands.ms=586; $idle.hands.frame=24
+@(
+    New-HandsEvent 66 key @{key='Exit'; Held=$true}
+    New-HandsEvent 100 field $driver
+    New-HandsEvent 203 field $gap
+    New-HandsEvent 232 decision @{Sender=5; Accepted=$true; action='Exit'; truck=2; generation=1}
+    New-HandsEvent 299 field $arrive
+    New-HandsEvent 400 field $held
+    New-HandsEvent 487 key @{key='ReelIn'; Held=$false}
+    New-HandsEvent 488 control @{Truck=@{NetworkId=2;Generation=1}; Cable=9; Grant=0; Operator=0}
+    New-HandsEvent 488 field $edge
+    New-HandsEvent 586 field $idle
+) | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 9 } | Set-Content "$trace/Host.rescue.ndjson"
+$ordered=@(Read-HandsTrial -Dir $trace -Role Host)
+$replay=Measure-HandsTrial -Rows $ordered
+if ($replay.seatTransitions -ne 1 -or $replay.buttonLifts -ne 1 -or $replay.samples -ne 4 -or $replay.pressedIn -ne 1) {
+    throw 'Unaccounted transition or neutral counted as powered contact.'
+}
+foreach ($change in @(
+    { $ordered[0].handEvents[1].data.Sender=8 },
+    { $ordered[0].handEvents[1].data.Accepted=$false },
+    { $ordered[0].motion=@{frame=6} },
+    { $ordered[0].hook.carrying=$true },
+    { $ordered[1].atMs=500 },
+    { $ordered[3].handEvents[-1].data.Cable=19 },
+    { $ordered[3].handEvents[-2].atMs=407 },
+    { $ordered[3].hands.contactInMm=6 },
+    { $ordered[4].hands.inMm=4 }
+)) {
+    $ordered=@(Read-HandsTrial -Dir $trace -Role Host)
+    & $change
+    Test-HandsRefusal $ordered $change
+}
+$orphan=Copy-HandsRow $rows[0]
+$orphan.hands.loose=$false; $orphan.hands.knots=0; $orphan.hands.lineDrawn=$false
+Test-HandsRefusal @($orphan) 'cancelled hook displayed without rope'
+'PASS corroborated Exit and stop edges, 10 malformed transitions rejected'
