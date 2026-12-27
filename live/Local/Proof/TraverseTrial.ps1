@@ -2,6 +2,24 @@
 # Dot-source after Monitor, Exercise, Rescue and Controls. This is a supervised
 # signed-in field fixture. A replay never emits any input or starts a game.
 
+# A live diagnostic reader can briefly deny append on Windows. Only retry
+# opening the stream. Retrying a write could duplicate a partial observation.
+function Add-TraverseLog([string]$Path,[string]$Line) {
+    for ($attempt=0; ; $attempt++) {
+        try {
+            $stream=[IO.File]::Open($Path,[IO.FileMode]::Append,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+            break
+        } catch [IO.IOException] {
+            if ($attempt -ge 8 -or ($_.Exception.GetBaseException().HResult -band 0xffff) -notin 32,33) { throw }
+            [Threading.Thread]::Sleep(8)
+        }
+    }
+    try {
+        $data=[Text.Encoding]::UTF8.GetBytes($Line+[Environment]::NewLine)
+        $stream.Write($data,0,$data.Length)
+    } finally { $stream.Dispose() }
+}
+
 function New-TraverseScore($Pair,[ValidateSet('Host','Guest')][string]$Driver,[int]$DistanceM) {
     $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
     $v=$Pair[$walker]
@@ -212,7 +230,7 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
                 $v=$pair[$walker]
                 if ($score.previous.atMs -ne $v.atMs) {
                     $line=@{ms=$v.atMs; mode=$v.mode; peer=(Get-FieldPerson $pair[$Driver] $v.me); body=$v.traversal}
-                    [IO.File]::AppendAllText($path,($line | ConvertTo-Json -Compress -Depth 4)+[Environment]::NewLine)
+                    Add-TraverseLog $path ($line | ConvertTo-Json -Compress -Depth 4)
                     Add-TraverseSample $score $pair
                     if ($motor) { Update-MotorRange $motor $pair }
                     $seen=$time.Elapsed.TotalSeconds
@@ -409,7 +427,7 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
             }
             if ($v.atMs -gt $last) {
                 $step.atMs=$v.atMs
-                [IO.File]::AppendAllText("$Dir/climb-drive.ndjson",($step|ConvertTo-Json -Compress)+[Environment]::NewLine)
+                Add-TraverseLog "$Dir/climb-drive.ndjson" ($step|ConvertTo-Json -Compress)
                 if ($step.entered) { $entered=$true }
                 if ($step.along -lt -3.15) { $entered=$false }
                 $confirmed=$entered -and $axle.matched -and $axle.frame -gt $lastContact -and
@@ -506,7 +524,7 @@ function Invoke-ClimbHook([string]$Dir,$Report,$Proof) {
         }
         $seen=$timer.Elapsed.TotalSeconds
         $previous=$v.atMs
-        [IO.File]::AppendAllText("$Dir/climb-hook.ndjson",($t|ConvertTo-Json -Compress -Depth 6)+[Environment]::NewLine)
+        Add-TraverseLog "$Dir/climb-hook.ndjson" ($t|ConvertTo-Json -Compress -Depth 6)
         if ($t.issue) { throw "Hook climb interrupted, $($t.issue)." }
         if ($t.stage -ceq 'Survey' -and !$t.course.ready) { continue }
         if (!(Test-RescuePoint $t) -or $t.owner -ne $v.me -or $t.truck -ne $Proof.home -or
@@ -606,7 +624,7 @@ function Invoke-CrewClimbTrial([string]$Dir,[ValidateSet('Host','Guest')][string
                 $peer=Get-ControlHip $pair[$Driver] $v.me
                 if ((Get-RescueDistance $local $peer) -gt 3) { throw 'The peer lost the climbing walker.' }
                 $last=$v.atMs
-                [IO.File]::AppendAllText("$Dir/climb.ndjson",($t|ConvertTo-Json -Compress -Depth 6)+[Environment]::NewLine)
+                Add-TraverseLog "$Dir/climb.ndjson" ($t|ConvertTo-Json -Compress -Depth 6)
                 if (!$course -and $t.course.ready) {
                     $course=$t.course
                     Save-RescueCheckpoint $Dir 'climb-survey' $course

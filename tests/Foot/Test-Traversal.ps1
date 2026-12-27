@@ -206,6 +206,23 @@ try {
 }
 Write-Output 'PASS 151 drive appends with the Unity reader open.'
 
+$path=Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+try {
+    Add-TraverseLog $path 'a'
+    $reader=[IO.File]::Open($path,'Open','Read','ReadWrite')
+    try { Add-TraverseLog $path 'b' } finally { $reader.Dispose() }
+    if ($IsWindows) {
+        $reader=[IO.File]::OpenRead($path)
+        $denied=$false
+        try { Add-TraverseLog $path 'bad' } catch [IO.IOException] { $denied=$true }
+        finally { $reader.Dispose() }
+        if (!$denied) { throw 'Locked journal was ignored.' }
+    }
+    Add-TraverseLog $path 'c'
+    if (([IO.File]::ReadAllLines($path) -join '|') -cne 'a|b|c') { throw 'Duplicate or missing observations.' }
+} finally { [IO.File]::Delete($path) }
+Write-Output 'PASS reader sharing, bounded journal access and exact sample count.'
+
 $socket=@{truck=12; generation=4; owner=2; index=3; range=10; position=@{x=0;y=1;z=0}}
 $driverView=@{me=2;current=12}
 $feet=@{x=.98;y=0;z=.1;course=@{sourceSocket=3}}

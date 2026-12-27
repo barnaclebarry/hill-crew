@@ -68,7 +68,9 @@ internal sealed class TraversePath
         origin=home;
         start=p;
         firstRange=Range(home,p);
-        longWalk=goal>=1000;
+        // The measured 150 m cabin opening reaches the first junction
+        // sooner. Explore farther only when leaving that opening.
+        longWalk=goal>=1000 && firstRange>=24;
         // Avoid committing to a blind ridge on the last leg. When the
         // remaining distance is short, seek a complete way through first.
         target=longWalk ? (goal-firstRange<375 ? goal+2 : firstRange+225)
@@ -100,7 +102,7 @@ internal sealed class TraversePath
             // Favour outward travel. On long walks reward covering new
             // ground too, so a contour round a ridge beats a cloud of
             // nearly stationary probes at the apparent high-water mark.
-            float seed=firstRange<24 ? -Grid*(c.X+(longWalk ? .7f : .45f)*c.Z) : 0;
+            float seed=firstRange<24 ? -Grid*(c.X+.45f*c.Z) : 0;
             float merit=longWalk ? 1.6f*gain+.9f*MathF.Min(280,Range(start,q))+2.2f*seed
                                 : 1.85f*gain+1.35f*seed;
             float priority=parent.Cost+length+turn-merit;
