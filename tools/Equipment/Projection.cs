@@ -116,6 +116,13 @@ internal static class Projection
     public static void Main()
     {
         int checks = HandTests.Run();
+        Replay(7);
+        Replay(9);
+        Console.WriteLine($"PASS {checks} equipment checks at 30, 60 and 120 fps and projected mesh lifecycle");
+    }
+
+    private static void Replay(int player)
+    {
         Require(UnityEngine.Object.Alive.Count == 0, "replay leaked a Unity object");
         static T[] All<T>() => UnityEngine.Object.Alive.OfType<T>().ToArray();
         static Vector3 Key(string name) => All<GameObject>().Single(o => o.name == "HillCrew " + name)
@@ -126,29 +133,42 @@ internal static class Projection
         bus.Register(equipment);
         var renderer = new HookRenderer(bus);
         var truck = new Truck(4, 1);
-        var pose = new Pose(7, default, 0, 0, false);
-        var hint = new HookLine(new Hand(7, new(1, 1, 1)), new(truck, 1, new(0, .3f, 0), 14), default, HookProblem.NoAnchor);
+        bool partner = player != bus.Current.Me;
+        if (partner) bus.Emit(new CrewState(bus.Current.Me, Mode.Driving, truck, truck, 0, default));
+        var pose = new Pose(player, default, 0, 0, false);
+        var hint = new HookLine(new Hand(player, new(1, 1, 1)), new(truck, 1, new(0, .3f, 0), 14), default, HookProblem.NoAnchor);
         var grip = new Vec(.22f, 1.328f, .45f);
+        var rotation = System.Numerics.Quaternion.Identity;
+        uint sequence = 0;
+        void Act(ActionKind action, uint cable = 0)
+        {
+            var intent = new Intent(action, truck, Cable: cable);
+            if (partner || action is ActionKind.TakeHook or ActionKind.Clip)
+                bus.Emit(new Decision(new Request(2, player, ++sequence, intent), true, ""));
+            else bus.Emit(intent);
+        }
         void Wait(int frames)
         {
             for (int n = 0; n < frames; n++)
             {
                 bus.Advance(bus.Current with { NowMs = bus.Current.NowMs + 20 });
-                var p = equipment.Prepare(pose, true, 0, false);
-                equipment.Display(7, grip, System.Numerics.Quaternion.Identity, p.ThumbPad, p.IndexPad);
+                var p = equipment.Prepare(pose, !partner, 0, false);
+                equipment.Display(player, grip, rotation, p.ThumbPad, p.IndexPad);
             }
         }
         Wait(1);
+        Act(ActionKind.TakeHook);
         renderer.Show(hint);
         Require(All<MeshRenderer>().Length == 1, "pickup reaches the glove before the next walking pose");
         pose = pose with { Carrying = true };
         Wait(2);
-        renderer.Hide(7);
+        renderer.Hide(player);
         Wait(4); // Guest trace, cancel entered 79 ms before the host confirmation.
         Require(All<LineRenderer>().Length == 0 && All<MeshRenderer>().Length == 0 &&
-            !equipment.CarryGrip(7, out _, out _), "stale carry pose revived a cancelled hook");
+            !equipment.CarryGrip(player, out _, out _), "stale carry pose revived a cancelled hook");
         pose = pose with { Carrying = false };
         Wait(2);
+        Act(ActionKind.TakeHook);
         renderer.Show(hint);
         pose = pose with { Carrying = true };
         Wait(1);
@@ -156,25 +176,45 @@ internal static class Projection
         Require(line.generateLightingData && line.Path[0].y == .3f &&
             MathF.Abs(line.Path[12].z - (grip.Z - .102f)) < .0001f, "braided line pins");
         Require(All<MeshRenderer>().Length == 1, "one hook");
-        bus.Emit(new Decision(new Request(2, 7, 3, new Intent(ActionKind.Clip, truck)), true, ""));
+        // Match both observed endpoints while the partner moves and turns.
+        if (partner)
+        {
+            pose = pose with { Position = new(1.48f, 0, 1), Yaw = 90 };
+            grip = new(1.86f, 1.18f, .8f);
+            rotation = System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitY, MathF.PI / 2);
+            Wait(1);
+            renderer.Show(hint);
+            var hook = All<GameObject>().Single(o => o.name == "HillCrew Hook");
+            Require(hook.transform.position == new Vector3(grip.X, grip.Y, grip.Z), "partner hook left the grip");
+            var tip = line.Path[12];
+            Require(line.enabled && line.positionCount == 13 && line.Path[0] == new Vector3(0, .3f, 0) &&
+                MathF.Abs(tip.x - grip.X + .102f) < .0001f && MathF.Abs(tip.y - grip.Y + .013f) < .0001f &&
+                MathF.Abs(tip.z - grip.Z) < .0001f, "partner line lost the moving swivel");
+        }
+        Act(ActionKind.Clip);
         bus.Emit(new WinchReadback(truck, 8, true, 3, 0, false, false));
-        renderer.Hide(7);
+        renderer.Hide(player);
         pose = pose with { Carrying = false };
         Wait(20);
         Require(!line.enabled && All<LineRenderer>().Length == 0 && All<MeshRenderer>().Length == 6, "handoff");
-        bus.Emit(new Intent(ActionKind.ReelIn, truck, Cable: 8));
+        Act(ActionKind.ReelIn, 8);
         Wait(10);
         Require(Key("In").z == .004f && Key("Out").z == 0, "IN");
-        bus.Emit(new Intent(ActionKind.PayOut, truck, Cable: 8));
+        Act(ActionKind.PayOut, 8);
         Wait(12);
         Require(Key("Out").z == .004f && Key("In").z == 0, "OUT");
-        bus.Emit(new Intent(ActionKind.Detach, truck, Cable: 8));
+        Act(ActionKind.Detach, 8);
         Wait(10);
         Require(Key("Trigger").z == -.004f && Key("Latch").z == .004f && Key("Out").z == 0,
             "release paddle pinched between thumb and index");
+        if (partner)
+        {
+            bus.Emit(new WinchReadback(truck, 0, false, 0, 0, false, false));
+            Wait(30);
+            Require(All<MeshRenderer>().Length == 0, "partner remote did not stow");
+        }
         renderer.Clear();
         bus.Emit(new Reset(3, "travel"));
         Require(UnityEngine.Object.Alive.Count == 0, "reset leaked a Unity object");
-        Console.WriteLine($"PASS {checks} equipment checks at 30, 60 and 120 fps and projected mesh lifecycle");
     }
 }
