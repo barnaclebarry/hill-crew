@@ -33,6 +33,7 @@ param(
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
     [Parameter(ParameterSetName='Tow',Mandatory)][switch]$Tow,
     [Parameter(ParameterSetName='Tow')][switch]$Baseline,
+    [Parameter(ParameterSetName='Tow')][switch]$Hand,
     [Parameter(ParameterSetName='Traverse',Mandatory)][switch]$Traverse,
     [Parameter(ParameterSetName='Traverse')][ValidateSet(50,65,250,1000)][int]$DistanceM=50,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
@@ -49,6 +50,8 @@ param(
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
 )
 $ErrorActionPreference='Stop'
+if ($Hand -and $Baseline) { throw 'Select either a seated baseline or a physical carry.' }
+$towRoute=if($Baseline){'Baseline'}elseif($Hand){'Hand'}else{'Walker'}
 if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
     throw 'Use -InvalidGround with -Stock or -Rescue -Until Portable.'
 }
@@ -68,7 +71,7 @@ if ($Exercise -or $Rescue -or $scriptedControls) { . "$PSScriptRoot/Proof/Rescue
 if ($scriptedControls) { . "$PSScriptRoot/Proof/Controls.ps1" }
 if ($Tow) { . "$PSScriptRoot/Proof/TowTrial.ps1" }
 if ($Traverse) { . "$PSScriptRoot/Proof/TraverseTrial.ps1" }
-if ($DirectUse) {
+if ($DirectUse -or $Tow) {
     . "$PSScriptRoot/Proof/ViewTrial.ps1"
     . "$PSScriptRoot/Proof/CarryUse.ps1"
 }
@@ -163,7 +166,7 @@ try {
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
-        if ($Tow) { [IO.File]::WriteAllText("$run/tow.txt",$(if ($Baseline){'Baseline'}else{'Walker'})) }
+        if ($Tow) { [IO.File]::WriteAllText("$run/tow.txt",$towRoute) }
         if ($Traverse) { [IO.File]::WriteAllText("$run/traverse",$Driver) }
         [IO.File]::WriteAllText("$run/watch",'active')
         [IO.File]::WriteAllText("$run/revision.txt",$sha)
@@ -193,9 +196,9 @@ try {
             if ($ProgressState) { $ProgressState.Ready=$true }
             if ($Tow) {
                 Write-FieldProgress "Testing vehicle attachment with $Driver as source" 100
-                $result.tow=Invoke-TowTrial $run $Driver -Baseline:$Baseline
+                $result.tow=Invoke-TowTrial $run $Driver -Baseline:$Baseline -Hand:$Hand
                 if ($result.tow.status -cne 'PASS' -or !$result.tow.release -or
-                    $result.tow.driver -cne $Driver -or $result.tow.route -cne $(if ($Baseline){'Baseline'}else{'Walker'}) -or
+                    $result.tow.driver -cne $Driver -or $result.tow.route -cne $towRoute -or
                     !$result.tow.source -or !$result.tow.destination -or $result.tow.source -eq $result.tow.destination) {
                     throw 'Missing or mismatched vehicle attachment observations.'
                 }

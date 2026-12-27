@@ -24,10 +24,10 @@ public sealed partial class GameSession
         if (Scripted) Painted.Add(new Paint(point,style,textured,screen));
     }
 
-    private void ClearRings()
+    private void ClearRings(bool keepPaint = false)
     {
         worldRings.Clear();
-        Painted.Clear();
+        if (!keepPaint) Painted.Clear();
         ringScan.Clear();
         refreshRings=0;
     }
@@ -52,7 +52,7 @@ public sealed partial class GameSession
     {
         if (!ShowCrosshair || Picker.Open || hooks.Awaiting || !feet.HasValue)
         {
-            ClearRings();
+            ClearRings(keepPaint:Picker.Open && ShowCrosshair);
             return;
         }
         if (last < refreshRings && showingDestinations==hooks.Carrying) return;
