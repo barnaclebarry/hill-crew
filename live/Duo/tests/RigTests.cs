@@ -43,7 +43,8 @@ internal static class RigTests
             rig.Move(0);
             var line = HookPoints.Preview(new(rider, anchor.World), socket, rig.Anchors(rider, socket));
             observer.Show(line);
-            Check(line.CanClip && observer.Visible && GameObject.All.Count(o => !o.Dead) == 2, "carried line and marker");
+            Check(line.CanClip && observer.Visible && GameObject.All.Count(o => !o.Dead) == 1 &&
+                GameObject.All.Any(o => !o.Dead && o.Name.Contains("carried line")), "one carried line without a duplicate marker");
             observer.Hide(rider);
             Check(!observer.Visible && GameObject.All.All(o => o.Dead), "hide");
             observer.Show(line);

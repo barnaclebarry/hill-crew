@@ -7,17 +7,22 @@ also start the signed-in pair with disposable slot 5 on a reviewed Windows PC.
 with both driving assignments, one disposable session at a time.
 -RunControls includes the cabin run, both E and Q seat assignments, and
 both walkers operating their own winch at an equipped portable anchor.
+-RunRecovery adds both driving assignments for carried E and ranged Q towing
+and a marked round trip with the second truck moving while the walker waits.
+Set -DistanceM to 65, 250 or 1000 for both sides of the operator radius.
 .EXAMPLE
 ./tools/Test-Candidate.ps1 -RunLab -Json
 #>
 [CmdletBinding()]
-param([switch]$RunLab,[switch]$SinglePlayer,[switch]$RunField,[switch]$RunRescue,[switch]$RunControls,[switch]$Json)
-if ($RunRescue -or $RunControls) { $RunField = $true }
+param([switch]$RunLab,[switch]$SinglePlayer,[switch]$RunField,[switch]$RunRescue,[switch]$RunControls,
+      [switch]$RunRecovery,[ValidateSet(50,65,250,1000)][int]$DistanceM=65,[switch]$Json)
+if ($RunRescue -or $RunControls -or $RunRecovery) { $RunField = $true }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Parallel/Runner.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Candidate.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Controls.ps1')
+. (Join-Path $PSScriptRoot 'Parallel/Recovery.ps1')
 . (Join-Path $root 'live/Lab/Support.ps1')
 
 function Get-CandidateRevision {
@@ -190,6 +195,30 @@ try {
         $result | Add-Member -NotePropertyName rescues -NotePropertyValue $matrix
         $result.stockCable='PASS'
     }
+    if ($RunRecovery) {
+        $measures=[ordered]@{}
+        foreach ($route in 'TowQ','TowE','Traverse') {
+            foreach ($driver in 'Host','Guest') {
+                $name="$route-$driver"
+                $phase="$name changed checkout or failed the signed-in check"
+                $log=Join-Path $dir "$name.log"
+                if ((Get-CandidateRevision) -cne $revision) { throw $phase }
+                $argsForRun=if ($route -eq 'Traverse') { @{Traverse=$true; DistanceM=$DistanceM} }
+                    else { @{Tow=$true; Hand=$route -eq 'TowE'} }
+                try { & "$root/live/Local/Start.ps1" -Driver $driver @argsForRun *> $log }
+                catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
+                if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
+                $phase="$name incomplete recovery evidence"
+                $field=$rows[0] | ConvertFrom-Json
+                $measures[$name]=if ($route -eq 'Traverse') {
+                    Get-CrewTraversalProof $field $revision $hash $driver $DistanceM
+                } else { Get-CrewTowProof $field $revision $hash $driver ($route -eq 'TowE') }
+            }
+        }
+        $result | Add-Member -NotePropertyName recovery -NotePropertyValue $measures
+        $result.stockCable='PASS'
+    }
     $elapsed = [math]::Round($timer.Elapsed.TotalSeconds,1)
     $result | Add-Member -NotePropertyName elapsedSeconds -NotePropertyValue $elapsed
     $result | Add-Member -NotePropertyName matchesRecordedPlugin -NotePropertyValue $build.recorded.samePlugin
@@ -199,6 +228,7 @@ try {
         if ($RunField) { $label+=" | Emerald Lake PASS in $($result.fieldSeconds)s" }
         if ($RunControls) { $label+=' | Controls and sightlines PASS in both roles' }
         if ($RunRescue) { $label+=' | Tree and portable recoveries PASS in both roles' }
+        if ($RunRecovery) { $label+=" | E and Q tow and $DistanceM m round trip PASS in both roles" }
         "PASS $($revision.Substring(0,10)) in ${elapsed}s | CI $($result.offline) | same DLL | Boot $($result.boot) Engine $($result.engine) | $label | stock cable $($result.stockCable) | online UNRUN"
     }
 } catch {
