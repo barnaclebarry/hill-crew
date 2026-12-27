@@ -291,6 +291,45 @@ foreach ($row in @(
 }
 Write-Output 'PASS four measured bends preserve pedal choice and release excess steering.'
 
+# Relative samples from the short re-acceleration before an outside bend.
+# Keep the same steering in either direction. Only an existing coast may
+# carry through the peak, and the 3.8 m/s floor must hand back throttle.
+foreach ($sign in 1,-1) {
+    $arc=$bend.Clone()
+    $arc.truckGuide=@(0)*39
+    foreach ($k in 13..19) { $arc.truckGuide[$k]=$sign*.56*($k-12) }
+    $arc.truckGuide[20]=$sign*3.92
+    $arc.truckGuide[21]=$sign*3.36
+    $arc.truckGuide[22]=$sign*2.8
+    $rolling=$false
+    $turn=if ($sign -gt 0) { 'right' } else { 'left' }
+    $roll=if ($sign -gt 0) { 'rollRight' } else { 'rollLeft' }
+    foreach ($sample in @(
+        @(-24.206,1.101,4.411,29.523,-.149,'coast','coast'),
+        @(-23.802,1.301,4.279,27.736,-.245,'ahead','coast'),
+        @(-23.401,1.485,4.185,26.225,-.257,$turn,$roll),
+        @(-23.094,1.627,4.133,25.827,-.144,'ahead','coast')
+    )) {
+        $z,$x,$speed,$yaw,$rate,$raw,$expected=$sample
+        $r=$sign*$yaw*[math]::PI/180
+        $car=@{x=$x*$sign;y=0;z=$z;speed=$speed;throttle=0;steering=0
+            stock=@{facing=@{x=[math]::Sin($r);y=0;z=[math]::Cos($r)}}}
+        $normal=Get-ClimbDriveSample $arc $car $car ($sign*$rate)
+        $step=Get-ClimbDriveSample $arc $car $car ($sign*$rate) -Rolling $rolling
+        if ($normal.command -cne $raw -or $step.command -cne $expected -or $step.entered -or $step.stopped) {
+            throw "Unexpected bend input at $z m ($sign): $($normal.command) / $($step.command)."
+        }
+        $rolling=$step.command -cin 'coast','rollLeft','rollRight'
+    }
+    foreach ($test in @(@(-23.10,3.8),@(-22.15,4.2),@(-5.0,3.0))) {
+        $car.z,$car.speed=$test
+        if ((Get-ClimbDriveSample $arc $car -Rolling $true).command -cin 'coast','rollLeft','rollRight') {
+            throw 'Held coast below speed floor, past the shoulder or on approach.'
+        }
+    }
+}
+Write-Output 'PASS mirrored guide peaks, low-speed restart and unrestricted bank approach.'
+
 # At the first real approach obstruction, the truck was within 21 cm of
 # the line with full throttle and zero speed, but 22 m short of the bank.
 $blocked=$truck.Clone()

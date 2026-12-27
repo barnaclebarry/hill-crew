@@ -318,7 +318,7 @@ function Get-ClimbAxle($Course,$Car,$Sample) {
         matched=($touch -and $along -ge 0 -and $along -lt $distance -and [math]::Abs($cross) -lt 1.35)}
 }
 
-function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0,$Axle=$null) {
+function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0,$Axle=$null,[bool]$Rolling=$false) {
     $a=$Course.axis
     $f=$Car.stock.facing
     if (!(Test-RescuePoint $Course.start) -or !(Test-RescuePoint $Course.top) -or
@@ -366,6 +366,16 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0,$A
         [math]::Abs($turn) -lt (.09+.35*[math]::Abs($YawRate))) { $turn=0 }
     $onLine=$Axle -and $Axle.matched
     $coast=$Car.speed -gt $limit -and ($guided -or $approach -or $along -lt -4)
+    # The guided lookahead can reach the outside of a bend just as speed
+    # falls below 4.3 m/s. Hold a coast through the first peak waypoint
+    # instead of adding a short throttle burst. Steering stays independent.
+    if ($Rolling -and $guided -and $along -lt -6 -and $Car.speed -gt 3.8) {
+        $peak=[int][math]::Round($index)
+        $g=$Course.truckGuide
+        if ($peak -gt 0 -and $peak+1 -lt $g.Count -and
+            [math]::Abs($g[$peak]) -gt [math]::Abs($g[$peak-1]) -and
+            [math]::Abs($g[$peak]) -ge [math]::Abs($g[$peak+1])) { $coast=$true }
+    }
     $straight=$along -gt -1.55 -and $side -lt 1.15 -and $heading -gt .98 -and [math]::Abs($YawRate) -lt .6
     $command=if ($straight) { 'ahead' }
         elseif ($turn -gt .09) { if ($coast) {'rollRight'} else {'right'} }
@@ -431,6 +441,7 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
     $path="$Dir/$role.traverse.drive"
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $since=$last=$rate=$early=0
+    $rolling=$false
     $previous=$null
     $entered=$false
     $lastContact=0
@@ -463,7 +474,7 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
                 $previous=$face
             }
             $axle=Get-ClimbAxle $Course $car[0] $v.traversal
-            $step=Get-ClimbDriveSample $Course $car[0] $remote $rate $axle
+            $step=Get-ClimbDriveSample $Course $car[0] $remote $rate $axle $rolling
             if ($step.crossed) {
                 $Report.truckClimb='CRESTED'
                 throw 'The comparison truck also crested this slope.'
@@ -472,6 +483,7 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
                 throw 'The comparison truck missed the observed slope.'
             }
             if ($v.atMs -gt $last) {
+                $rolling=$step.command -cin 'coast','rollLeft','rollRight'
                 $step.atMs=$v.atMs
                 Add-TraverseLog "$Dir/climb-drive.ndjson" ($step|ConvertTo-Json -Compress)
                 if ($step.entered) { $entered=$true }
