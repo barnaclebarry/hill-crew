@@ -115,6 +115,20 @@ internal static partial class Spec
             Check(view.Yaw == yaw && view.Distance == distance && !view.FirstPerson && !view.Grab,
                 "Blur blocks toggles, held drags and wheel jumps");
             view.Read(Play, default);
+            var picking = Play with { Picking = true };
+            view.Read(picking, stale);
+            view.Read(picking, stale);
+            view.Read(Play, stale with { Wheel = 0 });
+            view.Read(Play, stale with { Wheel = 0 });
+            Check(!view.Grab && view.Yaw == yaw && view.Distance == distance,
+                "Point picker owns left and wheel, including the confirming press");
+            var right = turn with { Right = true, Wheel = 120 };
+            view.Read(picking, right);
+            view.Read(picking, right);
+            Check(view.Heading.Steer && view.Yaw > yaw && view.Distance == distance,
+                "Right look remains available while the picker owns zoom");
+            yaw = view.Yaw;
+            view.Read(Play, default);
             for (int f = 0; f < rate * 5; f++)
             {
                 eye = (f / rate) switch
@@ -135,6 +149,8 @@ internal static partial class Spec
             float error = MathF.Abs(V.Distance(pivot, next.Position) - distance);
             Check(error < .002f, "Recover zoom without overshooting");
             view.Read(Play with { Toggle = true }, default);
+            view.Read(picking, turn);
+            Check(view.Yaw > yaw, "Picker in first person keeps mouse aim");
             view.Read(Play, new(0, 10000, 0, false, false));
             Check(view.Pitch == -82, "Eye pitch cannot invert");
             view.Exit(-61);

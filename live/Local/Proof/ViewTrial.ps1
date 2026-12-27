@@ -1,0 +1,211 @@
+#Requires -Version 7.2
+# Dot-source from the protected Controls runner. Test-ViewTrace can also replay a
+# private trace offline. A trace pass alone never claims that a game was launched.
+function Get-ViewDelta([double]$A,[double]$B) {
+    [Math]::Abs([Math]::IEEERemainder($A - $B,360))
+}
+
+function Test-ViewTrace {
+    param(
+        [Parameter(Mandatory)][string]$Trace,
+        [Parameter(Mandatory)][ValidateSet('Driver','Eye','Follow','Walking','Forward','Side','Ground','Return','Aim')][string]$Step,
+        [ValidateSet('Parked','Slope','Wall')][string]$Scene='Parked'
+    )
+    $rows=@([IO.File]::ReadLines($Trace) | ForEach-Object { ConvertFrom-Json -InputObject $_ -ErrorAction Stop })
+    if ($rows.Count -lt 4) { throw "Too few rendered samples for $Step." }
+    $first=$rows[0]
+    $last=$rows[-1]
+    $walking=$Step -in 'Walking','Eye','Follow','Aim'
+    $duration=$last.ms - $first.ms
+    if ($duration -lt $(if ($Step -eq 'Walking'){5000}else{750})) { throw "Short capture for $Step." }
+    $prior=-1
+    $ms=-1
+    $maxYaw=0.0
+    $move=0.0
+    $held=0
+    $obstructed=$false
+    $buttons=@{}
+    foreach ($r in $rows) {
+        foreach ($n in 'frame','ms','truck','generation','seat','lookYaw','lookPitch','bodyYaw','worldYaw',
+            'yaw','pitch','roll','eyeM','near','fov','speed','steering','slope','dx','dy','aimError') {
+            if ($r.$n -isnot [ValueType] -or $r.$n -is [bool] -or ![double]::IsFinite($r.$n)) {
+                throw "Invalid $n at $Step frame $($r.frame)."
+            }
+        }
+        foreach ($point in $r.lens,$r.anchor,$r.ground) {
+            foreach ($axis in 'x','y','z') {
+                if ($point.$axis -isnot [ValueType] -or $point.$axis -is [bool] -or ![double]::IsFinite($point.$axis)) {
+                    throw "Invalid point at $Step frame $($r.frame)."
+                }
+            }
+        }
+        foreach ($flag in 'hood','first','clear','groundHit','wall','w','a','s','d') {
+            if ($r.$flag -isnot [bool]) { throw "Missing $flag at $Step frame $($r.frame)." }
+        }
+        if ($r.frame -le $prior -or $r.ms -lt $ms -or $r.truck -le 0 -or $r.generation -le 0 -or
+            $r.truck -ne $first.truck -or $r.generation -ne $first.generation -or
+            $r.mode -cne $first.mode -or $r.seat -ne $first.seat -or !$r.clear) {
+            throw "Timeline, occupied truck or camera clearance changed at $Step frame $($r.frame)."
+        }
+        $prior=$r.frame
+        $ms=$r.ms
+        if ($walking) {
+            if ($r.mode -cne 'Walking' -or $r.seat -ne -1 -or
+                ($Step -in 'Eye','Aim' -and !$r.first) -or ($Step -eq 'Follow' -and $r.first) -or
+                $r.first -ne $first.first -or [math]::Abs($r.roll) -gt 1 -or
+                (Get-ViewDelta $r.lookYaw $r.worldYaw) -gt 1 -or [math]::Abs($r.fov-68) -gt 1 -or
+                ($r.first -and $r.eyeM -gt .04) -or
+                ($Step -ne 'Aim' -and ([math]::Abs($r.dx)+[math]::Abs($r.dy)) -gt .1) -or
+                ($Step -eq 'Aim' -and $r.ms -ge ($last.ms-450) -and ($r.aimError -gt .5 -or $r.aimError -lt 0))) {
+                throw "Incorrect walker pose or unexpected look at $Step frame $($r.frame)."
+            }
+            $maxYaw=[Math]::Max($maxYaw,(Get-ViewDelta $r.worldYaw $first.worldYaw))
+            $move=[Math]::Max($move,[Math]::Sqrt([Math]::Pow($r.lens.x-$first.lens.x,2)+[Math]::Pow($r.lens.z-$first.lens.z,2)))
+            foreach ($key in 'w','s','a','d') { if ($r.$key) { $buttons[$key]=$true } }
+            continue
+        }
+        $driver=$r.seat -eq 0 -and $r.mode -ceq 'Driving'
+        $rider=$r.seat -eq 1 -and $r.mode -ceq 'Riding'
+        $expected=if ($driver) { 'Hood' } else { 'Orbit' }
+        if ((!$driver -and !$rider) -or ($Step -eq 'Driver' -and !$driver) -or !$r.hood -or
+            $r.selected -cne $expected -or $r.live -cne $expected -or [Math]::Abs($r.steering) -gt .025) {
+            throw "Incorrect mount, native view or unexpected steering at $Step frame $($r.frame)."
+        }
+        if ($Step -ne 'Forward' -and $r.ms -lt ($last.ms-450)) { continue }
+        $held++
+        $side=if ($driver){-1}else{1}
+        $wall=$Scene -eq 'Wall' -and $r.wall
+        $obstructed=$obstructed -or $wall
+        if ($Step -in 'Driver','Forward','Return') {
+            $errorM=[Math]::Sqrt([Math]::Pow($r.lens.x-$r.anchor.x,2)+[Math]::Pow($r.lens.y-$r.anchor.y,2)+
+                [Math]::Pow($r.lens.z-$r.anchor.z,2))
+            if ($errorM -gt .3 -or [math]::Abs($r.yaw) -gt 8 -or [math]::Abs($r.pitch) -gt 18) {
+                throw "Forward hood did not settle at $Step frame $($r.frame)."
+            }
+            continue
+        }
+        if ($Scene -eq 'Parked' -and $r.speed -gt .15) { throw 'Truck moved during parked inspection.' }
+        if ($Scene -eq 'Slope' -and ($r.speed -lt .08 -or $r.speed -gt 2.5 -or $r.slope -lt 3)) {
+            throw 'Slope trial needs a measured incline and slow motion.'
+        }
+        if ((Get-ViewDelta $r.yaw $r.lookYaw) -gt 3 -or [math]::Abs($r.pitch-$r.lookPitch) -gt 3 -or
+            (!$wall -and $side*$r.lens.x -lt .75) -or ($wall -and $side*$r.lens.x -lt -.05)) {
+            throw "Side or rendered heading mismatch at $Step frame $($r.frame)."
+        }
+        if ($Step -eq 'Side' -and ($side*$r.yaw -lt 158 -or [math]::Abs($r.pitch) -gt 12)) {
+            throw "View does not extend along the occupied side at frame $($r.frame)."
+        }
+        if ($Step -eq 'Ground' -and ($side*$r.yaw -lt 115 -or $r.pitch -lt 79 -or
+            (!$wall -and (!$r.groundHit -or $side*$r.ground.x -lt .75 -or
+            [Math]::Abs($r.ground.z-$r.lens.z) -gt .75)))) {
+            throw "Ground beside the occupied door not confirmed at frame $($r.frame)."
+        }
+    }
+    if (!$walking -and $held -lt 3) { throw 'Insufficient settled frames.' }
+    if ($walking -and (($Step -ne 'Aim' -and $maxYaw -gt 2) -or ($Step -eq 'Follow' -and $last.eyeM -lt .7) -or
+        ($Step -eq 'Walking' -and ($buttons.Count -ne 4 -or $move -lt .35)))) {
+        throw "Walker drift, follow distance or movement coverage failed for $Step."
+    }
+    [pscustomobject]@{
+        step=$Step; scene=$Scene; frames=$rows.Count; durationMs=$duration; firstMs=$first.ms; lastMs=$last.ms
+        mode=$last.mode; truck=$last.truck; generation=$last.generation; seat=$last.seat; yaw=$last.yaw
+        pitch=$last.pitch; maxYawDrift=$maxYaw; travel=$move; ground=$last.groundHit; obstruction=$obstructed
+        aimError=$last.aimError; trace=[IO.Path]::GetFileName($Trace)
+    }
+}
+
+function Start-ViewCheck {
+    param(
+        [Parameter(Mandatory)][string]$Run,
+        [Parameter(Mandatory)][ValidateSet('Host','Guest')][string]$Role,
+        [Parameter(Mandatory)][ValidateSet('Driver','Eye','Follow','Walking','Forward','Side','Ground','Return','Aim')][string]$Step,
+        [ValidateSet('Parked','Slope','Wall')][string]$Scene='Parked',
+        [double[]]$World
+    )
+    if ([IO.File]::ReadAllText("$Run/mode.txt").Trim() -cne 'Controls' -or
+        ![IO.File]::Exists("$Run/live") -or ![IO.File]::Exists("$Run/watch") -or
+        [IO.File]::Exists("$Run/stop")) { throw 'A supervised Controls pair is required.' }
+    $token=[guid]::NewGuid().ToString('N')
+    $prefix="$Run/$Role.view.$token"
+    $command="$Step $token"
+    if ($Step -eq 'Aim') {
+        if (!$World -or $World.Count -ne 3) { throw 'Aim requires exactly one world point.' }
+        foreach ($value in $World) {
+            if (![double]::IsFinite($value) -or [math]::Abs($value) -gt 1000000) { throw 'Invalid world point.' }
+            $command+=' '+$value.ToString('R',[cultureinfo]::InvariantCulture)
+        }
+    }
+    [IO.File]::WriteAllText("$prefix.pending",$command)
+    [IO.File]::Move("$prefix.pending","$Run/$Role.view")
+    [pscustomobject]@{run=$Run;role=$Role;step=$Step;scene=$Scene;file=$prefix}
+}
+
+function Finish-ViewCheck {
+    param([Parameter(Mandatory)]$Request)
+    $file=$Request.file
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while ($clock.Elapsed.TotalSeconds -lt 16) {
+        if ([IO.File]::Exists("$($Request.run)/stop")) { throw 'View exercise stopped.' }
+        [IO.File]::SetLastWriteTimeUtc("$($Request.run)/watch",[DateTime]::UtcNow)
+        if ([IO.File]::Exists("$file.done")) {
+            try { $result=[IO.File]::ReadAllText("$file.done").Trim() }
+            catch [IO.IOException] { Start-Sleep -Milliseconds 110; continue }
+            if ($result -and $result -cne 'captured') { throw "View $($Request.role) $($Request.step) failed ($result)." }
+            if ($result -and [IO.File]::Exists("$file.png")) {
+                try { $bytes=[IO.File]::ReadAllBytes("$file.png") }
+                catch [IO.IOException] { Start-Sleep -Milliseconds 110; continue }
+                if ($bytes.Length -gt 1024 -and [Convert]::ToHexString($bytes,0,8) -ceq '89504E470D0A1A0A' -and
+                    [Convert]::ToHexString($bytes,$bytes.Length-8,8) -ceq '49454E44AE426082') {
+                    $check=Test-ViewTrace -Trace "$file.ndjson" -Step $Request.step -Scene $Request.scene
+                    $check | Add-Member -NotePropertyName picture -NotePropertyValue ([IO.Path]::GetFileName("$file.png"))
+                    $check | Add-Member -NotePropertyName role -NotePropertyValue $Request.role
+                    return $check
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 110
+    }
+    throw "Missing complete rendered frame for $($Request.role) $($Request.step)."
+}
+
+function Invoke-ViewCheck {
+    param([string]$Run,[string]$Role,[string]$Step,[string]$Scene='Parked')
+    Finish-ViewCheck -Request (Start-ViewCheck @PSBoundParameters)
+}
+
+function Invoke-ViewAim {
+    param([string]$Run,[string]$Role,[double[]]$World)
+    Finish-ViewCheck -Request (Start-ViewCheck -Run $Run -Role $Role -Step Aim -World $World)
+}
+
+# The coordinator supplies an already boarded pair and the named terrain.
+# While one player aims down, require an overlapping forward-facing trace from
+# the other process on the same simulation truck, then reverse their roles.
+function Invoke-ViewTrial {
+    param(
+        [Parameter(Mandatory)][string]$Run,
+        [ValidateSet('Parked','Slope','Wall')][string]$Scene='Parked',
+        [ValidateSet('Host','Guest')][string]$Driver='Host'
+    )
+    $rider=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
+    $proof=@()
+    foreach ($role in $Driver,$rider) {
+        $peer=if ($role -eq $Driver) { $rider } else { $Driver }
+        $side=Invoke-ViewCheck $Run $role Side $Scene
+        $active=Start-ViewCheck $Run $role Ground $Scene
+        $passive=Start-ViewCheck $Run $peer Forward $Scene
+        $ground=Finish-ViewCheck $active
+        $forward=Finish-ViewCheck $passive
+        $back=Invoke-ViewCheck $Run $role Return $Scene
+        if (($role -eq $Driver) -ne ($ground.seat -eq 0) -or $ground.seat -eq $forward.seat -or
+            $ground.seat -ne $side.seat -or $ground.seat -ne $back.seat -or
+            [math]::Min($ground.lastMs,$forward.lastMs) - [math]::Max(($ground.lastMs-450),$forward.firstMs) -lt 200) {
+            throw 'Missing simultaneous side inspection and independent forward view.'
+        }
+        $proof+=$side,$ground,$forward,$back
+    }
+    if (@($proof.truck | Sort-Object -Unique).Count -ne 1 -or
+        @($proof.generation | Sort-Object -Unique).Count -ne 1) { throw 'The pair did not observe the same truck.' }
+    if ($Scene -eq 'Wall' -and !($proof | Where-Object obstruction)) { throw 'No nearby wall was observed.' }
+    [pscustomobject]@{scene=$Scene;driver=$Driver;checks=$proof}
+}

@@ -19,7 +19,7 @@ internal sealed class WalkingView
     // Keep mouse sensitivity independent of frame time and wheel notches independent of Windows units.
     internal const float DegreesPerPixel = .14f;
     private Vector3 pivot;
-    private bool fresh;
+    private bool fresh, picking, waitLeft;
     private float length;
     public float Distance { get; private set; } = 4.25f;
     public float Yaw { get; private set; }
@@ -33,7 +33,7 @@ internal sealed class WalkingView
         FirstPerson = true;
         Pitch = 0;
         Yaw = truckYaw;
-        fresh = Grab = false;
+        fresh = Grab = picking = waitLeft = false;
         Heading = new(Yaw, true, true);
     }
 
@@ -47,7 +47,11 @@ internal sealed class WalkingView
             length = 0;
         }
         bool previous = Grab;
-        Grab = available && (FirstPerson || (fresh && pointer.Pressed));
+        bool reserved = input.Picking || picking;
+        picking = input.Picking;
+        waitLeft = pointer.Left && (reserved || waitLeft);
+        bool drag = pointer.Right || (pointer.Left && !waitLeft);
+        Grab = available && (FirstPerson || (fresh && drag));
         if (available && fresh)
         {
             if (Grab && previous)
@@ -55,7 +59,7 @@ internal sealed class WalkingView
                 Yaw = MathF.IEEERemainder(Yaw + pointer.X * DegreesPerPixel, 360);
                 Pitch = Math.Clamp(Pitch - pointer.Y * DegreesPerPixel, -82, 85);
             }
-            if (!FirstPerson)
+            if (!FirstPerson && !reserved)
             {
                 float ticks = MathF.Abs(pointer.Wheel) > 10 ? pointer.Wheel / 120 : pointer.Wheel;
                 Distance = Math.Clamp(Distance - ticks * .55f, 1.25f, 9);

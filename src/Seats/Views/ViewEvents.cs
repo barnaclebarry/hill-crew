@@ -5,6 +5,7 @@ namespace HillCrew.Seats;
 public readonly record struct ViewInput(bool Focused, bool Ui, bool Toggle)
 {
     public bool AllowCursor { get; init; } = true;
+    public bool Picking { get; init; } = false;
 }
 public readonly record struct RenderView();
 public readonly record struct LocalView(float Yaw, bool FirstPerson, bool Steer);
