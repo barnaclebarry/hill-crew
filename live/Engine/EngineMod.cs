@@ -18,7 +18,7 @@ public interface IEngineCase : IDisposable
 public sealed class EngineMod : MelonMod
 {
     private Milestones log;
-    private IEngineCase people, rigging, winch, keyboard;
+    private IEngineCase people, rigging, winch, keyboard, views;
     private int frame;
     private bool ready, failed;
 
@@ -62,6 +62,7 @@ public sealed class EngineMod : MelonMod
                 rigging = new RiggingEngine();
                 winch = new WinchEngine();
                 keyboard = new KeyboardEngine();
+                views = new ViewEngine();
                 Report("engine-ready", true, "unity-update");
                 ready = true;
             }
@@ -69,8 +70,9 @@ public sealed class EngineMod : MelonMod
             Tick(ref winch);
             Tick(ref people);
             Tick(ref keyboard);
+            Tick(ref views);
             frame++;
-            if (people == null && rigging == null && winch == null && keyboard == null)
+            if (people == null && rigging == null && winch == null && keyboard == null && views == null)
             {
                 Report("engine-complete", !failed, "cases-finished");
                 Stop();
@@ -93,7 +95,9 @@ public sealed class EngineMod : MelonMod
         catch (Exception) { log?.Report("engine-error", false, "winch-dispose"); }
         try { keyboard?.Dispose(); }
         catch (Exception) { log?.Report("engine-error", false, "keyboard-dispose"); }
-        people = rigging = winch = keyboard = null;
+        try { views?.Dispose(); }
+        catch (Exception) { log?.Report("engine-error", false, "view-dispose"); }
+        people = rigging = winch = keyboard = views = null;
         log?.Dispose();
         log = null;
     }
