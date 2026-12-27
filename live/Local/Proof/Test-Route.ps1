@@ -262,6 +262,63 @@ try {
         }
         $plan.cable=15
         Assert-Route (Test-RescueClip $pair $plan) "$driver matching native endpoint"
+        # Replay the close front corner with only synthetic snapshots and
+        # fixed short key strokes. No real observer or keyboard is called.
+        & {
+            $sim=@{pair=($pair | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashtable);moves=0}
+            foreach ($v in $sim.pair.Values) {
+                $v.yaw=0
+                $car=Get-RescueCar $v $plan
+                $car.x=0; $car.throttle=0; $car.operation=@{id=0}
+                $car.stock.right=@{x=1;y=0;z=0}
+                $car.stock.facing=@{x=0;y=0;z=1}
+                $car.stock.pull=$car.stock.extend=$car.stock.release=$false
+                $car.cable.length=6; $car.stock.cable.motion='Still'
+                $person=Get-FieldPerson $v $plan.people[$walker]
+                $person.x=1.33; $person.z=2.36
+            }
+            function Wait-FieldFact($Dir,$Name,$Probe) {
+                if (!(& $Probe $sim.pair)) { throw "Synthetic observation rejected: $Name" }
+                return $sim.pair
+            }
+            function Send-FieldAction($Dir,$Role,$Action) {
+                if ($Role -cne $walker -or $Action -cne 'step-forward') { throw 'Unexpected clearance input' }
+                $sim.moves++
+                foreach ($v in $sim.pair.Values) {
+                    $v.atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+1000
+                    if (!$sim.blocked) { (Get-FieldPerson $v $plan.people[$walker]).z+=.44 }
+                }
+            }
+            $view=$sim.pair[$walker]
+            $person=Get-FieldPerson $view $plan.people[$walker]
+            $view.yaw=119
+            $near=Get-TreeClearance $view $plan
+            Assert-Route (!$near.clear -and $near.step -ceq 'step-left' -and $near.gap -lt .15) "$driver aimed tree clearance"
+            $view.yaw=0
+            $result=Move-ClearOfTreeCable $dir $plan
+            Assert-Route ($sim.moves -eq 2 -and (Test-CableHold $result $plan)) "$driver clipped walker steps clear before reel"
+            $null=Move-ClearOfTreeCable $dir $plan
+            Assert-Route ($sim.moves -eq 2) "$driver already clear stays still"
+            $person.x=5; $person.z=2.5
+            $opposite=Get-TreeClearance $view $plan
+            Assert-Route ($opposite.side -eq -1 -and $opposite.step -ceq 'step-back') "$driver opposite side stays off cable"
+            $peer=Get-FieldPerson $sim.pair[$driver] $plan.people[$walker]
+            $peer.x=5; $peer.z=2.95; $person.z=2.75
+            $failed=$false
+            try { $null=Move-ClearOfTreeCable $dir $plan } catch { $failed=$_.Exception.Message -like 'Walker crossed*' }
+            Assert-Route ($failed -and $sim.moves -eq 2) "$driver conflicting cable sides block movement"
+            $person.z=2.95; $sim.blocked=$true
+            $failed=$false
+            try { $null=Move-ClearOfTreeCable $dir $plan } catch { $failed=$_.Exception.Message -like 'Walker crossed*' }
+            Assert-Route ($failed -and $sim.moves -eq 3) "$driver blocked clearance cannot continue to reel"
+            $person.x=1.33; $person.z=2
+            $failed=$false
+            try { $null=Get-TreeClearance $view $plan } catch { $failed=$true }
+            Assert-Route $failed "$driver reject a step into the bumper"
+            $person.x=5; $person.z=2.95
+            (Get-RescueCar $view $plan).cable.id++
+            Assert-Route (!(Test-CableHold $sim.pair $plan)) "$driver reject changed cable during clearance"
+        }
         $plant=$plan.Clone()
         $plant.item=77
         $plant.home=$pair[$walker].current

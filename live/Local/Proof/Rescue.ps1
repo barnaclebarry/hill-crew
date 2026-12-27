@@ -135,6 +135,59 @@ function Save-RescueCheckpoint([string]$Dir,[string]$Stage,$Pair) {
     Write-Host "Observed $Stage in both games."
 }
 
+function Get-TreeClearance($View,$Plan) {
+    $car=Get-RescueCar $View $Plan
+    $person=Get-FieldPerson $View $Plan.people[$Plan.walker]
+    $socket=$car.stock.cable.socketLocal
+    $tree=$car.stock.cable.end
+    if ($Plan.anchor -or !(Test-RescuePoint $socket) -or $socket.z -lt 1 -or
+        !(Test-RescuePoint $tree) -or !(Test-RescuePoint $person)) { throw 'Missing front cable geometry.' }
+    # Reconstruct the live socket on the banked truck. Its local height also
+    # contributes to X/Z through the truck's up axis (forward cross right).
+    $f=$car.stock.facing
+    $r=$car.stock.right
+    $start=Get-RescueDoor $car $socket.x $socket.z
+    $start.x+=$socket.y*($f.y*$r.z-$f.z*$r.y)
+    $start.z+=$socket.y*($f.x*$r.y-$f.y*$r.x)
+    $length=Get-FieldDistanceM $start $tree
+    if ($length -lt 1) { throw 'No reliable front cable direction.' }
+    $nx=($start.z-$tree.z)/$length
+    $nz=($tree.x-$start.x)/$length
+    $gap=($person.x-$start.x)*$nx+($person.z-$start.z)*$nz
+    $side=[math]::Sign($gap)
+    $distance=Get-FieldDistanceM $person $car
+    $outward=$side*(($person.x-$car.x)*$nx+($person.z-$car.z)*$nz)
+    # The close cabin tree leaves the walker alongside the front corner.
+    # Stay on the same side of the line and never step back into that bumper.
+    if ([math]::Abs($gap) -lt .02 -or ($outward -lt 0 -and $distance -lt 3.75)) {
+        throw 'No clear step away from both the truck and the front cable.'
+    }
+    $goal=@{x=$person.x+$side*$nx;z=$person.z+$side*$nz}
+    return @{side=$side;gap=[math]::Abs($gap);clear=([math]::Abs($gap) -ge .8 -and $distance -ge 3.05)
+        step=(Get-RescueStep $person $goal $View.yaw)}
+}
+
+function Move-ClearOfTreeCable([string]$Dir,$Plan) {
+    $pair=Wait-FieldFact $Dir 'stationary front cable' { param($s) Test-CableHold $s $Plan }
+    $last=$null
+    for ($i=0; $i -le 3; $i++) {
+        $local=Get-TreeClearance $pair[$Plan.walker] $Plan
+        $remote=Get-TreeClearance $pair[$Plan.driver] $Plan
+        if ($local.side -ne $remote.side -or ($last -and
+            ($local.side -ne $last.side -or $local.gap -lt $last.gap+.08))) {
+            throw 'Walker crossed the cable, stalled or disagreed with the peer.'
+        }
+        if ($local.clear -and $remote.clear) { return $pair }
+        if ($i -eq 3) { throw 'Walker did not clear the truck and cable.' }
+        $last=$local
+        Send-FieldAction $Dir $Plan.walker $local.step
+        $released=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $pair=Wait-FieldFact $Dir 'both players clear after a short step' { param($s)
+            $s.Host.atMs -gt $released+250 -and $s.Guest.atMs -gt $released+250 -and (Test-CableHold $s $Plan)
+        }
+    }
+}
+
 function New-RescuePlan($Pair,$Driver,$Survey,[switch]$Portable) {
     $walker=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
     $world=$Survey[$Driver]
@@ -264,6 +317,11 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
             $summary.portable=$portable
         }
         if ($Until -eq 'Clip') { return $summary }
+        if (!$useTool) {
+            $stage='step clear of the front cable'
+            $cleared=Move-ClearOfTreeCable $Dir $plan
+            Save-RescueCheckpoint $Dir 'cleared' $cleared
+        }
         $stage='loaded winch'
         $summary.loadedWinch=Invoke-LoadedWinch $Dir $plan
         if ($FocusedWalker) { $summary.focusedWalker=$walker }
