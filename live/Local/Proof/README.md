@@ -31,6 +31,8 @@ The four sessions below make up the Controls portion of `./tools/Test-Candidate.
 
 `-Driver` names the player who stays seated. The other player walks. Full uses the seated driver's front winch and a tree. With `-Own -Portable`, the walker uses their own rear winch and places a portable anchor through the stock Tools interface. Each run must finish with both players back in their original trucks.
 
+The portable Q and Anchor trials first walk the operator behind the selected truck. The test projects a ground point behind its rear socket into the native placement camera, moves the game's bound Unity pointer and waits for a stable stock preview. The game evaluates the terrain, handles the inventory charge and creates the networked anchor. The test fails if the preview, object or endpoint disagrees. The pointer input and inventory selection are scripted, so a physical mouse still needs a separate playtest.
+
 | Trial | Required observations |
 | --- | --- |
 | `Walk` | Start in hood view, toggle the exterior view, then exit with E. Verify the walker's first-person view, walk, sprint, jump and landing. The other player must see the movement and jump. Switch to follow view and move in all four directions over at least five seconds with no mouse turn. Camera yaw drift must stay within 2 degrees. |

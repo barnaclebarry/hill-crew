@@ -57,7 +57,9 @@ For an older or development ZIP, copy the two mod files manually. The included i
 
 **Select a point.** Tap **Q**, choose the truck and hook, press **E**, then aim or cycle to a highlighted point and press **E**. The chooser uses the selected truck's native winch points and cable range. The point can be farther away than you can physically reach. Press **Q** or **X** to cancel. Wait for the cable length before using **R** or **T**.
 
-**Place a ground anchor.** Equip a portable anchor with an available charge. Hold **Q**, point right toward **Tools** or tap **D**, then release **Q**. Choose the item in the game's Tools menu. Use the game's placement preview and press **E** to confirm or use the game's cancel control. The game checks the terrain and consumes a charge on placement. You can connect to that point by hand or from the winch chooser. Reusing a point does not consume another charge.
+**Place a ground anchor.** Equip a portable anchor with an available charge. Stand where you can see clear ground and the intended hook. Hold **Q**, move the mouse right or tap **D** to highlight **Tools**, then release **Q**. Choose the anchor in the game's Tools menu. Move the mouse over the terrain. When the preview is valid, tap **E** once to place it or use the game's cancel control to back out. The game checks the terrain and spends one charge on placement.
+
+**Use that anchor.** Check for a clear line from the truck's hook to the anchor. A tree can block a point even inside winch range. Either carry the hook over or select the point with **Q**. Reusing the point costs no extra charge. Press **R** or **T** after leaving the menu. A key held through the preview won't start the winch.
 
 **While seated**, use **E** to exit when stopped and clear of obstacles. The driver's stock Q wheel, gears, brake and winch controls remain available. Hold **[** or **]** to operate a connected cable from the seat. Release to stop. **Ctrl+X** detaches.
 
