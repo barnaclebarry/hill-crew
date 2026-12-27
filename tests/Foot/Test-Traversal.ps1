@@ -21,7 +21,7 @@ function New-TraversalPair($Driver,[int]$Frame,[int]$Distance,[string]$Stage,[in
             x=0; y=0; z=$Distance; frame=$Frame; speed=5*[int]$moving; owner=$who; truck=123; goal=65
             right=0; ahead=[int]$moving; jump=$false; sprint=$moving; grounded=$true; floor=$true
             clear=$true; gap=.04; water=0; issue=''; phase='Grounded'; stage=$Stage; poseError=.005
-            turns=2; waits=0; lastWait=''; lastBlock='Water'; rejected=1; uphillM=0; maxSlope=0
+            turns=2; detours=0; waits=0; lastWait=''; lastBlock='Water'; rejected=1; uphillM=0; maxSlope=0
         }
         $pair[$role]=@{
             run='trace'; pid=288+$me; me=$me; tick=$Frame; atMs=4000+200*$Frame; mode=$mode; paused=$false
@@ -123,3 +123,19 @@ foreach ($case in 'OffLine','Rolling','Coasting','Distant','Crossed','Missed') {
     if ($obs.stopped -or $obs.crossed -ne ($case -eq 'Crossed')) { throw "Incorrect truck claim for $case." }
 }
 Write-Output 'PASS simulated same-slope truck comparison and six negative controls.'
+
+# A real 250 m attempt stopped at a broad obstacle after 235 m, with the
+# walker grounded and still visible. Never promote that to a distance pass.
+$origin=New-TraversalPair Host 0 1 Out
+$attempt=New-TraverseScore $origin Host 250
+$boundary=New-TraversalPair Host 234 235 Out
+$boundary.Guest.traversal.goal=250
+$boundary.Guest.traversal.lastBlock='Wall'
+$boundary.Guest.traversal.rejected=589
+$boundary.Guest.traversal.issue='NoProgress:Wall:'
+$boundary.Guest.traversal.stage='Blocked'
+Assert-TraversalRejection $attempt $boundary 'NoProgress'
+if ($attempt.report.lastBlock -cne 'Wall' -or $attempt.report.waits -ne 0 -or $attempt.report.status -ceq 'PASS') {
+    throw 'Obstacle was mistaken for a missing ground or a complete walk.'
+}
+Write-Output 'PASS grounded obstruction at 235 m fails a 250 m goal.'

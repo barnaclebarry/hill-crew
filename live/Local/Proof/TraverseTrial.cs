@@ -111,7 +111,7 @@ internal static class TraverseTrial
             ahead=(kb.wKey.isPressed ? 1 : 0)-(kb.sKey.isPressed ? 1 : 0),
             sprint=kb.leftShiftKey.isPressed, jump=kb.spaceKey.isPressed,
             goal=run.Goal, stage=run.Stage, issue=run.Issue, rejected=run.Rejected,
-            turns=run.Turns, uphillM=run.Uphill, maxSlope=run.MaxSlope,
+            turns=run.Turns, detours=run.Detours, uphillM=run.Uphill, maxSlope=run.MaxSlope,
             waits=run.Waits, lastBlock=run.LastBlock, lastWait=run.LastWait,
             course=run.Site?.Read(), braced=run.Braced, elevation=run.ClimbMetres
         };
@@ -332,7 +332,7 @@ internal static class TraverseTrial
         public readonly int Goal;
         public string Stage="Out", Issue="", LastBlock="", LastWait="";
         public bool Finished => Stage is "Blocked" or "Done";
-        public int Rejected, Turns, Waits;
+        public int Rejected, Turns, Waits, Detours;
         public float Uphill, MaxSlope;
         private readonly object keyboard;
         private readonly UnityKey[] keys;
@@ -346,6 +346,9 @@ internal static class TraverseTrial
         private long next, rest, checkedAt, progressAt, jumped;
         private int heading=-1, held, wanted, stuck;
         private float best;
+        private float flank,flankYaw,flankRange;
+        private long flankStart;
+        private Vec flankFrom;
         private bool waiting;
         private const int Forward=1, Right=2, Back=4, Left=8, Sprint=16, Jump=32;
         private static readonly int[] directions={Forward,Forward|Right,Right,Right|Back,Back,Back|Left,Left,Left|Forward};
@@ -521,6 +524,49 @@ internal static class TraverseTrial
             return false;
         }
 
+        // On the long cabin route the first wide rock face caused repeated
+        // short sidesteps and no net progress. Back out on one diagonal,
+        // traverse the face on the same side, then regain the outward line.
+        // Keep the distance clock running. A blocked path is still a failure.
+        private float Outward(Vec p,float yaw,float range,long now,IFootGround ground)
+        {
+            float radial=range<6 ? yaw*MathF.PI/180 : MathF.Atan2(p.X-home.X,p.Z-home.Z);
+            if (flank!=0)
+            {
+                float lateral=flank*((p.X-flankFrom.X)*MathF.Cos(flankYaw)-(p.Z-flankFrom.Z)*MathF.Sin(flankYaw));
+                if (lateral>22 || range>flankRange+5 || now-flankStart>8500) flank=0;
+                else
+                {
+                    float angle=lateral<2.8f && now-flankStart<1800 ? 130 : lateral<13 ? 90 : 46;
+                    return flankYaw+flank*angle*MathF.PI/180;
+                }
+            }
+            if (now-progressAt<1450) return radial;
+            float x=MathF.Cos(radial),z=-MathF.Sin(radial);
+            float right=Probe(ground,p,x,z,out _),left=Probe(ground,p,-x,-z,out _);
+            flank=right==left ? (Detours%2==0 ? 1 : -1) : right>left ? 1 : -1;
+            flankStart=now;
+            flankYaw=radial;
+            flankRange=range;
+            flankFrom=p;
+            Detours++;
+            return flankYaw+flank*130*MathF.PI/180;
+        }
+
+        private void Remember(Vec p)
+        {
+            if (Distance(trail[^1],p)<1.4f) return;
+            // Erase a backtrack through previously occupied ground. Avoid
+            // sending the return leg back into the rejected dead end.
+            for (int i=trail.Count-2;i>=Math.Max(0,trail.Count-12);i--)
+            {
+                if (Distance(trail[i],p)>.95f || MathF.Abs(trail[i].Y-p.Y)>.25f) continue;
+                trail.RemoveRange(i+1,trail.Count-i-1);
+                return;
+            }
+            trail.Add(p);
+        }
+
         public void Advance(Pose pose,float yaw,IFootGround ground,WalkerModule walker,VehicleBase truck,bool resume)
         {
             long now=Environment.TickCount64;
@@ -560,9 +606,13 @@ internal static class TraverseTrial
                 best=0;
                 next=0;
             }
-            if (Stage=="Out" && Distance(trail[^1],p)>1.6f) trail.Add(p);
+            if (Stage=="Out") Remember(p);
             if (Stage=="Home")
-                while (trail.Count>1 && Distance(trail[^1],p)<1.45f) trail.RemoveAt(trail.Count-1);
+                while (trail.Count>1 && Distance(trail[^1],p)<1.10f)
+                {
+                    trail.RemoveAt(trail.Count-1);
+                    progressAt=now;
+                }
             float progress=Stage=="Out" ? range : Goal+1-range;
             if (progress>best+.4f) { best=progress; progressAt=now; }
             if (now-progressAt>19000 || now-began>720000)
@@ -579,7 +629,7 @@ internal static class TraverseTrial
                 // Follow the cabin approach going out. Once clear, favour
                 // radial progress. Come back through measured breadcrumbs.
                 float aim=Stage=="Home" ? MathF.Atan2(trail[^1].X-p.X,trail[^1].Z-p.Z) :
-                    range<6 ? yaw*MathF.PI/180 : MathF.Atan2(p.X-home.X,p.Z-home.Z);
+                    Outward(p,yaw,range,now,ground);
                 float score=float.NegativeInfinity;
                 int choice=-1;
                 bool jump=false;
@@ -590,7 +640,8 @@ internal static class TraverseTrial
                     if (merit<score) continue;
                     float free=Probe(ground,p,MathF.Sin(angle),MathF.Cos(angle),out bool edge);
                     if (free<.4f) continue;
-                    merit-=1.65f*(1-free/probes[^1]);
+                    float reach=Stage=="Home" ? MathF.Min(probes[^1],Distance(trail[^1],p)) : probes[^1];
+                    merit-=2.65f*MathF.Max(0,1-free/reach);
                     if (merit<=score) continue;
                     score=merit;
                     choice=i;

@@ -15,7 +15,7 @@ function New-TraverseScore($Pair,[ValidateSet('Host','Guest')][string]$Driver,[i
         report=[ordered]@{
             status='UNRUN'; driver=$Driver; walker=$walker; targetM=$DistanceM
             furthestM=0.0; reachedM=0.0; homewardM=0.0; maxPeerGapM=0.0; peerVisible=$false
-            checks=0; turns=0; waits=0; lastWait=''; lastBlock=''; rejected=0
+            checks=0; turns=0; detours=0; waits=0; lastWait=''; lastBlock=''; rejected=0
             uphillM=0.0; maxSlope=0.0; mantle='UNRUN'; scramble='UNRUN'; truckClimb='UNRUN'
             stationary='UNRUN'; driveAwayM=0; motorBoundary='UNRUN'; milestones=@()
             returnReason='None'; seconds=0
@@ -59,7 +59,7 @@ function Add-TraverseSample($Score,$Pair) {
     if (!$t -or $t.owner -ne $start.me -or $t.goal -ne $r.targetM -or $t.truck -ne $Score.home.id -or
         !(Test-RescuePoint $t) -or $null -eq $t.poseError -or $t.poseError -gt .12 -or
         $t.frame -le 0 -or $t.speed -lt 0 -or $t.speed -gt 5.5) { throw 'No valid capsule and camera trace.' }
-    foreach ($name in 'turns','waits','lastWait','rejected','lastBlock','uphillM','maxSlope') { $r[$name]=$t[$name] }
+    foreach ($name in 'turns','detours','waits','lastWait','rejected','lastBlock','uphillM','maxSlope') { $r[$name]=$t[$name] }
     if ($t.stage -ceq 'Blocked' -or $t.issue) { throw "Traversal blocked, $($t.issue)." }
     if ($prev -and $prev.atMs -eq $v.atMs) { return }
     if ($prev) {
