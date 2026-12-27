@@ -37,6 +37,22 @@ internal static class HandsTrial
         Unity((Vec)Live.Get(Live.Get(rig, name), "World"));
     private static float Mm(Vector3 a, Vector3 b) => MathF.Round(Vector3.Distance(a, b) * 1000, 2);
 
+    // Measure the rendered polyline independently of the drape solver. Good
+    // endpoints and positive sag can coexist with a fold over the tailgate.
+    private static float RiseMm(LineRenderer line, int knots)
+    {
+        if (knots != 13) return -1;
+        float from = line.GetPosition(0).y, to = line.GetPosition(knots - 1).y, peak = 0;
+        for (int i = 1; i < knots - 1; i++)
+        {
+            float chord = from + (i / (knots - 1f)) * (to - from);
+            float height = line.GetPosition(i).y - chord;
+            if (!float.IsFinite(height)) return -1;
+            peak = MathF.Max(peak, height);
+        }
+        return 1000 * peak;
+    }
+
     private static bool Drawn(Renderer render, Camera camera) => render != null &&
         render.gameObject.activeInHierarchy && render.enabled &&
         (camera.cullingMask & (1 << render.gameObject.layer)) != 0 &&
@@ -97,6 +113,7 @@ internal static class HandsTrial
             var line = Live.Get(Live.Get(rope, "Line"), "Renderer") as LineRenderer;
             var drape = Live.Get(rope, "Drape");
             int knots = line != null && line.enabled ? line.positionCount : 0;
+            float riseMm = knots > 0 ? RiseMm(line, knots) : 0;
             if (partner)
             {
                 // Measure the observer's copy of the equipment independently.
@@ -112,7 +129,7 @@ internal static class HandsTrial
                 return new
                 {
                     frame = Time.frameCount, owner = player, shown, tool = hook ? "Hook" : remote ? "Remote" : "None",
-                    gripMm = Mm(grip.position, anchor), knots, lineDrawn = Drawn(line, camera),
+                    gripMm = Mm(grip.position, anchor), knots, riseMm, lineDrawn = Drawn(line, camera),
                     swivelMm = knots > 0 && hook ?
                         Mm(line.GetPosition(knots - 1), root.TransformPoint(0, -.013f, -.102f)) : -1,
                     truck = origin.NetworkId, generation = origin.Generation,
@@ -149,7 +166,7 @@ internal static class HandsTrial
                 contactOutMm = buttons ? Mm(thumb, pay.TransformPoint(.015f, .016f, -.021f)) : -1,
                 contactReleaseMm = buttons ? Mm(index, release.TransformPoint(.016f, .004f, .022f)) : -1,
                 contactLatchMm = buttons ? Mm(thumb, latch.TransformPoint(-.006f, -.014f, -.021f)) : -1,
-                loose = knots > 0, knots, lineDrawn = Drawn(line, camera),
+                loose = knots > 0, knots, riseMm, lineDrawn = Drawn(line, camera),
                 socketMm = knots > 0 && hint.HasValue && hint.Value.Hand.Player == player ?
                     Mm(line.GetPosition(0), Unity(hint.Value.Socket.World)) : -1,
                 swivelMm = knots > 0 && hook ?

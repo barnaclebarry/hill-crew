@@ -48,7 +48,7 @@ $rows = foreach ($i in 1..7) {
         1 {
             $h.tool='Hook'; $h.phase='Hook'; $h.raised=0; $h.keys=$false; $h.loose=$true
             $h.knots=13; $h.lineDrawn=$true; $h.attached=$false; $h.cable=0
-            $h.socketMm=.1; $h.swivelMm=.3; $h.sag=.25; $h.supports=2
+            $h.socketMm=.1; $h.swivelMm=.3; $h.riseMm=2; $h.sag=.25; $h.supports=2
         }
         2 { $h.phase='Drawing'; $h.raised=.63 }
         4 {
@@ -83,7 +83,8 @@ $result = Measure-HandsTrial @criteria
 if ($result.samples -ne 7 -or !$result.stowed -or !$result.drawing -or $result.squeezes -ne 1 -or $result.maxContactMm -ne .7) {
     throw 'Valid contact sequence rejected.'
 }
-foreach ($mutation in @(0,'swivelMm',15), @(1,'handMm',[double]::NaN), @(2,'visible',$false),
+foreach ($mutation in @(0,'swivelMm',15), @(0,'riseMm',2.01), @(0,'riseMm',-1),
+    @(0,'riseMm',[double]::NaN), @(0,'riseMm',$null), @(0,'riseMm','0'), @(1,'handMm',[double]::NaN), @(2,'visible',$false),
     @(3,'owner',8), @(3,'outMm',1), @(3,'motor','Out'), @(4,'frame',3), @(4,'loose',$true),
     @(4,'travelErrorMm',1), @(5,'contactReleaseMm',6), @(5,'contactLatchMm',6), @(5,'latchMm',1),
     @(5,'contactLatchMm',$null), @(6,'attached',$true)) {
@@ -96,7 +97,22 @@ foreach ($mutation in @(0,'swivelMm',15), @(1,'handMm',[double]::NaN), @(2,'visi
     finally { $sample.$key = $saved }
     if (!$blocked) { throw "Accepted an invalid $key." }
 }
-'PASS hand evidence scoring and 14 invalid traces'
+'PASS hand evidence scoring and 19 invalid traces'
+# A short pickup at the rear bumper folded over the vehicle, with both pins
+# correct and no excess downward sag. Keep checking it even out of frame.
+$fold=$rows[0] | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
+$fold.hands.onScreen=$false
+$fold.hands.riseMm=400
+$refused=$false
+try { $null=Measure-HandsTrial -Rows @($fold) } catch { $refused=$_.Exception.Message -like 'Invalid cable rise*' }
+if (!$refused) { throw 'Accepted a line above the tailgate with two good pins.' }
+$fold.hands.Remove('riseMm')
+$refused=$false
+try { $null=Measure-HandsTrial -Rows @($fold) } catch { $refused=$true }
+if (!$refused) { throw 'Missing rope shape was credited.' }
+$fold.hands.riseMm=0
+if ((Measure-HandsTrial -Rows @($fold)).peakRiseMm -ne 0) { throw 'Flat line failed.' }
+'PASS short upward fold, missing rise and settled pickup'
 $trace = Join-Path $root 'artifacts/HandsTraceFixture'
 $null = New-Item -ItemType Directory -Path $trace -Force
 $rows | ForEach-Object {
@@ -105,11 +121,12 @@ $rows | ForEach-Object {
 } | Set-Content -LiteralPath "$trace/Host.rescue.ndjson"
 $criteria.Rows = @(Read-HandsTrial -Dir $trace -Role Host -FromMs 100 -ToMs 700)
 $repeat = Measure-HandsTrial @criteria
-if ($repeat.samples -ne 7 -or $repeat.maxPinMm -ne .3) { throw 'Trace replay lost samples' }
+if ($repeat.samples -ne 7 -or $repeat.maxPinMm -ne .3 -or $repeat.peakRiseMm -ne 2) { throw 'Trace replay lost samples' }
 $refused=$false
 try { $null=Measure-HandsTrial @criteria -LegacyTrigger } catch { $refused=$true }
 if (!$refused) { throw 'New release evidence was downgraded to a legacy rear trigger.' }
 foreach ($entry in $criteria.Rows) {
+    $entry.hands.Remove('riseMm')
     $entry.hands.Remove('latchMm')
     $entry.hands.Remove('contactLatchMm')
 }

@@ -149,7 +149,7 @@ function Measure-HandsTrial {
             ($next.hands.inMm+$next.hands.outMm) -lt .05
     }
     $count = $hook = $draw = $neutral = $pull = $pay = $trigger = $gone = $inMotor = $outMotor = $stalled = 0
-    $worstRig = $worstButton = $worstLine = $maxSag = 0.0
+    $worstRig = $worstButton = $worstLine = $maxSag = $maxRise = 0.0
     $initial = $prior = $null
     $seatEdges = $keyEdges = $squeezes = $toolsEdges = 0
     for ($i=0; $i -lt $Rows.Count; ++$i) {
@@ -207,6 +207,14 @@ function Measure-HandsTrial {
             if (!$h.loose -or !$h.lineDrawn -or $h.knots -ne 13 -or $h.phase -cne 'Hook' -or
                 !(Test-HandsNumber $h.sag) -or $h.sag -lt 0 -or $h.sag -gt 1.2) {
                 throw "Missing hook or cable at $($h.frame)."
+            }
+            # Check every carried sample, even when the hook leaves the
+            # frame. The two endpoints alone cannot detect an upward loop.
+            if (!$LegacyTrigger) {
+                if (!(Test-HandsNumber $h.riseMm) -or $h.riseMm -lt 0 -or $h.riseMm -gt 2) {
+                    throw "Invalid cable rise at $($h.frame)."
+                }
+                $maxRise = [Math]::Max($maxRise,[double]$h.riseMm)
             }
             # The stock winch can attach before its owner's cable report reaches
             # the walker. Match this exact carried source, even during that gap.
@@ -293,6 +301,7 @@ function Measure-HandsTrial {
         stowed=$gone; reeling=$inMotor; payingOut=$outMotor; stalled=$stalled; peakSagM=[Math]::Round($maxSag,3)
         maxRigMm=$worstRig; maxContactMm=$worstButton; maxPinMm=$worstLine
     }
+    if (!$LegacyTrigger) { $result | Add-Member -NotePropertyName peakRiseMm -NotePropertyValue $maxRise }
     if ($toolsEdges) { $result | Add-Member -NotePropertyName toolsTransitions -NotePropertyValue $toolsEdges }
     $result
 }
