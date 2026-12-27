@@ -143,6 +143,7 @@ internal static partial class Program
         Local.Object.Player = Local;
         WinchMounts();
         OverlandNetworkRunner.Instance.SpawnedCharacters.Add(Runner.LocalPlayer, Local.Object);
+        PlacementControls();
         var camera = CameraFollowUpdater.ActiveCameraUpdater;
         var original = camera.parent;
         var winch = Local.vehicleBase.winch;

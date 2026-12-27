@@ -197,6 +197,9 @@ public sealed partial class GameSession : IDisposable
         if (!paused) return;
         paused = false;
         relaying = false;
+        // The anchor preview samples Use during the pause. Require fresh
+        // gameplay presses so a lever held in that preview cannot start a pull.
+        buttons.Reset();
         walker.Resume();
         winch.Resume();
     }
