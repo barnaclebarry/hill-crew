@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using HillCrew.Host;
 using static HillCrew.Foot.UnityFootPort;
 
@@ -11,6 +12,19 @@ internal sealed class UnityHumanView : IDisposable
 {
     private readonly Dictionary<int,Model> models=new();
     private UnitySkin wardrobe;
+    private Func<object,bool> exists;
+
+    // Retain Unity's destroyed-object semantics, including scene unloads,
+    // without allocating reflection arguments on every displayed frame.
+    private static Func<object,bool> ExistenceCheck()
+    {
+        var type=Live.TypeOf("UnityEngine.Object");
+        var cast=type?.GetMethod("op_Implicit",new[]{type});
+        if(cast?.ReturnType!=typeof(bool)) return Live.Alive;
+        var root=Expression.Parameter(typeof(object));
+        var check=Expression.Call(cast,Expression.Convert(root,type));
+        return Expression.Lambda<Func<object,bool>>(check,root).Compile();
+    }
 
     private sealed class Model : IDisposable
     {
@@ -56,6 +70,7 @@ internal sealed class UnityHumanView : IDisposable
             bones[0]=Live.Get(lower,"transform");
             for(int i=1;i<bones.Length;i++)
                 bones[i]=Live.Get(Child(bones[0],((Joint)i).ToString()),"transform");
+            exists??=ExistenceCheck();
             wardrobe??=new UnitySkin(rig.Jacket);
             wardrobe.Paint(rig.Jacket,out model.Atlas,out model.Material);
             model.Skins[(int)Garment.Lower]=wardrobe.Attach(lower,Garment.Lower,bones,model.Material);
@@ -82,7 +97,7 @@ internal sealed class UnityHumanView : IDisposable
 
     public void Draw(HumanRig rig)
     {
-        bool created=!models.TryGetValue(rig.Player,out var model) || !Live.Alive(model.Root);
+        bool created=!models.TryGetValue(rig.Player,out var model) || !exists(model.Root);
         if(created)
         {
             Remove(rig.Player);

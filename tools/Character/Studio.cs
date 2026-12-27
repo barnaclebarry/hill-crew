@@ -39,7 +39,7 @@ internal sealed partial class Preview
         if(eyes)
         {
             float d=-Vector3.Dot(v,view);
-            if(d<=.055f) return new(0,0,float.PositiveInfinity);
+            if(d<=.045f) return new(0,0,float.PositiveInfinity);
             float f=h/(2*MathF.Tan(34*Rad));
             return new(w*.5f+f*Vector3.Dot(v,side)/d,h*.5f-f*Vector3.Dot(v,up)/d,1/d);
         }
@@ -288,9 +288,11 @@ internal sealed partial class Preview
 #if HILL_GEAR
         ContactChecks();
         if(args.Length>1 && args[1]=="contacts") return 0;
-        Equipment(args[0]);
+        if(args.Length==1 || args[1]!="steps") Equipment(args[0]);
         if(args.Length>1 && args[1]=="hands") return 0;
 #endif
+        Stages(args[0]);
+        if(args.Length>1 && args[1]=="steps") return 0;
         Board(args[0]);
         Turntable(args[0]);
         Motion(args[0],args.Length>1 && args[1]=="video");

@@ -19,10 +19,11 @@ public sealed partial class HumanRig
     private int sampleCount;
     private float clock,phase,gait,lift,carried,reaching,entry,exit,turn,landing,brace;
     private float groundL,groundR,climb,leftRise,rightRise;
-    private float lastYaw;
+    private float lastYaw,stepTurn,pivotPhase;
     private bool started;
     private Vector3 move=Vector3.UnitZ;
-    private Vec? target,carryDisplay;
+    private Vec? target,carryDisplay,lip;
+    private float mantle,height,heading;
     private RigContact device;
     private Vec thumb,index;
     private float raised,carryPitch;
@@ -75,12 +76,17 @@ public sealed partial class HumanRig
 
     // Heights are offsets from the approved feet. The visual feet may follow
     // an uneven bank but can never move the player or affect a floor test.
-    public void SetFooting(float leftRise,float rightRise,float climb)
+    public void SetFooting(float leftRise,float rightRise,float climb,float mantle=0,float height=0,
+        float heading=0,Vec? lip=null)
     {
         static float Height(float h)=>float.IsFinite(h)?Math.Clamp(h,-.22f,.30f):0;
         this.leftRise=Height(leftRise);
         this.rightRise=Height(rightRise);
         this.climb=float.IsFinite(climb)?Math.Clamp(climb,0,1):0;
+        this.lip=lip is Vec ledge && FootMath.Valid(ledge)?lip:null;
+        this.mantle=this.lip.HasValue && float.IsFinite(mantle+height+heading)?Math.Clamp(mantle,0,1):0;
+        this.height=this.mantle>0?Math.Clamp(height,0,1.2f):0;
+        this.heading=this.mantle>0?heading:0;
     }
 
     public void Reach() { reaching=.40f; target=null; }
@@ -109,36 +115,52 @@ public sealed partial class HumanRig
             move=Vector3.Transform(Vector3.Normalize(distance),Quaternion.Conjugate(facing));
         float speed=Math.Clamp(pose.SpeedMps,0,5.4f);
         float run=Smooth((speed-2.15f)/3.25f);
-        float span=1.24f+run*.89f;
-        if(!airborne) phase=(phase+speed*dt/span)%1;
-        gait=Ease(gait,airborne?0:MathF.Min(1,speed/.75f),23,dt);
+        bool pivoting=!airborne && mantle==0 && speed<.15f && dt>0;
+        stepTurn=Ease(stepTurn,pivoting?Math.Clamp(angle/(dt*52),-1,1):0,18,dt);
+        if(pivoting) pivotPhase=(pivotPhase+MathF.Abs(angle)/84)%1;
+        float side=move.X*move.X;
+        float span=(1.24f+run*.89f)*(1-side*.15f);
+        if(!airborne && mantle==0) phase=(phase+speed*dt/span)%1;
+        gait=Ease(gait,airborne || mantle>0?0:MathF.Min(1,speed/.75f),23,dt);
         lift=Ease(lift,airborne?1:0,26,dt);
         carried=Ease(carried,Carrying?1:0,19,dt);
         groundL=Ease(groundL,airborne?0:leftRise,23,dt);
         groundR=Ease(groundR,airborne?0:rightRise,23,dt);
-        brace=Ease(brace,airborne?0:climb,11,dt);
+        brace=Ease(brace,airborne || mantle>0?0:climb,11,dt);
         var root=new Link(V(pose.Position),facing);
+        float step=MountWeight;
+        var body=step>0?new Link(root.P,Quaternion.Slerp(facing,Turn(yaw:heading),step)):root;
         var left=Foot(-1,phase,run,span);
         var right=Foot(1,(phase+.5f)%1,run,span);
-        float tilt=move.Z*gait*(5+9*run)+12*brace+7*exit+5*landing;
+        if(step>0)
+        {
+            left=MountFoot(-1,body,left);
+            right=MountFoot(1,body,right);
+        }
+        float focus=Curves.Reach(reaching);
+        float bend=target.HasValue?Math.Clamp((root.P.Y+1.2f-target.Value.Y)*17,-8,18):0;
+        float tilt=move.Z*gait*(5+9*run)+14*brace+7*exit+5*landing+focus*(5+bend)+
+            step*(29-16*Smooth((mantle-.25f)/.45f));
         float period=phase*MathF.Tau;
         float sway=.0125f*MathF.Sin(period)*gait;
         float roll=-MathF.Sin(period)*3*gait+turn*3-move.X*5*gait;
         float cycle=Curves.Heave((phase*2)%1);
         float bob=(cycle*(.016f+run*.016f)-.012f)*gait-.029f*lift-.049f*landing-.045f*exit-.034f*brace;
-        float hipY=.925f+MathF.Min(MathF.Min(groundL,groundR),0)*.55f+bob;
+        float hipY=.925f+MathF.Min(MathF.Min(groundL,groundR),0)*.55f+bob-
+            step*(.132f+.091f*height);
+        float forward=step*.142f;
         float HeightCap(Link foot,int s)
         {
-            float dx=sway+s*.099f-foot.P.X, dz=foot.P.Z;
+            float dx=sway+s*.099f-foot.P.X, dz=foot.P.Z-forward;
             float reach=.834f+.018f*run;
-            return foot.P.Y+.004f+MathF.Sqrt(MathF.Max(.46f,reach*reach-dx*dx-dz*dz));
+            return foot.P.Y+.004f+MathF.Sqrt(MathF.Max(.46f-.28f*step,reach*reach-dx*dx-dz*dz));
         }
         hipY=MathF.Min(hipY,MathF.Min(HeightCap(left,-1),HeightCap(right,1)));
-        var pelvis=Put(Joint.Pelvis,root.At(sway,hipY,0));
-        float twist=(7+run*4)*MathF.Cos(period)*gait*move.Z;
+        var pelvis=Put(Joint.Pelvis,body.At(sway,hipY,forward));
+        float twist=(7+run*4)*MathF.Cos(period)*gait*move.Z-8*focus+step*7;
         var chest=Spine(pelvis,tilt,roll,twist,turn,raised);
-        Leg(-1,pelvis,World(root,left));
-        Leg(1,pelvis,World(root,right));
+        Leg(-1,pelvis,World(body,left));
+        Leg(1,pelvis,World(body,right));
         Arm(-1,root,chest,run,period,false);
         Arm(1,root,chest,run,period,false);
         Diagnostics();
@@ -152,7 +174,8 @@ public sealed partial class HumanRig
         entry=MathF.Max(0,entry-dt*3.2f);
         turn=brace=gait=carried=lift=reaching=raised=0;
         groundL=groundR=climb=leftRise=rightRise=0;
-        target=carryDisplay=null;
+        stepTurn=pivotPhase=mantle=height=heading=0;
+        target=carryDisplay=lip=null;
         Carrying=Airborne=false;
         Seated=started=true;
         var e=seat.EulerDegrees;

@@ -59,9 +59,94 @@ public static partial class Program
         }
     }
 
+    private static void StrideChecks()
+    {
+        foreach(int fps in new[]{30,60,120})
+        foreach(float speed in new[]{2.15f,5.4f})
+        foreach(var direction in new[]{Vector3.UnitZ,-Vector3.UnitZ,Vector3.UnitX,-Vector3.UnitX,
+            Vector3.Normalize(Vector3.UnitX+Vector3.UnitZ)})
+        {
+            var rig=new HumanRig(1);
+            float dt=1f/fps,slip=0,low=0,closest=10;
+            var last=Vector3.Zero;
+            int contacts=0;
+            for(int k=0;k<4*fps;k++)
+            {
+                var pose=new Pose(1,Game(direction*(k*dt*speed)),0,speed,false);
+                rig.Walk(pose,dt,Game(direction),false);
+                var sole=V(rig.LeftBoot.World);
+                if(k>fps)
+                {
+                    low=MathF.Min(low,sole.Y);
+                    closest=MathF.Min(closest,Vector3.Distance(sole,V(rig.RightBoot.World)));
+                    if(MathF.Abs(sole.Y)<.00001f && MathF.Abs(last.Y)<.00001f)
+                    {
+                        contacts++;
+                        slip=MathF.Max(slip,Vector3.Distance(sole,last));
+                    }
+                }
+                last=sole;
+            }
+            Test(contacts>=fps/5 && slip<.001f && low>-.003f && closest>.129f,
+                $"planted boot {direction} {speed}m/s {fps}hz, {contacts} contacts, {slip*1000:F2}mm drift, {closest:F3}m width");
+        }
+        var measured=new HumanRig(1);
+        var walk=new Pose(1,default,0,2.15f,true);
+        for(int i=0;i<32;i++) measured.Walk(walk,1/60f);
+        long before=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<800;i++) measured.Walk(walk,1/60f);
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+        Test(bytes==0,$"steady pose solver allocated {bytes} bytes over 800 evaluations");
+    }
+
+    private static void MountChecks()
+    {
+        static float E(float a)
+        {
+            a=Math.Clamp(a,0,1);
+            return a*a*(3-2*a);
+        }
+        foreach(int fps in new[]{30,60,120})
+        foreach(bool loaded in new[]{false,true})
+        {
+            var rig=new HumanRig(1);
+            float height=loaded?.72f:.96f;
+            const float lip=.46f;
+            var start=new Pose(1,default,0,0,loaded);
+            for(int i=0;i<fps;i++) rig.Walk(start,1f/fps);
+            int n=(int)(fps*(loaded?.94f:.82f));
+            float hand=1,boot=1,worst=0;
+            bool stable=true;
+            for(int i=0;i<=n;i++)
+            {
+                float t=(float)i/n;
+                var feet=new Vec(0,(height+.065f)*E(t/.47f)-.065f*E((t-.92f)/.08f),.78f*E((t-.47f)/.45f));
+                rig.SetFooting(0,0,1,t,height,0,new Vec(0,height,lip));
+                rig.Walk(start with {Position=feet},1f/fps);
+                var joints=rig.Joints;
+                var palm=joints[(int)Joint.WristL].Point(.036f,-.069f,0);
+                var expected=new Vector3(-.174f,height+.012f,lip+.045f);
+                hand=MathF.Min(hand,Vector3.Distance(palm,expected));
+                if(t is >.42f and <.65f)
+                {
+                    var error=MathF.Abs(rig.RightBoot.World.Y-height);
+                    boot=MathF.Min(boot,error);
+                    worst=MathF.Max(worst,error);
+                }
+                stable &= !rig.Airborne && rig.Carrying==loaded &&
+                    Vector3.Distance(joints[(int)Joint.ShoulderL].P,joints[(int)Joint.WristL].P)<.591f;
+                foreach(var j in joints) stable &= float.IsFinite(j.P.LengthSquared()+j.Q.LengthSquared());
+            }
+            Test(stable && boot<.002f && worst<.002f && hand<.002f,
+                $"mantle at {fps}Hz loaded={loaded}, planted boot {worst:F3}, left palm {hand:F3}");
+        }
+    }
+
     private static void CharacterChecks()
     {
         MeshChecks();
+        StrideChecks();
+        MountChecks();
         static float Distance(Vec a,Vec b)=>Vector3.Distance(V(a),V(b));
         static bool Finite(Link link) =>
             FootMath.Valid(Game(link.P)) && MathF.Abs(link.Q.LengthSquared()-1)<.0002f;

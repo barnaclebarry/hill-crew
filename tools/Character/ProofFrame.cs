@@ -24,6 +24,14 @@ internal sealed class ProofFrame
         Rgb[i]=(byte)Math.Clamp((int)(color.Z+.5f),0,255);
     }
 
+    internal ProofFrame Crop(int x,int y,int width,int height)
+    {
+        var result=new ProofFrame(width,height);
+        for(int row=0;row<height;row++)
+            Array.Copy(Rgb,3*((y+row)*Width+x),result.Rgb,3*row*width,3*width);
+        return result;
+    }
+
     internal void Paste(ProofFrame from,int x0,int y0,int factor=1)
     {
         int count=factor*factor;

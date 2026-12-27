@@ -86,12 +86,49 @@ internal sealed partial class TrailMesh
             Panel(light,body,P(s*.092f,1.274f,.149f),P(.126f,.039f,.019f),-7,s*15,skew);
             Bud(Brass,body,P(s*.092f,1.266f,.159f),P(.007f,.007f,.004f));
         }
+        TrailBadge();
         // An enamel mountain pin over the heart.
         Panel(IndigoDark,body,new(-.087f,1.323f,.136f),new(.057f,.027f,.007f),-4,-15,1);
         Piping(Ochre,body,.0031f,new(-.107f,1.317f,.134f),new(-.094f,1.330f,.138f),
             new(-.087f,1.32f,.141f),new(-.079f,1.327f,.143f),new(-.069f,1.316f,.146f));
         Piping(Brass,body,.005f,P(-.018f,1.344f,.139f),P(-.026f,1.360f,.143f),
             P(-.017f,1.37f,.134f),P(.011f,1.37f,.129f));
+    }
+
+    // A stitched sunrise over two peaks, legible even when only the top of
+    // the coat is visible through the long grass. Its seams conform to the
+    // jacket and share the same cloth weights as the underlying back panel.
+    private void TrailBadge()
+    {
+        var body=Joint.Chest;
+        Vector3 Back(float x,float y,float relief=0) =>
+            P(x,y,-.147f+(1.25f-y)*.072f+.98f*x*x-relief);
+        void Sew(uint color,float thickness,params Vector3[] path)=>
+            Braid(color,body,7,path,_=>thickness,i=>CoatBone(path[i]));
+        Profile(Wool,body,20,.74f,new Row[]{
+            new(1.165f,.019f,.003f),new(1.17f,.047f,.005f),
+            new(1.181f,.081f,.006f),new(1.201f,.098f,.006f),
+            new(1.252f,.099f,.006f),new(1.275f,.084f,.006f),
+            new(1.288f,.052f,.005f),new(1.292f,.025f,.003f)
+        },CoatBone,v=>Back(v.X,v.Y,-v.Z));
+        Sew(Canvas,.0023f, Back(-.039f,1.175f,.006f),Back(-.072f,1.185f,.006f),
+            Back(-.09f,1.204f,.006f),Back(-.09f,1.249f,.006f),Back(-.076f,1.268f,.006f),
+            Back(-.045f,1.281f,.006f),Back(0,1.285f,.006f),Back(.045f,1.281f,.006f),
+            Back(.076f,1.268f,.006f),Back(.09f,1.249f,.006f),Back(.09f,1.204f,.006f),
+            Back(.072f,1.185f,.006f),Back(.039f,1.175f,.006f),Back(0,1.173f,.006f),Back(-.039f,1.175f,.006f));
+        Bud(Ochre,body,Back(.041f,1.252f,.006f),P(.014f,.014f,.004f),0,-4,0,12);
+        Sew(Fleece,.0056f,Back(-.076f,1.217f,.009f),Back(-.029f,1.261f,.009f),
+            Back(.008f,1.219f,.009f),Back(.027f,1.234f,.009f),Back(.067f,1.205f,.009f));
+        Sew(Brass,.0038f,Back(-.066f,1.204f,.009f),Back(.036f,1.204f,.009f),
+            Back(-.026f,1.187f,.009f),Back(.01f,1.187f,.009f));
+        for(int s=-1;s<=1;s+=2)
+        {
+            var belt=new Skin(Joint.Pelvis,Joint.Spine,.29f);
+            Panel(fold,belt,P(s*.137f,.967f,-.111f),P(.099f,.038f,.011f),0,-s*33,s*5);
+            Panel(light,belt,P(s*.145f,.972f,-.112f),P(.076f,.025f,.009f),0,-s*33,s*5);
+            Bud(Brass,belt,P(s*.12f,.971f,-.134f),P(.006f,.006f,.004f),steps:8);
+        }
+        Panel(Hide,body,P(0,1.46f,-.140f),P(.021f,.041f,.006f),-8);
     }
 
     private void Sleeve(int s)
@@ -119,14 +156,22 @@ internal sealed partial class TrailMesh
             new(1.408f,.023f,.039f,x-.045f*s)
         },Weights);
         Loft(fold,elbow,16,new(.806f,.051f,.053f,x),new(.82f,.060f,.061f,x),new(.859f,.070f,.073f,x));
+        Row piping=new(.840f,.079f,.081f,x,0,.001f);
+        Vector3 Slant(Vector3 p)=>p+P(0,p.Z*.072f,0);
         Profile(FleeceShade,elbow,16,.88f,new Row[] {
-            new(.814f,.066f,.066f,x),new(.823f,.075f,.075f,x,0,.002f),
-            new(.857f,.077f,.079f,x,0,.003f),new(.874f,.072f,.077f,x)
-        },warp:p=>p+P(0,p.Z*.096f,0));
-        Loft(Fleece,elbow,16,new(.839f,.079f,.080f,x),
-            new(.862f,.080f,.082f,x,0,.003f),new(.872f,.075f,.078f,x));
-        Panel(Hide,new Skin(elbow,upper,.44f),P(x+s*.017f,1.04f,-.077f),
-            new(.108f,.154f,.022f),0,-s*12,7*s);
+            new(.814f,.066f,.066f,x),new(.822f,.076f,.076f,x,0,.001f),piping
+        },warp:Slant);
+        Profile(Fleece,elbow,16,.88f,new Row[] {
+            piping,new(.864f,.082f,.085f,x,0,.002f),new(.875f,.080f,.082f,x)
+        },warp:Slant);
+        // Wrap the leather reinforcement through the elbow deformation.
+        // A rigid rectangle would lift away from both ends on a steering pose.
+        Profile(Hide,elbow,14,.66f,new Row[]{
+            new(.982f,.019f,.006f,x,-.078f),new(.993f,.038f,.011f,x,-.078f),
+            new(1.019f,.051f,.014f,x,-.074f),new(1.042f,.055f,.016f,x,-.087f),
+            new(1.065f,.052f,.015f,x,-.077f),new(1.091f,.045f,.015f,x,-.078f),
+            new(1.109f,.034f,.011f,x,-.081f),new(1.116f,.014f,.006f,x,-.081f)
+        },Weights,p=>p+P(0,0,5.45f*(p.X-x)*(p.X-x)));
         if(s<0)
         {
             var patch=P(x-.077f,1.243f,0);

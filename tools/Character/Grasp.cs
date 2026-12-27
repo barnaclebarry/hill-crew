@@ -43,10 +43,39 @@ internal sealed partial class Preview
         }
     }
 
+    private static float Penetration(HumanRig actor,TrailMesh mesh,bool hook)
+    {
+        // Compare the deformed glove to the grip core, excluding the bevels
+        // and actions on the outside of the device. Measure in tool space.
+        var pose=actor.Joints;
+        var mount=pose[(int)Joint.Grip];
+        float peak=0;
+        foreach(var v in mesh.Skins[(int)Garment.Gloves].Data)
+        {
+            int a=(int)v.W.A,b=(int)v.W.B;
+            if(a!=(int)Joint.WristR && a<(int)Joint.ThumbR) continue;
+            var p=mount.Local(Vector3.Lerp(pose[a].Point(v.P-Bind[a]),pose[b].Point(v.P-Bind[b]),v.W.Blend));
+            float overlap;
+            if(hook)
+            {
+                if(MathF.Abs(p.Z)>.053f) continue;
+                overlap=.0145f-new Vector2(p.X,p.Y).Length();
+            }
+            else
+            {
+                var d=new Vector3(.035f,.060f,.014f)-Vector3.Abs(p+HandSpace.Grip);
+                overlap=MathF.Min(d.X,MathF.Min(d.Y,d.Z));
+            }
+            peak=MathF.Max(peak,overlap*1000);
+        }
+        return peak;
+    }
+
     private static void ContactChecks()
     {
         int samples=0;
-        float gloveError=0,displayError=0;
+        var garment=new TrailMesh(new HumanRig(1).Jacket);
+        float gloveError=0,displayError=0,hookDepth=0,caseDepth=0;
         foreach(int fps in new[]{30,60,120})
         foreach(float yaw in new[]{-135f,0,90})
         foreach(float pitch in new[]{-82f,-45,0,45,82})
@@ -74,6 +103,12 @@ internal sealed partial class Preview
                 var shift=V(rig.CarryDisplay.World)-requested;
                 displayError=MathF.Max(displayError,shift.Length());
                 samples++;
+                if(yaw==0 && fps==60 && k is 38 or 72 or 112)
+                {
+                    float depth=Penetration(rig,garment,hook);
+                    if(hook) hookDepth=MathF.Max(hookDepth,depth);
+                    else caseDepth=MathF.Max(caseDepth,depth);
+                }
                 if(hook) continue;
                 float index=Vector3.Distance(V(rig.RightIndexPad.World),V(pose.IndexPad)+shift);
                 float thumb=Vector3.Distance(V(rig.RightThumbPad.World),V(pose.ThumbPad)+shift);
@@ -81,15 +116,47 @@ internal sealed partial class Preview
             }
         }
         Console.WriteLine($"Contact check: {samples} samples, worst pad {1000*gloveError:0.000} mm, " +
-            $"display adjustment {1000*displayError:0.000} mm");
-        if(!float.IsFinite(gloveError+displayError) || gloveError>.001f || displayError>.025f)
+            $"display adjustment {1000*displayError:0.000} mm, hook leather {hookDepth:0.00} mm, case {caseDepth:0.00} mm");
+        if(!float.IsFinite(gloveError+displayError+caseDepth+hookDepth) ||
+            gloveError>.001f || displayError>.0025f || caseDepth>2.5f || hookDepth>2.5f)
             throw new InvalidOperationException("Equipment contact out of tolerance.");
+    }
+
+    private static void LookDown(string folder,TrailMesh mesh)
+    {
+        var strip=new ProofFrame(1152,1200);
+        for(int i=0;i<5;i++)
+        for(int k=0;k<2;k++)
+        {
+            float pitch=i switch { 0=>-76,1=>-35,2=>0,3=>42,_=>77 };
+            var rig=Still();
+            var actor=new Pose(0,default,0,0,k==0);
+            var hand=new HandMotion();
+            HandPose pose=default;
+            for(int t=0;t<45;t++)
+            {
+                pose=hand.Sample(actor,pitch,true,1/60f,!actor.Carrying,Panel.In,
+                    Direction.In,Direction.In,false,1000*t/60);
+                rig.SetCarryDisplay(pose.CarryDisplay,pitch);
+                rig.SetEquipment(pose.Raised,new(pose.Center,pose.Rotation),pose.ThumbPad,pose.IndexPad);
+                rig.Walk(actor,1/60f);
+            }
+            var grip=new Link(V(rig.CarryDisplay.World),rig.CarryDisplay.Rotation);
+            var camera=new Preview(1440,810,new(0,1.55f,0),1.75f,
+                Vector3.Transform(-Vector3.UnitZ,Turn(pitch)),true);
+            camera.Draw(mesh,rig,Study.Trail,true);
+            camera.DrawTool(grip,actor.Carrying,pose);
+            var image=camera.Finish();
+            strip.Paste(image.Crop(720,400,576,240),k*576,i*240);
+        }
+        strip.Write(Path.Combine(folder,"pitch.png"));
     }
 
     private static void Equipment(string folder)
     {
         var still=Still();
         var mesh=new TrailMesh(still.Jacket);
+        LookDown(folder,mesh);
         var sheet=new ProofFrame(1550,990);
         var screen=new ProofFrame(1440,810);
         for(int i=0;i<5;i++)

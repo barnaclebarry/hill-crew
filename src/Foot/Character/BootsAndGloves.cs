@@ -38,10 +38,12 @@ internal sealed partial class TrailMesh
             },Weight);
             // Stitched knee reinforcement, side pocket and tape down the outer leg.
             Profile(IndigoDark,thigh,12,.68f,new Row[]{
-                new(.428f,.037f,.008f,x,.078f),new(.451f,.055f,.019f,x,.075f),
-                new(.498f,.066f,.024f,x,.082f),new(.55f,.068f,.023f,x,.074f),
-                new(.58f,.055f,.015f,x,.076f)
-            },Weight);
+                new(.43f,.021f,.004f,x,.074f),new(.44f,.043f,.012f,x,.074f),
+                new(.459f,.054f,.017f,x,.077f),new(.483f,.061f,.022f,x,.085f),
+                new(.497f,.064f,.024f,x,.087f),new(.515f,.064f,.021f,x,.085f),
+                new(.541f,.061f,.015f,x,.08f),new(.562f,.057f,.011f,x,.081f),
+                new(.576f,.036f,.007f,x,.078f),new(.579f,.022f,.004f,x,.078f)
+            },Weight,p=>p-P(0,0,4.8f*(p.X-x)*(p.X-x)));
             Panel(IndigoDark,thigh,P(x+.086f*s,.714f,0),new(.137f,.141f,.032f),-3,s*90,2);
             Panel(IndigoLight,thigh,P(x+.097f*s,.755f,0),new(.142f,.041f,.021f),0,s*90,-2);
             Bud(Brass,thigh,P(x+.108f*s,.752f,0),new(.004f,.006f,.006f),steps:8);
@@ -98,13 +100,18 @@ internal sealed partial class TrailMesh
         var camel=0xAD6234u;
         var flax=0xDA9450u;
         // A flared cuff at the sleeve, shaped palm and reinforced thenar pad.
-        Profile(HideShade,wrist,16,.86f,new Row[]{
-            new(.746f,.044f,.050f,x),new(.768f,.048f,.056f,x),
-            new(.802f,.061f,.062f,x),new(.82f,.061f,.064f,x)
-        },p=>new Skin(wrist,arm,Math.Clamp((p.Y-.755f)/.066f,0,1)));
-        Loft(Hide,wrist,14,new(.744f,.043f,.052f,x),new(.766f,.047f,.054f,x),
-            new(.776f,.046f,.054f,x));
-        Panel(Brass,wrist,P(x+s*.046f,.759f,.002f),P(.026f,.018f,.004f),0,s*90);
+        // Adjacent rings share positions and bone weights. A rigid band laid
+        // over the moving cuff sticks out badly when looking down at a hook.
+        Skin Cuff(Vector3 p)=>new(wrist,arm,Math.Clamp((p.Y-.748f)/.054f,0,1));
+        Row joint=new(.761f,.045f,.052f,x);
+        Profile(Hide,wrist,20,.89f,new Row[]{
+            new(.742f,.037f,.047f,x),new(.745f,.041f,.049f,x),
+            new(.752f,.043f,.050f,x),joint
+        },Cuff);
+        Profile(HideShade,wrist,20,.89f,new Row[]{
+            joint,new(.769f,.046f,.054f,x),new(.779f,.051f,.058f,x),
+            new(.8f,.059f,.062f,x),new(.826f,.061f,.064f,x)
+        },Cuff);
         Profile(camel,wrist,18,.80f,new Row[]{
             new(.673f,.014f,.037f,x-.007f*s),
             new(.680f,.023f,.046f,x-.006f*s),
@@ -112,8 +119,8 @@ internal sealed partial class TrailMesh
             new(.715f,.030f,.054f,x-.002f*s),
             new(.739f,.033f,.048f,x),
             new(.756f,.037f,.045f,x),new(.767f,.036f,.043f,x)
-        });
-        Bud(Hide,wrist,P(x-.021f*s,.724f,.022f),P(.015f,.031f,.027f),14);
+        },warp:p=>p+P(s*.31f*MathF.Max(0,(x-p.X)*s),0,0));
+        Bud(Hide,wrist,P(x-.017f*s,.724f,.022f),P(.012f,.031f,.027f),14);
         Panel(HideLight,wrist,P(x+.029f*s,.715f,.004f),P(.076f,.050f,.009f),
             0,s*90,1);
         Piping(flax,wrist,.0019f,P(x+.035f*s,.713f,-.029f),P(x+.035f*s,.702f,-.001f),
@@ -123,7 +130,7 @@ internal sealed partial class TrailMesh
             var bone=Digit(s,f);
             var size=Lengths(f);
             float a=Bind[(int)bone].Y,b=a-size.X,c=b-size.Y,d=c-size.Z;
-            float r=f==0?.0160f:f==4?.0115f:.0130f;
+            float r=f==0?.0160f:f==1?.0121f:f==4?.0115f:.0130f;
             var at=Bind[(int)bone];
             Row R(float y,float scale)=>new(y,r*scale,r*scale*.94f,at.X,at.Z);
             Skin Weight(Vector3 v)

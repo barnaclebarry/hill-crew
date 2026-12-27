@@ -360,6 +360,19 @@ namespace HillCrew.Foot.Tests
             GameObject.FailRender=false;
             Test(fault && GameObject.All.All(o=>o==vehicle || o.Dead),"failed spawn rolls back pieces");
             port.Show(rig);
+            using(var display=new UnityHumanView())
+            {
+                for(int i=0;i<50;i++) display.Draw(rig);
+                long startBytes=GC.GetAllocatedBytesForCurrentThread();
+                for(int i=0;i<600;i++) display.Draw(rig);
+                long steady=GC.GetAllocatedBytesForCurrentThread()-startBytes;
+                Test(steady==0,$"steady projected skin allocated {steady} bytes over 600 frames");
+                var scene=GameObject.All.Last(o=>o.Name=="HillCrew.Human.2" && !o.Dead);
+                UnityEngine.Object.Destroy(scene);
+                display.Draw(rig);
+                var replacement=GameObject.All.Last(o=>o.Name=="HillCrew.Human.2" && !o.Dead);
+                Test(replacement!=scene && replacement.active,"rebuild after external scene destruction");
+            }
             port.Dispose();
             Test(GameObject.All.All(o=>o==vehicle || o.Dead),"recovery and final cleanup");
         }

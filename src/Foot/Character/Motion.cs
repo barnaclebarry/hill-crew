@@ -49,17 +49,24 @@ public sealed partial class HumanRig
     private static readonly Vector3 DeviceGrip=new(.040f,-.013f,.008f);
     private Link Foot(int s,float t,float run,float span)
     {
-        float offset=Curves.Stride(t)*span;
-        // As speed rises the toe rolls off earlier and the heel lands farther
-        // behind the knee. Constrain the ankle without stretching the shank.
-        float behind=MathF.Max(0,MathF.Abs(offset)-.291f);
-        offset-=MathF.CopySign(behind*.72f,offset);
-        float sole=Curves.Hike(t)*gait;
-        float x=s*(.100f+MathF.Max(0,s*offset*move.X)*gait*.72f);
-        float z=offset*move.Z*gait+lift*(.032f+s*.092f);
-        float y=.10f+(s<0?groundL:groundR)+sole*(.116f+.158f*run+.112f*brace)+lift*(.152f+s*.042f);
-        float pitch=Curves.Toe(t)*gait*(.58f+run*.84f)+lift*(s<0?13:-9);
-        return new(new(x,y,z),Turn(pitch,s*3.2f+turn*10*(s<0?1:.48f)));
+        // Shorter ground contact at speed leaves a flight phase. In the
+        // planted interval offset travels at -speed, including in reverse.
+        float side=move.X*move.X;
+        float stance=(.5f-.208f*run)*(1-.35f*side);
+        float gaitTime=t<stance?t*.5f/stance:.5f+.5f*(t-stance)/(1-stance);
+        float offset=Curves.Stride(gaitTime)*span*(stance*2)*gait;
+        float sole=Curves.Hike(gaitTime)*gait;
+        float x=s*(.100f+.159f*side*gait)+offset*move.X;
+        float z=offset*move.Z+lift*(.032f+s*.092f);
+        float rise=s<0?groundL:groundR;
+        float liftHeight=MathF.Min(.116f+.146f*run+.083f*brace,.364f-MathF.Max(0,rise)*.86f);
+        float y=.10f+rise+sole*liftHeight+lift*(.152f+s*.042f);
+        float pitch=Curves.Toe(gaitTime)*move.Z*gait*(.58f+run*.84f)+lift*(s<0?13:-9);
+        float pivot=(pivotPhase+(s>0?.5f:0))%1;
+        float swivel=Curves.Stride(pivot)*84*stepTurn;
+        y+=Curves.Hike(pivot)*.057f*MathF.Abs(stepTurn);
+        var position=Vector3.Transform(new Vector3(x,y,z),Turn(yaw:swivel));
+        return new(position,Turn(pitch,s*3.2f+swivel+move.X*11*gait));
     }
 
     private void Leg(int s,Link pelvis,Link foot)
@@ -112,9 +119,9 @@ public sealed partial class HumanRig
         float hold=right?carried:0;
         float attempt=right?Curves.Reach(reaching):0;
         float motion=Curves.Sleeve((phase+(right?.5f:0))%1)*-gait*move.Z;
-        var swing=shoulder.At(0,0,0,-(-5+motion*(25+19*run)+brace*17+lift*(s<0?17:-9)),0,
+        var swing=shoulder.At(0,0,0,-(-5+motion*(25+19*run)+brace*25+lift*(s<0?17:-9)),0,
             s*(6+5*brace+lift*16)-move.X*6*gait);
-        var pivot=swing.At(0,-.302f,0,-19-run*45-lift*28-brace*13);
+        var pivot=swing.At(0,-.302f,0,-19-run*45-lift*28-brace*21);
         var w=pivot.At(0,-.288f,0,5);
         var rotation=w.Q;
         var gripOffset=new Vector3(-s*.036f,-.069f,0);
@@ -140,6 +147,7 @@ public sealed partial class HumanRig
                 rotation=Quaternion.Slerp(rotation,root.Q,attempt*.8f);
             }
         }
+        if(mantle>0 && (!right || (!Carrying && meter==0))) BracePalm(s,ref grip,ref rotation);
         var physical=grip;
         var physicalRotation=rotation;
         if(right && Carrying && carryDisplay.HasValue)
@@ -166,6 +174,11 @@ public sealed partial class HumanRig
         var elbow=Bend(shoulder.P,wrist,pole,.302f,.288f);
         var upper=Aim(elbow-shoulder.P,chest.Q);
         var lower=Aim(wrist-elbow,chest.Q);
+        // Share twist between the forearm and the wrist rather than pulling
+        // the cuff inside out on a steep downward look.
+        var palmAxis=Aim(wrist-elbow,palm);
+        float agreement=MathF.Abs(Quaternion.Dot(lower,palmAxis));
+        lower=Quaternion.Slerp(lower,palmAxis,Smooth(agreement*4)*.61f);
         Put(Side(s,Joint.ShoulderL,Joint.ShoulderR),new(shoulder.P,upper));
         Put(Side(s,Joint.ElbowL,Joint.ElbowR),new(elbow,lower));
         var hand=Put(Side(s,Joint.WristL,Joint.WristR),new(wrist,palm));
@@ -180,6 +193,26 @@ public sealed partial class HumanRig
         Fingers(s,hand,Seated && driver?.85f:MathF.Max(hold,MathF.Max(meter,run*.52f)),meter);
     }
 
+    // The terminal phalanx approaches the button almost normally. Bound
+    // the angle by the remaining two segment lengths so contact is smooth
+    // across the whole stroke, not just at the destination.
+    private static Vector3 PadJoint(Vector3 origin,Vector3 end,Vector3 pole,Vector3 normal,Vector3 size)
+    {
+        var ray=end-origin;
+        float d=ray.Length();
+        normal=Vector3.Normalize(normal);
+        if(d<.0001f) return end-normal*size.Z;
+        var axis=ray/d;
+        float Cosine(float length)=>Math.Clamp((d*d+size.Z*size.Z-length*length)/(2*d*size.Z),-1,1);
+        float c=Vector3.Dot(axis,normal);
+        float clamped=Math.Clamp(c,Cosine(size.X+size.Y-.00005f),Cosine(MathF.Abs(size.X-size.Y)+.00005f));
+        var side=normal-axis*c;
+        if(side.LengthSquared()<1e-7f) side=pole-axis*Vector3.Dot(pole,axis);
+        if(side.LengthSquared()<1e-7f) return end-normal*size.Z;
+        var toward=clamped*axis+MathF.Sqrt(MathF.Max(0,1-clamped*clamped))*Vector3.Normalize(side);
+        return end-size.Z*toward;
+    }
+
     private void Fingers(int s,Link wrist,float hold,float remote)
     {
         for(int finger=0;finger<5;finger++)
@@ -190,9 +223,9 @@ public sealed partial class HumanRig
             var origin=wrist.Point(DigitRoot(s,finger));
             // Separate arcs for each digit around the round shaft. The smaller
             // fingers need a shallower curl to clear the near side of the grip.
-            float firstCurve=finger switch { 1=>53, 2=>63, 3=>55, _=>39 };
-            float nextCurve=finger switch { 1=>126, 2=>143, 3=>133, _=>99 };
-            float lastCurve=finger switch { 1=>191, 2=>205, 3=>190, _=>137 };
+            float firstCurve=finger switch { 1=>34, 2=>45, 3=>39, _=>27 };
+            float nextCurve=finger switch { 1=>110, 2=>127, 3=>117, _=>91 };
+            float lastCurve=finger switch { 1=>183, 2=>178, 3=>161, _=>113 };
             float rest=9+finger*3;
             Quaternion Curl(float open,float closed,float device)
             {
@@ -200,8 +233,8 @@ public sealed partial class HumanRig
                 return wrist.Q*Turn(roll:-s*arc);
             }
             var start=Curl(rest,firstCurve,41);
-            var mid=Curl(rest+16,nextCurve,97);
-            var tip=Curl(rest+25,lastCurve,136);
+            var mid=Curl(rest+16,nextCurve,94);
+            var tip=Curl(rest+25,lastCurve,123);
             if(isThumb)
             {
                 // Oppose the index rather than folding the thumb into the palm.
@@ -221,16 +254,22 @@ public sealed partial class HumanRig
                 // extension limits. Convert the target into actual casing space.
                 var panel=new Link(V(device.World),device.Rotation);
                 var local=panel.Local(V(isThumb?thumb:index))-DeviceGrip;
-                var goal=Vector3.Lerp(end,Bone(Joint.Grip).Point(local),remote);
+                var goal=Bone(Joint.Grip).Point(local);
                 float l=lengths.Y+lengths.Z;
                 end=Limit(origin,goal,lengths.X+l-.0001f);
                 var pole=Vector3.Transform(new Vector3(isThumb?.14f:.07f,isThumb?.75f:-1,
                     isThumb?1:.17f),wrist.Q);
-                next=Bend(origin,end,pole,lengths.X,l);
-                last=Vector3.Lerp(next,end,lengths.Y/l);
-                start=Aim(next-origin,wrist.Q);
-                mid=Aim(last-next,wrist.Q);
-                tip=Aim(end-last,wrist.Q);
+                var approach=Vector3.Transform(isThumb?new Vector3(-.35f,-.18f,.92f):
+                    new Vector3(-.29f,-.11f,-.95f),Bone(Joint.Grip).Q);
+                last=PadJoint(origin,end,pole,approach,lengths);
+                next=Bend(origin,last,pole,lengths.X,lengths.Y);
+                float contact=Smooth(remote);
+                start=Quaternion.Slerp(start,Aim(next-origin,wrist.Q),contact);
+                mid=Quaternion.Slerp(mid,Aim(last-next,wrist.Q),contact);
+                tip=Quaternion.Slerp(tip,Aim(end-last,wrist.Q),contact);
+                next=origin+Vector3.Transform(-Vector3.UnitY*lengths.X,start);
+                last=next+Vector3.Transform(-Vector3.UnitY*lengths.Y,mid);
+                end=last+Vector3.Transform(-Vector3.UnitY*lengths.Z,tip);
             }
             bones[first]=new(origin,start);
             bones[first+1]=new(next,mid);
