@@ -33,7 +33,7 @@ The two windows open side by side, usually within a few seconds. Give both games
 | F5 | Reset both players, trucks, hooks, cables and cameras in place. |
 | F9 / Esc | Toggle or close help. F9 also shows live plugin messages. |
 
-The buttons below each view are clickable. Single-letter actions in this yard supply their normal Ctrl shortcuts to the mod. The usual **Ctrl+E**, **Ctrl+J** and other mod chords work here too. In a normal Steam session, follow the [actual bindings](../../QUICKSTART.md#controls).
+The buttons below each view are clickable. Single-letter actions in this yard supply their normal Ctrl shortcuts to the mod. The usual **Ctrl+E**, **Ctrl+J** and other mod chords work here too. In a normal Steam session, follow the [actual bindings](../../QUICKSTART.md#get-out-explore-and-ride).
 
 ## What runs
 
