@@ -98,6 +98,21 @@ function Test-FieldSpawn($Pair) {
     return $true
 }
 
+# MotorBound alone says nothing about Unity's keyboard. Only the scripted
+# Controls trial expects both clients to accept gameplay input simultaneously.
+function Get-FieldControlIssue($Pair) {
+    foreach ($role in 'Host','Guest') {
+        $side=$Pair[$role]
+        if ($side.inputMap -ceq 'Keyboard unavailable') { return "$role keyboard unavailable" }
+        if ($side.inputMap -cne 'Driving' -or $side.paused -isnot [bool] -or $side.paused) {
+            return "$role driving input inactive"
+        }
+        if ($side.offer.kind -cne 'Exit' -or $side.offer.truck -ne $side.current -or
+            $side.view.truck -ne $side.current -or $side.view.generation -le 0 -or
+            $side.offer.generation -ne $side.view.generation) { return "$role exit prompt unavailable" }
+    }
+}
+
 function Confirm-FieldSocket([string]$Directory) {
     $port=[int][IO.File]::ReadAllText("$Directory/port.txt")
     $owner=[int][IO.File]::ReadAllText("$Directory/Host.pid")

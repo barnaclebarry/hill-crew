@@ -94,7 +94,8 @@ function Write-FieldProgress([string]$Line,[int]$Percent) {
         $ProgressState.Percent=$Percent
     } else { Write-Host $Line }
 }
-function Get-RunningField([string]$Directory,$Children) {
+function Get-RunningField([string]$Directory,$Children,[switch]$CheckControls) {
+    $blockedAt=$null
     $note='Waiting for the two trucks'
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $nextCheck=0
@@ -119,7 +120,16 @@ function Get-RunningField([string]$Directory,$Children) {
                 'Spawning both trucks at the cabin', 'Checking seats, controls and the Hill Crew connection')[$step]
             Write-FieldProgress $note (38+10*$step)
         }
-        if ($step -eq 5 -and (Test-FieldSpawn (Get-FieldPair $Directory))) {
+        $pair=if ($step -eq 5) { Get-FieldPair $Directory }
+        $spawned=$step -eq 5 -and (Test-FieldSpawn $pair)
+        $issue=if ($spawned -and $CheckControls) { Get-FieldControlIssue $pair }
+        if ($issue) {
+            if ($null -eq $blockedAt) { $blockedAt=$timer.ElapsedMilliseconds }
+            if ($timer.ElapsedMilliseconds-$blockedAt -ge 10000) {
+                throw "Scripted controls never became ready before the first action. $issue."
+            }
+        } else { $blockedAt=$null }
+        if ($spawned -and !$issue) {
             if (++$consecutive -ge 3 -and $nextCheck -le $timer.ElapsedMilliseconds) {
                 $nextCheck=$timer.ElapsedMilliseconds+1000
                 try {
@@ -198,7 +208,7 @@ try {
             Start-Sleep -Milliseconds 1850
             if ($launched.Host.HasExited) { throw 'Host exited before starting the guest.' }
             $launched.Guest=Start-FieldGame $base $run Guest
-            $initial=Get-RunningField $run $launched
+            $initial=Get-RunningField $run $launched -CheckControls:($mode -ceq 'Controls')
         }
         if ($initial) {
             $result=[ordered]@{status='CONNECTED';revision=$sha;plugin=$mod;loopback=$true;area=$initial.area;

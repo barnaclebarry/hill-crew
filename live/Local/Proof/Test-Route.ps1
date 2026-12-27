@@ -90,6 +90,24 @@ try {
     Save-TestSide Guest (New-TestSide $false)
     $p=Get-FieldPair $dir
     Assert-Route (Test-FieldSpawn $p) 'two parked drivers'
+    $ready=@{Host=New-TestSide $true; Guest=New-TestSide $false}
+    foreach ($side in $ready.Host,$ready.Guest) {
+        $side.inputMap='Driving'; $side.paused=$false; $side.focus=$false
+        $side.view=@{truck=$side.current;generation=4}
+        $side.offer=@{kind='Exit';truck=$side.current;generation=4}
+    }
+    Assert-Route (!(Get-FieldControlIssue $ready)) 'both scripted keyboards usable without OS focus'
+    $ready.Guest.inputMap='Keyboard unavailable'
+    $ready.Guest.paused=$true
+    Assert-Route ((Test-FieldSpawn $ready) -and (Get-FieldControlIssue $ready) -ceq
+        'Guest keyboard unavailable') 'motor and spawn do not prove a usable keyboard'
+    $ready.Guest.inputMap='Driving'
+    Assert-Route ((Get-FieldControlIssue $ready) -ceq 'Guest driving input inactive') 'paused client'
+    $ready.Guest.paused=$false
+    $ready.Host.offer.generation=3
+    Assert-Route ((Get-FieldControlIssue $ready) -ceq 'Host exit prompt unavailable') 'stale prompt'
+    $ready.Host.offer.generation=4
+    Assert-Route (!(Get-FieldControlIssue $ready)) 'fresh pair after input recovery'
     Assert-Route (Test-FieldActor $p Driving) 'both drive'
     $survey=@{run=$p.Host.run;pid=$p.Host.pid;host=$true;atMs=$p.Host.atMs;tick=11
         driver=@{truck=502;owner=2;cable=@{attached=$false};sockets=@()}}
