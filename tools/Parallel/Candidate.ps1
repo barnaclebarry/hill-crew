@@ -22,6 +22,31 @@ function Assert-CrewPair($Field,$Revision,$FixtureHash) {
     }
 }
 
+# One session only. Count distinct visual contacts and require motion of the
+# native cable while those same buttons were held. No credit for a UI hint.
+function Assert-CrewEquipment($Hands,[bool]$PhysicalHook) {
+    Set-StrictMode -Version Latest
+    foreach ($key in 'samples','hook','drawing','neutral','pressedIn','pressedOut','release','stowed',
+            'reeling','payingOut','stalled') {
+        $n=$Hands.$key
+        if (($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0 -or $n -gt $Hands.samples) {
+            throw "Invalid equipment count for $key."
+        }
+    }
+    foreach ($key in 'peakSagM','maxRigMm','maxContactMm','maxPinMm') {
+        $n=$Hands.$key
+        if ($n -isnot [ValueType] -or $n -is [bool] -or ![double]::IsFinite($n) -or $n -lt 0) {
+            throw "Invalid equipment measure for $key."
+        }
+    }
+    if (($PhysicalHook -and !$Hands.hook) -or !$Hands.neutral -or !$Hands.release -or !$Hands.stowed -or
+        !$Hands.reeling -or !$Hands.payingOut -or $Hands.reeling -gt $Hands.pressedIn -or
+        $Hands.payingOut -gt $Hands.pressedOut -or $Hands.peakSagM -gt 1.2 -or $Hands.maxRigMm -gt 5 -or
+        $Hands.maxContactMm -gt 5 -or $Hands.maxPinMm -gt 5) {
+        throw 'Incomplete hand, remote, switch or cable proof.'
+    }
+}
+
 function Assert-CrewFieldResult($Field,$Revision,$FixtureHash) {
     Set-StrictMode -Version Latest
     Assert-CrewPair $Field $Revision $FixtureHash
@@ -110,6 +135,7 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
         $r.truck -lt 1 -or $r.cable -lt 1 -or $r.socket -lt 1) { throw 'Wrong crew or missing physical attachment.' }
     if ($DirectUse) {
         if ($Until -cne 'Drive') { throw 'Aimed carry requires a tree recovery.' }
+        Assert-CrewEquipment $Field.hands $true
         $take=$r.directUse.pickup
         $clip=$r.directUse.clip
         foreach ($a in $take,$clip) {

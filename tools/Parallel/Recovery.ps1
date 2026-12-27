@@ -8,6 +8,7 @@ function Test-CrewMeasure($Value) {
 function Get-CrewTowProof($Field,$Revision,$FixtureHash,[ValidateSet('Host','Guest')]$Driver,[bool]$Hand) {
     Set-StrictMode -Version Latest
     Assert-CrewPair $Field $Revision $FixtureHash
+    Assert-CrewEquipment $Field.hands $Hand
     $t=$Field.tow
     $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
     $route=if ($Hand) { 'Hand' } else { 'Walker' }

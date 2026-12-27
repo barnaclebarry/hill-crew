@@ -10,6 +10,8 @@ $sample=@{
     status='PASS'; revision=$revision; plugin=$hash; loopback=$true; crew=$true; input=$true
     area='R1A1_Valley'; dynamicBodies=2; savesAndMods='unchanged'; cloudCacheChanges=0
     screenSettingsRestored=0; screenSettingsVerified=$true
+    hands=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;stowed=18
+        reeling=11;payingOut=6;stalled=0;peakSagM=.218;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
     tow=@{
         status='PASS'; route='Hand'; driver='Host'; operator='Guest'
         source=12; sourceSocket=4; destination=13; destinationSocket=3
@@ -41,6 +43,9 @@ foreach ($driver in 'Host','Guest') {
             { $v.cloudCacheChanges=1 },{ $v.screenSettingsVerified=$false },{ $v.loopback=$false }
         )
         $tow=@(
+            { $v.hands.reeling=0 },{ $v.hands.payingOut=0 },{ $v.hands.pressedIn=4 },
+            { $v.hands.stowed=0 },{ $v.hands.release=0 },{ $v.hands.maxPinMm=[double]::NaN },
+            { $v.hands.samples=$true },{ $v.hands.maxRigMm=7 },{ $v.hands.neutral=0 },
             { $v.tow.route='Baseline' },{ $v.tow.driver=$walker },{ $v.tow.operator=$driver },
             { $v.tow.destination=$v.tow.source },{ $v.tow.sourceSocket=0 },{ $v.tow.destinationSocket=0 },
             { $v.tow.release=$false },{ $v.tow.peers.Guest.released=4 },{ $v.tow.peers.Host.idleM=.072 },
@@ -49,6 +54,7 @@ foreach ($driver in 'Host','Guest') {
             { $v.tow.peers.Guest.towardM=.36+.134 },{ $v.tow.peers.Host.peak=[double]::NaN },
             { $v.tow.peers.Guest.pullM=$true },{ $v.tow.online='PASS' }
         )
+        if ($kind -ceq 'Hand') { $tow+={ $v.hands.hook=0 } }
         $travel=@(
             { $v.traverse.milestones=@(50,59) },{ $v.traverse.stationary='UNRUN' },
             { $v.traverse.reachedM=59.9 },{ $v.traverse.walker=$driver },

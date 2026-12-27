@@ -8,6 +8,7 @@ function Get-CrewControlProof($Field,[string]$Revision,[string]$FixtureHash,
     $walker=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
     $c=$Field.controls
     $portable=$Trial -ceq 'Picker'
+    Assert-CrewEquipment $Field.hands (!$portable)
     $owner=if ($portable) { $walker } else { $Driver }
     $truck=if ($portable) { $c.home } else { $c.truck }
     $kind=if ($portable) { 'Portable' } else { 'Tree' }
@@ -79,6 +80,14 @@ function Get-CrewControlProof($Field,[string]$Revision,[string]$FixtureHash,
         $m.flightMs -gt 820 -or $m.yawDriftDeg -lt 0 -or $m.yawDriftDeg -gt 2 -or
         $c.walk.turns.travel -lt .35 -or $c.walk.turns.durationMs -lt 5000) { throw 'Missing rendered movement proof.' }
 
+    $skin=$m.character
+    Require-ControlMeasures @($skin.samples,$skin.vertices,$skin.faces,$skin.skinBakes,$skin.strideMm,
+        $skin.wristMm,$skin.maxGloveMm,$skin.maxBootMm,$skin.maxDriftMm)
+    if ($skin.samples -ne $m.samples -or $skin.skinBakes -ne 4 -or $skin.strideMm -lt 180 -or
+        $skin.wristMm -lt 70 -or $skin.maxBootMm -gt 5 -or $skin.maxGloveMm -gt 10 -or
+        $skin.maxDriftMm -gt 3 -or $skin.vertices -le 8000 -or $skin.vertices -ge 22000 -or
+        $skin.faces -le 12000 -or $skin.faces -ge 30000) { throw 'Missing or inconsistent character measurements.' }
+    $summary.character=$skin
     $captures=[Collections.Generic.HashSet[string]]::new()
     function Confirm-ControlFrame($Frame,$Role,$Step,$TruckId,$Seat) {
         Require-ControlMeasures @($Frame.frames,$Frame.durationMs,$Frame.firstMs,$Frame.lastMs,$Frame.maxYawDrift,
