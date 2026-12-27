@@ -359,6 +359,11 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0,$A
     # and keep steering when coasting instead of drifting across the approach.
     $lead=if ($along -gt -2.5) { .48 } else { .36 }
     $turn=$angle-$lead*$YawRate
+    # Steering grew for up to .37 s after release in the last two bends.
+    # Unwind a fast turn early without reversing it or changing the pedals.
+    if ($guided -and $along -ge -16 -and $along -lt -6 -and $turn*$YawRate -gt 0 -and
+        [math]::Abs($YawRate) -gt (.20+.02*($along+16)) -and
+        [math]::Abs($turn) -lt (.09+.35*[math]::Abs($YawRate))) { $turn=0 }
     $onLine=$Axle -and $Axle.matched
     $coast=$Car.speed -gt $limit -and ($guided -or $approach -or $along -lt -4)
     $straight=$along -gt -1.55 -and $side -lt 1.15 -and $heading -gt .98 -and [math]::Abs($YawRate) -lt .6

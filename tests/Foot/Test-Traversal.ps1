@@ -273,6 +273,24 @@ $edge.x=1.48
 if ((Get-ClimbDriveSample $bank $edge $edge .02).command -cne 'left') { throw 'Failed to correct a lateral miss.' }
 Write-Output 'PASS measured bank approach, straight ascent and lateral correction.'
 
+# Measured approaches in bank-relative metres. The two missed runs kept
+# adding lock through a fast turn. The slower corrections passed in play.
+$bend=$bank.Clone()
+$bend.truckLength=37.44
+$bend.truckGuide=@(0)*22+@(2.8)*10+@(2.24,1.68,1.12,.56,0,0,0)
+foreach ($row in @(
+    @(-14.596,2.2154,4.528,-.12850,-.01935,.99152, .25445,'coast'),
+    @( -7.420,3.2243,3.648,-.06572, .00628,.99782,-.58298,'ahead'),
+    @( -8.400,2.6683,4.631,-.05052, .01782,.99856,-.27491,'rollLeft'),
+    @(-12.592,2.9486,4.031,-.16271,-.07221,.98403, .07399,'right')
+)) {
+    $z,$x,$speed,$fx,$fy,$fz,$rate,$expected=$row
+    $cab=@{x=$x;y=0;z=$z;speed=$speed;throttle=1;stock=@{facing=@{x=$fx;y=$fy;z=$fz}}}
+    $sample=Get-ClimbDriveSample $bend $cab $cab $rate
+    if ($sample.command -cne $expected -or $sample.stopped) { throw "Unexpected steering at $z m." }
+}
+Write-Output 'PASS four measured bends preserve pedal choice and release excess steering.'
+
 # At the first real approach obstruction, the truck was within 21 cm of
 # the line with full throttle and zero speed, but 22 m short of the bank.
 $blocked=$truck.Clone()
