@@ -104,3 +104,22 @@ foreach ($driver in 'Host','Guest') {
     Assert-TraversalRejection $score $bad 'Unexpected return'
 }
 Write-Output 'PASS traversal scoring, both roles, simulated 65 m round trip, measured arrival lag and 16 negative cases.'
+
+$course=@{start=@{x=1;y=2;z=3}; top=@{x=1;y=3;z=4}; axis=@{x=0;y=0;z=1}}
+$truck=@{x=1;y=2;z=1; speed=.03; throttle=1; stock=@{facing=@{x=0;y=0;z=1}}}
+$climb=Get-ClimbDriveSample $course $truck
+if (!$climb.stopped -or $climb.crossed -or $climb.command -cne 'ahead') { throw 'Missed loaded truck at the lip.' }
+foreach ($case in 'OffLine','Rolling','Coasting','Distant','Crossed','Missed') {
+    $bad=$truck.Clone()
+    switch ($case) {
+        OffLine { $bad.x=3 }
+        Rolling { $bad.speed=.82 }
+        Coasting { $bad.throttle=0 }
+        Distant { $bad.z=-6 }
+        Crossed { $bad.z=4.5; $bad.y=3 }
+        Missed { $bad.stock=@{facing=@{x=1;y=0;z=0}} }
+    }
+    $obs=Get-ClimbDriveSample $course $bad
+    if ($obs.stopped -or $obs.crossed -ne ($case -eq 'Crossed')) { throw "Incorrect truck claim for $case." }
+}
+Write-Output 'PASS simulated same-slope truck comparison and six negative controls.'

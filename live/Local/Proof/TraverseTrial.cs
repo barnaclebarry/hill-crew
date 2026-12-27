@@ -46,6 +46,7 @@ internal static class TraverseTrial
 
     internal static void Tick(string path, bool allowed)
     {
+        Comparison.Tick(path,allowed);
         if (run?.Stage=="Releasing") { run.Release(); return; }
         if (run?.Finished==true || run==null && !File.Exists(path)) return;
         try
@@ -74,6 +75,7 @@ internal static class TraverseTrial
                     !int.TryParse(File.ReadAllText(path),out int goal) || goal is not (50 or 65 or 250 or 1000) ||
                     !walker.Grounded || pose.SpeedMps>.1f) return;
                 run=new Route(goal,pose,truck);
+                if (File.Exists(Path.Combine(dir,"traverse-climb"))) run.BeginSurvey(goal,session,walker,truck);
             }
             run.Advance(pose,yaw,ground,walker,truck,File.Exists(path+".resume"));
         }
@@ -82,6 +84,7 @@ internal static class TraverseTrial
 
     internal static void Stop()
     {
+        Comparison.Stop();
         run?.Abort("Shutdown");
         run=null;
     }
@@ -109,8 +112,219 @@ internal static class TraverseTrial
             sprint=kb.leftShiftKey.isPressed, jump=kb.spaceKey.isPressed,
             goal=run.Goal, stage=run.Stage, issue=run.Issue, rejected=run.Rejected,
             turns=run.Turns, uphillM=run.Uphill, maxSlope=run.MaxSlope,
-            waits=run.Waits, lastBlock=run.LastBlock, lastWait=run.LastWait
+            waits=run.Waits, lastBlock=run.LastBlock, lastWait=run.LastWait,
+            course=run.Site?.Read(), braced=run.Braced, elevation=run.ClimbMetres
         };
+    }
+
+    // Survey only loaded, static scene surfaces. A high ray is a search aid.
+    // Always confirm a start and finish with the same collision and water
+    // queries the walking controller will use for the attempted crossing.
+    private sealed class Course
+    {
+        private readonly Vec origin;
+        private readonly float yaw;
+        private readonly int radius;
+        private int sweep=-125;
+        private float best=float.NegativeInfinity;
+        public Vec Start,Top,Axis,Wall;
+        public float Angle,Rise,WallRise;
+        public int Rays,Banks,Steps,Blocked;
+        public bool Edge,Found,Ready;
+        private static FieldSurvey.Point Point(Vec p) => new(p.X,p.Y,p.Z);
+        public object Read() => new
+        {
+            ready=Ready, found=Found, rays=Rays, banks=Banks, ledges=Steps,
+            kind=Edge ? "Ledge" : "Bank", slope=Angle, rise=Rise, start=Point(Start), top=Point(Top),
+            axis=Point(Axis), blocked=Blocked, wall=Point(Wall), wallRise=WallRise
+        };
+
+        public Course(int range,GameSession session,WalkerModule walker,VehicleBase own)
+        {
+            // Use the second truck as the survey origin for the comparison.
+            if (Live.Get(walker,"trucks") is not Dictionary<Truck,TruckView> trucks)
+                throw new InvalidOperationException("Missing vehicles");
+            foreach (var vehicle in trucks)
+            {
+                if (session.Host.Bus.FindTruck(vehicle.Key) is not VehicleBase other || Live.Same(other,own)) continue;
+                var at=other.transform.position;
+                origin=new Vec(at.x,at.y,at.z);
+                yaw=other.transform.eulerAngles.y;
+                radius=Math.Min(range,160);
+                return;
+            }
+            throw new InvalidOperationException("Missing driver");
+        }
+
+        public void Scan(IFootGround ground)
+        {
+            // Limit work per game update. Walkable points beyond terrain that
+            // already stops the truck would be a false comparison.
+            long began=Environment.TickCount64;
+            do
+            {
+                Slice(ground,sweep++);
+                if (sweep>125) { Ready=true; break; }
+            }
+            while (Environment.TickCount64-began<4);
+        }
+
+        private void Slice(IFootGround ground,int degree)
+        {
+            float angle=(yaw+degree)*MathF.PI/180;
+            var axis=new Vec(MathF.Sin(angle),0,MathF.Cos(angle));
+            bool Probe(float d,out Vec v,out float up)
+            {
+                Rays++;
+                var start=new Vector3(origin.X+d*axis.X,origin.Y+52,origin.Z+d*axis.Z);
+                v=default;
+                up=0;
+                if (!Physics.Raycast(start,Vector3.down,out var hit,112,~(1<<2),QueryTriggerInteraction.Ignore) ||
+                    hit.rigidbody!=null || hit.collider==null) return false;
+                v=new Vec(hit.point.x,hit.point.y,hit.point.z);
+                up=hit.normal.y;
+                return true;
+            }
+            bool Clear(Vec p) =>
+                ground.TryFloor(p,out var floor) && ExitSolver.Walkable(floor) && MathF.Abs(floor.Height-p.Y)<.12f &&
+                ground.CanStand(p,ExitSolver.Radius,ExitSolver.Height);
+
+            const float step=.28f;
+            if (!Probe(4,out var before,out _)) return;
+            for(float d=4+step;d<=radius;d+=step)
+            {
+                if (!Probe(d,out var p,out float normal)) return;
+                float delta=p.Y-before.Y;
+                if (delta<-.75f) return;
+                bool bank=normal is >=.616f and <.742f && delta>.13f;
+                bool edge=delta is >.35f and <=1.1f && normal>.75f;
+                bool wall=delta>Ledge.MaxRise || (delta>.24f && normal<.615f);
+                before=p;
+                if (!(bank || edge || wall)) continue;
+                if (!Probe(d-.58f,out var start,out var baseUp) || baseUp<.744f) continue;
+                if (wall)
+                {
+                    if (p.Y-start.Y>Ledge.MaxRise && p.Y-start.Y<8 && Clear(start) &&
+                        !Ledge.TryLanding(ground,start,axis,false,out _))
+                    {
+                        Blocked++;
+                        if (WallRise==0 || p.Y-start.Y<WallRise)
+                        { Wall=start; WallRise=p.Y-start.Y; }
+                    }
+                    return;
+                }
+                if (d<7 || Math.Abs(degree)>Math.Min(110,d*5.5f)) continue;
+                Vec top=default;
+                if (edge)
+                {
+                    if (!Ledge.TryLanding(ground,start,axis,false,out top)) continue;
+                    Steps++;
+                }
+                else
+                {
+                    float high=p.Y;
+                    for (float ahead=.16f;ahead<=4;ahead+=.16f)
+                    {
+                        if (!Probe(d+ahead,out var end,out var endUp) || endUp<.616f ||
+                            end.Y-high>.27f || end.Y<high-.22f) break;
+                        high=end.Y;
+                        if (endUp>.76f && end.Y-start.Y>.45f)
+                        {
+                            top=end;
+                            break;
+                        }
+                    }
+                    if (top==default || !Clear(top)) continue;
+                    Banks++;
+                }
+                if (!Clear(start)) continue;
+                float rise=top.Y-start.Y;
+                float slope=edge ? 90 : MathF.Acos(normal)*180/MathF.PI;
+                float score=(edge ? 3 : 0)+MathF.Min(2,rise)*3+(slope-42)*.06f-
+                    MathF.Abs(degree)*.055f-d*.028f;
+                if (score>best)
+                {
+                    best=score;
+                    Found=true;
+                    Start=start;
+                    Top=top;
+                    Axis=axis;
+                    Angle=slope;
+                    Rise=rise;
+                    Edge=edge;
+                }
+                return;
+            }
+        }
+    }
+
+    // The second car is driven through the same Unity keyboard only after the
+    // walker has finished, returned to the parked truck and released all keys.
+    private static class Comparison
+    {
+        private static UnityKey[] keys;
+        private static object keyboard;
+        private static int held;
+        private static long started;
+        private static bool finished;
+
+        public static void Tick(string path,bool allowed)
+        {
+            if (finished) return;
+            string file=path+".drive";
+            if (keys==null && !File.Exists(file)) return;
+            try
+            {
+                string dir=Path.GetDirectoryName(file);
+                var now=DateTime.UtcNow;
+                var session=Live.Get(Melon<CrewMod>.Instance,"session") as GameSession;
+                if (!allowed || !File.Exists(file) || !File.Exists(Path.Combine(dir,"live")) ||
+                    File.Exists(Path.Combine(dir,"stop")) || !File.Exists(Path.Combine(dir,"traverse-climb")) ||
+                    (now-File.GetLastWriteTimeUtc(file)).TotalSeconds is < -1 or > 1 ||
+                    (now-File.GetLastWriteTimeUtc(Path.Combine(dir,"watch"))).TotalSeconds is < -1 or > 3 ||
+                    session?.Host?.Complete!=true || session.Solo || session.Paused ||
+                    Live.Get(session,"self") is not CrewState state || state.Mode!=Mode.Driving ||
+                    state.Player!=session.Host.Bus.Current.Me || state.Current!=state.Home ||
+                    session.Host.Bus.FindTruck(state.Home) is not VehicleBase car ||
+                    car.CachedFusionPlayer?.Object==null || !car.CachedFusionPlayer.Object.HasInputAuthority)
+                { Stop(); return; }
+                if (keys==null)
+                {
+                    string driver=File.ReadAllText(Path.Combine(dir,"traverse")).Trim();
+                    if (driver is not ("Host" or "Guest") || Path.GetFileName(path)!=driver+".traverse" ||
+                        File.ReadAllText(Path.Combine(dir,"mode.txt")).Trim()!="Controls") return;
+                    started=Environment.TickCount64;
+                    keyboard=UnityKey.Keyboard;
+                    keys=new[]{new UnityKey(keyboard,"wKey"),new UnityKey(keyboard,"aKey"),new UnityKey(keyboard,"dKey")};
+                }
+                if (!Live.Same(keyboard,UnityKey.Keyboard) || Environment.TickCount64-started>58000) { Stop(); return; }
+                int target=File.ReadAllText(file).Trim() switch
+                {
+                    "left"=>3,"right"=>5,"ahead"=>1,"coast"=>0,_=>-1
+                };
+                if (target<0) { Stop(); return; }
+                for (int i=0;i<keys.Length;i++)
+                    if (keys[i].Down!=((held&(1<<i))!=0)) { Stop(); return; }
+                for (int i=0;i<keys.Length;i++)
+                    if ((held&~target&(1<<i))!=0) { keys[i].Release(); held^=1<<i; return; }
+                for (int i=0;i<keys.Length;i++)
+                    if ((target&~held&(1<<i))!=0) { keys[i].Press(); held^=1<<i; return; }
+            }
+            catch (Exception) { Stop(); }
+        }
+
+        public static void Stop()
+        {
+            if (keys==null) return;
+            for (int i=0;i<keys.Length;i++)
+            {
+                if ((held&(1<<i))==0) continue;
+                try { keys[i].Release(); } catch (Exception) {}
+                held^=1<<i;
+                return;
+            }
+            finished=true;
+        }
     }
 
     private sealed class Route
@@ -200,6 +414,113 @@ internal static class TraverseTrial
             return MathF.Sqrt(x*x+z*z);
         }
 
+        public Course Site;
+        public float ClimbMetres;
+        public bool Braced;
+        private long phaseAt;
+        public void BeginSurvey(int radius,GameSession session,WalkerModule walker,VehicleBase truck)
+        {
+            Site=new Course(radius,session,walker,truck);
+            Stage="Survey";
+        }
+
+        private bool Climb(Vec p,float yaw,IFootGround ground,WalkerModule walker,bool aimed,long now)
+        {
+            if (Stage=="Survey")
+            {
+                Site.Scan(ground);
+                if (!Site.Ready) return true;
+                if (!Site.Found) { Abort("NoSupportedClimb"); return true; }
+                Stage="Approach";
+                phaseAt=next=now;
+            }
+            if (Stage=="Approach")
+            {
+                if (Distance(trail[^1],p)>1.45f) trail.Add(p);
+                float remaining=Distance(Site.Start,p);
+                if (now-phaseAt>15000+Site.Rise*1500+trail.Count*950 || now-began>105000)
+                { Abort("ApproachBlocked"); return true; }
+                if (remaining<.17f)
+                {
+                    if (Apply(0) && walker.Grounded) { Stage="Align"; phaseAt=now; }
+                    return true;
+                }
+                if (now>=next)
+                {
+                    float merit=float.NegativeInfinity;
+                    int chosen=-1;
+                    float aim=MathF.Atan2(Site.Start.X-p.X,Site.Start.Z-p.Z);
+                    for(int i=0;i<8;i++)
+                    {
+                        float angle=(yaw+45*i)*MathF.PI/180;
+                        float score=MathF.Cos(angle-aim);
+                        if (score<=merit) continue;
+                        if (remaining>1.05f)
+                        {
+                            float free=Probe(ground,p,MathF.Sin(angle),MathF.Cos(angle),out _);
+                            if (free<.4f) continue;
+                            score-=.8f*(1-free/probes[^1]);
+                        }
+                        if (score>merit) { chosen=i; merit=score; }
+                    }
+                    if (chosen!=heading) Turns++;
+                    heading=chosen;
+                    wanted=chosen<0 ? 0 : directions[chosen] | (remaining>4 ? Sprint : 0);
+                    next=now+(remaining<1 ? 40 : 110);
+                }
+                Apply(wanted);
+                return true;
+            }
+            if (Stage=="Align")
+            {
+                if (!aimed) { if (now-phaseAt>15000) Abort("NoAim"); return true; }
+                Stage="Climb";
+                phaseAt=now;
+            }
+            float along=(p.X-Site.Start.X)*Site.Axis.X+(p.Z-Site.Start.Z)*Site.Axis.Z;
+            if (Stage=="Climb")
+            {
+                if (now-phaseAt>9500 || along>Distance(Site.Start,Site.Top)+1.5f)
+                { Abort("NoCrest"); return true; }
+                bool lift=walker.Traversal.Phase==TraversalPhase.Mantle;
+                Braced|=lift || walker.Traversal.Phase==TraversalPhase.Scramble;
+                if (Braced && walker.Grounded && p.Y-Site.Start.Y>=Site.Rise-.17f &&
+                    along>=Distance(Site.Start,Site.Top)-.14f)
+                {
+                    if (Apply(0)) { Stage="Crest"; phaseAt=now; ClimbMetres=p.Y-Site.Start.Y; }
+                    return true;
+                }
+                if (Site.Edge && !Braced && held==Forward && walker.Grounded)
+                {
+                    float a=yaw*MathF.PI/180;
+                    if (Ledge.TryLanding(ground,p,new Vec(MathF.Sin(a),0,MathF.Cos(a)),false,out _))
+                        jumped=now;
+                }
+                Apply(Forward | (now-jumped<110 ? Jump : 0));
+                return true;
+            }
+            if (Stage=="Crest")
+            {
+                if (now-phaseAt<1450) return true;
+                Stage="Descend";
+                phaseAt=now;
+            }
+            if (Stage=="Descend")
+            {
+                if (now-phaseAt>11500) { Abort("Descent"); return true; }
+                if (along>-.25f || !walker.Grounded || p.Y>Site.Start.Y+.25f)
+                { Apply(Back); return true; }
+                if (!Apply(0)) return true;
+                Stage="Home";
+                best=0;
+                checkedAt=progressAt=now;
+                heading=-1;
+                check=p;
+                next=0;
+            }
+            return false;
+        }
+
         public void Advance(Pose pose,float yaw,IFootGround ground,WalkerModule walker,VehicleBase truck,bool resume)
         {
             long now=Environment.TickCount64;
@@ -221,6 +542,7 @@ internal static class TraverseTrial
             }
             last=p;
             float range=Distance(home,p);
+            if (Site!=null && Climb(p,yaw,ground,walker,resume,now)) return;
             if (Stage=="Out" && range>=Goal+.35f && walker.Grounded) { Stage="Rest"; rest=0; }
             if (Stage=="Home" && Distance(trail[0],p)<1.3f) { Stage="Settle"; rest=0; }
             if (Stage is "Rest" or "Settle")

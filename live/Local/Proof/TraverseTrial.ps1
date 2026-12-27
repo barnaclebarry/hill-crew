@@ -240,3 +240,193 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
         if ($motor) { Stop-MotorRange $motor }
     }
 }
+
+# Actual starter-truck comparison. Never infer failure from its footprint or
+# from an estimated wheel angle. Measure continuous throttle at the same bank.
+function Get-ClimbDriveSample($Course,$Car) {
+    $a=$Course.axis
+    $f=$Car.stock.facing
+    if (!(Test-RescuePoint $Course.start) -or !(Test-RescuePoint $Course.top) -or
+        !(Test-RescuePoint $a) -or !(Test-RescuePoint $f) -or !(Test-RescuePoint $Car) -or
+        $null -eq $Car.speed -or $null -eq $Car.throttle) { throw 'Missing climb reference or driver telemetry.' }
+    $x=$Car.x-$Course.start.x
+    $z=$Car.z-$Course.start.z
+    $along=$x*$a.x+$z*$a.z
+    $side=[math]::Abs($x*$a.z-$z*$a.x)
+    $length=Get-FieldDistanceM $Course.start $Course.top
+    $heading=$f.x*$a.x+$f.z*$a.z
+    $tx=$Course.top.x-$Car.x
+    $tz=$Course.top.z-$Car.z
+    $angle=[math]::Atan2($tx*$f.z-$tz*$f.x,$tx*$f.x+$tz*$f.z)
+    $limit=if ([math]::Abs($angle) -gt .55) { 3.5 } else { 6 }
+    $command=if ($Car.speed -gt $limit -and $along -lt -4) { 'coast' }
+        elseif ($angle -gt .09) { 'right' } elseif ($angle -lt -.09) { 'left' } else { 'ahead' }
+    return [ordered]@{
+        command=$command; along=$along; side=$side; heading=$heading; y=$Car.y
+        throttle=$Car.throttle; speed=$Car.speed
+        crossed=($along -ge $length+.20 -and $side -lt 2 -and $Car.y -ge $Course.top.y-.3)
+        stopped=($along -gt -3.15 -and $along -lt $length -and $side -lt 1.35 -and $heading -gt .74 -and
+            $Car.throttle -gt .55 -and $Car.speed -ge 0 -and $Car.speed -lt .40 -and $Car.y -lt $Course.top.y+.18)
+    }
+}
+
+function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
+    $role=$Report.driver
+    $id=$Initial[$role].current
+    $base=$Initial[$role].cars | Where-Object id -eq $id
+    $path="$Dir/$role.traverse.drive"
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $since=$last=0
+    try {
+        while ($timer.Elapsed.TotalSeconds -lt 52) {
+            if ([IO.File]::Exists("$Dir/stop")) { throw 'Climb comparison interrupted.' }
+            [IO.File]::SetLastWriteTimeUtc("$Dir/watch",[DateTime]::UtcNow)
+            $pair=Get-FieldPair $Dir
+            if (!$pair -or $pair.Host.mode -cne 'Driving' -or $pair.Guest.mode -cne 'Driving' -or
+                $pair[$role].current -ne $id -or $pair[$role].me -ne $Initial[$role].me -or
+                $pair[$role].paused -ne $false -or $pair[$Report.walker].paused -ne $false -or
+                !(Test-FieldStill $Initial $pair $Initial[$Report.walker].me)) { throw 'Unstable comparison pair.' }
+            $v=$pair[$role]
+            $car=@($v.cars | Where-Object id -eq $id)
+            $real=@($pair.Host.cars | Where-Object id -eq $id)
+            $copy=@($pair.Guest.cars | Where-Object id -eq $id)
+            if ($car.Count -ne 1 -or $real.Count -ne 1 -or $copy.Count -ne 1 -or
+                $real[0].kinematic -ne $false) { throw 'No physical comparison vehicle.' }
+            $step=Get-ClimbDriveSample $Course $car[0]
+            if ($step.crossed) {
+                $Report.truckClimb='CRESTED'
+                throw 'The comparison truck also crested this slope.'
+            }
+            if ($step.along -gt 3+(Get-FieldDistanceM $Course.start $Course.top)) {
+                throw 'The comparison truck missed the observed slope.'
+            }
+            if ($v.atMs -gt $last) {
+                $step.atMs=$v.atMs
+                [IO.File]::AppendAllText("$Dir/climb-drive.ndjson",($step|ConvertTo-Json -Compress)+[Environment]::NewLine)
+                $confirmed=$step.stopped -and (Get-RescueDistance $real[0] $copy[0]) -le .55
+                if ($v.atMs-$last -gt 450 -or !$confirmed) { $since=0 }
+                if ($confirmed -and !$since) { $since=$v.atMs }
+                $last=$v.atMs
+                $Report.truckTravelM=[math]::Round((Get-FieldDistanceM $base $car[0]),2)
+                $Report.stuckSeconds=if ($since) { ($last-$since)/1000.0 } else { 0 }
+                if ($Report.stuckSeconds -ge 2 -and $Report.truckTravelM -gt 3) {
+                    $Report.truckClimb='BLOCKED'
+                    Save-RescueCheckpoint $Dir 'climb-truck' $pair
+                    break
+                }
+            }
+            [IO.File]::WriteAllText("$path.next",$step.command)
+            [IO.File]::Move("$path.next",$path,$true)
+            Start-Sleep -Milliseconds 72
+        }
+    } finally {
+        if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
+    }
+    if ($Report.truckClimb -cne 'BLOCKED') { throw 'No sustained truck stall on the walked line.' }
+    $null=Wait-FieldFact $Dir 'neutral driver after the bank' { param($s)
+        $now=$s[$role].cars | Where-Object id -eq $id
+        $s[$role].atMs -gt $last+450 -and $now.throttle -eq 0 -and [math]::Abs($now.steering) -lt .05
+    }
+}
+
+function Invoke-CrewClimbTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,[int]$DistanceM) {
+    $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
+    $file="$Dir/$walker.traverse"
+    $r=[ordered]@{status='UNRUN';driver=$Driver;walker=$walker;targetM=$DistanceM;trial='Climb'
+        kind=''; slopeDeg=0; riseM=0; accepted='UNRUN'; rejected='UNRUN'; truckClimb='UNRUN'
+        truckTravelM=0; stuckSeconds=0; returned='UNRUN'; elapsedS=0}
+    $pair=$course=$null
+    $aligned=$ascending=$descending=$walking=$false
+    $last=0
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    try {
+        $start=Invoke-ControlExit $Dir $walker
+        $score=New-TraverseScore $start $Driver $DistanceM
+        [IO.File]::WriteAllText("$Dir/traverse-climb",$Driver)
+        [IO.File]::WriteAllText("$file.tmp","$DistanceM")
+        [IO.File]::Move("$file.tmp",$file)
+        $seen=$timer.Elapsed.TotalSeconds
+        while ($timer.Elapsed.TotalSeconds -lt 195) {
+            if ([IO.File]::Exists("$Dir/stop")) { throw 'Climbing trial interrupted.' }
+            [IO.File]::SetLastWriteTimeUtc("$Dir/watch",[DateTime]::UtcNow)
+            $pair=Get-FieldPair $Dir
+            if (!$pair) {
+                if ($timer.Elapsed.TotalSeconds-$seen -gt 2) { throw 'Lost paired controls on the bank.' }
+                Start-Sleep -Milliseconds 65
+                continue
+            }
+            $seen=$timer.Elapsed.TotalSeconds
+            $v=$pair[$walker]
+            $t=$v.traversal
+            if ($v.mode -cne 'Walking' -or $v.view.first -ne $true -or $v.paused -ne $false -or
+                $pair[$Driver].mode -cne 'Driving' -or !(Test-FieldParked $pair) -or
+                $v.me -ne $start[$walker].me -or $v.pid -ne $start[$walker].pid) { throw 'Unexpected recovery during climb.' }
+            if (!$t -and $timer.Elapsed.TotalSeconds -gt 10) { throw 'Missing climb telemetry.' }
+            if ($t -and $v.atMs -gt $last) {
+                if (!(Test-RescuePoint $t) -or $t.owner -ne $v.me -or $t.truck -ne $score.home.id -or
+                    $t.poseError -gt .12 -or !$t.course) { throw 'No valid climb capsule.' }
+                $local=Get-ControlHip $v $v.me
+                $peer=Get-ControlHip $pair[$Driver] $v.me
+                if ((Get-RescueDistance $local $peer) -gt 3) { throw 'The peer lost the climbing walker.' }
+                $last=$v.atMs
+                [IO.File]::AppendAllText("$Dir/climb.ndjson",($t|ConvertTo-Json -Compress -Depth 6)+[Environment]::NewLine)
+                if (!$course -and $t.course.ready) {
+                    $course=$t.course
+                    Save-RescueCheckpoint $Dir 'climb-survey' $course
+                    if (!$course.found) { throw 'No supported route found in the loaded cabin terrain.' }
+                    $r.kind=$course.kind
+                    $r.slopeDeg=[math]::Round($course.slope,1)
+                    # A refused real, measured rock probe is distinct from a
+                    # physical vehicle attempt or a walk into a synthetic wall.
+                    if ($course.blocked -gt 0 -and $course.wallRise -gt 1.1) {
+                        $r.rejected='PASS'
+                        $r.rejectedRiseM=[math]::Round($course.wallRise,2)
+                    }
+                }
+                if ($t.issue) { throw "Climb interrupted, $($t.issue)." }
+                if ($t.stage -ceq 'Align' -and !$aligned) {
+                    $aim=@(($course.top.x+$course.axis.x),($course.top.y+.8),($course.top.z+$course.axis.z))
+                    $null=Invoke-ViewAim $Dir $walker $aim
+                    [IO.File]::WriteAllText("$file.resume","climb")
+                    $aligned=$true
+                }
+                if ($t.stage -ceq 'Approach' -and $t.speed -gt .2 -and ($t.ahead -ne 0 -or $t.right -ne 0)) { $walking=$true }
+                if ($t.stage -ceq 'Climb' -and $t.ahead -gt 0 -and
+                    (($course.kind -ceq 'Bank' -and $t.phase -ceq 'Scramble' -and $t.slope -gt 42) -or
+                    ($course.kind -ceq 'Ledge' -and $t.phase -ceq 'Mantle' -and $t.progress -gt .02))) { $ascending=$true }
+                if ($t.stage -ceq 'Crest' -and $r.accepted -ne 'PASS' -and $ascending -and $walking -and $aligned -and
+                    $t.braced -eq $true -and (Test-TraverseRest $t) -and $t.elevation -gt .30 -and
+                    (Get-FieldDistanceM $t $course.top) -lt .75 -and (Get-RescueDistance $local $peer) -lt .35) {
+                    $r.accepted='PASS'
+                    $r.riseM=[math]::Round($t.elevation,2)
+                    Save-RescueCheckpoint $Dir 'climb-crest' $pair
+                }
+                if ($t.stage -ceq 'Descend' -and $t.ahead -lt 0) { $descending=$true }
+                if ($t.stage -ceq 'Done') {
+                    if ($r.accepted -cne 'PASS' -or !$descending -or !(Test-TraverseRest $t) -or
+                        (Get-FieldDistanceM $t $start[$walker].motion) -gt 1.8 -or
+                        (Get-RescueDistance $local $peer) -gt .35) { throw 'Incomplete ascent, descent or walk home.' }
+                    $r.returned='PASS'
+                    Save-RescueCheckpoint $Dir 'climb-home' $pair
+                    break
+                }
+            }
+            Start-Sleep -Milliseconds 80
+        }
+        if ($r.returned -cne 'PASS') { throw 'Climb route timed out.' }
+        Reset-ControlDriver $Dir $walker $score.home.id
+        $initial=Wait-FieldFact $Dir 'two parked drivers for climb comparison' { param($s)
+            $s.Host.mode -ceq 'Driving' -and $s.Guest.mode -ceq 'Driving' -and (Test-FieldParked $s)
+        }
+        Invoke-ClimbTruck $Dir $initial $course $r
+        if ($r.rejected -cne 'PASS') { throw 'No naturally high wall was probed.' }
+        $r.elapsedS=[int]$timer.Elapsed.TotalSeconds
+        $r.status='PASS'
+        return $r
+    } catch {
+        Save-RescueCheckpoint $Dir 'climb-error' @{issue=$_.Exception.Message;summary=$r;course=$course;pair=$pair}
+        throw
+    } finally {
+        if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
+    }
+}
