@@ -11,13 +11,20 @@ namespace HillCrew.V1
         Exit, Board, Approve, Deny, ReturnHome, TakeHook, CancelHook, Clip, Plant,
         RequestControl, ReelIn, PayOut, Stop, Detach, Revoke
     }
-    public enum TargetKind { None, Tree, Portable, Ground }
+    public enum TargetKind { None, Tree, Portable, Ground, Vehicle, World }
     public enum Direction { Neutral, In, Out }
 
     // IDs are per session. Zero generation is invalid. Never send Unity references.
     public readonly record struct Truck(uint NetworkId, uint Generation);
     public readonly record struct Vec(float X, float Y, float Z);
-    public readonly record struct Target(int Socket, TargetKind Kind, Vec World, uint ObjectId = 0);
+    public readonly record struct Target(int Socket, TargetKind Kind, Vec World, uint ObjectId = 0)
+    {
+        // The source socket is on Intent.Truck. Identify the moving far end separately.
+        // DestinationLocal is relative to the far vehicle's rigidbody. World is a UI sample.
+        public Truck Destination { get; init; } = default;
+        public int DestinationSocket { get; init; } = 0;
+        public Vec DestinationLocal { get; init; } = default;
+    }
 
     // A publishes local frame/reset events. Never transmit these objects.
     public readonly record struct Frame(uint Epoch, int Me, bool IsHost, long NowMs, float DeltaSeconds);
