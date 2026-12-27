@@ -45,7 +45,7 @@ public sealed partial class GameSession
     {
         var truck=intent.Kind == ActionKind.TakeHook ? intent.Truck : intent.Target.Destination;
         return InteractionTarget.MarkerClear(eye, intent.Target.World,
-            truck.Generation!=0 ? host.Bus.FindTruck(truck) : null);
+            truck.Generation!=0 ? host.Bus.FindTruck(truck) : null, intent.Target.Kind==TargetKind.Tree);
     }
 
     private void UpdateRings()

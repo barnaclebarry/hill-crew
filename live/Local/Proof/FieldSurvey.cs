@@ -154,12 +154,18 @@ internal static class FieldSurvey
         var from = socket.position;
         var trees = TerrainTreeManager.Instance;
         var points = new Il2CppSystem.Collections.Generic.List<Anchor>();
+        var trunks = new Il2CppSystem.Collections.Generic.List<Anchor>();
+        var standing = new HashSet<Vector3>();
         if (trees != null)
         {
             // Include behind-camera candidates in this independent survey. Manual
             // selection has its own camera filter and is observed separately.
             trees.GetCloseTrees(ref points, from, winch.MaxWinchRange, winch.verticalTolerance,
                 TreeFilter.Winchable, -1f, forward);
+            trees.GetCloseTrees(ref trunks, from, winch.MaxWinchRange, winch.verticalTolerance,
+                TreeFilter.Tree, -1f, forward);
+            for (int t = 0; t < trunks.Count; t++)
+                if (trunks[t] != null) standing.Add(trunks[t].Position);
         }
         var targets = new List<(bool eligible, float distance, object data)>();
         for (int i = 0; i < points.Count; ++i)
@@ -175,7 +181,7 @@ internal static class FieldSurvey
             var approach = Vector3.MoveTowards(end, from, .9f);
             targets.Add((inRange && clear && !point.IsRigidbody, distance, new
             {
-                end = At(end), distance, inRange, clear, moving = point.IsRigidbody,
+                end = At(end), distance, inRange, clear, standing = standing.Contains(end), moving = point.IsRigidbody,
                 hasCollider = collider != null, layer = collider == null ? -1 : collider.gameObject.layer,
                 blockedBy = clear || hit.collider == null ? -1 : hit.collider.gameObject.layer,
                 hitGap = clear ? -1 : Vector3.Distance(hit.point, end),
