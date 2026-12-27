@@ -36,6 +36,9 @@ function Get-CrewControlProof($Field,[string]$Revision,[string]$FixtureHash,
     $pull=$load.reel
     $pay=$load.pay
     Require-ControlMeasures @($load.releaseSamples.Host,$load.releaseSamples.Guest,$load.controlDriftM,$pull.peakTension,$pull.towardAnchorM)
+    # A guest operating its own truck stops locally first. A later host
+    # confirmation must refer to the same request without restarting the clock.
+    $localGuest=$portable -and $owner -ceq 'Guest'
     foreach ($stroke in $pull,$pay) {
         Require-ControlMeasures @($stroke.operation,$stroke.fromM,$stroke.toM,$stroke.activeSamples,
             $stroke.heldMs,$stroke.transitMs,$stroke.driverSettleMs,$stroke.settleMs,$stroke.settleTicks)
@@ -43,7 +46,17 @@ function Get-CrewControlProof($Field,[string]$Revision,[string]$FixtureHash,
             $stroke.heldMs -lt 250 -or $stroke.transitMs -notin (0..800) -or $stroke.driverSettleMs -notin (0..400) -or
             $stroke.settleMs -lt 0 -or $stroke.settleMs -gt 400+$stroke.transitMs -or $stroke.settleTicks -lt 0 -or
             $stroke.settleTicks -gt 25+[math]::Ceiling($stroke.transitMs/20)) { throw 'Missing active stroke or late release.' }
+        if ($localGuest) {
+            foreach ($n in $stroke.keyToHostMs,$stroke.transitMs,$stroke.confirmationMs,$stroke.stopSequence,
+                     $stroke.driverSettleMs,$stroke.settleMs,$stroke.settleTicks) {
+                if (($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0) { throw 'Invalid local stop evidence.' }
+            }
+            if ($stroke.stopSequence -eq 0 -or $stroke.keyToHostMs -gt 400 -or $stroke.transitMs -gt 400 -or
+                $stroke.confirmationMs -lt $stroke.keyToHostMs+$stroke.transitMs -or $stroke.confirmationMs -gt 800 -or
+                $stroke.settleMs -gt 400 -or $stroke.settleTicks -gt 25) { throw 'Late or unconfirmed local stop.' }
+        }
     }
+    if ($localGuest -and $pay.stopSequence -le $pull.stopSequence) { throw 'Reused or stale release.' }
     if ($load.detached -isnot [bool] -or !$load.detached -or $load.releaseSamples.Host -lt 5 -or $load.releaseSamples.Guest -lt 5 -or
         $load.controlDriftM -lt 0 -or $load.controlDriftM -gt .05 -or $pull.operation -eq $pay.operation -or
         $pull.direction -cne 'Pulling' -or $pay.direction -cne 'Extending' -or $pull.peakTension -le 0 -or

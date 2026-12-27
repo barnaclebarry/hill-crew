@@ -341,6 +341,26 @@ foreach ($driver in 'Host','Guest') {
             )
         } else {
             $wrong+=@({ $c.winch.objectId=0 },{ $c.winch.placement='UNRUN' },{ $c.winch.kind='Tree' })
+            if ($walker -ceq 'Guest') {
+                $load.reel += @{keyToHostMs=210;confirmationMs=349;stopSequence=13}
+                $load.reel.transitMs=105
+                $load.pay += @{keyToHostMs=135;confirmationMs=278;stopSequence=16}
+                $load.pay.transitMs=108
+                $wrong+=@(
+                    { $c.winch.loadedWinch.reel.Remove('confirmationMs') }
+                    { $c.winch.loadedWinch.reel.stopSequence=0 }
+                    { $c.winch.loadedWinch.pay.stopSequence=13 }
+                    { $c.winch.loadedWinch.pay.stopSequence=11 }
+                    { $c.winch.loadedWinch.pay.keyToHostMs='135' }
+                    { $c.winch.loadedWinch.pay.keyToHostMs=-1 }
+                    { $c.winch.loadedWinch.pay.confirmationMs=242 }
+                    { $c.winch.loadedWinch.reel.confirmationMs=801 }
+                    { $c.winch.loadedWinch.reel.confirmationMs=700; $c.winch.loadedWinch.reel.keyToHostMs=401 }
+                    { $c.winch.loadedWinch.reel.confirmationMs=700; $c.winch.loadedWinch.reel.transitMs=401 }
+                    { $c.winch.loadedWinch.reel.settleMs=401 }
+                    { $c.winch.loadedWinch.pay.settleTicks=26 }
+                )
+            }
         }
         $good=$source | ConvertTo-Json -Depth 10 -Compress
         $proof=Get-CrewControlProof ($good|ConvertFrom-Json) $revision $hash $driver $trial

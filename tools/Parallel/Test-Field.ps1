@@ -77,6 +77,12 @@ function New-CrewFieldControls($Driver,$Trial) {
     $load = (New-CrewRecovery $Driver Drive).rescue.loadedWinch
     $load.pay = $load.payout
     $load.Remove('payout')
+    if (!$full -and $walker -ceq 'Guest') {
+        $load.reel += @{keyToHostMs=210;confirmationMs=349;stopSequence=13}
+        $load.reel.transitMs=105
+        $load.pay += @{keyToHostMs=135;confirmationMs=278;stopSequence=16}
+        $load.pay.transitMs=108
+    }
     $c = @{
         status='PASS'; trial=$Trial; driver=$Driver; walker=$walker; home=8; truck=7; online='UNRUN'
         winch=@{
