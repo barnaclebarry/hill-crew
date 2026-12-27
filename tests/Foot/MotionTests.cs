@@ -265,6 +265,7 @@ namespace HillCrew.Foot.Tests
 
         private static void TrailTests()
         {
+            BankProfile();
             // The field capture stopped on a 27 degree face while a ray just
             // 15 cm uphill met a 48.4 degree bank 13 cm higher.
             var lower=new Floor(0,.8908f);
@@ -327,6 +328,51 @@ namespace HillCrew.Foot.Tests
                 for (int i=0;i<fps*2;i++) walker.Step(1f/fps,new WalkAxes(0,1,0,true,true),false,world,world);
                 Test(walker.Grounded && world.Feet==default && walker.Pose.Position==default,
                     "jump toward an unloaded tile returns to verified takeoff");
+            }
+        }
+
+        // Heights and normals sampled relative to the bank toe, from the
+        // paired climb and descent. These are terrain samples, not poses.
+        // Replay through the normal motor at three update rates, with and
+        // without a hook. Unity capsule contact is still a field check.
+        private static void BankProfile()
+        {
+            static Floor Height(float z)
+            {
+                float up(float angle) => MathF.Cos(angle*MathF.PI/180);
+                if (z<.35f) return new Floor(.314f*Math.Clamp(z,0,.35f),up(27.03f));
+                if (z<1.045f) return new Floor(.11f+1.10f*(z-.35f),up(48.45f));
+                return new Floor(.8745f+.65f*Math.Clamp(z-1.045f,0,.20f),up(35.51f));
+            }
+            foreach (int fps in new[]{30,60,120})
+            foreach (bool loaded in new[]{false,true})
+            {
+                var bank=new Scene {FloorAt=p=>Height(p.Z)};
+                bank.SetBody(true,default);
+                var walker=new FootMotor();
+                walker.Start(2,default,0);
+                bool uphill=false,downhill=false,supported=true;
+                void Walk(int sign)
+                {
+                    for (int f=0;f<fps*2;f++)
+                    {
+                        var pose=walker.Step(1f/fps,new WalkAxes(0,sign,0),loaded,bank,bank);
+                        supported&=walker.Grounded && pose.Carrying==loaded &&
+                            MathF.Abs(pose.Position.Y-Height(pose.Position.Z).Height)<.001f;
+                        if (walker.Traversal.Phase==TraversalPhase.Scramble)
+                        {
+                            if (sign>0) uphill|=Near(pose.SpeedMps,loaded ? .9f : 1.2f);
+                            else downhill|=Near(pose.SpeedMps,loaded ? 1.2f : 1.6f);
+                        }
+                        if (sign>0 ? pose.Position.Z>=1.12f : pose.Position.Z<=0) break;
+                    }
+                }
+                Walk(1);
+                Test(uphill && supported && walker.Pose.Position.Y>.90f,
+                    $"48.45 degree field ascent at {fps} Hz, carrying {loaded}");
+                Walk(-1);
+                Test(downhill && supported && walker.Pose.Position.Z<=0,
+                    $"field descent and return at {fps} Hz, carrying {loaded}");
             }
         }
 
