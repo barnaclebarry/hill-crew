@@ -155,8 +155,10 @@ internal sealed class ViewEngine : IEngineCase
     {
         if (n == 47) Check(Live.Invoke(left, "Read", out _, true, Motion(-860, -415)));
         if (n == 52) Check(Live.Invoke(right, "Read", out _, true, Motion(860, -415)));
-        Check(Live.Invoke(left, "Render", out _, lens, cab, anchor, Dt) &&
-            Live.Invoke(right, "Render", out _, peer, cab, anchor, Dt));
+        phase = "driver-render";
+        Check(Live.Invoke(left, "Render", out _, lens, cab, anchor, Dt));
+        phase = "passenger-render";
+        Check(Live.Invoke(right, "Render", out _, peer, cab, anchor, Dt));
         if (n == 51)
         {
             phase = "independent-hood";
@@ -243,9 +245,21 @@ internal sealed class ViewEngine : IEngineCase
             string fault = error.GetBaseException() switch
             {
                 MissingMemberException => "projection", InvalidCastException => "cast",
-                InvalidOperationException => "assertion", NullReferenceException => "missing", _ => "other"
+                InvalidOperationException => "assertion", NullReferenceException => "missing",
+                _ => error.GetBaseException().GetType().Name
             };
-            if (next < Ids.Length) report(Ids[next++], false, $"f={frame} phase={phase} fault={fault} arm={Mm(arm)} mm");
+            // Keep failures diagnosable without exporting game names or paths.
+            var frames = new System.Diagnostics.StackTrace(error.GetBaseException(), false);
+            string call = "";
+            foreach (var entry in frames.GetFrames())
+            {
+                var method = entry.GetMethod();
+                if (method?.DeclaringType?.Assembly != typeof(SeatModule).Assembly) continue;
+                call = method.Name;
+                if (call is "Invoke" or "Get" or "Call" or "Set") continue;
+                break;
+            }
+            if (next < Ids.Length) report(Ids[next++], false, $"f={frame} phase={phase} fault={fault} call={call} arm={Mm(arm)} mm");
             while (next < Ids.Length) report(Ids[next++], false, "View prerequisite failed");
             Dispose();
             return true;

@@ -10,6 +10,11 @@ $anchorEngine = @(
     'engine-rig-pickup','engine-rig-carry','engine-rig-retarget','engine-rig-blocked'
     'engine-rig-hide','engine-rig-cleanup','engine-complete'
 )
+$anchorControls = @(
+    'engine-people-sprint','engine-people-jump','engine-people-eye'
+    'engine-view-eye','engine-view-wall','engine-view-recovery','engine-view-hood','engine-view-cleanup'
+)
+$historicEngineSha = '75AF480D9782F8935D56F76F66AD818863D430A7D95768CD1EC07EC10B293242'
 $anchorSolo = @(
     'probe-loaded','unity-frame','plugin-loaded','session-ready','input-callback'
     'people-exit','people-avatar-hand','people-walk','people-return'
@@ -17,15 +22,24 @@ $anchorSolo = @(
 $anchorPickup = 'rig-pickup','rig-cancel'
 $anchorEncoding = [Text.UTF8Encoding]::new($false,$true)
 
-function Get-AnchorTrial([string]$File,[string]$Token,[string]$Label) {
+function Get-AnchorTrial([string]$File,[string]$Token,[string]$Label,[switch]$Recorded022) {
     if ($Label -cnotin 'Engine','Solo') { throw 'suite' }
     $output = & (Join-Path $PSScriptRoot 'Read.ps1') -Path $File -Run $Token -Suite $Label -Json -IncludePluginVersion
-    if ($LASTEXITCODE -ne 0) { throw 'evidence' }
+    # The original 0.2.2 recording predates the controls suite. It must
+    # still replay as exactly eight missing checks under today's live reader.
+    # The live exporter never sets Recorded022.
+    $expectedStatus = if ($Recorded022) { 'UNRUN' } else { 'PASS' }
+    $expectedCode = if ($Recorded022) { 2 } else { 0 }
+    if ($LASTEXITCODE -ne $expectedCode) { throw 'evidence' }
     $report = $output | ConvertFrom-Json
-    if ($report.Status -cne 'PASS' -or $report.Suite -cne $Label -or $report.Trials.Count -ne 1) { throw 'trial' }
+    if ($report.Status -cne $expectedStatus -or $report.Suite -cne $Label -or $report.Trials.Count -ne 1) { throw 'trial' }
     $trial = $report.Trials[0]
     $role = if ($Label -ceq 'Engine') { 'engine' } else { 'local' }
-    if ($trial.Role -cne $role -or $trial.Status -cne 'PASS' -or $trial.Missing.Count -or
+    if ($Recorded022) {
+        if ($Label -cne 'Engine' -or $trial.Missing.Count -ne $anchorControls.Count -or
+            (Compare-Object $anchorControls $trial.Missing -CaseSensitive)) { throw 'historical coverage' }
+    } elseif ($trial.Missing.Count) { throw 'coverage' }
+    if ($trial.Role -cne $role -or $trial.Status -cne $expectedStatus -or $report.Problem -or $trial.Problem -or
         $trial.Failed.Count -or $trial.Events -ne $trial.Passed.Count) { throw 'trial' }
     $report
 }
@@ -36,6 +50,7 @@ function New-AnchorText([string]$Label,[string]$Version,[string]$Hash,[System.Co
     $ids = @($Times.Keys)
     if ($Label -ceq 'Engine') {
         $expected = $anchorEngine
+        if ($Version -cne '0.2.2' -or $Hash -cne $historicEngineSha) { $expected += $anchorControls }
         $source = 'project'
         if ($ids[0] -cne 'engine-loaded' -or $ids[1] -cne 'engine-ready' -or
             $ids[-1] -cne 'engine-complete') { throw 'engine-order' }
@@ -99,7 +114,8 @@ function Test-AnchorReplay([string]$Text,[string]$Label) {
             $stream.Write($bytes,0,$bytes.Length)
         }
         $stream.Flush()
-        $replay = Get-AnchorTrial $file $token $Label
+        $historical = $Label -ceq 'Engine' -and $version -ceq '0.2.2' -and $hash -ceq $historicEngineSha
+        $replay = Get-AnchorTrial $file $token $Label -Recorded022:$historical
         $trial = $replay.Trials[0]
         if ($trial.Passed.Count -ne $times.Count -or
             ($Label -ceq 'Solo' -and $replay.PluginVersion -cne $version)) { throw 'replay' }

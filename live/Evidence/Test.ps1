@@ -201,6 +201,8 @@ try {
     )
     $middle = @(New-Marks engine-rig-carry,engine-people-seat,engine-rig-hide,engine-people-avatar,
         engine-key-press,engine-key-release,engine-key-cleanup,
+        engine-people-sprint,engine-people-jump,engine-people-eye,
+        engine-view-eye,engine-view-wall,engine-view-recovery,engine-view-hood,engine-view-cleanup,
         engine-winch-struct,engine-winch-axes,engine-winch-reel,engine-winch-pay,
         engine-winch-stop,engine-winch-release,engine-winch-timeout,engine-winch-loss,
         engine-rig-retarget,engine-people-wall,engine-rig-cleanup,engine-people-walk,
@@ -209,7 +211,11 @@ try {
     $engineRows = $engineStart + $middle + $done
     Set-Log $engineRows
     Assert-Result Engine PASS
-    if ($last.Trials[0].Passed.Count -ne 26) { throw 'Expected 26 engine milestones.' }
+    if ($last.Trials[0].Passed.Count -ne 34) { throw 'Expected 34 engine milestones.' }
+    Set-Log @($engineRows | Where-Object { $_ -notmatch 'engine-view-|engine-people-(sprint|jump|eye)' })
+    Assert-Result Engine UNRUN
+    if ($last.Trials[0].Missing.Count -ne 8) { throw 'Old recordings cannot satisfy the current engine gate.' }
+    Assert-Export Engine $false
     Set-Log @($engineRows | Where-Object { $_ -notmatch 'engine-key-' })
     Assert-Result Engine UNRUN
     if ($last.Trials[0].Missing.Count -ne 3) { throw 'A historical engine log needs all three key checks.' }
@@ -323,7 +329,7 @@ try {
     Assert-Replay Solo $false
     $snapshot = [IO.File]::ReadAllText($capture)
     $baseline = $snapshot | ConvertFrom-Json
-    if ($baseline.count -ne 26 -or $baseline.elapsedMs -ne 89 -or $baseline.atMs.'engine-loaded' -ne 0 -or
+    if ($baseline.count -ne 34 -or $baseline.elapsedMs -ne 89 -or $baseline.atMs.'engine-loaded' -ne 0 -or
         $baseline.atMs.'engine-complete' -ne 89 -or $baseline.versionSource -cne 'project' -or
         $snapshot -match "sensitive|$token|synthetic|platforms|detail|PASS|jsonl") { throw 'Engine anchor redaction or timing.' }
     $script:count++
@@ -335,7 +341,7 @@ try {
     Set-Log $matching
     Assert-Export Solo $true
     [IO.File]::Copy($capture,$soloFile)
-    Assert-PairRejected 'Repository coverage requires 26 Engine and 11 Solo milestones including pickup and cancel.'
+    Assert-PairRejected 'Repository coverage requires 34 Engine and 11 Solo milestones including pickup and cancel.'
     $different = if ($baseline.pluginVersion -ceq '1.0.0') { '1.0.1' } else { '1.0.0' }
     Set-Log (($soloRows + $pickup) -replace 'version=0\.2\.0',"version=$different")
     Assert-Export Solo $true
@@ -351,10 +357,10 @@ try {
     $same = Test-PublishedAnchors $published -PluginSha256 $pluginHash.ToLowerInvariant()
     $otherBuild = Test-PublishedAnchors $published -PluginSha256 ('6C' * 32)
     if (!$same.samePlugin -or $otherBuild.samePlugin -or $same.kind -cne 'RECORDED' -or
-        $same.engineChecks -ne 26 -or $same.soloChecks -ne 11 -or
+        $same.engineChecks -ne 34 -or $same.soloChecks -ne 11 -or
         $same.pluginSHA256 -cne $otherBuild.pluginSHA256) { throw 'Recorded build comparison.' }
     $script:count++
-    if ($detected.Count -ne 2 -or !($detected -clike 'RECORDED Engine checks=26 *') -or
+    if ($detected.Count -ne 2 -or !($detected -clike 'RECORDED Engine checks=34 *') -or
         !($detected -clike 'RECORDED Solo checks=11 *')) { throw 'Anchor discovery.' }
     $script:count++
     [IO.File]::WriteAllText($engineFile,$snapshot.Replace('engine-key-release','engine-key-cleanup'))

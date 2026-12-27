@@ -20,8 +20,10 @@ try {
     $build = [Text.Encoding]::UTF8.GetString($files['BUILD.json']) | ConvertFrom-Json
     if ($ExpectedRevision -and $ExpectedRevision -cne $build.sourceRevision) { throw 'Wrong source revision.' }
     $record = $build.recorded
+    $expectedEngine = if ($record.pluginVersion -ceq '0.2.2' -and
+        $record.pluginSHA256 -ceq '75af480d9782f8935d56f76f66ad818863d430a7d95768cd1ec07ec10b293242') { 26 } else { 34 }
     if ($build.liveGame -cne 'UNRUN' -or $build.twoPCs -cne 'UNRUN' -or
-        $record.kind -cne 'RECORDED' -or $record.engineChecks -ne 26 -or $record.soloChecks -ne 11 -or
+        $record.kind -cne 'RECORDED' -or $record.engineChecks -ne $expectedEngine -or $record.soloChecks -ne 11 -or
         $record.pluginSHA256 -cnotmatch '\A[0-9a-f]{64}\z' -or $record.samePlugin -isnot [bool] -or
         $record.samePlugin -ne ($build.pluginSHA256 -ceq $record.pluginSHA256)) {
         throw 'Invalid recorded evidence or unearned live result.'
