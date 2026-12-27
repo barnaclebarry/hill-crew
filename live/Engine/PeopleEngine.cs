@@ -16,12 +16,14 @@ public sealed class PeopleEngine : IEngineCase
     private static readonly Truck Home = new(71,1), Ride = new(72,1);
     private static readonly Vec Origin = new(-317, 640, 411);
     private static readonly string[] Ids = { "engine-people-ground", "engine-people-avatar",
-        "engine-people-walk", "engine-people-wall", "engine-people-seat", "engine-people-cleanup" };
+        "engine-people-walk", "engine-people-wall", "engine-people-sprint", "engine-people-jump",
+        "engine-people-eye", "engine-people-seat", "engine-people-cleanup" };
 
     // Explicit services prevent input, camera and game water lookups during motion.
     private sealed class Course : IWalkingInput, IWaterProbe
     {
-        public WalkAxes ReadAxes() => new(0,1,0);
+        public WalkAxes Axes = new(0,1,0);
+        public WalkAxes ReadAxes() => Axes;
         public bool TryDepth(Vec ground, out float metres)
         {
             metres = 0;
@@ -31,6 +33,7 @@ public sealed class PeopleEngine : IEngineCase
 
     private readonly List<object> owned = new();
     private readonly List<object> retired = new();
+    private readonly Course course = new();
     private CrewBus bus, observer;
     private UnityFootPort port;
     private WalkerModule walker;
@@ -41,7 +44,10 @@ public sealed class PeopleEngine : IEngineCase
     private Pose? pose;
     private Hand? hand;
     private SeatPose? seat;
-    private int start = -1, next;
+    private int start = -1, next, sample, releasedAt;
+    private Vec sprintStart, takeoff;
+    private float peak, clippedPeak;
+    private bool landed;
     private bool finished, released, releaseFailed;
     private bool recovery;
     private string portFault = "none";
@@ -119,7 +125,6 @@ public sealed class PeopleEngine : IEngineCase
                 _ => "other"
             };
         });
-        var course = new Course();
         bus.Register<IWaterProbe>(course);
         bus.Register<IWalkingInput>(course);
         bus.Track(Ride,vehicle);
@@ -127,7 +132,7 @@ public sealed class PeopleEngine : IEngineCase
         walker = new WalkerModule(port);
         walker.Bind(bus);
         bus.On<LocalPose>(p => pose = p.Value);
-        bus.On<Hand>(h => hand = h);
+        bus.On<Hand>(h => { if (h.Player == Actor) hand = h; });
         bus.On<Intent>(i => { if (i.Kind == ActionKind.ReturnHome) recovery = true; });
         bus.Emit(view);
 
@@ -159,7 +164,7 @@ public sealed class PeopleEngine : IEngineCase
     private static void Advance(CrewBus target) =>
         target.Advance(target.Current with { NowMs=target.Current.NowMs+50, DeltaSeconds=.05f });
 
-    private Vec Walk()
+    private Vec Walk(bool jumping = false)
     {
         fault = "walker advance";
         pose = null;
@@ -185,41 +190,61 @@ public sealed class PeopleEngine : IEngineCase
         fault = "pose disagrees with controller";
         Near(actual,pose.Value.Position);
         fault = "vertical drift";
-        Check(MathF.Abs(actual.Y-feet.Y) < .09f);
+        if (!jumping) Check(MathF.Abs(actual.Y-feet.Y) < .09f);
         fault = "lateral drift";
         Check(MathF.Abs(actual.X-feet.X) < .04f);
         fault = "walker visual or hand missing";
         Check(walker.TryGetHuman(Actor,out var rig) && !rig.Seated && hand?.Player == Actor);
+        Check(rig.Airborne != walker.Grounded);
         Near(hand.Value.World,rig.Hand);
         return actual;
     }
 
-    private object Avatar(bool sitting)
+    private object Avatar(bool sitting, bool eye = false, int player = Actor)
     {
         fault = "Avatar rig, hand or Unity model missing";
-        Check(walker.TryGetHuman(Actor,out var rig) && rig.Seated == sitting &&
-            rig.Pieces.Length >= 20 && hand.HasValue && hand.Value.Player == Actor);
-        Near(hand.Value.World,rig.Hand);
+        Check(walker.TryGetHuman(player,out var rig) && rig.Seated == sitting && rig.Pieces.Length >= 20);
+        if (player == Actor)
+        {
+            Check(hand?.Player == Actor);
+            Near(hand.Value.World,rig.Hand);
+        }
         // Only inspect the private port's own model. Never search for a scene object by name.
         var models = (IDictionary)Live.Get(Live.Get(port,"view"),"models");
-        var model = models[Actor];
+        var model = models[player];
         var root = Live.Get(model,"Root");
-        if (sitting ? seatedRoot == null : walkRoot == null) KeepRoot(root);
+        if (player != Actor || (sitting ? seatedRoot == null : walkRoot == null)) KeepRoot(root);
         var parts = (object[])Live.Get(model,"Transforms");
         Check(Live.Get(root,"activeInHierarchy") is true && parts.Length == rig.Pieces.Length);
         fault = "Avatar geometry, material or decorative collider mismatch";
+        int hidden = 0;
         for (int i = 0; i < parts.Length; i++)
         {
             var go = Live.Get(parts[i],"gameObject");
             var renderer = Live.Component(go,Unity("Renderer"));
             var hit = Live.Component(go,Unity("Collider"));
-            Check(Live.Get(go,"activeInHierarchy") is true && Live.Get(renderer,"enabled") is true &&
+            bool hide = eye && rig.Pieces[i].ObstructsEye;
+            if (hide) hidden++;
+            var visible = Live.Get(renderer,"enabled");
+            if (visible is not bool enabled || enabled == hide)
+            {
+                fault = $"Eye mask actor={player} piece={i} enabled={Flag(visible)}";
+                throw new InvalidOperationException();
+            }
+            Check(Live.Get(go,"activeInHierarchy") is true &&
                 Live.Alive(Live.Get(renderer,"sharedMaterial")) && (!Live.Alive(hit) || Live.Get(hit,"enabled") is false));
             Check(Vector3.Distance(V(Position(parts[i])),rig.Pieces[i].Center) <= .025f);
         }
+        Check(hidden == (eye ? 16 : 0) && !rig.Pieces[^1].ObstructsEye);
         Near(Position(parts[^1]),rig.Hand);
         if (sitting) Near(Position(parts[0]),seat.Value.World);
-        else Check(MathF.Abs(Position(parts[0]).Y-pose.Value.Position.Y-.925f) < .07f);
+        else if (player == Actor)
+        {
+            Check(MathF.Abs(Position(parts[0]).Y-pose.Value.Position.Y-.925f) < .07f);
+            fault = "Rendered pelvis heading disagrees with body yaw";
+            Check(Live.TryPosition(Live.Get(parts[0],"eulerAngles"),out var rotation) &&
+                MathF.Abs(MathF.IEEERemainder(rotation.Y-pose.Value.Yaw,360)) < .2f);
+        }
         return root;
     }
 
@@ -292,11 +317,100 @@ public sealed class PeopleEngine : IEngineCase
             port.CanStand(contact,ExitSolver.Radius,ExitSolver.Height));
     }
 
+    private bool Sprint()
+    {
+        // Back away from the wall on the same controller. The 50 ms course
+        // clock is independent of the number of host frames rendered per second.
+        if (++sample == 1)
+        {
+            sprintStart = lastPosition.Value;
+            walker.SetView(0,true,false);
+        }
+        bool moving = sample <= 8;
+        course.Axes = moving ? new WalkAxes(0,-1,0,true) : default;
+        var actual = Walk();
+        fault = "Backpedal sprint, first-person yaw or stop";
+        Check(walker.Grounded && MathF.Abs(pose.Value.Yaw) < .1f);
+        Check(MathF.Abs(sprintStart.Z-actual.Z-Math.Min(sample,8)*.27f) < .07f);
+        Check(moving ? pose.Value.SpeedMps is > 5.1f and <= 5.41f : pose.Value.SpeedMps < .05f);
+        if (sample == 4) Avatar(false,true);
+        if (moving) return false;
+        takeoff = actual;
+        return true;
+    }
+
+    private bool Jump()
+    {
+        // Keep Jump pressed for 1.15 s. The free arc takes roughly 0.62 s.
+        // Give a new low beam three frames to enter the broadphase before
+        // pressing again. All contacts use the production Unity adapter.
+        ++sample;
+        bool low = sample > 26;
+        course.Axes = new WalkAxes(0,0,0,Jump:sample <= 23 || low);
+        var actual = Walk(true);
+        float rise = actual.Y-takeoff.Y;
+        fault = "Stationary jump drift";
+        Check(MathF.Abs(actual.Z-takeoff.Z) < .04f && pose.Value.SpeedMps < .05f);
+        if (!low)
+        {
+            float t = sample*.05f;
+            fault = $"Free flight or repeated takeoff n={sample} y={Millimetres(rise)}";
+            Check(MathF.Abs(rise-MathF.Max(0,5.6f*t-9*t*t)) < .08f);
+            if (!walker.Grounded) Check(!landed && sample <= 14);
+            else
+            {
+                Check(sample >= 12);
+                landed = true;
+            }
+            peak = MathF.Max(peak,rise);
+            if (sample == 6) Avatar(false,true);
+            if (sample == 23)
+            {
+                Check(landed && peak is > .79f and < .94f);
+                Create("Beam",takeoff with { Y=takeoff.Y+ExitSolver.Height+.44f },new Vec(2,.2f,2));
+            }
+            if (sample == 26)
+            {
+                fault = "Low beam clearance";
+                Check(port.CanStand(takeoff,ExitSolver.Radius,ExitSolver.Height) &&
+                    !port.CanStand(takeoff with { Y=takeoff.Y+.4f },ExitSolver.Radius,ExitSolver.Height));
+            }
+            return false;
+        }
+        fault = $"Ceiling or landing n={sample} y={Millimetres(rise)}";
+        Check(rise is >= -.07f and <= .35f);
+        clippedPeak = MathF.Max(clippedPeak,rise);
+        if (sample < 39) return false;
+        Check(clippedPeak > .15f && walker.Grounded && MathF.Abs(rise) < .07f);
+        return true;
+    }
+
+    private void TestEyes()
+    {
+        const int peer = 19;
+        var friend = new Truck(73,1);
+        var nearby = takeoff with { X=takeoff.X-2 };
+        bus.Emit(new CrewState(peer,Mode.Walking,friend,friend,-1,nearby));
+        bus.Emit(new RemotePose(new Pose(peer,nearby,90,0,false)));
+        course.Axes = default;
+        walker.SetView(90,true,false);
+        Walk();
+        fault = "Standing turn or local eye mask";
+        Check(MathF.Abs(pose.Value.Yaw-90) < .1f);
+        Check(ReferenceEquals(walkRoot,Avatar(false,true)));
+        retired.Add(Avatar(false,false,peer));
+        walker.SetView(90,false,false);
+        Check(ReferenceEquals(walkRoot,Avatar(false)));
+        bus.Emit(new MemberLeft(peer,friend));
+        walker.SetView(90,true,false);
+        Check(ReferenceEquals(walkRoot,Avatar(false,true)));
+    }
+
     private string Failure(int frame)
     {
         string detail = $"f={frame} {fault}";
         if (next == 3 && wallDetails != null) return detail + " " + wallDetails;
-        if (next is not (1 or 2 or 3)) return detail;
+        if (next is < 1 or > 6) return detail;
         try
         {
             var controller = Live.Get(port,"controller");
@@ -313,7 +427,11 @@ public sealed class PeopleEngine : IEngineCase
     public bool Step(int frame, Action<string,bool,string> report)
     {
         if (finished) return true;
-        void Pass(string detail) => report(Ids[next++],true,detail);
+        void Pass(string detail)
+        {
+            report(Ids[next++],true,detail);
+            sample = 0;
+        }
         try
         {
             if (start < 0) { start = frame; Setup(); return false; }
@@ -341,17 +459,34 @@ public sealed class PeopleEngine : IEngineCase
                 if (elapsed < 37) return false;
                 TestWall(actual);
                 Pass("Port blocked 0.8m move " + wallDetails);
+                return false;
+            }
+            if (next == 4)
+            {
+                if (Sprint()) Pass($"Backward sprint mm={Millimetres(sprintStart.Z-takeoff.Z)} in 400 ms, fixed facing and stop");
+                return false;
+            }
+            if (next == 5)
+            {
+                if (Jump()) Pass($"Single held jump mm={Millimetres(peak)} and low beam mm={Millimetres(clippedPeak)}, both landed");
+                return false;
+            }
+            if (next == 6)
+            {
+                TestEyes();
+                Pass("Only local head and jacket hidden, glove and remote rig enabled, follow restored");
                 var before = Sit(false);
                 var after = Sit(true);
                 Check(Vector3.Distance(V(before),V(after)) > 2);
                 Pass("Seated pelvis followed translated and rotated Unity cab, walking body released");
                 Release();
+                releasedAt = frame;
                 return false;
             }
-            if (elapsed < 40) return false;
+            if (frame-releasedAt < 3) return false;
             fault = "Owned walker, avatar or course cleanup failed";
-            Check(!releaseFailed && retired.Count >= 6 && retired.TrueForAll(o => !Live.Alive(o)));
-            Pass("Walker, both avatar roots and owned course objects destroyed");
+            Check(!releaseFailed && retired.Count >= 8 && retired.TrueForAll(o => !Live.Alive(o)));
+            Pass("Walker, local and remote rigs, seated root and owned course objects destroyed");
             finished = true;
         }
         catch (Exception)
