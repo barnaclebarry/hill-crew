@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HillCrew.Hooks;
 using HillCrew.V1;
 
 namespace HillCrew.Host;
@@ -11,7 +12,8 @@ public static class InteractionTarget
     public static bool Same(Intent a, Intent b) =>
         a.Kind==b.Kind && a.Truck==b.Truck && a.Seat==b.Seat && a.Ref==b.Ref && a.Cable==b.Cable &&
         a.Target.Kind==b.Target.Kind && a.Target.Socket==b.Target.Socket && a.Target.ObjectId==b.Target.ObjectId &&
-        Distance(a.Target.World,b.Target.World)<=.2f;
+        Distance(a.Target.World,b.Target.World)<=HookPoints.MatchTolerance &&
+        (a.Kind!=ActionKind.Clip || HookModule.SamePoint(a.Target,b.Target));
 
     private static float Length(float x,float y,float z) => MathF.Sqrt(x*x+y*y+z*z);
     public static float Distance(Vec a,Vec b) => Length(a.X-b.X,a.Y-b.Y,a.Z-b.Z);

@@ -124,14 +124,20 @@ public sealed class PickerMenu
             {
                 freshPoints.Clear();
                 hooks.CollectTargets(freshPoints);
-                if(!hooks.SelectedSocket.HasValue) return false;
+                if(!hooks.SelectedSocket.HasValue) { Close(hooks); return false; }
                 points.Clear(); points.AddRange(freshPoints);
                 points.Sort((a,b)=>a.Target.Kind!=b.Target.Kind ? a.Target.Kind.CompareTo(b.Target.Kind) :
                     a.Target.World.X!=b.Target.World.X ? a.Target.World.X.CompareTo(b.Target.World.X) :
                     a.Target.World.Z.CompareTo(b.Target.World.Z));
-                if(oldPoint is Intent point) next=points.FindIndex(x=>InteractionTarget.Same(x,point));
+                if(oldPoint is Intent point)
+                {
+                    next=points.FindIndex(x=>InteractionTarget.Same(x,point));
+                    // Compare each refresh with the pinned position so tolerated
+                    // portable jitter cannot accumulate into a different choice.
+                    if(chosen && next>=0) points[next]=point;
+                }
             }
-            if((oldSocket.HasValue || oldPoint.HasValue) && next<0) return false;
+            if((oldSocket.HasValue || oldPoint.HasValue) && next<0) { Close(hooks); return false; }
             Index=next;
         }
         if(chosen || Count==0) return true;

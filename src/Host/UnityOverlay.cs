@@ -110,7 +110,8 @@ internal sealed class UnityOverlay
         string identity = picker.Socket is { } socket ? $"{session.TruckLabel(socket.Truck)}   /   Hook {socket.Index}" :
             picker.Point is { } point ? point.Target.Kind==TargetKind.Tree ? "Tree" : "Ground anchor" :
             picker.Page==PickerPage.Points ? "No reachable anchor" : "No free winch";
-        string count = picker.Index<0 ? "" : $"     {picker.Index+1} / {picker.Count}";
+        string count = picker.Index<0 ? "" : session.PickerDistanceM is float metres ?
+            $"   {metres:0.0} m   {picker.Index+1}/{picker.Count}" : $"     {picker.Index+1} / {picker.Count}";
         Tile(x,Math.Max(2*priorFont,height*.14f),Math.Min(width*.88f,priorFont*26f),identity+count+direction,true);
         Marker(x,y,"+",false);
     }

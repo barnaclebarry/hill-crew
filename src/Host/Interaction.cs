@@ -23,6 +23,15 @@ public sealed partial class GameSession
     private LocalView? view;
     public Intent? Offered => displayed;
     public PickerMenu Picker {get;}=new();
+    internal float? PickerDistanceM
+    {
+        get
+        {
+            if(Picker.Point is not Intent point || self is not CrewState actor || actor.Mode!=Mode.Walking) return null;
+            float metres=InteractionTarget.Distance(feet??actor.Position,point.Target.World);
+            return float.IsFinite(metres) ? metres : null;
+        }
+    }
     public bool Scripted { get; set; }
     public bool FirstPerson => self?.Mode==Mode.Walking && view?.FirstPerson==true;
     public string Control(LocalButton b) => buttons.Bound(b) ? settings.Controls[b.ToString()] : "(rebind "+b+")";

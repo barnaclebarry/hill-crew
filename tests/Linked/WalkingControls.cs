@@ -57,6 +57,12 @@ public static partial class Client
             case "offer": return Session.Offered?.Kind.ToString();
             case "pending": return hooks.Awaiting ? "waiting" : "idle";
             case "homeClips": return Truck(3-driver).vehicleBase.winch.Clips.ToString();
+            case "distanceLabel":
+                if (menu.Point is not Intent current || Live.Get(Session, "feet") is not Vec feet) return "none";
+                string name = current.Target.Kind == TargetKind.Tree ? "Tree" : "Ground anchor";
+                float distance = InteractionTarget.Distance(feet, current.Target.World);
+                return GUI.Text.LastOrDefault(x => x.StartsWith(name+" ", StringComparison.Ordinal))
+                    ?.Contains($"{distance:0.0} m") == true ? "ok" : "missing";
             case "cable":
                 var readings = (Dictionary<Truck, WinchReadback>)Live.Get(Session, "cables");
                 var line = readings.Values.Single(v => v.Truck.NetworkId == 100 + driver);
@@ -172,6 +178,7 @@ internal static partial class Program
             Tap("e");
             Check(helper.Read("page") == "Points" && helper.Read("distance") == "far" &&
                 helper.Read("rider") == "walk", "E exposes a real stock candidate beyond hand reach");
+            Check(helper.Read("distanceLabel") == "ok", "equipment label shows the distance from the walker");
         }
 
         if (manual)
@@ -192,6 +199,21 @@ internal static partial class Program
             Open();
             if (lateTree)
             {
+                // Replace the walker's pinned tree during the next native scan,
+                // once on the E press and once on the timed picker refresh.
+                foreach (bool confirm in new[] { true, false })
+                {
+                    Tap("tab");
+                    helper.Key("replaceTree", true);
+                    if (confirm) Tap("e");
+                    else Advance(12);
+                    Check(helper.Read("page") == "Closed" && helper.Read("rider") == "walk" &&
+                        helper.Read("pending") == "idle" && requests.Count == 0 && owner.Read("clip") == "0" &&
+                        !decisions.Any(d => d.Request.Intent.Kind == ActionKind.Clip),
+                        "a nearby tree cannot inherit a selection on " + (confirm ? "E" : "refresh"));
+                    helper.Key("replaceTree", false);
+                    Open();
+                }
                 // Exchange the only tree on the owner after dispatch but
                 // before transport delivery. The new collider is 12 cm away.
                 helper.Key("eKey", true);

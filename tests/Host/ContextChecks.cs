@@ -104,5 +104,6 @@ internal static partial class Program
         menu.Close(null);
         menu.Cycle(-1);
         Check(!menu.Open && menu.Index<0 && menu.Point==null && menu.Socket==null,"empty picker stays closed");
+        PickerChecks();
     }
 }
