@@ -40,6 +40,47 @@ function New-TraversalPair($Driver,[int]$Frame,[int]$Distance,[string]$Stage,[in
     return $pair
 }
 
+# The physical truck appeared parked 638 ms after a stall, rolled backward
+# at 1.29 m/s, then came to rest at about 5 seconds on both clients.
+function New-RollbackPair([int]$At,[double]$Speed=0) {
+    $pair=New-TraversalPair Host 1 0 Home
+    $pair.Guest.mode='Driving'
+    $pair.Guest.current=123
+    foreach ($v in $pair.Values) {
+        $v.atMs=10000+$At
+        $v.cars[0].speed=0
+        $v.cars[1].speed=$Speed
+        $v.cars[1].throttle=0
+        $v.cars[1].steering=0
+    }
+    return $pair
+}
+$window=@{}
+foreach ($case in @(@(454,.21),@(638,.11),@(737,.08),@(987,.41),@(1519,1.29),@(4967,0))) {
+    if (Test-ClimbSettled $window (New-RollbackPair @case) Host 124 10000) { throw 'Accepted a rolling truck.' }
+}
+foreach ($ms in 5167,5367,5567,5767,5967,6167) {
+    $ready=Test-ClimbSettled $window (New-RollbackPair $ms) Host 124 10000
+    if ($ready -ne ($ms -eq 6167)) { throw 'Missing the continuous rest interval.' }
+}
+foreach ($fault in 'gap','motion','peer','throttle','steer') {
+    $window=@{}
+    foreach ($ms in 500,900,1300,1700) {
+        $pair=New-RollbackPair $ms
+        if ($ms -eq 1300) {
+            if ($fault -eq 'gap') { continue }
+            switch ($fault) {
+                motion { $pair.Host.cars[1].x+=.3 }
+                peer { $pair.Guest.cars[1].speed=.17 }
+                throttle { $pair.Guest.cars[1].throttle=1 }
+                steer { $pair.Guest.cars[1].steering=.35 }
+            }
+        }
+        if (Test-ClimbSettled $window $pair Host 124 10000) { throw "False rest on $fault." }
+    }
+}
+Write-Output 'PASS neutral coast, rollback and continuous rest before the second E exit.'
+
 function Assert-TraversalRejection($Score,$Pair,[string]$Expected,[switch]$Drive) {
     try {
         if ($Drive) { Set-TraverseDriveResult $Score $Pair }

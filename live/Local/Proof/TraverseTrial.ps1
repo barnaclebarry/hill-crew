@@ -397,6 +397,28 @@ function Add-ClimbCommand([string]$Path,[ValidateSet('start','left','right','ahe
     } finally { $file.Dispose() }
 }
 
+# A truck can pass through zero speed as it starts rolling back off the bank.
+# Both clients must see continuous rest before the other player tries E.
+function Test-ClimbSettled($Window,$Pair,[string]$Driver,[uint32]$Truck,[long]$After) {
+    $peer=if ($Driver -ceq 'Host') { $Pair.Guest } else { $Pair.Host }
+    $remote=@($peer.cars | Where-Object id -eq $Truck)
+    $now=[math]::Min([long]$Pair.Host.atMs,[long]$Pair.Guest.atMs)
+    if ($now -le $After+450 -or $remote.Count -ne 1 -or $remote[0].throttle -ne 0 -or
+        $null -eq $remote[0].steering -or [math]::Abs($remote[0].steering) -ge .05 -or
+        $Pair.Host.mode -cne 'Driving' -or $Pair.Guest.mode -cne 'Driving' -or
+        $Pair[$Driver].current -ne $Truck -or !(Test-FieldParked $Pair)) {
+        $Window.Clear()
+        return $false
+    }
+    if (!$Window.first -or $now-$Window.last -gt 500 -or $now -lt $Window.last -or
+        !(Test-FieldStill $Window.first $Pair $Pair.Host.me) -or !(Test-FieldStill $Window.first $Pair $Pair.Guest.me)) {
+        $Window.first=$Pair
+        $Window.since=[math]::Max([long]$Pair.Host.atMs,[long]$Pair.Guest.atMs)
+    }
+    $Window.last=$now
+    return $now-$Window.since -ge 1200
+}
+
 function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
     $role=$Report.driver
     $id=$Initial[$role].current
@@ -484,10 +506,11 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
         if ([IO.File]::Exists($path)) { Add-ClimbCommand $path stop }
     }
     if ($Report.truckClimb -cne 'BLOCKED') { throw 'No sustained truck stall on the walked line.' }
-    $null=Wait-FieldFact $Dir 'neutral driver after the bank' { param($s)
-        $now=$s[$Report.walker].cars | Where-Object id -eq $id
-        $s[$Report.walker].atMs -gt $last+450 -and $now.throttle -eq 0 -and [math]::Abs($now.steering) -lt .05
-    }
+    $window=@{}
+    $rest=Wait-FieldFact $Dir 'both trucks settled after the bank' { param($s)
+        Test-ClimbSettled $window $s $role $id $last
+    } -Timeout 16
+    Save-RescueCheckpoint $Dir 'climb-parked' $rest
 }
 
 function Get-ClimbPickup($View,$Driver,$Feet) {
