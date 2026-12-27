@@ -442,11 +442,64 @@ internal sealed class StockExercise : IDisposable
             first.Portable?.id > 0 && first.Portable?.position == trace.PlacedAt && repeat.Portable == first.Portable;
     }
 
+    private IEnumerable<Wait> ObserveDriving()
+    {
+        // Fields from the game's generated Input Actions object. Only record
+        // game action identifiers and the locally bound key, never raw input.
+        var inputs = new SortedDictionary<string,string>();
+        foreach (var property in typeof(PlayerInputActions).GetProperties())
+        {
+            if (!property.Name.StartsWith("m_", StringComparison.Ordinal) ||
+                property.PropertyType != typeof(InputAction) || property.GetIndexParameters().Length != 0) continue;
+            if (property.GetValue(Keys) is InputAction action && Binding(action) is string binding)
+                inputs[property.Name.Substring(2)] = binding;
+        }
+        trace.Record("drivingKeys", inputs);
+        foreach (var view in Resources.FindObjectsOfTypeAll<VehicleCameraController>())
+        {
+            if (!view.isActiveAndEnabled || !Live.Same(view.localPlayer, player)) continue;
+            var original = view.SelectedView;
+            void Snapshot(string stage)
+            {
+                var angles = new Dictionary<string,object>();
+                foreach (var anchor in player.vehicleBase.GetComponentsInChildren<VehicleCameraAnchor>(true))
+                {
+                    var tr = player.vehicleBase.transform;
+                    angles[anchor.view.ToString()] = new {
+                        local = At(tr.InverseTransformPoint(anchor.transform.position)),
+                        yaw = anchor.maxLookYaw, up = anchor.maxLookPitchUp, down = anchor.maxLookPitchDown,
+                        downTravel = At(anchor.GetLookDownOffset(1f))
+                    };
+                }
+                var camera = Camera.main;
+                trace.Record("drivingView", new {
+                    stage, selected = view.SelectedView.ToString(), visible = view.LiveView.ToString(),
+                    angles, fov = view.fieldOfView, near = view.nearClipPlane,
+                    full = view.mousePixelsForFullLook, recenter = view.mouseRecenterDelay,
+                    orbit = Live.Alive(Live.Get(view, "orbitCamera")),
+                    look = view.look.ToString(), offset = view.lookDownOffset.ToString(),
+                    eye = camera == null ? default : At(player.vehicleBase.transform.InverseTransformPoint(camera.transform.position))
+                });
+            }
+            Snapshot("initial");
+            if (view.TrySelect(VehicleCameraView.Hood))
+            {
+                yield return Delay("stock hood", 750);
+                Snapshot("hood");
+                view.TrySelect(original);
+                yield return Delay("restore stock view", 750);
+                Snapshot("restore");
+            }
+            yield break;
+        }
+    }
+
     private IEnumerable<Wait> Run()
     {
         yield return Until("parked solo truck", () => winch.carRigidbody.linearVelocity.magnitude <= .12f &&
             !winch.carRigidbody.isKinematic && Top<StateGame>() != null, 12000);
         yield return Delay("stationary control", 4500);
+        foreach (var wait in ObserveDriving()) yield return wait;
         trace.Record("survey", trace.Survey(player, trees));
         trace.Record("keyboard", new
         {
