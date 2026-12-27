@@ -152,6 +152,11 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
             }
         }
         $label="(?:P$([int]$take.owner)|Truck $([int]$take.truck))"
+        $expected=if ($clip.prompt -cmatch 'stump$') { 'Stump' } else { 'Standing' }
+        if ($clip.point -cne $expected -or $clip.handM -isnot [ValueType] -or $clip.handM -is [bool] -or
+            ![double]::IsFinite($clip.handM) -or $clip.handM -lt 0 -or $clip.handM -gt 1.5) {
+            throw 'Missing in-reach evidence for the exact terrain type.'
+        }
         if ($take.owner -ne $clip.owner -or $take.step -cne 'Pickup' -or $take.kind -cne 'TakeHook' -or $take.type -cne 'None' -or
             $take.prompt -cnotmatch "^E +take $label hook $([int]$r.socket)$" -or $clip.step -cne 'Clip' -or
             $clip.kind -cne 'Clip' -or $clip.type -cne 'Tree' -or $clip.prompt -cnotmatch '^E +clip (tree|stump)$' -or

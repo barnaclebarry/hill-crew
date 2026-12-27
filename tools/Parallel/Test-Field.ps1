@@ -56,7 +56,7 @@ function New-CrewRecovery([string]$Driver,[string]$Kind,[switch]$DirectUse) {
         $r.directUse = @{
             pickup=$hook + @{step='Pickup'; kind='TakeHook'; type='None'; prompt="E   take $label hook $($r.socket)"
                 firstTick=71; lastTick=74; picture="$pickup.png"; trace="$pickup.ndjson"}
-            clip=$hook + @{step='Clip'; kind='Clip'; type='Tree'; prompt='E   clip tree'
+            clip=$hook + @{step='Clip'; kind='Clip'; type='Tree'; prompt='E   clip tree'; point='Standing'; handM=.981
                 firstTick=120; lastTick=128; picture="$clip.png"; trace="$clip.ndjson"}
         }
     }

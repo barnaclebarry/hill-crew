@@ -176,7 +176,8 @@ try {
                 if ((Get-CandidateRevision) -cne $revision) { throw $phase }
                 $log = Join-Path $dir "$name.log"
                 $directUse=$RunControls -and $until -ceq 'Drive'
-                try { & "$root/live/Local/Start.ps1" -Rescue -Driver $driver -Until $until -DirectUse:$directUse *> $log }
+                $upright=$directUse -and $RunRecovery -and $driver -eq 'Host'
+                try { & "$root/live/Local/Start.ps1" -Rescue -Driver $driver -Until $until -DirectUse:$directUse -Standing:$upright *> $log }
                 catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
                 $lines = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
                 if ($lines.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
@@ -193,7 +194,9 @@ try {
                 if ($until -eq 'Drive') { $matrix[$name].rideM=$field.rescue.passengerDrive.rideM }
                 if ($directUse) {
                     $e=$field.rescue.directUse
-                    $matrix[$name].point=if ($e.clip.prompt -cmatch 'stump$') { 'Stump' } else { 'Standing' }
+                    $matrix[$name].point=$e.clip.point
+                    $matrix[$name].handM=[math]::Round($e.clip.handM,3)
+                    if ($upright -ne ($e.clip.point -ceq 'Standing')) { throw 'The operator clipped a different terrain target.' }
                     $matrix[$name].maxAimErrorDeg=[math]::Round([math]::Max([double]$e.pickup.aimError,[double]$e.clip.aimError),3)
                 }
             }
