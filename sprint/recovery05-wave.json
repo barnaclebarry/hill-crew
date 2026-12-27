@@ -1,0 +1,69 @@
+[
+  {
+    "lane": "winch",
+    "paths": [
+      "src/Hooks/HookModule.cs",
+      "src/Hooks/HookPicker.cs",
+      "src/Hooks/HookPoints.cs",
+      "src/Hooks/HookTargetChecks.cs",
+      "src/Hooks/NativeHookPort.cs",
+      "src/Hooks/Targets",
+      "src/Winch",
+      "src/Net",
+      "tests/Hooks",
+      "tests/Winch",
+      "tests/Net",
+      "live/Local/Proof/TowTrial.cs",
+      "live/Local/Proof/TowTrial.ps1"
+    ],
+    "task": "Own native endpoint discovery, towing, cable readback, request validation and wire changes. First supply a native observation checklist and a replay of a moving far truck rotating under the same socket. Use the coordinator's seated Q traces to verify CarWinchPoint, source and destination body spaces, WinchedCarPlayerRef and AttachedToOtherPlayer. Reuse native selection, attachment, motor, tension and release. Distinguish incoming targets from outgoing winches. Cover approved trees, winchable stumps, placed anchors and other stock candidates without promoting arbitrary colliders. Offer one validated candidate list to proximity, carry and Q. Preserve exact E reach vs Q range, confirm both endpoints and reject stale generations, ambiguous targets and self-attachment. Keep open access and test late joins, target movement, disconnects and focus loss. Send shared type requests to the coordinator, including any terrain pose data. Begin with pure fixtures on the existing boundary. Verify focused Hooks, Winch and Net suites with ./Build.ps1 -Suite <name>. Only the coordinator runs the game."
+  },
+  {
+    "lane": "character",
+    "paths": [
+      "src/Foot/HumanRig.cs",
+      "src/Foot/UnityHumanView.cs",
+      "src/Foot/Character",
+      "art/Character",
+      "tools/Character",
+      "tests/Foot/CharacterTests.cs",
+      "tests/Foot/CharacterChecks.ps1",
+      "tests/Foot/UnityFixture.cs",
+      "live/Local/Proof/CharacterTrial.cs",
+      "live/Local/Proof/CharacterTrial.ps1"
+    ],
+    "task": "Own an entirely original skinned character, materials, skeleton, authored clips, matching first-person arms and glove geometry. Compare faceted, stylized and realistic studies in the same Emerald Lake framing. Show a short planted walk, turn, reach and grab before detailing the model. Supply a stable joint map, hand grip, finger pads, boots and seat reference immediately so hands and traversal can work with stand-ins. Keep the existing HumanRig facade and true world grip while replacing the old visible primitive construction. Use in-place authored motion with procedural contact correction, grounded feet, face and weight shifts. Cover seat, entry, carry, remote, stride, jump and scramble poses. Test skinning and materials through the coordinator in the rendered game. Provide reproducible original assets, a size budget and load/unload checks. Coordinate compiler resources, package integration and test registration with the lead. Run ./Build.ps1 -Suite Foot and standalone contact checks. Do not load games or publish reference imagery."
+  },
+  {
+    "lane": "terrain",
+    "paths": [
+      "src/Foot/FootMotor.cs",
+      "src/Foot/WalkerModule.cs",
+      "src/Foot/UnityFootPort.cs",
+      "src/Foot/ExitSolver.cs",
+      "src/Foot/Traversal",
+      "src/Seats/SeatModule.cs",
+      "tests/Foot/MotionTests.cs",
+      "tests/Foot/ReplayTests.cs",
+      "tests/Foot/Test-Traversal.ps1",
+      "tests/Host/RecoveryTests.cs",
+      "live/Local/Proof/TraverseTrial.cs",
+      "live/Local/Proof/TraverseTrial.ps1"
+    ],
+    "task": "First reproduce the unexpected return in a small test and distinguish an invalid floor, camera or control failure, missing vehicle, water, connection loss and a distance crossing. Separate last-safe-footing recovery from deliberate Ctrl+Home. Keep the winch operator radius independent of locomotion. Build a supported steep walk and finite low-ledge scramble with clear landing, whole-capsule sweep, headroom, carry and hand availability. Preserve ordinary jumping and safe exits. Reject repeated cliff jumping, overhangs and unsupported landings. Supply movement phase and foothold samples to the artist. Prepare compact distance and climbing probes, including the stationary player as a truck drives away and both sides of the 60 m motor check. Run ./Build.ps1 -Suite Foot and Host plus replay tests. Hand off a small verified checkpoint before long live tests, then free the slot for hands. The coordinator owns all game launches and global integration."
+  },
+  {
+    "lane": "hands",
+    "paths": [
+      "src/Hooks/HookRenderer.cs",
+      "src/Hands",
+      "art/Equipment",
+      "tools/Equipment",
+      "tests/Runtime/HandTests.cs",
+      "tests/Runtime/Test-Hands.ps1",
+      "live/Local/Proof/HandsTrial.cs",
+      "live/Local/Proof/HandsTrial.ps1"
+    ],
+    "task": "Own the visible hook and loose cable, equipment art, first-person remote, finger animation and upper-body action overlays. Begin with a placeholder wrist, named grip, projected world contacts and timed action samples. Work independently of the final mesh. Test native loose visual support first. Otherwise pin a visual-only sagging and settling cable between socket and glove, including peer view, collision, cancellation and transfer to one native loaded line. No duplicate force or joints. Raise a physical remote on confirmed on-foot attachment. Animated finger contact must match IN, OUT and release, including holds and remapped controls. Model rejection, stall, rapid reversal, blur, disconnect, seat changes and cleanup. Never send motor commands from animation. The coordinator owns the marker layer and input. The character worker supplies the glove, skeleton and base clips. Deliver 30, 60 and 120 fps contact and handoff replays with ./Build.ps1 -Suite Runtime and dedicated tests. Coordinate suite registration with the lead and leave game launches to the coordinator."
+  }
+]
