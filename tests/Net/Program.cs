@@ -20,6 +20,7 @@ internal static partial class Program
     static void Main()
     {
         Decisions();
+        ManualSelection();
         Solo();
         TransportTests();
         BridgeTests();
