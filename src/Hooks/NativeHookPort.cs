@@ -330,7 +330,7 @@ internal sealed class NativeHookPort : IHookPort
         // Check even retained aim previews at draw time. Only the presentation
         // changes here so a reverted prediction can restore the loose end.
         var winch = SystemFor(line.Socket.Truck);
-        if (winch == null || Attached(winch) is true) renderer.Hide(line.Hand.Player);
+        if (winch != null && Attached(winch) is true) renderer.Hide(line.Hand.Player);
         else renderer.Show(line);
     });
     public void Hide(int player) => Draw(() => renderer.Hide(player));
