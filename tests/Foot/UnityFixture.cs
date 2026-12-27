@@ -179,6 +179,8 @@ namespace UnityEngine
     public class Camera
     {
         public static Camera main=new();
+        public Vector3 Marker=new(480,270,1);
+        public Vector3 WorldToScreenPoint(Vector3 point) => Marker;
         public Transform transform=new();
     }
 }

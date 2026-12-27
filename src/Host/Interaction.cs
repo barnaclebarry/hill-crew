@@ -99,6 +99,8 @@ public sealed partial class GameSession
 
     private bool CanSee(Intent candidate)
     {
+        if (candidate.Kind is ActionKind.TakeHook or ActionKind.Clip &&
+            !UnityOverlay.CanAim(candidate.Target.World)) return false;
         if(!feet.HasValue) return true;
         var from=feet.Value with {Y=feet.Value.Y+1.45f};
         if (candidate.Kind==ActionKind.TakeHook || candidate.Target.Kind==TargetKind.Vehicle)

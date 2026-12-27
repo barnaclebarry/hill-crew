@@ -93,6 +93,20 @@ internal sealed class UnityOverlay : IDisposable
         return false;
     }
 
+    // A glove can be close to a point outside the camera frustum. Use the
+    // exact same projection for the E prompt and the visible circle.
+    internal static bool CanAim(Vec world)
+    {
+        var camera=Live.Get(Live.TypeOf("UnityEngine.Camera"),"main");
+        var screen=Live.TypeOf("UnityEngine.Screen");
+        return Project(camera,world,Live.Get(screen,"width") as int? ?? 1280,
+            Live.Get(screen,"height") as int? ?? 720,out _);
+    }
+
+    private static bool Project(object camera,Vec world,float width,float height,out Vec point) =>
+        Live.TryPosition(Live.Call(camera,"WorldToScreenPoint",Live.Vector(world)),out point) &&
+        InView(point,width,height);
+
     private static bool InView(Vec p,float width,float height)
     {
         float edge = Math.Clamp(height*34f/1080f,16,56)*.65f;
@@ -128,8 +142,7 @@ internal sealed class UnityOverlay : IDisposable
             int countDrawn=0;
             bool Render(Intent candidate, RingStyle style, float opacity)
             {
-                if (!Live.TryPosition(Live.Call(camera,"WorldToScreenPoint",Live.Vector(candidate.Target.World)),out var point) ||
-                    !InView(point,width,height)) return false;
+                if (!Project(camera,candidate.Target.World,width,height,out var point)) return false;
                 bool drawn=Marker(point.X,height-point.Y,style,opacity);
                 session.NoteRing(candidate,style,drawn,point);
                 return true;
