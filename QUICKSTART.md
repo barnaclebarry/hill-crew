@@ -6,7 +6,7 @@
 
 1. Close the game. On each PC, [download a fresh Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd). No GitHub login is required. Windows may ask about the unsigned file. You can [review the installer](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer).
 2. **For the usual Steam copy**, double-click the file. If asked to locate the game, select `over the hill.exe`. **For a separate test copy**, use the PowerShell commands below. Keep the same target folder on updates.
-3. Compare the version, ten-character build ID and protocol printed on both PCs. The installer always fetches the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest), even if you run it from an older ZIP. Use the bundled guide for the version you received.
+3. Compare the version, ten-character build ID and protocol printed on both PCs. A saved 0.4.0 installer also fetches the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). The script itself stays unchanged. Download a fresh copy for the new MelonLoader and Harmony checks, especially after disabling or restoring mods.
 4. Launch the updated copy yourself, through Steam for the usual install. Allow MelonLoader to finish its first launch. Start a private session and invite your friend as usual. In each truck press **F9**. Check for **Host** on one panel, **Guest** on the other and advancing input sample counts. **Solo** is for playing alone.
 
 To update a separate copy, open PowerShell in the installer folder. Change the example path and run both commands in the same window.
