@@ -20,7 +20,7 @@ On Windows with an existing [private lab cache](../../README.md#isolated-real-un
 
 Use the [Windows launcher setup](../README.md#first-setup-for-a-developer) and a clean, reviewed checkout. Reserve the desktop for the authorized session, close the ordinary game and confirm the disposable Player5 profile. Leave the keyboard and mouse free. The scripted route queues input on each private Unity instance. Manual play has no command reader.
 
-The four sessions below make up the Controls portion of `./tools/Test-Candidate.ps1 -RunLab -RunControls -Json`. The candidate first includes the `-Exercise` cabin route. Add `-RunRescue` for the four separate recovery sessions. Use the individual commands to investigate one case at a time.
+The four sessions below make up the Controls portion of `./tools/Test-Candidate.ps1 -RunLab -RunControls -Json`. The candidate first includes the `-Exercise` cabin route. Add `-RunRescue` for the four separate recovery sessions. The joint release command enables `-DirectUse` for both Drive rows. Those runs record one E pickup and one physical E tree clip with separate aim traces, truck and hook identities and increasing ticks. The Anchor and focused runs retain the older shortcuts. Use the individual commands to investigate one case at a time.
 
 ```powershell
 ./live/Local/Start.ps1 -Controls -Driver Host  -Trial Full
@@ -50,6 +50,7 @@ Use the prepared private local game copies and disposable cabin profile. The lau
 | `./live/Local/Start.ps1 -Stock` | Solo stock game with Hill Crew disabled. Ordinary winch menu, tree, reel, payout, detach and tools UI |
 | `./live/Local/Start.ps1 -Stock -ToolsOnly` | Solo tools UI before moving the vehicle, followed by the rear socket and the placed anchor under load |
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Clip` | Guest exits and takes the parked Host truck's hook to a surveyed tree. Both games must read the same stock attachment |
+| `./live/Local/Start.ps1 -Rescue -Driver Host -DirectUse -Until Drive` | Aim the walking Guest's camera at the Host truck's front hook and then the surveyed tree. Verify two fresh matching E offers before each press, use R/T/X, check both native cable endpoints under load and finish the passenger ride. Stop at Clip or Pull to diagnose a shorter section. |
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Pull` | Adds a stationary control, loaded reel, release, payout and sustained physical detach |
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Drive` | Adds direct passenger boarding, travel with the driver, exit and return to the operator's own truck |
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Portable` | Walking tool shortcut, cancel, place and repeat with no available items left |
