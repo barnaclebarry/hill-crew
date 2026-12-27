@@ -157,6 +157,8 @@ internal static class FieldSurvey
                 end = At(end), distance, inRange, clear, moving = point.IsRigidbody,
                 hasCollider = collider != null, layer = collider == null ? -1 : collider.gameObject.layer,
                 blockedBy = clear || hit.collider == null ? -1 : hit.collider.gameObject.layer,
+                hitGap = clear ? -1 : Vector3.Distance(hit.point, end),
+                surface = clear || hit.collider == null ? null : hit.collider.GetType().Name,
                 ground = Ground(approach)
             }));
         }
