@@ -18,6 +18,9 @@ internal sealed class FieldCheck : IDisposable
     private readonly Action<string> log;
     private long next, until;
     private UnityKey modifier, key;
+    private readonly bool motorRange;
+    private object drumKeyboard;
+    private UnityKey drumIn, drumOut;
     private string action;
     private bool held, releasing;
 
@@ -33,6 +36,7 @@ internal sealed class FieldCheck : IDisposable
         this.ground = ground;
         this.log = log;
         command = file;
+        motorRange = controls && File.Exists(Path.Combine(Path.GetDirectoryName(file), "motor-range"));
     }
 
     // Only installed for the explicit automated run. The real Unity keyboard,
@@ -185,7 +189,21 @@ internal sealed class FieldCheck : IDisposable
             confirmingRear = rearRequired && (request == "confirm-anchor" ||
                 request == "use" && StockExercise.Top<StatePortableWinchAnchorPositioning>() != null);
             var keyboard = UnityKey.Keyboard;
-            key = new UnityKey(keyboard, field);
+            if (motorRange && request is "pay" or "reel")
+            {
+                // Bind both buttons during the stationary payout. The route
+                // then holds W + Shift with the same private Unity keyboard.
+                // Do not change the idle-device guard in the shared key helper.
+                if (drumKeyboard == null && request == "pay")
+                {
+                    drumIn = new UnityKey(keyboard, "rKey");
+                    drumOut = new UnityKey(keyboard, "tKey");
+                    drumKeyboard = keyboard;
+                }
+                if (!Live.Same(keyboard, drumKeyboard)) throw new InvalidOperationException();
+                key = request == "pay" ? drumOut : drumIn;
+            }
+            else key = new UnityKey(keyboard, field);
             string chord = action switch
             {
                 "tools" => "qKey",

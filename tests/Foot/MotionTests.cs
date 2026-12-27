@@ -526,7 +526,8 @@ namespace HillCrew.Foot.Tests
             bus.Emit(walking);
             world.Clear=_=>false;
             bus.Tick();
-            Test(!world.Active && bus.Count<Intent>()==3,"collision on approval");
+            Test(!world.Active && bus.Count<Intent>()==beforeLoss+2 && bus.Last<Intent>().Kind==ActionKind.ReturnHome,
+                "collision on approval");
             world.Clear=_=>true;
             bus.Emit(Riding);
             bus.Emit(walking);

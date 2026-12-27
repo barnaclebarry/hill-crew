@@ -175,6 +175,7 @@ try {
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
         if ($Tow) { [IO.File]::WriteAllText("$run/tow.txt",$towRoute) }
         if ($Traverse) { [IO.File]::WriteAllText("$run/traverse",$Driver) }
+        if ($MotorRange) { [IO.File]::WriteAllText("$run/motor-range",$Driver) }
         [IO.File]::WriteAllText("$run/watch",'active')
         [IO.File]::WriteAllText("$run/revision.txt",$sha)
         $initial=$null
