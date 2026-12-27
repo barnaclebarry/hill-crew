@@ -29,6 +29,7 @@ internal static partial class Program
         Placement();
         TestRuntime();
         StockTreeTargets();
+        Picker();
         Console.WriteLine($"PASS {checks} offline hook checks");
     }
 

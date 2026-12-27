@@ -150,9 +150,11 @@ public sealed class NativeWinchPort : IWinchPort
     internal bool TryClip(Request request)
     {
         if (crew == null) return TryClip(request.Intent.Truck, request.Intent.Target);
-        if ((crew as IServiceProvider)?.GetService(typeof(HookModule)) is not HookModule hooks ||
-            !hooks.TryClipHand(request, out var hand)) return false;
-        return Clip(request.Intent.Truck, request.Intent.Target, hand);
+        if ((crew as IServiceProvider)?.GetService(typeof(HookModule)) is not HookModule hooks) return false;
+        var i = request.Intent;
+        if (i.Ref == HookModule.ManualSelection)
+            return hooks.CanSelectPoint(request) && Clip(i.Truck, i.Target, null);
+        return hooks.TryClipHand(request, out var hand) && Clip(i.Truck, i.Target, hand);
     }
 
     public bool TryClip(Truck truck, Target target) => Clip(truck, target, null);

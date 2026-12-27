@@ -11,6 +11,15 @@ using UnityEngine;
 namespace UnityEngine
 {
     internal readonly record struct Vector3(float x, float y, float z);
+    internal static class Physics
+    {
+        internal static object? Obstacle;
+        public static bool Linecast(Vector3 from, Vector3 to, out object hit)
+        {
+            hit = new { collider = Obstacle };
+            return Obstacle != null;
+        }
+    }
 }
 
 namespace Il2Cpp
@@ -159,6 +168,9 @@ namespace HillCrew.Tests.Winch
             system.InRange = false;
             Check(!port.TryClip(T1,tree), "stock range rejected");
             system.InRange = true;
+            Physics.Obstacle = new object();
+            Check(!port.TryClip(T1,tree), "manual selection checks the socket path without a carrying hand");
+            Physics.Obstacle = null;
             system.MaxRopeLength = 6;
             Check(!port.TryClip(T1,tree),"rope limit rejected");
             system.MaxRopeLength = float.NaN;
