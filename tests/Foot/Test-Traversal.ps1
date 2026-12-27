@@ -1,0 +1,96 @@
+#Requires -Version 7.2
+# Synthetic scoring checks only. Does not start the game, queue controls, read
+# a local profile or certify a real field walk.
+$ErrorActionPreference='Stop'
+$local=Join-Path $PSScriptRoot '../../live/Local'
+. "$local/Monitor.ps1"
+. "$local/Proof/Exercise.ps1"
+. "$local/Proof/Rescue.ps1"
+. "$local/Proof/Controls.ps1"
+. "$local/Proof/TraverseTrial.ps1"
+
+function New-TraversalPair($Driver,[int]$Frame,[int]$Distance,[string]$Stage,[int]$Drive=0) {
+    $driverOwner=if ($Driver -ceq 'Host') { 1 } else { 2 }
+    $who=3-$driverOwner
+    $moving=$Stage -cin 'Out','Home'
+    $pair=@{}
+    foreach ($role in 'Host','Guest') {
+        $me=if ($role -ceq 'Host') { 1 } else { 2 }
+        $mode=if ($me -eq $who) { 'Walking' } else { 'Driving' }
+        $body=@{
+            x=0; y=0; z=$Distance; frame=$Frame; speed=5*[int]$moving; owner=$who; truck=123; goal=65
+            right=0; ahead=[int]$moving; jump=$false; sprint=$moving; grounded=$true; floor=$true
+            clear=$true; gap=.04; water=0; issue=''; phase='Grounded'; stage=$Stage; poseError=.005
+            turns=2; waits=0; lastWait=''; lastBlock='Water'; rejected=1; uphillM=0; maxSlope=0
+        }
+        $pair[$role]=@{
+            run='trace'; pid=288+$me; me=$me; tick=$Frame; atMs=4000+200*$Frame; mode=$mode; paused=$false
+            current=124; view=@{mode=$mode; truck=123; first=$true; worldYaw=0}; motion=$body; traversal=$body
+            people=@(
+                @{owner=$who; x=0; y=.91; z=$Distance; visible=$true; seated=$false; carrying=$false
+                  mesh=$true; supported=$true; drawnLayer=$true}
+                @{owner=$driverOwner; x=4; y=1; z=-$Drive; seated=$true}
+            )
+            cars=@(
+                @{owner=$who; id=123; x=0; y=0; z=0; cable=@{generation=1}}
+                @{owner=$driverOwner; id=124; x=4; y=0; z=-$Drive; cable=@{generation=1}}
+            )
+        }
+    }
+    return $pair
+}
+
+function Assert-TraversalRejection($Score,$Pair,[string]$Expected,[switch]$Drive) {
+    try {
+        if ($Drive) { Set-TraverseDriveResult $Score $Pair }
+        else { Add-TraverseSample $Score $Pair }
+    } catch {
+        if ($_.Exception.Message -notlike "*$Expected*") { throw }
+        return
+    }
+    throw "Accepted invalid $Expected observation."
+}
+
+foreach ($driver in 'Host','Guest') {
+    $start=New-TraversalPair $driver 0 1 'Out'
+    $score=New-TraverseScore $start $driver 65
+    $walker=$score.report.walker
+    for ($i=1;$i -lt 65;$i++) {
+        Add-TraverseSample $score (New-TraversalPair $driver $i ($i+1) 'Out')
+    }
+    $far=New-TraversalPair $driver 65 66 'Rest'
+    Add-TraverseSample $score $far
+    Assert-TraversalRejection $score $far 'did not move away' -Drive
+    $moving=New-TraversalPair $driver 66 66 'Rest' 5
+    Add-TraverseSample $score $moving
+    Set-TraverseDriveResult $score $moving
+    for ($i=67;$i -le 130;$i++) {
+        Add-TraverseSample $score (New-TraversalPair $driver $i (132-$i) 'Home' 5)
+    }
+    $bad=New-TraversalPair $driver 131 2 'Done' 5
+    $bad[$walker].traversal.floor=$false
+    Assert-TraversalRejection $score $bad 'supported arrival'
+    $done=New-TraversalPair $driver 132 2 'Done' 5
+    Add-TraverseSample $score $done
+    if ($score.phase -cne 'Done' -or $score.report.stationary -cne 'PASS' -or
+        $score.report.homewardM -lt 60 -or $score.report.reachedM -lt 65 -or
+        $score.report.motorBoundary -cne 'UNRUN' -or $score.report.truckClimb -cne 'UNRUN' -or
+        ($score.report.milestones -join ',') -cne '50,59,61') { throw 'Incomplete synthetic return.' }
+    $score=New-TraverseScore $start $driver 65
+    Add-TraverseSample $score (New-TraversalPair $driver 1 2 'Out')
+    $bad=New-TraversalPair $driver 2 60 'Out'
+    Assert-TraversalRejection $score $bad 'continuity'
+    $bad=New-TraversalPair $driver 2 3 'Out'
+    $bad[$driver].people[0].z=30
+    Assert-TraversalRejection $score $bad 'Peer diverged'
+    $bad=New-TraversalPair $driver 2 3 'Out'
+    $bad[$walker].traversal.stage='Blocked'
+    Assert-TraversalRejection $score $bad 'Traversal blocked'
+    $bad=New-TraversalPair $driver 2 3 'Out'
+    $bad[$walker].view.first=$false
+    Assert-TraversalRejection $score $bad 'Camera'
+    $bad=New-TraversalPair $driver 2 3 'Out'
+    $bad[$walker].mode=$bad[$walker].view.mode='Driving'
+    Assert-TraversalRejection $score $bad 'Unexpected return'
+}
+Write-Output 'PASS traversal scoring, both roles, simulated 65 m outbound + truck departure + walk home and 14 negative cases.'
