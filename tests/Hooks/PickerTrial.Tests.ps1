@@ -304,4 +304,5 @@ foreach ($operator in 'Host','Guest') {
         foreach ($place in $true,$false) { Test-PickerScript $operator $vehicle $place }
     }
 }
+. "$PSScriptRoot/PlacementAim.Tests.ps1"
 "PASS $assertions synthetic picker observations"

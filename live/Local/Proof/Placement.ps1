@@ -66,7 +66,46 @@ function Test-GroundRefusal($Report,$Plan) {
         $Report.reason -ceq 'HasObstacleClearance')
 }
 
-function Invoke-PortableTrial([string]$Dir,$Plan,$Survey,[switch]$InvalidGround) {
+function Test-RearPreview($Pair,$Plan,$Survey) {
+    $v=$Pair[$Plan.walker]
+    $cursor=$v.tools.cursor
+    $stock=$Survey[$Plan.driver]
+    $source=$Survey[$Plan.walker]
+    if ($v.state -cne 'StatePortableWinchAnchorPositioning' -or !$v.tools.active -or
+        $v.tools.screen -cne 'Anchor' -or $v.tools.item -ne $Plan.item -or !(Test-RescuePoint $cursor) -or
+        $stock.owner -ne $Plan.owner -or $stock.truck -ne $Plan.truck -or $source.truck -ne $Plan.home -or
+        $stock.disabled -or $stock.cable.attached -or $stock.facing.z -lt .9 -or
+        !(Test-RescuePoint $stock.facing) -or !(Test-RescuePoint $source.position) -or
+        !(Test-PlacementStock $Pair $Plan $false)) { return $false }
+    $rear=@($stock.sockets | Where-Object { $_.local.z -lt -1 -and [math]::Abs($_.local.x) -lt .5 })
+    if ($rear.Count -ne 1 -or !(Test-RescuePoint $rear[0].position)) { return $false }
+    $from=$rear[0].position
+    $f=$stock.facing
+    $x=$cursor.x-$from.x
+    $z=$cursor.z-$from.z
+    $behind=-($x*$f.x+$z*$f.z)
+    $sign=[math]::Sign(($source.position.x-$from.x)*$f.z-($source.position.z-$from.z)*$f.x)
+    $across=($x*$f.z-$z*$f.x)*$sign
+    return ($behind -ge 3.75 -and $behind -le 6.25 -and $across -ge .5 -and $across -le 2 -and
+        (Get-RescueDistance $from $cursor) -lt $stock.range)
+}
+
+function Invoke-RearAim([string]$Dir,$Plan,$Survey) {
+    $role=$Plan.walker
+    Send-FieldAction $Dir $role aim-rear
+    $sent=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $first=Wait-FieldFact $Dir 'stock cursor behind the borrowed truck' { param($s)
+        $s[$role].atMs -gt $sent -and (Test-RearPreview $s $Plan $Survey)
+    } -ToolUser $role
+    return Wait-FieldFact $Dir 'stable stock cursor on the operator side of the rear cable' { param($s)
+        $s[$role].atMs -ge $first[$role].atMs+150 -and $s[$role].tick -gt $first[$role].tick -and
+            (Test-RearPreview $s $Plan $Survey) -and
+            (Get-RescueDistance $s[$role].tools.cursor $first[$role].tools.cursor) -le .05
+    } -ToolUser $role
+}
+
+function Invoke-PortableTrial([string]$Dir,$Plan,$Survey,[switch]$InvalidGround,[switch]$Rear) {
+    if ($Rear -and $InvalidGround) { throw 'The refusal trial cannot aim for a valid rear placement.' }
     $walker=$Plan.walker
     $Plan.home=$Survey[$walker].truck
     $Plan.item=$Survey[$walker].inventory.anchorItem
@@ -103,6 +142,10 @@ function Invoke-PortableTrial([string]$Dir,$Plan,$Survey,[switch]$InvalidGround)
                 $v.tools.screen -ceq 'Anchor' -and $v.tools.item -eq $Plan.item -and
                 $v.atMs -gt $tools[$walker].atMs+1200 -and (Test-PlacementStock $s $Plan $false)
         } -ToolUser $walker
+        if ($Rear -and $attempt -eq 'place') {
+            Save-RescueCheckpoint $Dir 'preview-default' $preview
+            $preview=Invoke-RearAim $Dir $Plan $Survey
+        }
         Save-RescueCheckpoint $Dir "preview-$attempt" $preview
         if ($attempt -eq 'cancel') {
             if ($InvalidGround) {
