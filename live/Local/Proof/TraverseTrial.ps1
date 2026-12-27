@@ -134,10 +134,11 @@ function Add-TraverseSample($Score,$Pair) {
     $Score.previous=$v
 }
 
-function Set-TraverseDriveResult($Score,$Pair) {
+function Set-TraverseDriveResult($Score,$Pair,[switch]$AllowSecondPulse) {
     $r=$Score.report
     if (!$Score.pause -or !$Score.driveStart -or $Score.phase -cne 'Rest') { throw 'Missing settled distance observation.' }
     $min=[double]::PositiveInfinity
+    $second=$false
     foreach ($side in 'Host','Guest') {
         $start=$Score.driveStart[$side]
         $v=$Pair[$side]
@@ -147,15 +148,26 @@ function Set-TraverseDriveResult($Score,$Pair) {
         $after=@($v.cars | Where-Object id -eq $truck)
         $person=Get-ControlHip $start $who
         $now=Get-ControlHip $v $who
-        if ($before.Count -ne 1 -or $after.Count -ne 1 -or (Get-RescueDistance $person $now) -gt .25 -or
-            (Get-FieldDistanceM $after[0] $now) -le (Get-FieldDistanceM $before[0] $person)+.02) {
+        if ($before.Count -ne 1 -or $after.Count -ne 1 -or !(Test-RescuePoint $before[0]) -or
+            !(Test-RescuePoint $after[0]) -or (Get-RescueDistance $person $now) -gt .25) {
             throw 'Other truck did not move away independently.'
+        }
+        $separation=Get-FieldDistanceM $after[0] $now
+        $baseline=Get-FieldDistanceM $before[0] $person
+        if ($separation -le $baseline+.02) {
+            # A perpendicular 5 m drive at 1 km adds only 1.25 cm. Allow one
+            # more settled movement, never a pass or a fresh baseline.
+            if (!$AllowSecondPulse -or $r.drivePulses -ne 1 -or $r.targetM -notin 250,1000 -or $separation -lt $baseline) {
+                throw 'Other truck did not move away independently.'
+            }
+            $second=$true
         }
         $min=[math]::Min($min,(Get-FieldDistanceM $before[0] $after[0]))
     }
     if ($min -lt 1.5 -or !(Test-TraverseRest $Pair[$r.walker].traversal)) {
         throw 'Moving-truck displacement or stationary footing unconfirmed.'
     }
+    if ($second) { return 'SecondPulse' }
     $r.driveAwayM=[math]::Round($min,2)
     $r.stationary='PASS'
 }
@@ -215,13 +227,20 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
                     $action=if ($dot -gt 0) { 'reverse' } else { 'drive' }
                     Send-FieldAction $Dir $Driver $action
                     $drove=$true
+                    $r.drivePulses=1
                     $sent=$time.Elapsed.TotalSeconds
                 } elseif ($drove -and $r.stationary -cne 'PASS' -and $time.Elapsed.TotalSeconds-$sent -gt .65 -and
                         (Test-FieldParked $pair)) {
-                    Set-TraverseDriveResult $score $pair
-                    Save-RescueCheckpoint $Dir 'traverse-still' $pair
-                    [IO.File]::WriteAllText("$file.resume","return on foot")
-                    $stage='walk back'
+                    if ((Set-TraverseDriveResult $score $pair -AllowSecondPulse) -ceq 'SecondPulse') {
+                        Save-RescueCheckpoint $Dir 'traverse-short-gain' $pair
+                        Send-FieldAction $Dir $Driver $action
+                        $r.drivePulses=2
+                        $sent=$time.Elapsed.TotalSeconds
+                    } else {
+                        Save-RescueCheckpoint $Dir 'traverse-still' $pair
+                        [IO.File]::WriteAllText("$file.resume","return on foot")
+                        $stage='walk back'
+                    }
                 }
                 if ($score.phase -ceq 'Done') { break }
             }

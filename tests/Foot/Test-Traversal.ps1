@@ -184,6 +184,36 @@ foreach ($case in 'Long','Offset','Mismatched','Dropped','WrongRange') {
 }
 Write-Output 'PASS physical hand distance at 10 m and five invalid carried ascents.'
 
+# Perpendicular travel at one kilometre. Five metres adds only 1.25 cm.
+# Keep the original observation for both peers until ten metres adds 5 cm.
+foreach ($driver in 'Host','Guest') {
+    $origin=New-TraversalPair $driver 0 1 Out
+    $long=New-TraverseScore $origin $driver 1000
+    $long.phase='Rest'
+    $long.pause=$long.driveStart=New-TraversalPair $driver 1 0 Rest
+    $one=New-TraversalPair $driver 2 0 Rest 5
+    $two=New-TraversalPair $driver 3 0 Rest 10
+    foreach ($pair in $long.driveStart,$one,$two) {
+        foreach ($view in $pair.Host,$pair.Guest) {
+            $view.people[0].x=1004
+            $view.traversal.x=1004
+            $view.traversal.goal=1000
+        }
+    }
+    $long.report.drivePulses=1
+    Assert-TraversalRejection $long $one 'did not move away' -Drive
+    if ((Set-TraverseDriveResult $long $one -AllowSecondPulse) -cne 'SecondPulse' -or
+        $long.report.stationary -cne 'UNRUN') { throw 'Accepted a short perpendicular departure.' }
+    $long.report.drivePulses=2
+    try { Set-TraverseDriveResult $long $one -AllowSecondPulse; throw 'Allowed three pulses.' }
+    catch { if ($_.Exception.Message -notlike '*did not move away*') { throw } }
+    Set-TraverseDriveResult $long $two -AllowSecondPulse
+    if ($long.report.stationary -cne 'PASS' -or $long.report.driveAwayM -ne 10) {
+        throw 'Departure was not measured from the original reading.'
+    }
+}
+Write-Output 'PASS one bounded repeat for perpendicular departure on both drivers.'
+
 # A real 250 m attempt stopped at a broad obstacle after 235 m, with the
 # walker grounded and still visible. Never promote that to a distance pass.
 $origin=New-TraversalPair Host 0 1 Out
