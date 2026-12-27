@@ -36,7 +36,8 @@ internal sealed class TraversePath
     private readonly List<Vec> blocked=new();
     private readonly HashSet<(int X,int Z)> arrivals=new();
     public int Arrivals => arrivals.Count;
-    private Vec start,origin;
+    private Vec start,origin,spur;
+    private float spurGap;
     private float sin,cos,firstRange,target,bestGap;
     private Node farthest;
     private bool longWalk,retreating,rim,broaden;
@@ -71,25 +72,23 @@ internal sealed class TraversePath
         origin=home;
         start=p;
         firstRange=Range(home,p);
-        // The measured 150 m cabin opening reaches the first junction
-        // sooner. Explore farther only when leaving that opening.
-        longWalk=goal>=1000 && firstRange>=24;
-        // Resolve narrow gaps near the rim without doubling the cost of
-        // the entire walk. Progress still uses the same 5 m cells.
-        bool fine=longWalk && goal-firstRange<60;
-        rim=goal==1000 && fine;
+        longWalk=goal==1000;
+        // Three walks hit obstacles 214-220 m west and 953-963 m north of
+        // the parked truck. Seek another branch from the cabin.
+        spur=new Vec(home.X-216,home.Y,home.Z+955);
+        spurGap=Range(p,spur);
+        rim=longWalk && goal-firstRange<60;
         // Keep the narrow approach until the closing stretch, even
         // when the previous partial plan advanced by several cells.
         bool wide=rim && broaden && goal-firstRange<24;
-        spacing=fine && !wide ? Grid*.5f : Grid;
+        // Resolve narrow openings beside the cabin. Only the survey
+        // resolution changes. New waypoint arrivals use the same 5 m cells.
+        spacing=rim && !wide ? Grid*.5f : longWalk && firstRange<24 ? 3 : Grid;
         broaden=false;
         retreating=false;
-        // Avoid committing to a blind ridge on the last leg. When the
-        // remaining distance is short, seek a complete way through first.
-        bool finish=goal==1000 && goal-firstRange<425;
-        target=longWalk ? (finish ? goal+2 : firstRange+225)
-                        : MathF.Min(goal+2,firstRange+150);
-        if (finish && !rim) junction??=p;
+        // Look for the full route while alternative exits are still near.
+        // A limited terrain horizon still publishes a checked partial leg.
+        target=longWalk ? goal+2 : MathF.Min(goal+2,firstRange+150);
         float angle=yaw*MathF.PI/180;
         sin=MathF.Sin(angle);
         cos=MathF.Cos(angle);
@@ -104,19 +103,10 @@ internal sealed class TraversePath
         Expand(farthest);
     }
 
-    // The straight valley ended at two obstructions at 977 and 987 m.
-    // Explore both sides from the preceding fork. Keep that same reference
-    // across streamed sections so the return to the fork earns no bonus.
-    // This ranks alternatives only. All distances still use the truck.
-    private Vec? junction;
-    private float Flank(Vec q)
-    {
-        if (rim || junction is not Vec j) return 0;
-        float side=MathF.Abs((q.X-j.X)*cos-(q.Z-j.Z)*sin);
-        return 1.75f*MathF.Min(side,225);
-    }
-
-    private float Rank(Vec q) => Range(origin,q)+MathF.Max(0,Flank(q)-Flank(start));
+    // The distance from the spur only ranks alternatives. Keep the
+    // actual player and truck positions for every progress check.
+    private float Rank(Vec q) => Range(origin,q)+
+        (longWalk && !rim ? .9f*(Range(q,spur)-spurGap) : 0);
 
     private void Expand(Node parent)
     {
@@ -125,6 +115,10 @@ internal sealed class TraversePath
             var c=new Cell(parent.Cell.X+X[i],parent.Cell.Z+Z[i]);
             if (visited.Contains(c)) continue;
             var q=At(c);
+            float away=longWalk ? Range(q,spur) : 0;
+            // Keep the route outside the failed approach. A walker already
+            // inside it can leave along a supported outward edge.
+            if (longWalk && away<75 && away<Range(parent.Foot,spur)) continue;
             float length=(i&1)==0 ? spacing : spacing*1.414214f;
             float gain=Range(origin,q)-firstRange;
             float turn=parent.Direction<0 || parent.Direction==i ? 0 : .65f;
@@ -132,9 +126,10 @@ internal sealed class TraversePath
             // ground too, so a contour round a ridge beats a cloud of
             // nearly stationary probes at the apparent high-water mark.
             float seed=firstRange<24 ? -Grid*(c.X+.45f*c.Z) : 0;
-            float merit=longWalk ? 1.6f*gain+.9f*MathF.Min(280,Range(start,q))+2.2f*seed
+            float merit=longWalk ? 1.6f*gain+.9f*MathF.Min(280,Range(start,q))
                                 : 1.85f*gain+1.35f*seed;
-            float priority=parent.Cost+length+turn-merit-Flank(q);
+            if (longWalk && !rim) merit+=1.65f*(away-spurGap);
+            float priority=parent.Cost+length+turn-merit;
             frontier.Enqueue(new Edge(parent,c,i,length),priority);
         }
     }
@@ -147,16 +142,15 @@ internal sealed class TraversePath
         reached=null;
         var a=edge.From.Foot;
         var dest=At(edge.Cell);
-        // Two projected finishes hit clearance at 987 m. Near the end
-        // of the kilometre, use half a capsule radius between samples
-        // to catch narrow obstructions between ordinary probes.
-        bool close=rim && target-Range(origin,a)<24;
-        float stride=close ? ExitSolver.Radius*.5f : .78f;
+        // A plan begun at 615 m missed a collision at 977 m. Sample the
+        // final 60 m densely even if this plan started much earlier.
+        bool close=longWalk && MathF.Max(Range(origin,a),Range(origin,dest))>=940;
+        float stride=close ? ExitSolver.Radius*.5f : longWalk ? .375f : .78f;
         int count=(int)MathF.Ceiling(edge.Length/stride);
         float step=edge.Length/count,cost=edge.Length;
         // The last ridge can exceed 36 degrees even on a walkable floor.
         // Keep the native slope and capsule tests on every sample.
-        float grade=spacing<Grid || rim ? .84f : .72f;
+        float grade=rim ? .84f : .72f;
         float y=a.Y;
         for(int i=1;i<=count;i++)
         {

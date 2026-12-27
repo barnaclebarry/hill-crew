@@ -27,6 +27,9 @@ public static partial class Program
         Test(WalkCorridor("sealed",0,1000),"a sealed kilometre approach must time out without success");
         foreach (string scene in new[] { "leftFork","rightFork" })
             Test(WalkCorridor(scene,-1.7733f,1000),$"leave the blocked valley through {scene} and return");
+        Test(WalkCorridor("southExit",-1.773468f,1000),"a cabin trail bypasses the northern dead end and returns");
+        Test(WalkCorridor("noExit",-1.773468f,1000),"a sealed cabin trail stops without reaching a kilometre");
+        Test(WalkCorridor("lateLip",0,1000),"a distant plan checks the last ridge before entering its approach");
         TightCorners();
         var stationary=new TraversePath();
         var plane=new Surface();
@@ -72,7 +75,9 @@ public static partial class Program
         if (scene=="offset") p=new Vec(0,0,944);
         bool valley=scene is "leftFork" or "rightFork";
         if (valley) p=new Vec(-178,0,588);
-        bool enclosed=scene is "closed" or "sealed";
+        if (scene is "southExit" or "noExit") p=new Vec(-1.8287f,0,5.7334f);
+        if (scene=="lateLip") p=new Vec(0,0,614);
+        bool enclosed=scene is "closed" or "sealed" or "noExit";
         var trail=new List<Vec> { p };
         // Start on a tip with no acceptable 5 m or 2.5 m grid link. A
         // previously walked 41-degree ramp leads back to a narrow turn.
@@ -106,6 +111,14 @@ public static partial class Program
             },
             Clear=q=>scene switch
             {
+                // Repeated approaches stopped around (-216,955) relative
+                // to the truck. The corridor and southern exit are synthetic.
+                "noExit" or "southExit" => q.Z is >-5 and <954.32f && MathF.Abs(q.X+.225f*q.Z)<20 ||
+                    scene=="southExit" && q.X is >0 and <85 && (q.Z is >0 and <24 || q.X>57 && q.Z<24),
+                // The 614 m plan sampled an apparent crossing at 977 m.
+                // A narrow barrier requires taking the earlier fork.
+                "lateLip" => q.Z>600 && MathF.Abs(q.X)<3 && (q.Z is <977.01f or >977.19f) ||
+                    MathF.Abs(q.Z-604)<3 && q.X is >0 and <33 || MathF.Abs(q.X-30)<3 && q.Z>601,
                 // Measured fourth-search origin and terminal range, synthetic
                 // forks. The only supported exit starts behind the blind tip.
                 "leftFork" or "rightFork" => q.Z is >508 and <952 &&
@@ -152,6 +165,7 @@ public static partial class Program
         int deadline=goal==1000 ? 840000 : 720000;
         for (int ms=0;ms<deadline;ms+=18)
         {
+            if ((scene is "noExit" or "southExit") && Gap(p,new Vec(-216,0,955))<65) return false;
             float radius=Gap(default,p);
             if (outward && radius>=goal+.35f)
             {
@@ -165,7 +179,7 @@ public static partial class Program
                 return !enclosed && (scene!="changed" || path.Detours>0) &&
                     (scene!="retreat" || path.Retreats==1) &&
                     (scene!="offset" || path.Plans==2) &&
-                    (scene is not ("lip" or "mirror") || path.Detours==0 && path.Plans==1);
+                    (scene is not ("lip" or "mirror" or "lateLip") || path.Detours==0 && path.Plans==1);
             float gain=outward ? radius : goal+1-radius;
             if (gain>best+.4f) { best=gain; progressAt=ms; }
             if (ms-progressAt>19000) return enclosed && outward && path.Samples>0;

@@ -35,6 +35,12 @@ Run `./tests/Foot/Test-MotionTrial.ps1` to replay synthetic PowerShell cases. Th
 
 The coordinator collects `MotionTrial.Sample(player, active)` in the field snapshot for the controls run. Dot-source `live/Local/Proof/MotionTrial.ps1` and call `Measure-CrewMotionTrial -Rows $rows` with the complete first-person interval from a single walking player. Begin at rest on clear flat ground with no mouse movement. Walk for at least 300 ms, sprint for 350 ms, stop for 200 ms, hold Space for 1.1 seconds and remain still for 250 ms after release. Sample approximately every 50 ms. For `-RequireDirections`, include each cardinal direction before sprinting. The reader measures stable intervals and compares keyboard state, actual capsule displacement, body heading, rendered camera, glove, torso and landing. The caller establishes the candidate and the provenance of the trace. Measurements from synthetic or historical data never count as a live result.
 
+## Kilometre route
+
+Run `./Build.ps1 -Suite Foot -Jobs 1` for the route regressions and `./tests/Foot/Test-Traversal.ps1` for the paired scoring checks. Three live walks reached a blocked northern approach between 977 and 988 m from the parked truck. The cabin case starts at the observed heading and offset. It offers a synthetic southern exit, then seals it to check that a route with no exit earns no pass. A separate narrow obstruction checks that even a plan made at 614 m samples the final ridge closely.
+
+Only the supervised kilometre guide steers around that approach. The coordinator can verify the real route with `./live/Local/Start.ps1 -Traverse -Driver Host -DistanceM 1000`. Check that the walker reaches the distance on solid ground, stays still while the other truck drives away, and walks back to the starting door before deliberate recovery. The offline cases cannot establish which exits exist in the current map.
+
 ## Pending isolated live checks
 
 The isolated Unity fixture verified ground, an avatar, walking, a blocking wall, a moving seat and cleanup. The signed-in solo trip verified a dry exit, hand pose, short walk and driver return. Use [the playtest matrix](../../sprint/PLAYTEST.md) for the remaining combinations below.
