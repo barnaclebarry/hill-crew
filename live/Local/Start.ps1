@@ -38,6 +38,7 @@ param(
     [Parameter(ParameterSetName='Traverse',Mandatory)][switch]$Traverse,
     [Parameter(ParameterSetName='Traverse')][ValidateSet(50,65,250,1000)][int]$DistanceM=50,
     [Parameter(ParameterSetName='Traverse')][switch]$Climb,
+    [Parameter(ParameterSetName='Traverse')][switch]$HookClimb,
     [Parameter(ParameterSetName='Traverse')][switch]$MotorRange,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
@@ -54,6 +55,7 @@ param(
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
 )
 $ErrorActionPreference='Stop'
+if ($HookClimb -and !$Climb) { throw 'Repeat an ascent with a hook using -Traverse -Climb -HookClimb.' }
 if ($MotorRange -and ($Climb -or $DistanceM -ne 65)) { throw 'Use -MotorRange on a separate -Traverse -DistanceM 65 run.' }
 if ($Hand -and $Baseline) { throw 'Select either a seated baseline or a physical carry.' }
 $towRoute=if($Baseline){'Baseline'}elseif($Hand){'Hand'}else{'Walker'}
@@ -81,7 +83,7 @@ $checkEquipment=($Tow -and !$Baseline) -or ($DirectUse -and $Until -in 'Drive','
     ($Controls -and $Trial -in 'Full','Picker')
 if ($checkEquipment) { . "$PSScriptRoot/Proof/HandsTrial.ps1" }
 if ($Traverse) { . "$PSScriptRoot/Proof/TraverseTrial.ps1" }
-if ($DirectUse -or $Tow) {
+if ($DirectUse -or $Tow -or $HookClimb) {
     . "$PSScriptRoot/Proof/ViewTrial.ps1"
     . "$PSScriptRoot/Proof/CarryUse.ps1"
 }
@@ -216,7 +218,7 @@ try {
             } elseif ($Traverse) {
                 Write-FieldProgress "Testing walking at $DistanceM metres with $Driver driving" 100
                 if ($MotorRange -or $Climb) { $null=Invoke-FieldSurvey $run }
-                $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM -Climb:$Climb -MotorRange:$MotorRange
+                $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM -Climb:$Climb -MotorRange:$MotorRange -HookClimb:$HookClimb
                 if ($result.traverse.status -cne 'PASS' -or $result.traverse.driver -cne $Driver -or
                     $result.traverse.targetM -ne $DistanceM) { throw 'Missing or incomplete traversal observations.' }
             } elseif ($Controls) {
