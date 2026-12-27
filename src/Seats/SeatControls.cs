@@ -148,5 +148,6 @@ public sealed class SeatControls : IDisposable
     {
         disposed = true;
         Restore();
+        (port as UnitySeatPort)?.UnsubscribeView();
     }
 }

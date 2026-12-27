@@ -95,6 +95,7 @@ internal static partial class Spec
 {
     private static void Projection()
     {
+        ViewTests();
         using var bus = new CrewBus(new(3, 2, false, 0, .02f));
         var target = new Vehicle();
         var home = new Vehicle();
@@ -112,19 +113,23 @@ internal static partial class Spec
         bus.Emit(Truck1);
         bus.Emit(Truck2);
         bus.Emit(Drive);
+        var heading = default(LocalView);
+        bus.On<LocalView>(v => heading = v);
         var poses = new List<SeatPose>();
         var requests = new List<Intent>();
         bus.On<SeatPose>(poses.Add);
         bus.On<Intent>(requests.Add);
         bus.Emit(Walk);
         var anchor = GameObject.Last;
+        Check(heading == new LocalView(0, true, true), "Exit publishes an eye-level movement heading");
         Check(anchor != null && camera.parent == anchor.transform &&
             GameInput.Maps.Count == 2 && brakes.handbrakeState == VehicleInput.Brake.ExternallyEngaged,
             "Late-bound exit retargets and parks the home car");
         bus.Emit(new CameraTarget(new(2, 3, 4), 70));
         Check(camera.parent!.position == new Vector3(2, 3, 4) &&
-            camera.parent.eulerAngles == new Vector3(0, 70, 0) && camera.Overrides == 1,
-            "Move the same walker anchor without reapplying the override");
+            camera.parent.eulerAngles == new Vector3(0, 0, 0) && camera.Overrides == 1,
+            "Reversing changes travel yaw without turning the camera target");
+        EyeTest(bus, camera);
         bus.Emit(Ride);
         target.transform.position = new Vector3(88, 4, 7);
         target.transform.eulerAngles = new Vector3(0, 90, 0);

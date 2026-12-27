@@ -10,7 +10,7 @@ namespace HillCrew.Seats;
 /// Late-bound projection for the local peer only. Resolve the previous targets, a writable
 /// brake and a matching PopMap signature before touching the input stack.
 /// </summary>
-internal sealed class UnitySeatPort : ISeatPort, ISeatVisual
+internal sealed partial class UnitySeatPort : ISeatPort, ISeatVisual
 {
     private const string Override = "Debug_OverrideVehicleToTrack";
     private const string Orbit = "UIWithCameraZoomAndOrbit";
@@ -23,7 +23,12 @@ internal sealed class UnitySeatPort : ISeatPort, ISeatVisual
     private sealed record Map(Guid Key, object Native, MethodInfo Pop, object Mode);
     private sealed record Snapshot(object Updater, object Parent);
 
-    internal UnitySeatPort(ICrew bus) => this.bus = bus;
+    internal UnitySeatPort(ICrew bus)
+    {
+        this.bus = bus;
+        inputEvents = bus.On<ViewInput>(ReadView);
+        renderEvents = bus.On<RenderView>(Render);
+    }
 
     private static object Require(object? value, string name)
     {
@@ -172,6 +177,7 @@ internal sealed class UnitySeatPort : ISeatPort, ISeatVisual
 
     public void FollowTruck(Truck occupied)
     {
+        ReleaseView();
         passengerTruck = bus.FindTruck(occupied);
         var transform = ReadTransform(passengerTruck);
         overridden = true;
@@ -187,10 +193,16 @@ internal sealed class UnitySeatPort : ISeatPort, ISeatVisual
             walker = Require(Activator.CreateInstance(type, "HillCrew walk camera target"), "walking target");
             followingWalker = false;
         }
+        if (!followingWalker)
+        {
+            ReleaseView();
+            var source = ReadTransform(passengerTruck ?? vehicle);
+            walk.Exit(Live.Position(Live.Get(source, "eulerAngles")).Y);
+            bus.Emit(walk.Heading);
+        }
+        eye = target.World;
         var transform = ReadTransform(walker);
-        if (!Live.Set(transform, "position", Live.Vector(target.World)) ||
-            !Live.Set(transform, "eulerAngles", Live.Vector(new Vec(0, target.Yaw, 0))))
-            throw new InvalidOperationException("Cannot move walking camera target");
+        SetPose(transform, eye, new Vec(0, walk.Yaw, 0));
         if (followingWalker) return;
         overridden = true;
         Retarget(updater, transform);
@@ -203,7 +215,8 @@ internal sealed class UnitySeatPort : ISeatPort, ISeatVisual
         var before = (Snapshot)saved;
         try
         {
-            if (overridden) Retarget(before.Updater, before.Parent);
+            try { ReleaseView(); }
+            finally { if (overridden) Retarget(before.Updater, before.Parent); }
         }
         finally
         {
