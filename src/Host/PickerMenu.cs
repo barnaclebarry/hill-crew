@@ -134,7 +134,8 @@ public sealed class PickerMenu
                     next=points.FindIndex(x=>InteractionTarget.Same(x,point));
                     // Compare each refresh with the pinned position so tolerated
                     // portable jitter cannot accumulate into a different choice.
-                    if(chosen && next>=0) points[next]=point;
+                    // A moving mount retains its body-local identity while its world marker follows it.
+                    if(chosen && next>=0 && point.Target.Kind!=TargetKind.Vehicle) points[next]=point;
                 }
             }
             if((oldSocket.HasValue || oldPoint.HasValue) && next<0) { Close(hooks); return false; }

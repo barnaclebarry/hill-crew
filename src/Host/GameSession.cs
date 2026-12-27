@@ -145,6 +145,7 @@ public sealed partial class GameSession : IDisposable
         host.Start();
         if (!host.Complete) throw new InvalidOperationException("Incomplete crew modules");
         walker = host.Module<WalkerModule>();
+        walker.SetFooting = static (rig,left,right,climb) => rig.SetFooting(left,right,climb);
         seats = host.Module<SeatModule>();
         winch = host.Module<WinchModule>();
         hooks = host.Module<HookModule>();
@@ -356,7 +357,7 @@ public sealed partial class GameSession : IDisposable
                     HookProblem.BeyondCable => "Move closer to the truck",
                     HookProblem.Obstructed => "Clear the path to the anchor",
                     HookProblem.Ambiguous => "Move closer to one anchor",
-                    _ => "Approach a tree or ground anchor"
+                    _ => "Approach a marked point on a truck, tree or anchor"
                 };
                 if (hint.Length != 0) lines.Add(hint);
                 lines.Add($"{line.RemainingMetres:0.0} m left     {cancel} drop hook");

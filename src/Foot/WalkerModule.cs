@@ -215,10 +215,12 @@ namespace HillCrew.Foot
             if (intent.Kind == ActionKind.TakeHook)
             {
                 actor.Hook=intent.Truck;
-                actor.Rig.Reach();
+                actor.Rig.Reach(intent.Target.World);
             }
             else if (intent.Kind == ActionKind.CancelHook && actor.Hook == intent.Truck)
                 actor.Hook=null;
+            else if (intent.Kind == ActionKind.Clip && intent.Ref==0)
+                actor.Rig.Reach(intent.Target.World);
             else if (intent.Kind is ActionKind.Clip or ActionKind.Plant)
                 actor.Rig.Reach();
         }

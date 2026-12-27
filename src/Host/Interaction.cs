@@ -322,6 +322,15 @@ public sealed partial class GameSession
         router.Sample(true,key);
     }
 
+    internal string DestinationName(Target target) => target.Kind switch
+    {
+        TargetKind.Vehicle => $"{TruckLabel(target.Destination)}   /   Hook {target.DestinationSocket}",
+        TargetKind.Portable => "Ground anchor",
+        TargetKind.World => "Anchor",
+        TargetKind.Tree => "Tree",
+        _ => "Point"
+    };
+
     public string UsePrompt
     {
         get
@@ -332,7 +341,9 @@ public sealed partial class GameSession
                 ActionKind.Exit => seats.CanExit==false ? "" : "get out",
                 ActionKind.Board => choice.Seat==0 ? "drive" : $"ride with {TruckLabel(choice.Truck)}",
                 ActionKind.TakeHook => $"take {TruckLabel(choice.Truck)} hook {choice.Target.Socket}",
-                ActionKind.Clip => choice.Target.Kind==TargetKind.Tree ? "clip tree" : "clip ground anchor",
+                ActionKind.Clip => choice.Target.Kind == TargetKind.Vehicle
+                    ? $"clip {TruckLabel(choice.Target.Destination)} hook {choice.Target.DestinationSocket}"
+                    : "clip " + DestinationName(choice.Target).ToLowerInvariant(),
                 _ => ""
             };
             return action.Length==0 ? "" : $"{Control(LocalButton.Use)}   {action}";
