@@ -250,12 +250,12 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
 
 # Actual starter-truck comparison. Never infer failure from its footprint or
 # from an estimated wheel angle. Measure continuous throttle at the same bank.
-function Get-ClimbDriveSample($Course,$Car) {
+function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0) {
     $a=$Course.axis
     $f=$Car.stock.facing
     if (!(Test-RescuePoint $Course.start) -or !(Test-RescuePoint $Course.top) -or
         !(Test-RescuePoint $a) -or !(Test-RescuePoint $f) -or !(Test-RescuePoint $Car) -or
-        $null -eq $Car.speed -or $null -eq $Car.throttle) { throw 'Missing climb reference or driver telemetry.' }
+        $null -eq $Car.speed -or $null -eq $Confirmed.throttle) { throw 'Missing climb reference or driver telemetry.' }
     $x=$Car.x-$Course.start.x
     $z=$Car.z-$Course.start.z
     $along=$x*$a.x+$z*$a.z
@@ -266,14 +266,19 @@ function Get-ClimbDriveSample($Course,$Car) {
     $tz=$Course.top.z-$Car.z
     $angle=[math]::Atan2($tx*$f.z-$tz*$f.x,$tx*$f.x+$tz*$f.z)
     $limit=if ([math]::Abs($angle) -gt .55) { 3.5 } else { 6 }
-    $command=if ($Car.speed -gt $limit -and $along -lt -4) { 'coast' }
-        elseif ($angle -gt .09) { 'right' } elseif ($angle -lt -.09) { 'left' } else { 'ahead' }
+    # A turn takes several samples to unwind. Anticipate continued rotation
+    # and keep steering when coasting instead of drifting across the approach.
+    $turn=$angle-.36*$YawRate
+    $coast=$Car.speed -gt $limit -and $along -lt -4
+    $command=if ($turn -gt .09) { if ($coast) {'rollRight'} else {'right'} }
+        elseif ($turn -lt -.09) { if ($coast) {'rollLeft'} else {'left'} }
+        elseif ($coast) { 'coast' } else { 'ahead' }
     return [ordered]@{
         command=$command; along=$along; side=$side; heading=$heading; y=$Car.y
-        throttle=$Car.throttle; speed=$Car.speed
+        throttle=$Confirmed.throttle; speed=$Car.speed; angle=$angle; rate=$YawRate
         crossed=($along -ge $length+.20 -and $side -lt 2 -and $Car.y -ge $Course.top.y-.3)
         stopped=($along -gt -3.15 -and $along -lt $length -and $side -lt 1.35 -and $heading -gt .74 -and
-            $Car.throttle -gt .55 -and $Car.speed -ge 0 -and $Car.speed -lt .40 -and $Car.y -lt $Course.top.y+.18)
+            $Confirmed.throttle -gt .55 -and $Car.speed -ge 0 -and $Car.speed -lt .40 -and $Car.y -lt $Course.top.y+.18)
     }
 }
 
@@ -283,7 +288,8 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
     $base=$Initial[$role].cars | Where-Object id -eq $id
     $path="$Dir/$role.traverse.drive"
     $timer=[Diagnostics.Stopwatch]::StartNew()
-    $since=$last=0
+    $since=$last=$rate=0
+    $previous=$null
     try {
         while ($timer.Elapsed.TotalSeconds -lt 52) {
             if ([IO.File]::Exists("$Dir/stop")) { throw 'Climb comparison interrupted.' }
@@ -299,7 +305,19 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
             $copy=@($pair.Guest.cars | Where-Object id -eq $id)
             if ($car.Count -ne 1 -or $real.Count -ne 1 -or $copy.Count -ne 1 -or
                 $real[0].kinematic -ne $false) { throw 'No physical comparison vehicle.' }
-            $step=Get-ClimbDriveSample $Course $car[0]
+            # Fusion's lastConfirmedInput was neutral for the local host
+            # during acceleration. Its peer received the confirmed controls.
+            $remote=if ($role -ceq 'Host') { $copy[0] } else { $real[0] }
+            if ($remote.owner -ne $v.me -or $remote.local -ne $false) { throw 'Lost driver input observer.' }
+            $face=$car[0].stock.facing
+            if ($v.atMs -gt $last) {
+                if ($previous -and $v.atMs-$last -le 420) {
+                    $yaw=[math]::Atan2($face.x*$previous.z-$face.z*$previous.x,$face.x*$previous.x+$face.z*$previous.z)
+                    $rate=.35*$rate+.65*$yaw*1000/($v.atMs-$last)
+                } else { $rate=0 }
+                $previous=$face
+            }
+            $step=Get-ClimbDriveSample $Course $car[0] $remote $rate
             if ($step.crossed) {
                 $Report.truckClimb='CRESTED'
                 throw 'The comparison truck also crested this slope.'
@@ -331,8 +349,8 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
     }
     if ($Report.truckClimb -cne 'BLOCKED') { throw 'No sustained truck stall on the walked line.' }
     $null=Wait-FieldFact $Dir 'neutral driver after the bank' { param($s)
-        $now=$s[$role].cars | Where-Object id -eq $id
-        $s[$role].atMs -gt $last+450 -and $now.throttle -eq 0 -and [math]::Abs($now.steering) -lt .05
+        $now=$s[$Report.walker].cars | Where-Object id -eq $id
+        $s[$Report.walker].atMs -gt $last+450 -and $now.throttle -eq 0 -and [math]::Abs($now.steering) -lt .05
     }
 }
 

@@ -125,6 +125,18 @@ foreach ($case in 'OffLine','Rolling','Coasting','Distant','Crossed','Missed') {
 }
 Write-Output 'PASS simulated same-slope truck comparison and six negative controls.'
 
+# A host's local lastConfirmedInput was neutral even during real acceleration.
+$local=$truck.Clone()
+$local.throttle=0
+if (!(Get-ClimbDriveSample $course $local $truck).stopped -or
+    (Get-ClimbDriveSample $course $truck $local).stopped) { throw 'Scored stale driver throttle.' }
+$local.z=-25
+$local.stock=@{facing=@{x=-.18;y=0;z=.984}}
+if ((Get-ClimbDriveSample $course $local $truck .49).command -cne 'ahead') { throw 'Steering overshoot.' }
+$local.speed=7
+if ((Get-ClimbDriveSample $course $local $truck 0).command -cne 'rollRight') { throw 'Lost steering on coast.' }
+Write-Output 'PASS replicated driver throttle, steering lead and coast steering.'
+
 # A real 250 m attempt stopped at a broad obstacle after 235 m, with the
 # walker grounded and still visible. Never promote that to a distance pass.
 $origin=New-TraversalPair Host 0 1 Out

@@ -329,9 +329,13 @@ internal static class TraverseTrial
                     keys=new[]{new UnityKey(keyboard,"wKey"),new UnityKey(keyboard,"aKey"),new UnityKey(keyboard,"dKey")};
                 }
                 if (!Live.Same(keyboard,UnityKey.Keyboard) || Environment.TickCount64-started>58000) { Stop(); return; }
-                int target=File.ReadAllText(file).Trim() switch
+                // The supervisor atomically replaces its latest input. Let
+                // Windows retire the old inode even during this frame's read.
+                using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+                using var reader=new StreamReader(stream);
+                int target=reader.ReadToEnd().Trim() switch
                 {
-                    "left"=>3,"right"=>5,"ahead"=>1,"coast"=>0,_=>-1
+                    "left"=>3,"right"=>5,"ahead"=>1,"coast"=>0,"rollLeft"=>2,"rollRight"=>4,_=>-1
                 };
                 if (target<0) { Stop(); return; }
                 for (int i=0;i<keys.Length;i++)
