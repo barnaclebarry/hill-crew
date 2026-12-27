@@ -23,6 +23,7 @@ namespace UnityEngine
         public static float Depth;
         public static Func<float> GroundHeight = () => 0;
         public static float? WallZ;
+        public static float? Ceiling;
         public static bool Obstacle,Submerged,MovingFloor;
         public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit,
             float distance, int mask, QueryTriggerInteraction triggers)
@@ -34,7 +35,7 @@ namespace UnityEngine
                 direction.y==-1 && origin.y-point.y>=0 && origin.y-point.y<distance;
         }
         public static bool CheckCapsule(Vector3 from,Vector3 to,float radius,int mask,QueryTriggerInteraction triggers)
-            => mask==16 ? Submerged : Obstacle || from.y<radius || to.y<from.y ||
+            => mask==16 ? Submerged : Obstacle || from.y<radius || to.y<from.y || to.y+radius>Ceiling ||
                 (WallZ is float z && (mask&1)!=0 && triggers==QueryTriggerInteraction.Ignore &&
                     from.z+radius>=z && from.z-radius<=z+.4f);
     }
@@ -54,6 +55,7 @@ namespace UnityEngine
     public class Collider : Component { public bool enabled=true; }
     public class Renderer : Component
     {
+        public bool enabled=true;
         public Material material=new();
         public Material sharedMaterial;
     }
@@ -127,7 +129,7 @@ namespace UnityEngine.InputSystem
     public partial class Keyboard
     {
         public static Keyboard current=new();
-        public Button aKey=new(),dKey=new(),sKey=new(),wKey=new(),leftShiftKey=new();
+        public Button aKey=new(),dKey=new(),sKey=new(),wKey=new(),leftShiftKey=new(),rightShiftKey=new(),spaceKey=new();
     }
     public class Gamepad
     {
@@ -176,6 +178,8 @@ namespace HillCrew.Foot.Tests
             Keyboard.current.wKey.isPressed=true;
             Keyboard.current.leftShiftKey.isPressed=true;
             Test(port.ReadAxes()==new WalkAxes(0,1,90,true),"WASD, Shift and camera yaw");
+            Keyboard.current.spaceKey.isPressed=true;
+            Test(port.ReadAxes().Jump,"held Space");
             Keyboard.current=new Keyboard();
             Gamepad.current.leftStick.Value=new Vector2(.7f,.5f);
             Test(port.ReadAxes()==new WalkAxes(.7f,.5f,90,false),"left stick");
@@ -199,6 +203,10 @@ namespace HillCrew.Foot.Tests
             Physics.WallZ=null;
             var free=port.MoveBody(new Vec(0,0,.8f));
             Test(MathF.Abs(free.Z-blocked.Z-.8f)<.001f,"same long move allowed when clear");
+            Physics.Ceiling=ExitSolver.Height+.24f;
+            var clipped=port.MoveBody(new Vec(0,1,0));
+            Test(clipped.Y>.16f && clipped.Y<.24f,"vertical sweep respects ceiling even when layer pair is ignored");
+            Physics.Ceiling=null;
             port.SetBody(false,default);
 
             var state=Riding with {Player=0};
@@ -232,9 +240,24 @@ namespace HillCrew.Foot.Tests
             int allocated=GameObject.All.Count;
             bus.Tick();
             Test(GameObject.All.Count==allocated,"render reuse");
+            bool Visible(GameObject obj) => ((Renderer)obj.GetComponent(typeof(Renderer))).enabled;
+            module.SetView(0,true,false);
+            Test(children.Count(Visible)==19 && Visible(children.Last()),"hide only the head and torso immediately");
+            bus.Tick(50);
+            Test(bus.Last<LocalPose>().Value.Yaw==0 && bus.Last<LocalPose>().Value.Position.X>Check().Ground.X,
+                "first-person strafe follows explicit look heading");
+            module.SetView(90,false,false);
+            Test(children.All(Visible),"restore all renderers on toggle");
+            module.SetView(0,true,false);
+            bus.Emit(state with {Player=3,Mode=Mode.Walking,Seat=-1,Position=default});
+            bus.Tick();
+            var peer=GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.3");
+            Test(peer.transform.Children.All(Visible),"local eye view leaves remote head and torso visible");
             bus.Emit(state);
             Test(!body.active && body.Dead && root.Dead && colors.All(c=>c.Dead),"boarding cleanup");
             bus.Tick();
+            Test(GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0").transform.Children.All(Visible),
+                "boarding restores full rig");
             module.Dispose();
             Test(GameObject.All.All(o=>o==vehicle || o.Dead),"no remaining display objects");
 

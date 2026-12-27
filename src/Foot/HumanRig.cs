@@ -5,7 +5,8 @@ using HillCrew.V1;
 namespace HillCrew.Foot
 {
     public enum Shape { Block, Round }
-    public readonly record struct Piece(Shape Shape, Vector3 Center, Quaternion Rotation, Vector3 Size, uint Rgb);
+    public readonly record struct Piece(Shape Shape, Vector3 Center, Quaternion Rotation, Vector3 Size, uint Rgb,
+        bool ObstructsEye = false);
 
     // Original articulated trail crew. Each piece has a stable slot in the render array.
     // The standing origin is the ground under the feet. A seat anchor is the pelvis.
@@ -51,9 +52,10 @@ namespace HillCrew.Foot
                     Turn*Quaternion.CreateFromYawPitchRoll(yaw*Rad,pitch*Rad,roll*Rad));
         }
 
-        private void Part(Joint joint, float width,float height,float depth,uint color,Shape shape=Shape.Block)
+        private void Part(Joint joint, float width,float height,float depth,uint color,Shape shape=Shape.Block,
+            bool obstructsEye=false)
         {
-            parts[count++]=new Piece(shape,joint.Point,joint.Turn,new Vector3(width,height,depth),color);
+            parts[count++]=new Piece(shape,joint.Point,joint.Turn,new Vector3(width,height,depth),color,obstructsEye);
         }
 
         // Solve the two rigid links to the ankle. The stance foot stays on the
@@ -90,22 +92,26 @@ namespace HillCrew.Foot
             Part(waist,.343f,.18f,.225f,Denim);
             Part(waist.At(0,.066f,0),.356f,.065f,.233f,Leather);
             Part(waist.At(0,.067f,.12f),.073f,.052f,.012f,Cream);
-            Part(chest.At(0,.256f,0),.408f,.42f,.25f,Jacket);
-            Part(chest.At(0,.256f,.126f),.016f,.418f,.008f,Dark);
-            Part(chest.At(-.098f,.29f,.127f),.131f,.107f,.018f,Denim);
-            Part(chest.At(-.098f,.335f,.14f),.136f,.025f,.014f,Cream);
-            Part(chest.At(0,.466f,0),.258f,.092f,.246f,Dark,Shape.Round);
-            Part(head,.262f,.278f,.254f,Skin,Shape.Round);
-            Part(head.At(0,.028f,-.065f),.275f,.255f,.175f,Hair,Shape.Round);
-            Part(head.At(0,.112f,.003f),.297f,.16f,.293f,Jacket,Shape.Round);
-            Part(head.At(0,.073f,.13f),.285f,.026f,.127f,Dark);
-            Part(head.At(0,.122f,.142f),.065f,.048f,.012f,Cream);
-            Part(head.At(0,-.026f,.124f),.041f,.047f,.048f,Skin,Shape.Round);
-            Part(head.At(0,-.07f,.11f),.063f,.012f,.014f,Hair);
+            // Only the torso and head can intersect the local eye. The arms, gloves,
+            // waist and legs remain visible when looking down.
+            void Upper(Joint joint,float w,float h,float d,uint color,Shape shape=Shape.Block) =>
+                Part(joint,w,h,d,color,shape,true);
+            Upper(chest.At(0,.256f,0),.408f,.42f,.25f,Jacket);
+            Upper(chest.At(0,.256f,.126f),.016f,.418f,.008f,Dark);
+            Upper(chest.At(-.098f,.29f,.127f),.131f,.107f,.018f,Denim);
+            Upper(chest.At(-.098f,.335f,.14f),.136f,.025f,.014f,Cream);
+            Upper(chest.At(0,.466f,0),.258f,.092f,.246f,Dark,Shape.Round);
+            Upper(head,.262f,.278f,.254f,Skin,Shape.Round);
+            Upper(head.At(0,.028f,-.065f),.275f,.255f,.175f,Hair,Shape.Round);
+            Upper(head.At(0,.112f,.003f),.297f,.16f,.293f,Jacket,Shape.Round);
+            Upper(head.At(0,.073f,.13f),.285f,.026f,.127f,Dark);
+            Upper(head.At(0,.122f,.142f),.065f,.048f,.012f,Cream);
+            Upper(head.At(0,-.026f,.124f),.041f,.047f,.048f,Skin,Shape.Round);
+            Upper(head.At(0,-.07f,.11f),.063f,.012f,.014f,Hair);
             for(int side=-1;side<=1;side+=2)
             {
-                Part(head.At(.056f*side,.01f,.116f),.027f,.041f,.016f,Dark,Shape.Round);
-                Part(head.At(.128f*side,-.018f,-.008f),.04f,.075f,.05f,Skin,Shape.Round);
+                Upper(head.At(.056f*side,.01f,.116f),.027f,.041f,.016f,Dark,Shape.Round);
+                Upper(head.At(.128f*side,-.018f,-.008f),.04f,.075f,.05f,Skin,Shape.Round);
                 float step=side*swing;
                 float clearance=MathF.Max(0,MathF.Cos(phase)*side)*gait*(.085f+speed*.022f);
                 var (bend,kneeBend)=seated ? (85f,81f) : Leg(step*.206f,.8045f+bob-clearance);

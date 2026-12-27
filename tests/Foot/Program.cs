@@ -149,6 +149,8 @@ namespace HillCrew.Foot.Tests
             GroundTests();
             ExitTests();
             WalkTests();
+            JumpTests();
+            InputTests();
             RigTests();
             PlayerTests();
             RemoteTests();

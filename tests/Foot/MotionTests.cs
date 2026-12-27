@@ -46,12 +46,12 @@ namespace HillCrew.Foot.Tests
             Test(Near(diagonal.SpeedMps,2.15f) && Near(diagonal.Position.X,diagonal.Position.Z),"diagonal cap");
             Start();
             var forward=new WalkAxes(0,1,90,true);
-            Test(Near(Move(forward).Position.X,.425f) && Near(motor.Pose.Position.Z,0),"camera-relative jog");
-            Test(Near(Move(forward,true).SpeedMps,2.15f),"carrying disables jog");
+            Test(Near(Move(forward).Position.X,.54f) && Near(motor.Pose.Position.Z,0),"camera-relative sprint");
+            Test(Near(Move(forward,true).SpeedMps,2.15f),"carrying disables sprint");
             Test(Move(default).SpeedMps==0 && Move(new WalkAxes(.07f,0,0)).SpeedMps==0,"stick drift");
             Test(Move(new WalkAxes(float.NaN,1,0)).SpeedMps==0,"bad device sample");
             Test(Move(forward,dt:float.NaN).SpeedMps==0,"bad delta");
-            Test(Near(Move(forward,dt:8).Position.X,1.065f),"hitch movement capped");
+            Test(Near(Move(forward,dt:8).Position.X,1.295f),"hitch movement capped");
             Start();
             ground.FloorAt=p=>p.X>.1f ? new Floor(.24f,1) : new Floor(0,1);
             Test(Near(Move(forward).Position.Y,.24f),"small step up");
@@ -71,12 +71,78 @@ namespace HillCrew.Foot.Tests
             ground.FloorAt=p=>new Floor(-.65f,1);
             var falling=Move(default);
             Test(falling.Position.Y<0 && falling.Position.Y>-.2f,"gravity");
-            Test(Near(Move(default).Position.Y,-.39f) && Near(Move(default).Position.Y,-.65f),"grounded");
+            Test(Near(Move(default).Position.Y,-.36f) && Near(Move(default).Position.Y,-.65f),"grounded");
             ground.FloorAt=p=>null;
             for (int i=0;i<4;i++) Move(default);
             bool lost=false;
             try { Move(default); } catch(InvalidOperationException) { lost=true; }
             Test(lost,"controller cannot float indefinitely after terrain unload");
+        }
+
+        private static void JumpTests()
+        {
+            foreach (int fps in new[]{30,60,120})
+            {
+                var ground=new Surface();
+                var motor=new FootMotor();
+                Pose Tick(bool press=true,float z=1,float x=0) =>
+                    motor.Step(1f/fps,new WalkAxes(x,z,-30,true,press),false,ground,null,-30);
+                motor.Start(2,default,-30);
+                float peak=0;
+                int jumps=0;
+                for (int i=0;i<fps*2;i++)
+                {
+                    bool was=motor.Grounded;
+                    var pose=Tick();
+                    if (was && !motor.Grounded) jumps++;
+                    peak=MathF.Max(peak,pose.Position.Y);
+                }
+                Test(jumps==1 && motor.Grounded && Near(motor.Pose.Position.Y,0),$"{fps} Hz no auto-hop");
+                Test(MathF.Abs(peak-.871f)<.004f && Near(motor.Pose.Position.X,-5.4f),$"{fps} Hz flight and distance");
+                Tick(false);
+                Tick();
+                var before=motor.Pose;
+                Test(!motor.Grounded && Tick(false,-1).Position.Z>before.Position.Z,"limited mid-air reversal");
+
+                motor.Start(2,default,0);
+                ground.Clear=p=>p.Y<=.26f;
+                peak=0;
+                for (int i=0;i<fps;i++) peak=MathF.Max(peak,Tick().Position.Y);
+                Test(peak>.15f && peak<=.26f && motor.Grounded && motor.Pose.Position.Z>4.5f,"low roof");
+                ground.Clear=p=>p.Z<.3f;
+                motor.Start(2,default,0);
+                for (int i=0;i<fps;i++) Tick();
+                Test(motor.Pose.Position.Z<.3f && motor.Pose.Position.X < -2 && motor.Grounded,"jump slides at wall");
+
+                ground.Clear=_=>true;
+                ground.FloorAt=p=>p.Z>.1f && p.Z<2.4f ? null : new Floor((p.Z-2.4f)*.15f, .98f);
+                motor.Start(2,new Vec(0,-.36f,0),0);
+                for (int i=0;i<fps;i++) Tick();
+                var feet=motor.Pose.Position;
+                Test(motor.Grounded && feet.Z>4.5f && Near(feet.Y,(feet.Z-2.4f)*.15f),"clear a gap and land on slope");
+                ground.FloorAt=p=>p.Z>.1f ? new Floor(-.8f,1) : new Floor(0,1);
+                motor.Start(2,default,0);
+                for (int i=0;i<fps/15;i++) Tick(false);
+                Test(!motor.Grounded && Tick().Position.Y>0,"jump just after leaving ledge");
+                motor.Start(2,default,0);
+                for (int i=0;i<fps/5;i++) Tick(false);
+                Test(!motor.Grounded && Tick().Position.Y<-.2f,"no late jump after grace expires");
+                ground.FloorAt=_=>new Floor(0,1);
+                foreach (bool buffered in new[]{false,true})
+                {
+                    motor.Start(2,default,0);
+                    int edge=(int)(fps*(buffered ? .56f : .4f));
+                    for (int i=0;i<fps*4/5;i++) Tick(i==0 || i==edge);
+                    Test(motor.Grounded!=buffered,"only a recent edge survives landing");
+                }
+                motor.Start(2,default,0);
+                Tick();
+                ground.FloorAt=_=>null;
+                int failed=0;
+                try { for (;failed<fps*2;failed++) Tick(); }
+                catch (InvalidOperationException) { }
+                Test(failed>fps*.6f && failed<fps*1.45f,"bounded recovery over missing terrain");
+            }
         }
 
         private static void RigTests()
@@ -101,7 +167,7 @@ namespace HillCrew.Foot.Tests
             human.Sit(new SeatPose(T1,1,new Vec(10,1,0),new Vec(6,90,12)),.1f);
             Test(human.Seated && !human.Carrying && Near(human.Pieces[0].Center.X,10) &&
                 Near(human.Pieces[0].Center.Y,1) && human.Hand.X>10,"seat root and orientation");
-            foreach(float speed in new[]{0,1.5f,2.15f,4.25f})
+            foreach(float speed in new[]{0,1.5f,2.15f,5.4f})
             {
                 bool planted=true;
                 for(int frame=0;frame<100;frame++)
@@ -112,6 +178,43 @@ namespace HillCrew.Foot.Tests
                 }
                 Test(planted,"grounded stance foot");
             }
+        }
+
+        private static void InputTests()
+        {
+            var bus=new Bus();
+            var world=new Scene();
+            using var walker=new WalkerModule(world);
+            walker.Bind(bus);
+            bus.Emit(Riding with { Mode=Mode.Walking, Seat=-1, Position=default });
+            world.Axes=new WalkAxes(0,-1,180);
+            walker.SetView(90,true,false);
+            walker.SetModifiers(true,true);
+            bus.Tick(50);
+            var pose=bus.Last<LocalPose>().Value;
+            Test(walker.Grounded && Near(pose.SpeedMps,2.15f) && pose.Position.X<0 && Near(pose.Yaw,90),
+                "backpedal with held seat inputs inhibited");
+            walker.SetModifiers(false,false);
+            bus.Tick(50);
+            walker.SetModifiers(true,true);
+            bus.Tick(50);
+            Test(!walker.Grounded && Near(bus.Last<LocalPose>().Value.SpeedMps,5.4f),"host sprint and jump");
+            walker.Suspend();
+            var feet=world.Feet;
+            for (int i=0;i<9;i++) bus.Tick(100);
+            Test(walker.Grounded && Near(world.Feet.X,feet.X),"suspended input stops drift and permits landing");
+            walker.Resume();
+            bus.Tick(50);
+            Test(walker.Grounded && Near(bus.Last<LocalPose>().Value.SpeedMps,2.15f),"fresh press after focus");
+            walker.SetView(90,false,false);
+            bus.Tick(100);
+            Test(MathF.Abs(bus.Last<LocalPose>().Value.Yaw-90)>90,"orbit decouples facing from look");
+            walker.SetView(60,false,true);
+            world.Axes=default;
+            bus.Tick(50);
+            Test(Near(bus.Last<LocalPose>().Value.Yaw,60),"steer even when standing");
+            bus.Emit(Riding);
+            Test(!walker.Grounded,"boarding releases the controller");
         }
 
         private static void PlayerTests()
