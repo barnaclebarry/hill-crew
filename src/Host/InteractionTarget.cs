@@ -84,7 +84,9 @@ public static class InteractionTarget
         {
             if (!Live.TryPosition(Live.Get(args[2],"point"),out var contact)) return false;
             float gap=Distance(contact,end);
-            if (terrainTree && NativeHookPort.TreeSurface(end,args[2])) return true;
+            // A tree contact must match its own trunk. The tolerance for
+            // exposed hardware does not make an intervening surface a tree.
+            if (terrainTree) return NativeHookPort.TreeSurface(end,args[2]);
             if (gap<=.22f) return true;
             if (gap>.67f) return false;
         }
