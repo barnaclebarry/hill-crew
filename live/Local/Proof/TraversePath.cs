@@ -78,7 +78,10 @@ internal sealed class TraversePath
         // the entire walk. Progress still uses the same 5 m cells.
         bool fine=longWalk && goal-firstRange<60;
         rim=goal==1000 && fine;
-        spacing=fine && !(rim && broaden) ? Grid*.5f : Grid;
+        // Keep the narrow approach until the closing stretch, even
+        // when the previous partial plan advanced by several cells.
+        bool wide=rim && broaden && goal-firstRange<24;
+        spacing=fine && !wide ? Grid*.5f : Grid;
         broaden=false;
         retreating=false;
         // Avoid committing to a blind ridge on the last leg. When the

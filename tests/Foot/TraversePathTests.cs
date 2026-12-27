@@ -22,6 +22,7 @@ public static partial class Program
         Test(WalkCorridor("retreat",0,1000),"back out of a narrow tip onto a side route and return");
         foreach (string scene in new[] { "lip","mirror" })
             Test(WalkCorridor(scene,0,1000),$"final kilometre leg around {scene} and back");
+        Test(WalkCorridor("offset",0,1000),"keep the fine grid at the next junction after a partial search");
         Test(WalkCorridor("shelf",-1.77f,1000),"a 145 m flank leads to a supported return");
         Test(WalkCorridor("sealed",0,1000),"a sealed kilometre approach must time out without success");
         TightCorners();
@@ -66,6 +67,7 @@ public static partial class Program
         var p=scene=="dogleg" ? new Vec(120,0,200) : scene=="fork" ? new Vec(0,0,760) : new Vec(-1.3f,0,6);
         if (scene is "lip" or "mirror" or "sealed") p=new Vec(0,0,971);
         if (scene=="shelf") p=new Vec(-217,0,946.5f);
+        if (scene=="offset") p=new Vec(0,0,944);
         bool enclosed=scene is "closed" or "sealed";
         var trail=new List<Vec> { p };
         // Start on a tip with no acceptable 5 m or 2.5 m grid link. A
@@ -90,6 +92,7 @@ public static partial class Program
         {
             FloorAt=q=>scene switch
             {
+                "offset" when p.Z<958 && q.Z>984.5f => null,
                 "stream" when Gap(p,q)>97 => null,
                 "retreat" when q.X<2 => new Floor(Ramp(q.Z),q.Z>965.3f ? .753f : 1f),
                 "bank" when q.X is < -40 and > -56 && q.Z is > -30 and < 50 => new Floor(0,.53f),
@@ -106,6 +109,12 @@ public static partial class Program
                 // over 120 m inward across a wide, fully supported shelf.
                 "shelf" => q.X is > -249 and < -33 && q.Z>668 &&
                     (q.X>= -72 || q.Z<840 || q.X< -80 && q.Z<963),
+                // A wide approach exhausts the first search before the
+                // next tile loads. Its 2.5 m offset lies between 5 m lanes.
+                "offset" => (q.Z is >716 and <951 && MathF.Abs(q.X)<170) ||
+                    (q.Z is >944 and <984 && MathF.Abs(q.X)<1.2f) ||
+                    (q.Z is >976 and <984 && q.X is > -1.2f and <3.7f) ||
+                    (q.Z>976 && MathF.Abs(q.X-2.5f)<1.2f),
                 "sealed" => MathF.Abs(q.X)<12 && q.Z is >903 and <987.3f,
                 "cliff" => !(q.X< -90 && q.Z is > -32 and < 132 || q.Z>231 && q.X> -42 || q.Z>130 && q.X>20),
                 "changed" when changed => !(q.X is < -45 and > -50 && q.Z is < 90 and > -22),
@@ -145,6 +154,7 @@ public static partial class Program
             if (!outward && Gap(trail[0],p)<1.3f)
                 return !enclosed && (scene!="changed" || path.Detours>0) &&
                     (scene!="retreat" || path.Retreats==1) &&
+                    (scene!="offset" || path.Plans==2) &&
                     (scene is not ("lip" or "mirror") || path.Detours==0 && path.Plans==1);
             float gain=outward ? radius : goal+1-radius;
             if (gain>best+.4f) { best=gain; progressAt=ms; }
