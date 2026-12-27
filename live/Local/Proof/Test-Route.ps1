@@ -19,7 +19,7 @@ function New-TestSide([bool]$Server) {
         run=Split-Path -Leaf $dir; tick=10
         pid=1000+$who; me=$who; host=$Server; server=$Server; gameMode=if ($Server){'Host'}else{'Client'}
         atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();running=$true;spawned=$true;inField=$true
-        area='R1A1_Valley';state='StateGame';both=$true;crew=$true;motor=$true;hud=$true;samples=30
+        area='R1A1_Valley';state='StateGame';both=$true;crew=$true;motor=$true;hud=$true;expiredWinchNotice=$false;samples=30
         mode='Driving';current=500+$who;actors=2;trucks=2;people=$people;cars=$cars
     }
 }
@@ -433,7 +433,8 @@ try {
         $timeline=@(Read-GuestFixture $events)
         Assert-Route ($timeline.Count -eq 2 -and !$timeline[0].repeated -and $timeline[1].repeated -and
             !$timeline[0].operation.id -and $timeline[1].operation.id -eq 1) 'ordered guest messages, one physical tick'
-        foreach ($change in @({$r.cars[0].x++},{$r.cars[0].stock.cable.length+=.01},{$r.samples=36},
+        foreach ($change in @({$r.expiredWinchNotice=$true},{$r.Remove('expiredWinchNotice')},
+            {$r.cars[0].x++},{$r.cars[0].stock.cable.length+=.01},{$r.samples=36},
             {$r.tick--; $bad[2].tick--},{$r.atMs=1501},{$r.atMs=999},{$bad[1].data.Grant++},{$bad[1].data.Cable++})) {
             $bad=$duplicate|ConvertFrom-Json -AsHashtable -Depth 11
             $r=$bad[2].data

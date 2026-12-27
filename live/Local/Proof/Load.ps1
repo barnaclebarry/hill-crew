@@ -122,6 +122,9 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[swit
         }
         if ($s.atMs -lt $first) { continue }
         $car=Get-RescueCar $s $Plan
+        if ($s.expiredWinchNotice -isnot [bool] -or $s.expiredWinchNotice) {
+            throw "Missing or incorrect $Role winch status on the HUD."
+        }
         if ($Plan.focusedWalker -and !(Test-RescueFocusSample $s $Plan $Role $previous)) {
             throw "Foreground, gameplay input or background driver relay changed on $Role."
         }

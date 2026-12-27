@@ -155,7 +155,7 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
         } elseif ($stage -eq 'Sockets') { $picker.chosenSocket=if ($sim.correct) { $slot } else { $badSlot } }
         $used=if ($operating) { $sim.spent } else { 0 }
         $view=@{run='synthetic';pid=200+$id;tick=[long]($sim.ms/20);me=$id;atMs=$sim.ms;server=$Side -eq 'Host'
-            crew=$true;running=$true;both=$true;mode=if ($operating) { 'Walking' } else { 'Driving' }
+            crew=$true;running=$true;both=$true;expiredWinchNotice=$false;mode=if ($operating) { 'Walking' } else { 'Driving' }
             state=switch ($screen) { Tools { 'StateSelectTool' } Anchor { 'StatePortableWinchAnchorPositioning' }
                 default { 'StateGame' } };cars=@();picker=$picker;selectable=!$used
             inventory=@{item=7;available=1-$used;equipped=1}

@@ -127,6 +127,7 @@ internal sealed class FieldProof : IDisposable
         public int trucks { get; set; }
         public int actors { get; set; }
         public bool hud { get; set; }
+        public bool expiredWinchNotice { get; set; }
         public float yaw { get; set; }
         public object hook { get; set; }
         public object offer { get; set; }
@@ -373,7 +374,15 @@ internal sealed class FieldProof : IDisposable
         s.crew = s.both && network?.HasHost == true && Paired?.Invoke(network, new object[] { other.owner }) is true;
         s.hud = Live.Get(Live.Get(mod, "overlay"), "priorFont") is int font && font > 0;
         if (!s.both || crew.Module<WalkerModule>() is not WalkerModule walkers) return;
-        if (trace != null && s.crew) ObserveRig(s, active, crew);
+        if (trace != null && s.crew)
+        {
+            ObserveRig(s, active, crew);
+            // A late reconciliation after key-up must not tell the operator
+            // their successful winch command expired. Store no HUD text.
+            if (Live.Get(active, "notice") is string hint && hint.StartsWith("Winch command expired", StringComparison.Ordinal))
+                foreach (var line in active.Lines())
+                    if (line == hint) { s.expiredWinchNotice = true; break; }
+        }
         if (controls && s.crew)
         {
             var player = players.Find(p => p?.Object != null && p.Object.IsValid && p.Object.HasInputAuthority &&
