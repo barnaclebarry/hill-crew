@@ -177,6 +177,10 @@ $anchor.rescue.loadedWinch.reel.settleTicks=28
 $anchor.rescue.portable=@{owner=3; item=17; anchor=80; place='PASS'; clip='PASS'; cancel='PASS'; repeat='unavailable'}
 Assert-CrewRescueResult $anchor $revision $hash Guest Anchor
 $badRescues=@(
+    { $r.cable='missing' }
+    { $r.truck=3.25 }
+    { $r.socket=$true }
+    { $r.directUse=@{} }
     { $r.operator='Host' }
     { $r.driver='Guest' }
     { $r.online='PASS' }
@@ -206,6 +210,10 @@ $badRescues=@(
     { $r.loadedWinch.controlDriftM=.1 }
 )
 $badAnchors=@(
+    { $r.portable.anchor='80' }
+    { $r.portable.owner=1.5 }
+    { $r.portable.cancel=$true }
+    { $r.directUse=@{clip=@{objectId=81}} }
     { $r.loadedWinch.reel.transitMs=801 }
     { $r.loadedWinch.reel.settleMs=783 }
     { $r.loadedWinch.reel.settleTicks=46 }
@@ -244,6 +252,9 @@ $aimed.rescue.directUse=@{
 }
 Assert-CrewRescueResult $aimed $revision $hash Host Drive -DirectUse
 $badUses=@(
+    { $p.generation=$c.generation=2.5 }
+    { $c.firstTick=120.4 }
+    { $p.objectId=$false }
     { $p.textured=$false }
     { $c.textured=$false }
     { $p.textured=1 }
@@ -292,7 +303,7 @@ $carried=$aimed | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
 $carried.rescue.tree='UNRUN'
 $carried.rescue.passengerDrive='UNRUN'
 $carried.rescue.portable=@{owner=3; item=17; anchor=80; place='PASS'; clip='PASS'; cancel='PASS'
-    repeat='unavailable'; preview='cancelled'; reuse='PASS'}
+    repeat='unavailable'; preview='cancelled'; reuse='PASS'; sequence=14}
 $eye=$carried.rescue.directUse.clip
 $eye.prompt='E   clip ground anchor'
 $eye.point='Portable'
@@ -300,6 +311,10 @@ $eye.type='Portable'
 $eye.objectId=80
 $eye.end=@{x=5.5;y=1.0;z=-6.75}
 $badCarries=@(
+    { $r.portable.preview=$true }
+    { $r.portable.reuse=$true }
+    { $r.portable.sequence=0 }
+    { $r.portable.sequence='14' }
     { $p.objectId=80 }
     { $c.objectId=0 }
     { $c.objectId=81 }

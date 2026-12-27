@@ -131,8 +131,15 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
     Assert-CrewPair $Field $Revision $FixtureHash
     $r = $Field.rescue
     $walker = if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
-    if ($r.driver -cne $Driver -or $r.operator -cne $walker -or $r.online -cne 'UNRUN' -or
-        $r.truck -lt 1 -or $r.cable -lt 1 -or $r.socket -lt 1) { throw 'Wrong crew or missing physical attachment.' }
+    if ($Driver -cne $r.driver -or $walker -cne $r.operator -or 'UNRUN' -cne $r.online) { throw 'Wrong crew.' }
+    $ids=@($r.truck,$r.cable,$r.socket)
+    if ($Until -ceq 'Anchor') { $ids+=@($r.portable.owner,$r.portable.item,$r.portable.anchor) }
+    foreach ($id in $ids) {
+        if (($id -isnot [int] -and $id -isnot [long]) -or $id -lt 1) { throw 'Missing physical attachment ID.' }
+    }
+    $hasOffer=if ($r -is [Collections.IDictionary]) { $r.Contains('directUse') }
+        else { $null -ne $r.PSObject.Properties['directUse'] }
+    if ($hasOffer -ne [bool]$DirectUse) { throw 'Unexpected or missing aimed carry evidence.' }
     if ($DirectUse) {
         Assert-CrewEquipment $Field.hands $true
         $take=$r.directUse.pickup
@@ -141,11 +148,13 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
             if ($a.textured -isnot [bool] -or !$a.textured) {
                 throw 'Missing a painted circle at pickup or clip.'
             }
-            foreach ($value in $a.owner,$a.truck,$a.generation,$a.socket,$a.objectId,$a.firstTick,$a.lastTick,$a.aimError) {
-                if ($value -isnot [ValueType] -or $value -is [bool] -or ![double]::IsFinite($value) -or $value -lt 0) {
-                    throw 'Missing or invalid aimed carry sample.'
+            foreach ($value in $a.owner,$a.truck,$a.generation,$a.socket,$a.objectId,$a.firstTick,$a.lastTick) {
+                if (($value -isnot [int] -and $value -isnot [long]) -or $value -lt 0) {
+                    throw 'Missing or invalid aimed carry identity or tick.'
                 }
             }
+            if ($a.aimError -isnot [ValueType] -or $a.aimError -is [bool] -or
+                ![double]::IsFinite($a.aimError) -or $a.aimError -lt 0) { throw 'Invalid aim measurement.' }
             if ($a.owner -lt 1 -or $a.owner -ne [int]$a.owner -or $a.truck -ne $r.truck -or $a.socket -ne $r.socket -or $a.generation -lt 1 -or
                 $a.lastTick -le $a.firstTick -or $a.aimError -gt .5 -or
                 $a.picture -cnotmatch ("^"+$walker+'\.view\.[0-9a-f]{32}\.png$') -or
@@ -156,14 +165,11 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
         $label="(?:P$([int]$take.owner)|Truck $([int]$take.truck))"
         if ($Until -ceq 'Anchor') {
             $placed=$r.portable
-            foreach ($id in $placed.item,$placed.anchor,$placed.owner,$clip.objectId) {
-                if (($id -isnot [int] -and $id -isnot [long]) -or $id -lt 1) {
-                    throw 'Expected a registered portable anchor.'
-                }
-            }
+            if (($placed.sequence -isnot [int] -and $placed.sequence -isnot [long]) -or
+                $placed.sequence -lt 1) { throw 'Missing accepted clip sequence.' }
             if ($placed.owner -eq $take.owner -or $placed.anchor -eq $r.truck -or
-                $placed.preview -cne 'cancelled' -or $placed.reuse -cne 'PASS' -or
-                $clip.type -cne 'Portable' -or $clip.objectId -ne $placed.anchor -or
+                'cancelled' -cne $placed.preview -or 'PASS' -cne $placed.reuse -or
+                'Portable' -cne $clip.type -or $clip.objectId -ne $placed.anchor -or
                 $clip.prompt -cnotmatch '^E +clip ground anchor$') {
                 throw 'The aimed anchor must match the peer placement and the single charge.'
             }
@@ -179,7 +185,7 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
             }
             $expected=if ($clip.prompt -cmatch 'stump$') { 'Stump' } else { 'Standing' }
         }
-        if ($clip.point -cne $expected -or $clip.handM -isnot [ValueType] -or $clip.handM -is [bool] -or
+        if ($expected -cne $clip.point -or $clip.handM -isnot [ValueType] -or $clip.handM -is [bool] -or
             ![double]::IsFinite($clip.handM) -or $clip.handM -lt 0 -or $clip.handM -gt 1.5) {
             throw 'Missing in-reach evidence for the exact target.'
         }
@@ -218,9 +224,8 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
         }
     } else {
         $p = $r.portable
-        if ($r.tree -cne 'UNRUN' -or $r.passengerDrive -cne 'UNRUN' -or $p.cancel -cne 'PASS' -or
-            $p.place -cne 'PASS' -or $p.clip -cne 'PASS' -or $p.repeat -cne 'unavailable' -or
-            $p.item -lt 1 -or $p.anchor -lt 1 -or $p.owner -lt 1) { throw 'Portable placement or reuse missing.' }
+        if ('UNRUN' -cne $r.tree -or 'UNRUN' -cne $r.passengerDrive -or 'PASS' -cne $p.cancel -or
+            'PASS' -cne $p.place -or 'PASS' -cne $p.clip -or 'unavailable' -cne $p.repeat) { throw 'Portable placement or reuse missing.' }
     }
     foreach ($number in $metrics) {
         if ($number -isnot [ValueType] -or $number -is [bool] -or ![double]::IsFinite($number) -or $number -lt 0) {
