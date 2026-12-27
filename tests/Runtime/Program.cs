@@ -247,6 +247,8 @@ internal static partial class Program
             "sole driver commits a real adapter clip to a simulated stock endpoint");
         Assert(Session.Lines().Any(x => x.Contains("reel") && x.Contains("pay out")) &&
             !Session.Lines().Any(x => x.Contains("request winch")), "direct winch actions appear on connection");
+        Assert(Session.Lines().Contains("Step clear of the truck and cable before pulling"),
+            "a walking operator sees a clearance reminder with the attached cable");
         K.rKey.isPressed = true;
         Frame();
         Assert(Sample(Local).Buttons.Mask==10,"on-foot R writes the existing stock pull bit");

@@ -329,11 +329,13 @@ public sealed partial class GameSession : IDisposable
             }
             return lines;
         }
+        var rig = winch.SelectedTruck;
+        bool attached = cables.TryGetValue(rig, out var w) && w.Attached;
         if (walking)
         {
             if (UsePrompt.Length != 0) lines.Add(UsePrompt);
             else if (hooks.Awaiting) lines.Add("Checking the hook...");
-            else if (!hooks.Carrying) lines.Add($"Look at a nearby door or hook     {use} use");
+            else if (!hooks.Carrying && !attached) lines.Add($"Look at a nearby door or hook     {use} use");
             if (hooks.Preview is { } line)
             {
                 string hint = line.CanClip ? "" : line.Problem switch
@@ -354,9 +356,9 @@ public sealed partial class GameSession : IDisposable
             string door = seats.CanExit is false ? "Stop and check door clearance" : $"{use} get out";
             lines.Add($"{door}     {viewKey} hood / exterior");
         }
-        var rig = winch.SelectedTruck;
-        if (cables.TryGetValue(rig, out var w) && w.Attached)
+        if (attached)
         {
+            if (walking && !hooks.Carrying) lines.Add("Step clear of the truck and cable before pulling");
             string flags = w.Stalled ? "   STALLED" : w.Slipping ? "   SLIPPING" : "";
             lines.Add($"P{winch.SelectedDriver} cable {w.LengthM:0.0} m     tension {Math.Clamp(w.NormalizedTension, 0, 1):0%}{flags}");
             if (control.TryGetValue(rig, out var operation) && operation.Operator != world.Me)

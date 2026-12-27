@@ -38,7 +38,7 @@ For an older or development ZIP, copy the two mod files manually. The included i
 1. Park side by side on dry ground. Leave room for both doors. Each driver starts on the hood. Look toward your side, then down to check the ground. **B** switches to the exterior and back.
 2. Stop and press **E**. Each exit starts at eye height. Use **WASD** to move, hold **Left Shift** to sprint and press **Space** to jump. Press **B** to follow from behind. Left-drag to orbit, right-drag to turn your character and scroll to zoom.
 3. Look at your friend's **right door**. Wait for the **E ride** prompt, then press **E**. The driver keeps steering. You can inspect the passenger side independently. Stop before getting out. Approach your own left door and use **E** to drive again.
-4. For a recovery, park near a winchable tree. Take a hook or select a point using the steps below. Check the truck number and cable length on the HUD before pulling.
+4. For a recovery, park near a winchable tree. Take a hook or select a point using the steps below. Check the truck number and cable length on the HUD. Step clear of the truck’s path and the cable before you pull.
 
 ### On-foot controls
 
@@ -83,6 +83,7 @@ Set `ShowHints` to false for fewer hints, `Multiplayer` to false for solo testin
 - The cab and door offsets use one provisional profile. Verify body alignment on a specific truck before driving. Long-distance terrain visibility and collision need live checks at 50 m, 250 m and 1 km.
 - One person operates each cable at a time. Release before changing directions or handing over. The motor stops after 400 ms without a fresh command. A stopped cable stays attached.
 - After a menu, lost focus or connection problem, release both winch keys and press again. Five seconds of silence on the mod connection can return a passenger to their own truck. Reconnect and board again.
+- If the truck pins your character or the ground disappears, the mod can return you to the driver seat. Release movement keys, check your parking brake and look for the attached cable before continuing.
 - If the input count stays at zero for five seconds of active play, the mod tries the next supported callback. Keep using the driver's stock controls until the counter rises. If the game cannot confirm clearance, brake state or a safe floor, stay seated or reposition the truck. If the camera or driving inputs behave unexpectedly, pause the test and exit the isolated session.
 - Set `Diagnostics` to true for local troubleshooting. Record the game build, vehicle model, the Hill Crew messages, whether the input count rose and which step failed. Exclude personal identifiers and room codes.
 - To roll back the mod, close the game. Copy a previous `UserData/HillCrew/Backups/HillCrew-*.bak` over `Mods/HillCrew.dll`. If you also need to undo the framework update, copy the matching `JoofOTHFramework.dll-*.bak` and `JoofOTHFramework.NOTICE.txt-*.bak` from the same backup folder over their original files in `UserLibs`. Match the final identifier in both filenames. Returning to Windows build 1 also restores the co-op message issue.
