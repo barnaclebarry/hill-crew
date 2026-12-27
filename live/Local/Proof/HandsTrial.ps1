@@ -144,6 +144,9 @@ function Measure-HandsTrial {
             $h.inMm -lt 0 -or $h.outMm -lt 0 -or $h.releaseMm -lt 0 -or $h.inMm -gt 4.01 -or $h.outMm -gt 4.01 -or
             $h.releaseMm -gt 4.01 -or ($h.inMm -gt 0 -and $h.outMm -gt 0) -or $h.travelErrorMm -lt 0 -or
             $h.travelErrorMm -gt .05) { throw "Conflicting tool, line or switch state at $($h.frame)." }
+        if ($h.loose -ne ($h.tool -ceq 'Hook') -or $h.lineDrawn -ne $h.loose) {
+            throw "Orphaned hook or loose line at $($h.frame)."
+        }
         if ($h.tool -ceq 'None') {
             if ($trigger -and !$h.attached -and !$h.loose -and !$h.operating) { ++$gone }
             continue
@@ -158,6 +161,18 @@ function Measure-HandsTrial {
             if (!$h.loose -or !$h.lineDrawn -or $h.knots -ne 13 -or $h.phase -cne 'Hook' -or
                 !(Test-HandsNumber $h.sag) -or $h.sag -lt 0 -or $h.sag -gt 1.2) {
                 throw "Missing hook or cable at $($h.frame)."
+            }
+            # The stock winch can attach before its owner's cable report reaches
+            # the walker. Match this exact carried source, even during that gap.
+            $source=@($row.cars | Where-Object { $_.id -eq $h.truck })
+            if ($h.truck -le 0 -or $h.generation -le 0 -or $row.hook.carrying -isnot [bool] -or
+                !$row.hook.carrying -or $row.hook.truck -ne $h.truck -or $row.hook.generation -ne $h.generation -or
+                $source.Count -ne 1 -or $source[0].cable.generation -ne $h.generation -or
+                $source[0].stock.cable.attached -isnot [bool]) {
+                throw "Missing or inconsistent carried winch at $($h.frame)."
+            }
+            if ($source[0].stock.cable.attached) {
+                throw "Loose line overlaps its stock cable at $($h.frame)."
             }
             foreach ($key in 'socketMm','swivelMm') {
                 if (!(Test-HandsNumber $h.$key) -or $h.$key -lt 0 -or $h.$key -gt 12) {

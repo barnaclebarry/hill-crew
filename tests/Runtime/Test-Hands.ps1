@@ -69,7 +69,13 @@ $rows = foreach ($i in 1..7) {
         }
     }
     [pscustomobject]@{ mode='Walking'; paused=$false; crew=$true; both=$true; run='test'
-        state='StateGame'; atMs=100*$i; me=5; pid=21; host=$true; hands=[pscustomobject]$h }
+        state='StateGame'; atMs=100*$i; me=5; pid=21; host=$true; hands=[pscustomobject]$h
+        hook=@{truck=2; generation=1; carrying=($i -eq 1)}
+        # A different truck may already be winching. Only truck 2 supplies this hook.
+        cars=@(
+            @{id=8; cable=@{generation=1}; stock=@{cable=@{attached=$true}}}
+            @{id=2; cable=@{generation=1}; stock=@{cable=@{attached=$h.attached}}}
+        ) }
 }
 $criteria = @{ Rows=$rows; RequireHook=$true; RequireIn=$true; RequireOut=$true
     RequireNeutral=$true; RequireMotor=$true; RequireRelease=$true }
@@ -124,6 +130,29 @@ function Test-HandsRefusal($Samples,[string]$Reason) {
     try { $null=Measure-HandsTrial -Rows $Samples } catch { return }
     throw "Accepted invalid transition: $Reason"
 }
+# The native winch can confirm a clip while the mod still reports a loose
+# hook. Preserve the stale mod readback and change only the game's flag.
+$overlap=Copy-HandsRow $rows[0]
+$overlap.cars[1].stock.cable.attached=$true
+Test-HandsRefusal @($overlap) 'native attachment before the cable report'
+$overlap.hands.onScreen=$false
+Test-HandsRefusal @($overlap) 'offscreen overlap'
+foreach ($change in @(
+    { $sample.cars[1].stock.cable.attached=0 },
+    { $sample.cars[1].stock.cable.attached=$null },
+    { $sample.cars[1].cable.generation=9 },
+    { $sample.cars[1].id=9 },
+    { $sample.cars[0].id=2 },
+    { $sample.hook.truck=8 },
+    { $sample.hook.generation=9 },
+    { $sample.hook.carrying=$false },
+    { $sample.hands.tool='None' }
+)) {
+    $sample=Copy-HandsRow $rows[0]
+    & $change
+    Test-HandsRefusal @($sample) $change
+}
+'PASS independent source winch handoff and concurrent cable checks'
 $driver = Copy-HandsRow $rows[0]
 $driver.mode='Driving'; $driver.current=2; $driver.view=@{generation=1}
 $driver.people=@(@{owner=5; mesh=$true; seated=$true})
