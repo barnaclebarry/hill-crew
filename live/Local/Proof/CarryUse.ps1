@@ -67,7 +67,7 @@ function Invoke-CarryUse([string]$Dir,$Plan,[ValidateSet('Pickup','Clip')][strin
         throw "E $Step offer changed before use."
     }
     Send-FieldAction $Dir $walker use
-    return [ordered]@{step=$Step; truck=$o.truck; generation=$o.generation; socket=$o.socket; kind=$o.kind
+    return [ordered]@{step=$Step; owner=$Plan.owner; truck=$o.truck; generation=$o.generation; socket=$o.socket; kind=$o.kind
         type=$o.type; objectId=$o.objectId; aimError=$aim.aimError; prompt=$o.prompt; trace=$aim.trace
         picture=$aim.picture; firstTick=$first.tick; lastTick=$view.tick}
 }

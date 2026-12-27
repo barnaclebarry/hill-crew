@@ -224,10 +224,10 @@ foreach ($until in 'Drive','Anchor') {
 # observations of the exact physical hook and tree on the walking client.
 $aimed=$valid | ConvertTo-Json -Depth 7 | ConvertFrom-Json -AsHashtable
 $aimed.rescue.directUse=@{
-    pickup=@{step='Pickup';kind='TakeHook';type='None';prompt='E   take P1 hook 1';truck=7;socket=1
+    pickup=@{step='Pickup';owner=1;kind='TakeHook';type='None';prompt='E   take P1 hook 1';truck=7;socket=1
         generation=2; objectId=0; firstTick=71; lastTick=74; aimError=.35
         picture=('Guest.view.'+('a'*32)+'.png'); trace=('Guest.view.'+('a'*32)+'.ndjson')}
-    clip=@{step='Clip';kind='Clip';type='Tree';prompt='E   clip tree';truck=7;socket=1
+    clip=@{step='Clip';owner=1;kind='Clip';type='Tree';prompt='E   clip tree';truck=7;socket=1
         generation=2; objectId=0; firstTick=120; lastTick=128; aimError=.02
         picture=('Guest.view.'+('b'*32)+'.png'); trace=('Guest.view.'+('b'*32)+'.ndjson')}
 }
@@ -246,6 +246,11 @@ $badUses=@(
     { $c.aimError=.51 }
     { $p.aimError=$null }
     { $p.prompt='Ctrl+G' }
+    { $p.prompt='E   take P1 hook 2' }
+    { $p.prompt='E   take Truck 8 hook 1' }
+    { $p.prompt='E   take P2 hook 1' }
+    { $p.prompt='E   take something hook 1' }
+    { $c.owner=2 }
     { $c.prompt='E   take P1 hook 1' }
     { $c.picture=$p.picture; $c.trace=$p.trace }
     { $c.trace=$p.trace }

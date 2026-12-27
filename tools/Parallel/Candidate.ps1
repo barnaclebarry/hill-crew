@@ -110,20 +110,21 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
         $take=$r.directUse.pickup
         $clip=$r.directUse.clip
         foreach ($a in $take,$clip) {
-            foreach ($value in $a.truck,$a.generation,$a.socket,$a.objectId,$a.firstTick,$a.lastTick,$a.aimError) {
+            foreach ($value in $a.owner,$a.truck,$a.generation,$a.socket,$a.objectId,$a.firstTick,$a.lastTick,$a.aimError) {
                 if ($value -isnot [ValueType] -or $value -is [bool] -or ![double]::IsFinite($value) -or $value -lt 0) {
                     throw 'Missing or invalid aimed carry sample.'
                 }
             }
-            if ($a.truck -ne $r.truck -or $a.socket -ne $r.socket -or $a.generation -lt 1 -or
+            if ($a.owner -lt 1 -or $a.owner -ne [int]$a.owner -or $a.truck -ne $r.truck -or $a.socket -ne $r.socket -or $a.generation -lt 1 -or
                 $a.objectId -ne 0 -or $a.lastTick -le $a.firstTick -or $a.aimError -gt .5 -or
                 $a.picture -cnotmatch ("^"+$walker+'\.view\.[0-9a-f]{32}\.png$') -or
                 $a.trace -cne ($a.picture -creplace '\.png$','.ndjson')) {
                 throw 'Aimed carry does not match the recorded truck, socket or walker.'
             }
         }
-        if ($take.step -cne 'Pickup' -or $take.kind -cne 'TakeHook' -or $take.type -cne 'None' -or
-            $take.prompt -cnotmatch '^E +take .+ hook [0-9]+$' -or $clip.step -cne 'Clip' -or
+        $label="(?:P$([int]$take.owner)|Truck $([int]$take.truck))"
+        if ($take.owner -ne $clip.owner -or $take.step -cne 'Pickup' -or $take.kind -cne 'TakeHook' -or $take.type -cne 'None' -or
+            $take.prompt -cnotmatch "^E +take $label hook $([int]$r.socket)$" -or $clip.step -cne 'Clip' -or
             $clip.kind -cne 'Clip' -or $clip.type -cne 'Tree' -or $clip.prompt -cnotmatch '^E +clip tree$' -or
             $take.picture -ceq $clip.picture -or $take.generation -ne $clip.generation -or $take.lastTick -ge $clip.firstTick) {
             throw 'Missing ordered E pickup and tree clip.'
