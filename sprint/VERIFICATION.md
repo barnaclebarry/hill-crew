@@ -1,3 +1,48 @@
+# Hill Crew 0.5.0 alpha verification
+
+Use both copies of *over the hill* on Steam build `27598189` for Windows x64. We tested MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). Both players need the same Hill Crew build and protocol **7**. See the [controls](../QUICKSTART.md), [installation](../README.md) and [local pair](../live/Local/README.md).
+
+## Match the build to the tests
+
+**Development candidate. Release validation is still in progress.**
+
+The tested DLL has SHA-256 `1cd7bf104747fc25220be8b204e1ca2e530906d3a55d01f35c7ec8ba9d119391`. Compare `pluginSHA256` in the published `BUILD.json` with this value. The ZIP also contains documentation and the Git revision. Its checksum changes when GitHub packages the squash merge. The hosted job has no Steam profile. Its `liveGame` field stays `UNRUN` even when this separate local record covers the same DLL.
+
+## What the game did on its own
+
+In two seated reference runs at `bc5153afac`, both starter trucks were active on Emerald Lake. With Host and Guest taking turns on the stock winch, the owning vehicle reported 0.468 m and 0.463 m of reel travel. Both runs paid out 0.616 m. The trucks closed by 0.414 m and 0.408 m under tension. The idle comparison changed by less than a millimetre. Both clients saw at least 16 detached observations. These are reference measurements for the [tow comparison](../live/Local/Proof/README.md#recovery-routes).
+
+The new interaction layer identifies both live truck mounts and asks the game to attach. Native attachment, tension, vehicle motion and placement inventory stay with the game. The carried rope animates a loose end without applying a force. Screen-facing rings, gloves, character motion and the remote are Hill Crew presentation.
+
+## Regressions from development
+
+- An unsupported object near a native truck socket could leave the operator with a visible choice that the owner refused. The [vehicle tests](../tests/Hooks/VehicleTargets.cs) reproduce it for both drivers, withdraw ambiguous points and bring them back after the obstruction clears.
+- The walker could be in reach of a socket almost 81° to the side while the ring lay outside the frame. [Control tests](../tests/Runtime/CrewControls.cs) put the target behind the eye, at the edge, outside the image and back in view. The same projection now governs the ring and E. Q retains its separate cycling path.
+- The capsule met a steeper bank before the centre ground ray crossed the seam. [Movement tests](../tests/Foot/MotionTests.cs) replay the measured 27° to 48.4° and 43.5° to 46.4° transitions. A supported neighbouring surface can change the clearance calculation. The complete capsule must still fit.
+- The supervised distance test took a 27-second detour without gaining radius. [Navigation tests](../tests/Foot/TraversePathTests.cs) exercise a 120 m inward turn and repeated replanning from a standstill. Only new measured waypoints on an outward route count as motion. Arrival still depends on actual separation from the home truck.
+
+## Tests on the player build
+
+The rendered single-client Unity lab at `c22fb03084` passed 3 boot and 34 engine checks in 157 seconds. This checks the real game renderer in the isolated lab. The signed-in tests below ran the game in two windows on one Windows PC. Each pair connected over loopback, entered Emerald Lake on disposable slot 5, then closed with game saves, the normal mod installation, Cloud cache and screen settings checked.
+
+The 250 m walking test at `4946866335` reached 250.46 m from the parked home truck. At the far stop, both clients saw the walker with 0.06 m of separation between their readings and no measured floor gap. The moving snapshots differed by up to 1.61 m during the trip. The other truck travelled 8.62 m while the walker held still. The walker covered 247.92 m of homeward displacement before Ctrl+Home. The run recorded 1,122 paired checks over 116 seconds.
+
+The walker climbed a 46.4° face, gained 4.32 m of elevation and descended on the same course. The truck reached the slope but one front tyre left the ground. That comparison lacks complete contact evidence. The kilometre walk, full paired release suite and public installer checks are still in progress. Keep using the published Latest build for play until those checks finish.
+
+## Character and capture review
+
+The [original Trail rig](../art/Character/README.md) uses 55 transforms, 18,558 vertices and 26,248 triangles. The new full-size figure and first-person gloves share their material palette. The third-person capture showed the stitched back patch, boot silhouette and elbow patches above and through the grass. In first person the glove held the hook shank. The remote showed a moving thumb over the two motor buttons and a separate index movement on release.
+
+In a development comparison with the same walking role as 0.4.0, the camera callback ran 316 times over 5.25 s versus 314 on the prior release. The 95th percentile interval was 31 ms for both. Callbacks cannot establish displayed frame rate or GPU cost. The field captures and skin samples cover a limited set of poses. They cannot establish continuous foot planting or a perfect fit to every interior. Close branches can obscure the cable and remote, especially beside a standing pine.
+
+## Repeat the checks
+
+Use the [team procedure](../docs/TEAM.md) on a clean reviewed revision. The offline command is `./tools/Invoke-CI.ps1`. The complete local command is `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -Json`. Run the [focus and long-distance checks](../live/Local/Proof/README.md#recovery-routes) separately. Keep game files, captures, logs and saves private.
+
+**Coverage limit.** The loopback pair tests two real game clients and two moving vehicles. A second PC, Steam invitations between two accounts, a late join over the internet, other maps and every vehicle or equipment combination remain unverified. Only points the game exposes and the mod can resolve unambiguously are offered.
+
+---
+
 # Hill Crew 0.4.0 alpha verification
 
 The Windows x64 target is *over the hill* Steam build `27598189`, MelonLoader 0.7.3, JoofOTHFramework 1.2.0 for Windows (build 2) and protocol 6. Both players need to update. See the [controls](../QUICKSTART.md), [test recipes](PLAYTEST.md) and [one-PC setup](../live/Local/README.md).
