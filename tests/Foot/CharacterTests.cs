@@ -7,8 +7,61 @@ namespace HillCrew.Foot.Tests;
 
 public static partial class Program
 {
+    private static void MeshChecks()
+    {
+        var prototype=new TrailMesh(new HumanRig(0).Jacket);
+        var palette=prototype.Palette.ToArray();
+        int vertices=0,triangles=0,blended=0;
+        var bound=new bool[Count];
+        foreach(var section in prototype.Skins)
+        {
+            vertices+=section.Data.Count;
+            triangles+=section.Faces.Count/3;
+            bool finite=true,consistent=true;
+            foreach(var vertex in section.Data)
+            {
+                var w=vertex.W;
+                finite &= float.IsFinite(vertex.P.LengthSquared()) && vertex.P.LengthSquared()<4 &&
+                    MathF.Abs(vertex.Normal.LengthSquared()-1)<.0002f;
+                consistent &= w.Blend>=0 && w.Blend<=.5f && (uint)vertex.Dye<palette.Length;
+                bound[(int)w.A]=true;
+                if(w.Blend>0) { blended++; bound[(int)w.B]=true; }
+            }
+            Test(finite && consistent,"normalized finite bind data, sorted two-bone influences and palette indices");
+            bool surface=section.Faces.Count%3==0;
+            for(int i=0;i<section.Faces.Count;i+=3)
+            {
+                var a=section.Data[section.Faces[i]];
+                var b=section.Data[section.Faces[i+1]];
+                var c=section.Data[section.Faces[i+2]];
+                surface &= a.Dye==b.Dye && a.Dye==c.Dye &&
+                    Vector3.Cross(b.P-a.P,c.P-a.P).LengthSquared()>1e-20f;
+            }
+            Test(surface,"triangles have area and constant atlas UVs");
+        }
+        Test(vertices is >8000 and <22000 && triangles is >12000 and <30000 && blended>1600 &&
+            Count<64 && palette.Length<=256,$"character budget {vertices} vertices, {triangles} faces, {blended} blends");
+        Test(Array.IndexOf(bound,false)==(int)Joint.Grip,"deforming joints and one marker socket");
+        for(int player=0;player<6;player++)
+        {
+            var jacket=new HumanRig(player).Jacket;
+            var actual=new TrailMesh(jacket);
+            bool equivalent=actual.Palette.Count==palette.Length;
+            for(int i=0;i<palette.Length;i++) equivalent &= actual.Palette[i]==TrailMesh.Color(palette,i,jacket);
+            for(int s=0;s<4;s++)
+            {
+                var a=prototype.Skins[s].Data;
+                var b=actual.Skins[s].Data;
+                equivalent &= a.Count==b.Count;
+                for(int j=0;j<a.Count;j++) equivalent &= a[j]==b[j];
+            }
+            Test(equivalent,$"shared mesh and individual palette for jacket {player}");
+        }
+    }
+
     private static void CharacterChecks()
     {
+        MeshChecks();
         static float Distance(Vec a,Vec b)=>Vector3.Distance(V(a),V(b));
         static bool Finite(Link link) =>
             FootMath.Valid(Game(link.P)) && MathF.Abs(link.Q.LengthSquared()-1)<.0002f;

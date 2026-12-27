@@ -65,7 +65,10 @@ public sealed partial class HumanRig
     {
         var start=pelvis.Point(s*.099f,-.004f,0);
         var pole=Vector3.Transform(new Vector3(.18f*s+move.X*.32f*gait,0,1),pelvis.Q);
-        var joint=Bend(start,foot.P,pole,.436f,.420f);
+        // Relax at rest. Reserve the last few centimetres of extension for
+        // a long stride so the knees never lock at the ends of a step.
+        float extension=Math.Clamp(Vector3.Distance(start,foot.P)-.822f,0,.031f)*.5f;
+        var joint=Bend(start,foot.P,pole,.424f+extension,.401f+extension);
         Put(Side(s,Joint.ThighL,Joint.ThighR),new(start,Aim(joint-start,pelvis.Q)));
         Put(Side(s,Joint.KneeL,Joint.KneeR),new(joint,Aim(foot.P-joint,pelvis.Q)));
         Put(Side(s,Joint.AnkleL,Joint.AnkleR),foot);

@@ -127,7 +127,8 @@ public sealed partial class HumanRig
         float HeightCap(Link foot,int s)
         {
             float dx=sway+s*.099f-foot.P.X, dz=foot.P.Z;
-            return foot.P.Y+.004f+MathF.Sqrt(MathF.Max(.46f,.852f*.852f-dx*dx-dz*dz));
+            float reach=.834f+.018f*run;
+            return foot.P.Y+.004f+MathF.Sqrt(MathF.Max(.46f,reach*reach-dx*dx-dz*dz));
         }
         hipY=MathF.Min(hipY,MathF.Min(HeightCap(left,-1),HeightCap(right,1)));
         var pelvis=Put(Joint.Pelvis,root.At(sway,hipY,0));
