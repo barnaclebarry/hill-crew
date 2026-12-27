@@ -210,9 +210,32 @@ internal static class ViewTrial
     }
 
     private static Capture current;
+    private static readonly ViewPickerFrames pickerFrames = new();
+    private static CrewHost pickerHost;
+    private static IDisposable pickerObserver;
+
+    private static void WatchPicker(string request, bool allowed)
+    {
+        var session = allowed && !pickerFrames.Complete ? Session : null;
+        var host = session is { Scripted: true, Host.Complete: true } ? session.Host : null;
+        if (host == pickerHost) return;
+        pickerObserver?.Dispose();
+        pickerHost = host;
+        // Observe the page rendered after input handling, never hold a key or wait
+        // for a capture before allowing the next picker action.
+        pickerObserver = host?.Bus.On<RenderView>(_ =>
+        {
+            var picker = session.Picker;
+            if (!picker.Open || current != null || session.Paused || !session.Scripted || session.Host != host ||
+                Live.Get(session, "self") is not CrewState { Mode: Mode.Walking } ||
+                (picker.Page != PickerPage.Radial && (!session.ShowCrosshair || picker.Index < 0))) return;
+            pickerFrames.Observe(request, picker.Page.ToString(), ScreenCapture.CaptureScreenshot);
+        });
+    }
 
     internal static void Tick(string request, bool allowed)
     {
+        WatchPicker(request, allowed);
         if (current != null) { current.Update(allowed); return; }
         if (!File.Exists(request)) return;
         var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(request);

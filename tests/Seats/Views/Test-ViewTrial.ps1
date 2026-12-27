@@ -4,6 +4,7 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/../../../live/Local/Proof/ViewTrial.ps1"
 Add-Type -LiteralPath "$PSScriptRoot/../../../live/Local/Proof/ViewAim.cs"
+Add-Type -LiteralPath "$PSScriptRoot/../../../live/Local/Proof/ViewPickerFrames.cs"
 foreach ($side in -1,1) {
     # The measured 60-degree inward stop prevents taking a shortcut through
     # the opposite side. A walking camera has no such stop at the yaw seam.
@@ -91,4 +92,43 @@ foreach ($seat in 0,1) {
 [IO.File]::WriteAllText("$dir/mode.txt",'Live')
 try { $null=Start-ViewCheck $dir Host Ground; throw 'Interactive view command permitted.' }
 catch { if ($_.Exception.Message -notlike 'A supervised Controls*') { throw } }
+
+# Passive Q screenshots use a bounded writer in the existing private field run.
+# These callbacks only record synthetic paths. No Unity or screen APIs are loaded.
+$images=[Collections.Generic.List[string]]::new()
+$record=[Action[string]]{ param($name) $images.Add($name) }
+$request="$dir/Guest.view"
+function Test-PrivatePickerGuard {
+    $probe=[HillCrew.Local.ViewPickerFrames]::new()
+    $probe.Observe($request,'Radial',$record)
+    if ($images.Count) { throw 'Unsupervised menu capture permitted.' }
+}
+foreach ($mode in 'Live','Rescue','Verify') {
+    [IO.File]::WriteAllText("$dir/mode.txt",$mode)
+    [IO.File]::WriteAllText("$dir/live",'1')
+    [IO.File]::WriteAllText("$dir/watch",'1')
+    Test-PrivatePickerGuard
+}
+[IO.File]::WriteAllText("$dir/mode.txt",'Controls')
+[IO.File]::SetLastWriteTimeUtc("$dir/watch",[DateTime]::UtcNow.AddMinutes(-2))
+Test-PrivatePickerGuard
+[IO.File]::WriteAllText("$dir/watch",'1')
+$frames=[HillCrew.Local.ViewPickerFrames]::new()
+$frames.Observe($request,'Closed',$record)
+$frames.Observe($request,'../untrusted',$record)
+foreach ($page in 'Radial','Sockets','Points','Radial','Sockets','Points') {
+    $frames.Observe($request,$page,$record)
+}
+$expected=@('Radial','Sockets','Points') | ForEach-Object { "$dir/Guest.picker.$_.png" }
+if (!$frames.Complete -or ($images -join '|') -cne ($expected -join '|')) {
+    throw 'Wrong count, location or order for private Q frames.'
+}
+$images.Clear()
+$failed=[HillCrew.Local.ViewPickerFrames]::new()
+$failed.Observe($request,'Points',[Action[string]]{ throw 'Capture unavailable' })
+$failed.Observe($request,'Points',$record)
+if ($images.Count) { throw 'Repeated a failed image capture.' }
+[IO.File]::WriteAllText("$dir/stop",'1')
+Test-PrivatePickerGuard
+Write-Output 'PASS private Q image supervision, page cap and optional capture failure.'
 Write-Output 'PASS rendered camera trace fixtures for both seats, aim, walk, orbit, incline, wall and negative cases.'
