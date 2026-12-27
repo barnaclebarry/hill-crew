@@ -28,7 +28,7 @@ Use x64 PowerShell 7.2 or later at the repository root. Run the relevant offline
 | Portable anchor under load | `./live/Local/Proof/Test-Route.ps1` | `-Rescue -Driver Guest -Until Anchor` |
 | Tow by hand or Q | `./Build.ps1 -Suite Hooks`, `./Build.ps1 -Suite Linked` | `-Tow -Driver Host -Hand` for E or `-Tow -Driver Host` for Q |
 | Walk out and back | `./tests/Foot/Test-Traversal.ps1` | `-Traverse -Driver Guest -DistanceM 65` |
-| Bank or ledge comparison | `./Build.ps1 -Suite Foot` | `-Traverse -Driver Host -DistanceM 50 -Climb` |
+| Bank comparison and second climb with a hook | `./Build.ps1 -Suite Foot` | `-Traverse -Driver Host -DistanceM 65 -Climb -HookClimb` |
 | Motor boundary | `./tests/Hooks/Test-MotorRange.ps1`, `./Build.ps1 -Suite Winch` | `-Traverse -Driver Guest -DistanceM 65 -MotorRange` |
 
 On a prepared development PC, start with `./tools/Test-Candidate.ps1 -RunLab -Json` for CI and the isolated Unity lab. For the supervised release check, run the following once the desktop and disposable profile are free.
