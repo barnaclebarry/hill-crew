@@ -59,10 +59,29 @@ internal sealed partial class CrewAuthority
     {
         var i = r.Intent;
         var t = i.Target;
-        if (member.Mode != Mode.Walking || !Near(t.World,member.Position,ReachM) ||
-            !Near(member.Position,truck.Position,MaxDistanceM) || !Finite(t.World) ||
-            t.Socket is < 1 or > 256) return "Hook out of reach";
+        if (member.Mode != Mode.Walking || !Near(member.Position,truck.Position,MaxDistanceM) ||
+            !Finite(t.World) || t.Socket is < 1 or > 256 || i.Cable != 0 || i.Seat != 0)
+            return "Hook out of reach";
         if (cables.GetValueOrDefault(i.Truck).Attached) return "Cable already attached";
+        // Protocol 6. A manual point selection uses the game's reach from the
+        // socket. The driver resolves the current point again using the game.
+        // A physical carry still needs a reachable hook close to the walker.
+        if (i.Kind == ActionKind.Clip && i.Ref == 1)
+        {
+            if (t.Socket > 128 || !(t.Kind == TargetKind.Tree && t.ObjectId == 0 ||
+                t.Kind == TargetKind.Portable && t.ObjectId != 0)) return "Invalid selection";
+            foreach (var hold in carries)
+            {
+                if (hold.Key == r.Sender)
+                {
+                    if (hold.Value.Intent.Truck != i.Truck || hold.Value.Intent.Target.Socket != t.Socket)
+                        return "Use the hook in your hand";
+                }
+                else if (hold.Value.Intent.Truck == i.Truck) return "Hook already in hand";
+            }
+            return null;
+        }
+        if (i.Ref != 0 || !Near(t.World,member.Position,ReachM)) return "Hook out of reach";
         if (i.Kind == ActionKind.TakeHook)
         {
             if (t.Kind != TargetKind.None || t.ObjectId != 0 || !Near(t.World,truck.Position,6) ||
