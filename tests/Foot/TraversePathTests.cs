@@ -18,6 +18,7 @@ public static partial class Program
             Test(pass,$"dry walking corridor {scene} at yaw {yaw}");
         }
         Test(WalkCorridor("dogleg",0,350),"inward traverse around a ridge before gaining distance");
+        Test(WalkCorridor("fork",0,1000),"recognize a terminal spur before passing the last junction");
         var stationary=new TraversePath();
         var plane=new Surface();
         for(int ms=0;ms<=22000;ms+=50) stationary.Tick(plane,default,new Vec(0,0,6),0,250,ms);
@@ -28,7 +29,7 @@ public static partial class Program
     {
         var path=new TraversePath();
         // A 120 m inward leg at 5.4 m/s outlasts the 19 s radial watchdog.
-        var p=scene=="dogleg" ? new Vec(120,0,200) : new Vec(-1.3f,0,6);
+        var p=scene=="dogleg" ? new Vec(120,0,200) : scene=="fork" ? new Vec(0,0,760) : new Vec(-1.3f,0,6);
         var trail=new List<Vec> { p };
         bool changed=false,outward=true;
         int heading=-1,turnAt=0,progressAt=0;
@@ -49,6 +50,11 @@ public static partial class Program
                 "cliff" => !(q.X< -90 && q.Z is > -32 and < 132 || q.Z>231 && q.X> -42 || q.Z>130 && q.X>20),
                 "changed" when changed => !(q.X is < -45 and > -50 && q.Z is < 90 and > -22),
                 "closed" => MathF.Abs(q.X)<=16 && MathF.Abs(q.Z)<=16,
+                // A 150 m horizon commits to the straight spur. Returning
+                // to its junction means retracing over 130 m of visited cells.
+                "fork" => (MathF.Abs(q.X)<3 && q.Z is >750 and <928) ||
+                    (MathF.Abs(q.Z-775)<3 && q.X is > -3 and <113) ||
+                    (MathF.Abs(q.X-110)<3 && q.Z>772),
                 "dogleg" => (q.X is > -39 and < 124 && MathF.Abs(q.Z-200)<4) ||
                     (MathF.Abs(q.X+35)<4 && q.Z>=196),
                 _ => true

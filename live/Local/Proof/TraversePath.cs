@@ -39,6 +39,9 @@ internal sealed class TraversePath
     private Vec start,origin;
     private float sin,cos,firstRange,target,bestGap;
     private Node farthest;
+    private bool longWalk;
+    private (int X,int Z) CellAt(Vec at) =>
+        ((int)MathF.Round((at.X-origin.X)/Grid),(int)MathF.Round((at.Z-origin.Z)/Grid));
     private long began,improved;
     private int cursor,tested;
     public bool Active { get; private set; }
@@ -65,7 +68,11 @@ internal sealed class TraversePath
         origin=home;
         start=p;
         firstRange=Range(home,p);
-        target=MathF.Min(goal+2,firstRange+150);
+        longWalk=goal>=1000;
+        // Avoid committing to a blind ridge on the last leg. When the
+        // remaining distance is short, seek a complete way through first.
+        target=longWalk ? (goal-firstRange<375 ? goal+2 : firstRange+225)
+                        : MathF.Min(goal+2,firstRange+150);
         float angle=yaw*MathF.PI/180;
         sin=MathF.Sin(angle);
         cos=MathF.Cos(angle);
@@ -90,10 +97,13 @@ internal sealed class TraversePath
             float length=(i&1)==0 ? Grid : Grid*1.414214f;
             float gain=Range(origin,q)-firstRange;
             float turn=parent.Direction<0 || parent.Direction==i ? 0 : .65f;
-            // The first forward and NE tracks both end at the lake. Prefer
-            // the west side of the cabin initially, but search all directions.
-            float seed=firstRange<24 ? -Grid*(c.X+.45f*c.Z) : 0;
-            float priority=parent.Cost+length+turn-1.85f*gain-1.35f*seed;
+            // Favour outward travel. On long walks reward covering new
+            // ground too, so a contour round a ridge beats a cloud of
+            // nearly stationary probes at the apparent high-water mark.
+            float seed=firstRange<24 ? -Grid*(c.X+(longWalk ? .7f : .45f)*c.Z) : 0;
+            float merit=longWalk ? 1.6f*gain+.9f*MathF.Min(280,Range(start,q))+2.2f*seed
+                                : 1.85f*gain+1.35f*seed;
+            float priority=parent.Cost+length+turn-merit;
             frontier.Enqueue(new Edge(parent,c,i,length),priority);
         }
     }
@@ -141,9 +151,10 @@ internal sealed class TraversePath
     // cheapest untried branch can start well behind the obstruction.
     private void Search(IFootGround ground,long now)
     {
-        long until=Environment.TickCount64+3;
-        int budget=8;
-        while (frontier.Count>0 && tested<1300 && now-began<4500)
+        long until=Environment.TickCount64+(longWalk ? 4 : 3);
+        int budget=longWalk ? 12 : 8;
+        int cap=longWalk ? 4200 : 1300;
+        while (frontier.Count>0 && tested<cap && now-began<(longWalk ? 7800 : 4500))
         {
             var edge=frontier.Dequeue();
             if (visited.Contains(edge.Cell)) continue;
@@ -153,16 +164,23 @@ internal sealed class TraversePath
             {
                 visited.Add(next.Cell);
                 float range=Range(origin,next.Foot);
-                if (range>Range(origin,farthest.Foot)) farthest=next;
+                if (range>Range(origin,farthest.Foot) && !arrivals.Contains(CellAt(next.Foot))) farthest=next;
                 if (range>=target) { Publish(next,now); return; }
                 Expand(next);
             }
             if (frontier.Count>0 && (--budget==0 || Environment.TickCount64>=until)) return;
         }
-        // Streaming can limit the observed frontier. Walk the proven portion
-        // and cast again from there. Never mark the distance test successful.
-        if (farthest.Parent!=null) Publish(farthest,now);
-        else frontier.Clear();
+        // A partial path may end at a cliff or at the edge of streamed
+        // terrain. Re-expand from an earlier junction while alternate paths
+        // are still available, instead of walking to the very tip.
+        if (farthest.Parent==null) { frontier.Clear(); return; }
+        if (longWalk)
+        {
+            float retain=firstRange+.62f*(Range(origin,farthest.Foot)-firstRange);
+            while (farthest.Parent!=null && Range(origin,farthest.Parent.Foot)>=retain)
+                farthest=farthest.Parent;
+        }
+        Publish(farthest,now);
     }
 
     public void Tick(IFootGround ground,Vec home,Vec p,float yaw,int goal,long now)
@@ -178,11 +196,7 @@ internal sealed class TraversePath
             // A route around a ridge can run inward for over 100 m. Count
             // actual arrivals on a route that leads farther out. Keep the
             // visited cells across replans so loops cannot refresh the clock.
-            if (Range(origin,route[^1])>firstRange+.4f)
-            {
-                var at=route[cursor];
-                arrivals.Add(((int)MathF.Round((at.X-origin.X)/Grid),(int)MathF.Round((at.Z-origin.Z)/Grid)));
-            }
+            if (Range(origin,route[^1])>firstRange+.4f) arrivals.Add(CellAt(route[cursor]));
             cursor++;
             bestGap=float.PositiveInfinity;
             improved=now;
