@@ -40,7 +40,7 @@ internal sealed class TraversePath
     private float spurGap;
     private float sin,cos,firstRange,target,bestGap;
     private Node farthest;
-    private bool longWalk,retreating,rim,broaden;
+    private bool longWalk,retreating,rim,broaden,north,approach;
     private float spacing;
     private long retry;
     public int Retreats { get; private set; }
@@ -72,7 +72,10 @@ internal sealed class TraversePath
         origin=home;
         start=p;
         firstRange=Range(home,p);
-        longWalk=goal==1000;
+        // The northern trail reached a real fork at 840-846 m. Reuse the
+        // 150 m cabin opening and the next 225 m legs up to that junction.
+        approach=north && firstRange<800;
+        longWalk=goal==1000 && (!approach || firstRange>=24);
         // Three walks hit obstacles 214-220 m west and 953-963 m north of
         // the parked truck. Seek another branch from the cabin.
         spur=new Vec(home.X-216,home.Y,home.Z+955);
@@ -83,12 +86,14 @@ internal sealed class TraversePath
         bool wide=rim && broaden && goal-firstRange<24;
         // Resolve narrow openings beside the cabin. Only the survey
         // resolution changes. New waypoint arrivals use the same 5 m cells.
-        spacing=rim && !wide ? Grid*.5f : longWalk && firstRange<24 ? 3 : Grid;
+        bool fine=rim || north && !approach;
+        spacing=fine && !wide ? Grid*.5f : longWalk && firstRange<24 ? 3 : Grid;
         broaden=false;
         retreating=false;
         // Look for the full route while alternative exits are still near.
         // A limited terrain horizon still publishes a checked partial leg.
-        target=longWalk ? goal+2 : MathF.Min(goal+2,firstRange+150);
+        target=!longWalk ? MathF.Min(goal+2,firstRange+150) :
+            approach ? MathF.Min(850,firstRange+225) : goal+2;
         float angle=yaw*MathF.PI/180;
         sin=MathF.Sin(angle);
         cos=MathF.Cos(angle);
@@ -106,7 +111,7 @@ internal sealed class TraversePath
     // The distance from the spur only ranks alternatives. Keep the
     // actual player and truck positions for every progress check.
     private float Rank(Vec q) => Range(origin,q)+
-        (longWalk && !rim ? .9f*(Range(q,spur)-spurGap) : 0);
+        (longWalk && !approach && !rim ? .9f*(Range(q,spur)-spurGap) : 0);
 
     private void Expand(Node parent)
     {
@@ -116,9 +121,9 @@ internal sealed class TraversePath
             if (visited.Contains(c)) continue;
             var q=At(c);
             float away=longWalk ? Range(q,spur) : 0;
-            // Keep the route outside the failed approach. A walker already
-            // inside it can leave along a supported outward edge.
-            if (longWalk && away<75 && away<Range(parent.Foot,spur)) continue;
+            // The first survey avoids the blocked tip entirely. From the
+            // northern fork a complete, finely probed contour can cross it.
+            if (longWalk && !north && away<75 && away<Range(parent.Foot,spur)) continue;
             float length=(i&1)==0 ? spacing : spacing*1.414214f;
             float gain=Range(origin,q)-firstRange;
             float turn=parent.Direction<0 || parent.Direction==i ? 0 : .65f;
@@ -128,7 +133,7 @@ internal sealed class TraversePath
             float seed=firstRange<24 ? -Grid*(c.X+.45f*c.Z) : 0;
             float merit=longWalk ? 1.6f*gain+.9f*MathF.Min(280,Range(start,q))
                                 : 1.85f*gain+1.35f*seed;
-            if (longWalk && !rim) merit+=1.65f*(away-spurGap);
+            if (longWalk && !approach && !rim) merit+=(north ? .7f : 1.65f)*(away-spurGap);
             float priority=parent.Cost+length+turn-merit;
             frontier.Enqueue(new Edge(parent,c,i,length),priority);
         }
@@ -145,7 +150,7 @@ internal sealed class TraversePath
         // A plan begun at 615 m missed a collision at 977 m. Sample the
         // final 60 m densely even if this plan started much earlier.
         bool close=longWalk && MathF.Max(Range(origin,a),Range(origin,dest))>=940;
-        float stride=close ? ExitSolver.Radius*.5f : longWalk ? .375f : .78f;
+        float stride=close ? ExitSolver.Radius*.5f : longWalk && !approach ? .375f : .78f;
         int count=(int)MathF.Ceiling(edge.Length/stride);
         float step=edge.Length/count,cost=edge.Length;
         // The last ridge can exceed 36 degrees even on a walkable floor.
@@ -186,7 +191,7 @@ internal sealed class TraversePath
 
     // Lazy edge validation keeps a straight run cheap. On a cliff the next
     // cheapest untried branch can start well behind the obstruction.
-    private void Search(IFootGround ground,long now)
+    private void Search(IFootGround ground,float yaw,long now)
     {
         long until=Environment.TickCount64+(longWalk ? 4 : 3);
         int budget=longWalk ? 12 : 8;
@@ -201,7 +206,8 @@ internal sealed class TraversePath
             {
                 visited.Add(next.Cell);
                 float range=Range(origin,next.Foot);
-                if (range>firstRange && Rank(next.Foot)>Rank(farthest.Foot) &&
+                if ((!north || Range(next.Foot,spur)>=75) &&
+                    range>firstRange && Rank(next.Foot)>Rank(farthest.Foot) &&
                     !arrivals.Contains(CellAt(next.Foot))) farthest=next;
                 if (range>=target) { Publish(next,now); return; }
                 Expand(next);
@@ -215,7 +221,6 @@ internal sealed class TraversePath
         // Try one normal-grid plan next to reach a more distant junction.
         // Only waypoint spacing changes, never the ground checks or clock.
         broaden=rim && spacing<Grid && frontier.Count>0;
-        if (farthest.Parent==null) { frontier.Clear(); return; }
         if (longWalk)
         {
             float retain=firstRange+.62f*(Rank(farthest.Foot)-firstRange);
@@ -223,6 +228,17 @@ internal sealed class TraversePath
                 Rank(farthest.Parent.Foot)>=retain)
                 farthest=farthest.Parent;
         }
+        // The southwest partial leg ended at 110 m. Eleven retreats and
+        // 1.2 km on foot never cleared 244 m from home. If the full survey
+        // cannot even offer a 250 m leg, try the northern opening once.
+        // Replanning awards no arrivals and never resets the stall timer.
+        if (longWalk && !north && firstRange<24 && Range(origin,farthest.Foot)<250)
+        {
+            north=true;
+            Begin(origin,start,yaw,1000,now);
+            return;
+        }
+        if (farthest.Parent==null) { frontier.Clear(); return; }
         Publish(farthest,now);
     }
 
@@ -267,7 +283,7 @@ internal sealed class TraversePath
         {
             if (now<retry) return;
             if (frontier.Count==0) Begin(home,p,yaw,goal,now);
-            Search(ground,now);
+            Search(ground,yaw,now);
             if (!Ready)
             {
                 if (frontier.Count>0) return;

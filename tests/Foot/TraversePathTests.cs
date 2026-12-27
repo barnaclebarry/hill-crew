@@ -30,6 +30,8 @@ public static partial class Program
         Test(WalkCorridor("southExit",-1.773468f,1000),"a cabin trail bypasses the northern dead end and returns");
         Test(WalkCorridor("noExit",-1.773468f,1000),"a sealed cabin trail stops without reaching a kilometre");
         Test(WalkCorridor("lateLip",0,1000),"a distant plan checks the last ridge before entering its approach");
+        Test(WalkCorridor("decoy",-1.77237f,1000),"pass a short southern spur and return by the northern contour");
+        Test(WalkCorridor("border",-1.77237f,1000),"a closed northern contour still blocks the kilometre");
         TightCorners();
         var stationary=new TraversePath();
         var plane=new Surface();
@@ -77,7 +79,7 @@ public static partial class Program
         if (valley) p=new Vec(-178,0,588);
         if (scene is "southExit" or "noExit") p=new Vec(-1.8287f,0,5.7334f);
         if (scene=="lateLip") p=new Vec(0,0,614);
-        bool enclosed=scene is "closed" or "sealed" or "noExit";
+        bool enclosed=scene is "closed" or "sealed" or "noExit" or "border";
         var trail=new List<Vec> { p };
         // Start on a tip with no acceptable 5 m or 2.5 m grid link. A
         // previously walked 41-degree ramp leads back to a narrow turn.
@@ -111,6 +113,13 @@ public static partial class Program
             },
             Clear=q=>scene switch
             {
+                // A southern dead end near (-74,-154) and two failed northern
+                // approaches inspired this synthetic fork. Only the first
+                // case has a walkable shelf leading around the northern tip.
+                "decoy" or "border" =>
+                    q.Z is >-154 and <6 && MathF.Abs(q.X-.48f*q.Z)<29 ||
+                    q.Z is >-3 and <951 && MathF.Abs(q.X+.225f*q.Z)<26 ||
+                    scene=="decoy" && q.Z is >887 and <932 && q.X is >-440 and <-187,
                 // Repeated approaches stopped around (-216,955) relative
                 // to the truck. The corridor and southern exit are synthetic.
                 "noExit" or "southExit" => q.Z is >-5 and <954.32f && MathF.Abs(q.X+.225f*q.Z)<20 ||
