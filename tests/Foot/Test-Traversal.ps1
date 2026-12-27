@@ -144,9 +144,9 @@ $blocked.x=1.20
 $blocked.z=$course.start.z-22.03
 $route=$course.Clone()
 $route.truckLength=36.18
-$route.truckOffset=2.8
+$route.truckGuide=@(0,1,2,2.8,2,0)
 $right=Get-ClimbDriveSample $route $blocked
-$route.truckOffset=-2.8
+$route.truckGuide=@(0,-1,-2,-2.8,-2,0)
 $left=Get-ClimbDriveSample $route $blocked
 if ($right.stopped -or $left.stopped -or $right.command -cne 'right' -or $left.command -cne 'left' -or
     (Get-ClimbDriveSample $route $truck).command -cne 'ahead') { throw 'Confused approach with the bank.' }

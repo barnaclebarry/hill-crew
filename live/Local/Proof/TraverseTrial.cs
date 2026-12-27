@@ -145,6 +145,7 @@ internal static class TraverseTrial
         private int issues,offset,available;
         private readonly List<Vector3> trees=new();
         private float truckOffset,truckLength;
+        private float[] truckGuide;
         private readonly List<object> alternatives=new();
         public bool Edge,Found,Ready;
         private static FieldSurvey.Point Point(Vec p) => new(p.X,p.Y,p.Z);
@@ -153,7 +154,7 @@ internal static class TraverseTrial
             ready=Ready, found=Found, rays=Rays, banks=Banks, ledges=Steps,
             kind=Edge ? "Ledge" : "Bank", slope=Angle, rise=Rise, start=Point(Start), top=Point(Top),
             axis=Point(Axis), blocked=Blocked, wall=Point(Wall), wallRise=WallRise, approach=Point(Approach),
-            clipped=issues, turn=offset, available, truckOffset, truckLength, alternatives
+            clipped=issues, turn=offset, available, truckOffset, truckLength, truckGuide, alternatives
         };
 
         public Course(int range,GameSession session,WalkerModule walker,VehicleBase own)
@@ -248,15 +249,12 @@ internal static class TraverseTrial
         // the bank. Check its full approach, including winchable trunks and
         // undergrowth hidden by the high survey ray. This can reject an
         // approach or select a detour, never prove the truck actually stalled.
-        private float TruckPath(Vec axis,float length,float lateral)
+        private float TruckPath(Vec axis,float length)
         {
             float y=origin.Y;
             for (float d=3.7f;d<length-1.5f;d+=.52f)
             {
-                float offset=0;
-                if (d<length-6 && lateral!=0)
-                    offset=lateral*MathF.Sin(MathF.PI*d/(length-6));
-                float x=origin.X+axis.X*d+axis.Z*offset,z=origin.Z+axis.Z*d-axis.X*offset;
+                float x=origin.X+axis.X*d,z=origin.Z+axis.Z*d;
                 foreach (var tree in trees)
                 {
                     float dx=x-tree.x,dz=z-tree.z;
@@ -270,6 +268,80 @@ internal static class TraverseTrial
                     return d;
             }
             return 0;
+        }
+
+        // A single offset cannot pass trees on alternating sides. Search
+        // across the approach one metre at a time. Score clearance and how
+        // sharply the driver must turn. Finish on the measured bank axis.
+        private float[] TruckDetour(Vec axis,float length,out float stop,out float offset)
+        {
+            const float spacing=.56f;
+            const int middle=22,width=middle*2+1;
+            int n=(int)MathF.Ceiling(length),last=n-2;
+            stop=offset=0;
+            if (n<10) return null;
+            var bestCost=new float[n,width];
+            var lateral=new int[n,width];
+            var elevation=new float[n,width];
+            for (int i=0;i<n;i++)
+                for (int j=0;j<width;j++) bestCost[i,j]=float.PositiveInfinity;
+            bestCost[3,middle]=0;
+            elevation[3,middle]=origin.Y;
+            for (int i=4;i<=last;i++)
+            {
+                var grade=new float[width];
+                float ahead=i*length/n;
+                for (int j=0;j<width;j++)
+                {
+                    float shift=(j-middle)*spacing;
+                    if (Math.Abs(j-middle)>Math.Min(i-3,last-i)+2) continue;
+                    float x=origin.X+axis.X*ahead+axis.Z*shift,z=origin.Z+axis.Z*ahead-axis.X*shift;
+                    bool trunk=false;
+                    foreach (var tree in trees)
+                    {
+                        float dx=x-tree.x,dz=z-tree.z;
+                        if (dx*dx+dz*dz<1.34f*1.34f) { trunk=true; break; }
+                    }
+                    if (trunk) continue;
+                    Rays++;
+                    if (!Physics.Raycast(new Vector3(x,origin.Y+13,z),Vector3.down,out var hit,26,~(1<<2),
+                        QueryTriggerInteraction.Ignore) || hit.rigidbody!=null || hit.normal.y<.65f ||
+                        Physics.CheckSphere(hit.point+Vector3.up*1.24f,.94f,~(1<<2),QueryTriggerInteraction.Ignore))
+                        continue;
+                    grade[j]=hit.normal.y;
+                    elevation[i,j]=hit.point.y;
+                }
+                bool reached=false;
+                for (int j=1;j<width-1;j++)
+                {
+                    if (grade[j]==0 || Math.Abs(j-middle)>last-i) continue;
+                    float penalty=(grade[j-1]==0 || grade[j+1]==0 ? 2.5f : 0)+
+                        (1-grade[j])*5+Math.Abs(j-middle)*.038f;
+                    for (int direction=-1;direction<=1;direction++)
+                    {
+                        int k=j-direction;
+                        if (!float.IsFinite(bestCost[i-1,k])) continue;
+                        float rise=MathF.Abs(elevation[i,j]-elevation[i-1,k]);
+                        if (rise>(i==4 ? 1.75f : .92f)) continue;
+                        float cost=bestCost[i-1,k]+penalty+rise+Math.Abs(direction)*.15f+
+                            Math.Abs(direction-lateral[i-1,k])*1.65f;
+                        if (cost>=bestCost[i,j]) continue;
+                        reached=true;
+                        bestCost[i,j]=cost;
+                        lateral[i,j]=direction;
+                    }
+                }
+                if (!reached) { stop=ahead; return null; }
+            }
+            var guide=new float[n+1];
+            int column=middle;
+            for (int i=last;i>=4;i--)
+            {
+                guide[i]=(column-middle)*spacing;
+                if (MathF.Abs(guide[i])>MathF.Abs(offset)) offset=guide[i];
+                column-=lateral[i,column];
+            }
+            return guide;
         }
 
         public void Scan(IFootGround ground)
@@ -386,13 +458,11 @@ internal static class TraverseTrial
                 if (tooSteep!=0 || (!edge && steep<.125f)) continue;
                 start=foot;
                 float length=(start.X-origin.X)*axis.X+(start.Z-origin.Z)*axis.Z;
-                float first=TruckPath(axis,length,0),detour=0;
-                if (first!=0 && length>24)
-                    foreach (float side in new[]{2.8f,-2.8f,4.8f,-4.8f})
-                        if (TruckPath(axis,length,side)==0) { detour=side; break; }
+                float first=TruckPath(axis,length),detour=0,stop=0;
+                float[] guide=first!=0 && clipped==0 ? TruckDetour(axis,length,out stop,out detour) : null;
                 if (alternatives.Count<32)
-                    alternatives.Add(new { degree, metres=d, tooSteep, clipped, steep, edge, first, detour });
-                if (first!=0 && detour==0) continue;
+                    alternatives.Add(new { degree, metres=d, tooSteep, clipped, steep, edge, first, detour, stop });
+                if (first!=0 && guide==null) continue;
                 if (clipped==0) available++;
                 float rise=top.Y-start.Y;
                 float slope=edge ? 90 : MathF.Acos(normal)*180/MathF.PI;
@@ -406,6 +476,7 @@ internal static class TraverseTrial
                     issues=clipped;
                     offset=degree;
                     truckOffset=detour;
+                    truckGuide=guide;
                     truckLength=length;
                     Start=start;
                     Top=top;

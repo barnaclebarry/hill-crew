@@ -284,14 +284,18 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0) {
     $heading=$f.x*$a.x+$f.z*$a.z
     $tx=$Course.top.x-$Car.x
     $tz=$Course.top.z-$Car.z
-    if ($Course.truckOffset -and $Course.truckLength -gt 24 -and $along -lt -8) {
-        $distance=[math]::Min($Course.truckLength-6,$Course.truckLength+$along+7.5)
-        $shift=$Course.truckOffset*[math]::Sin([math]::PI*$distance/($Course.truckLength-6))
+    $guided=$Course.truckGuide -and $along -lt -4
+    if ($guided) {
+        $distance=[math]::Clamp($Course.truckLength+$along+3.8+.20*$Car.speed,0.0,$Course.truckLength)
+        $index=$distance*($Course.truckGuide.Count-1)/$Course.truckLength
+        $i=[int][math]::Floor($index)
+        $j=[math]::Min($i+1,$Course.truckGuide.Count-1)
+        $shift=$Course.truckGuide[$i]+($Course.truckGuide[$j]-$Course.truckGuide[$i])*($index-$i)
         $tx=$Course.start.x+($distance-$Course.truckLength)*$a.x+$shift*$a.z-$Car.x
         $tz=$Course.start.z+($distance-$Course.truckLength)*$a.z-$shift*$a.x-$Car.z
     }
     $angle=[math]::Atan2($tx*$f.z-$tz*$f.x,$tx*$f.x+$tz*$f.z)
-    $limit=if ([math]::Abs($angle) -gt .55) { 3.5 } else { 6 }
+    $limit=if ([math]::Abs($angle) -gt .55) { 3.5 } elseif ($guided) { 4.3 } else { 6 }
     # A turn takes several samples to unwind. Anticipate continued rotation
     # and keep steering when coasting instead of drifting across the approach.
     $turn=$angle-.36*$YawRate
@@ -597,15 +601,23 @@ function Invoke-CrewClimbTrial([string]$Dir,[ValidateSet('Host','Guest')][string
         Invoke-ClimbTruck $Dir $initial $course $r
         if ($r.rejected -cne 'PASS') { throw 'No naturally high wall was probed.' }
         if ($HookClimb) {
+            # Preserve the completed empty-handed comparison independently.
+            # A failed optional repeat still fails the requested full run.
+            $primary=[ordered]@{}
+            foreach ($name in $r.Keys) { $primary[$name]=$r[$name] }
+            $primary.status='PASS'
+            $primary.elapsedS=[int]$timer.Elapsed.TotalSeconds
+            Save-RescueCheckpoint $Dir 'climb-unladen' $primary
             $r.hookClimb=[ordered]@{status='UNRUN';pickup='UNRUN';cancel='UNRUN';maxSlopeDeg=0.0}
-            Save-RescueCheckpoint $Dir 'climb-unladen' $r
             Invoke-ClimbHook $Dir $r $r.hookClimb
         }
         $r.elapsedS=[int]$timer.Elapsed.TotalSeconds
         $r.status='PASS'
         return $r
     } catch {
-        Save-RescueCheckpoint $Dir 'climb-error' @{issue=$_.Exception.Message;summary=$r;course=$course;pair=$pair}
+        $issue=$_.Exception.Message
+        try { $fresh=Get-FieldPair $Dir; if ($fresh) { $pair=$fresh } } catch {}
+        Save-RescueCheckpoint $Dir 'climb-error' @{issue=$issue;summary=$r;course=$course;pair=$pair}
         throw
     } finally {
         if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
