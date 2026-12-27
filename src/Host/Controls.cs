@@ -182,6 +182,10 @@ internal sealed class UnityKeys
     private bool ReadControls(bool usingOrbit)
     {
         object next = Live.Get(keyboard, "current");
+        // Focus can return before the input system restores a reset keyboard.
+        // Treat an explicit disconnect as a pause, never as a key release.
+        // Older projections can omit either property.
+        if (Live.Get(next, "added") is false || Live.Get(next, "enabled") is false) next = null;
         if (!ReferenceEquals(current, next)) { controls.Clear(); current = next; }
         if (current == null) { ModeName = "Keyboard unavailable"; return false; }
         ModeName = CurrentMap(usingOrbit);

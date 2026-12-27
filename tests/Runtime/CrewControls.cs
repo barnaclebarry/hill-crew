@@ -1,4 +1,5 @@
 using System.Linq;
+using HillCrew.Foot;
 using HillCrew.Host;
 using HillCrew.Hooks;
 using HillCrew.Seats;
@@ -61,6 +62,20 @@ internal static partial class Program
         Settle();
         Assert(Session.Offered?.Kind==ActionKind.Exit && Session.UsePrompt=="E   get out",
             "the driving HUD and resolved default Use action agree");
+        // On focus return Unity can expose a reset keyboard for one update
+        // before a held key becomes readable. That reset isn't a key release.
+        Application.isFocused=false;
+        Frame();
+        Application.isFocused=true;
+        K.enabled=false;
+        Frame();
+        bool waiting=Session.Paused;
+        K.enabled=K.eKey.isPressed=true;
+        Settle(4);
+        Assert(!seat.SuppressDriving,"a disabled keyboard at focus return cannot arm a held E exit");
+        Assert(waiting && !Session.Paused,"resume only when the current keyboard is enabled");
+        K.eKey.isPressed=false;
+        Frame();
         Plain(K.qKey);
         Assert(!picker.Open && !seat.SuppressDriving,"driver Q stays with the game");
         K.eKey.isPressed=true;
@@ -69,6 +84,30 @@ internal static partial class Program
             "holding plain E exits once into first person without picking up a hook");
         K.eKey.isPressed=false;
         Frame();
+        var walker=Session.Host.Module<WalkerModule>();
+        K.added=false;
+        Frame();
+        waiting=Session.Paused;
+        K.added=K.leftShiftKey.isPressed=K.spaceKey.isPressed=K.bKey.isPressed=true;
+        Pose observed=default;
+        using (Session.Host.Bus.On<LocalPose>(p=>observed=p.Value))
+        {
+            K.wKey.isPressed=true;
+            Frame();
+            Assert(waiting && !Session.Paused && Session.FirstPerson && walker.Grounded &&
+                observed.SpeedMps is > 2 and < 2.3f,"a reconnected keyboard cannot start a held sprint, jump or view toggle");
+            K.wKey.isPressed=false;
+            K.sKey.isPressed=true;
+            Frame();
+            K.sKey.isPressed=K.leftShiftKey.isPressed=K.spaceKey.isPressed=K.bKey.isPressed=false;
+            Frame();
+        }
+        K.spaceKey.wasPressedThisFrame=true;
+        Frame();
+        K.spaceKey.wasPressedThisFrame=false;
+        Assert(!walker.Grounded,"a fresh Space tap between updates starts a jump after reconnect");
+        Settle(36);
+        Assert(walker.Grounded,"one tap lands without another jump");
         Plain(K.bKey);
         Assert(!Session.FirstPerson && seat.SuppressDriving,"B toggles the local follow camera on foot");
         Plain(K.bKey);
