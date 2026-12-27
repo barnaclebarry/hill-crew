@@ -39,7 +39,7 @@ Use [one coordinator and up to five workers](docs/TEAM.md) when changes have ind
 | [Two isolated Unity processes](live/Duo/README.md) and a private co-op fixture | `./live/Lab/Run.ps1 -Suite Duo` |
 | Full CI and a fresh two-player Unity trial on a prepared developer PC | `./tools/Test-Candidate.ps1 -RunLab` |
 | Add the signed-in [Emerald Lake cabin route](live/Local/README.md) on a reviewed checkout | `./tools/Test-Candidate.ps1 -RunLab -RunField -Json` |
-| Release check with the cabin, loaded tree and portable-anchor recoveries in both driver roles | `./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json` |
+| Release check with cabin, movement, views, picker and both loaded recovery routes in each role | `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json` |
 | Check window switching and a peer's stock winch while its window is inactive | [Foreground tests](live/Local/Proof/README.md) |
 | Compare the game's stock Tools menu with on-foot placement or rejection | [Reference and paired tests](live/Local/Proof/README.md) |
 

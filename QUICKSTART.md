@@ -59,7 +59,7 @@ For an older or development ZIP, copy the two mod files manually. The included i
 
 **Place a ground anchor.** Equip a portable anchor with an available charge. Hold **Q**, point right toward **Tools** or tap **D**, then release **Q**. Choose the item in the game's Tools menu. Use the game's placement preview and press **E** to confirm or use the game's cancel control. The game checks the terrain and consumes a charge on placement. You can connect to that point by hand or from the winch chooser. Reusing a point does not consume another charge.
 
-**While seated**, use **E** to exit when stopped and clear of obstacles. The driver's stock Q wheel, gears, brake and winch controls remain available. **[** and **]** operate a connected cable from the seat, backslash stops it and **Ctrl+X** detaches.
+**While seated**, use **E** to exit when stopped and clear of obstacles. The driver's stock Q wheel, gears, brake and winch controls remain available. Hold **[** or **]** to operate a connected cable from the seat. Release to stop. **Ctrl+X** detaches.
 
 ### Settings and upgrades
 

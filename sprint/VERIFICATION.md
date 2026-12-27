@@ -1,3 +1,36 @@
+# Hill Crew 0.4.0 alpha verification
+
+The Windows x64 target is *over the hill* Steam build `27598189`, MelonLoader 0.7.3, the Windows build 2 of JoofOTHFramework 1.2.0 and protocol 6. Both players must update. See the [controls](../QUICKSTART.md), [test recipes](PLAYTEST.md) and [one-PC setup](../live/Local/README.md). Use the player DLL SHA-256 in `BUILD.json` to identify the binary. The packaging workflow reports its own offline verification separately from fresh Unity and signed-in runs.
+
+## Stock observation before integration
+
+The signed-in solo survey at `4a7b511e4c9540cf39c8b3477ae0419ae9ae6123` ran for 82 seconds on Emerald Lake with Hill Crew gameplay disabled. The probe reported DLL `10a9142f6052ca5a4171e285feddcd8a97253cc2fcc6a2a880b7149246dc8b9d`. The native starter truck changed from Orbit to Hood and back. Its hood anchor sat 1.45 m up and 0.75 m forward, with 60° yaw, 30° up and 15° down. The recorded inputs mapped V to reset, F to feedback, Q to radial navigation, Space to the parking brake and Left Shift to upshift. The portable placement completed through stock Tools. Saves and mods were unchanged, cloud cache changes were zero and the display settings were restored. This is a reference for the original game.
+
+## Isolated Unity course
+
+On 2026-12-27 UTC the combined checkout `52fbc69532b0fa1fdfa07703b7a2c129e3b485c0` passed in 137.8 seconds with DLL `df2ed7930762cd833ba31d9def6e1fe5f2b6935bf9d3515d006faddc5ce5db82`. The run included 4,401 managed assertions, 6 bootstrap observations, 68 Engine observations and 120 Duo observations. The isolated course ran 980 steps across two actual Unity processes, exchanging 477 packets with 100 deliberate drops.
+
+| Course fixture | Measured in each player |
+|---|---|
+| Movement | 2.16 m sprint in 400 ms, one 0.870 m held jump and 0.326 m under the low beam. Both landed. |
+| Eye view | Local head and jacket hidden, glove and remote rig enabled, full body restored in follow. |
+| Camera obstruction | The wall shortened the arm to 0.745 m. It reached 1.653 m on the first clear step and 4.250 m after 30 steps. |
+| Independent occupied views | 77 steps on a 13° pitch, 8° bank and 7° turn. Side samples at opposite 1.378 m offsets. Reported drift 0 mm. Barrier limited travel to 0.795 m. |
+
+This course uses synthetic geometry, simulated network conditions and Unity's own input, camera and physics components. It has no Steam profile, cabin terrain or stock cable under real vehicle load. The earlier 0.2.2 recording remains historical. The current Engine gate requires 34 observations per player.
+
+## Signed-in 0.4.0 status
+
+The new gameplay route still needs a signed-in pass. The five-session results below belong to 0.3.0. A release check uses a backed-up disposable slot, one combined cabin run, four Controls sessions and four loaded recoveries. The foreground switch and two focused-walker checks are separate. Repeat the command from a clean, reviewed candidate on the prepared desktop.
+
+```powershell
+./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json
+```
+
+Inspect progress with `./tools/Parallel/Read-Field.ps1 -Controls -Json`. A saved report alone cannot verify a fresh run. Two separate PCs, online invites, controller input, all vehicle models and long-distance streaming require additional playtests.
+
+---
+
 # Hill Crew 0.3.0 alpha verification
 
 The Windows x64 target is *over the hill* Steam build `27598189`, MelonLoader 0.7.3 and protocol 5. Both players need the same version. See the [controls](../QUICKSTART.md), [test recipes](PLAYTEST.md) and [one-PC setup](../live/Local/README.md). Each player ZIP contains `BUILD.json` with its source commit and plugin digest. Compare the plugin digest to the one below before applying these results to a build.
