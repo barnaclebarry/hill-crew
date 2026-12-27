@@ -23,7 +23,10 @@ function Test-CarryOffer($Pair,$Plan,[bool]$Holding) {
     if ($Holding) {
         # The tree's coordinates are its identity. The reach check alone allows
         # a nearby point within the stock cable readback tolerance.
-        return ($o.kind -ceq 'Clip' -and $o.type -ceq 'Tree' -and $o.prompt -cmatch '^E +clip (tree|stump)$' -and
+        $prompt=if ($Plan.standing) { '^E +clip tree$' }
+                elseif ($Plan.standing -is [bool]) { '^E +clip stump$' }
+                else { '^E +clip (tree|stump)$' }
+        return ($o.kind -ceq 'Clip' -and $o.type -ceq 'Tree' -and $o.prompt -cmatch $prompt -and
             (Test-TargetInReach $v $Plan) -and (Get-RescueDistance $o $Plan.end) -eq 0 -and
             (Get-RescueDistance $o $v.hook.end) -eq 0)
     }
@@ -76,7 +79,13 @@ function Invoke-CarryUse([string]$Dir,$Plan,[ValidateSet('Pickup','Clip')][strin
         throw "E $Step offer changed before use."
     }
     Send-FieldAction $Dir $walker use
-    return [ordered]@{step=$Step; owner=$Plan.owner; truck=$o.truck; generation=$o.generation; socket=$o.socket; kind=$o.kind
+    $report=[ordered]@{step=$Step; owner=$Plan.owner; truck=$o.truck; generation=$o.generation; socket=$o.socket; kind=$o.kind
         type=$o.type; objectId=$o.objectId; aimError=$aim.aimError; prompt=$o.prompt; trace=$aim.trace
         picture=$aim.picture; firstTick=$first.tick; lastTick=$view.tick; textured=$true}
+    if ($holding) {
+        $report.point=if ($o.prompt -cmatch '^E +clip tree$') { 'Standing' } else { 'Stump' }
+        $report.end=$view.hook.end
+        $report.handM=Get-RescueDistance $view.hook.hand $view.hook.end
+    }
+    return $report
 }

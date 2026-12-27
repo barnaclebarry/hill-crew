@@ -43,7 +43,7 @@ param(
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
     [Parameter(ParameterSetName='Controls')][switch]$Own,
-    [Parameter(ParameterSetName='Controls')][switch]$Standing,
+    [Parameter(ParameterSetName='Controls')][Parameter(ParameterSetName='Rescue')][switch]$Standing,
     [Parameter(ParameterSetName='Rescue',Mandatory)][switch]$Rescue,
     [Parameter(ParameterSetName='Rescue')][switch]$DirectUse,
     [Parameter(ParameterSetName='Rescue')][switch]$FocusedWalker,
@@ -60,7 +60,8 @@ $towRoute=if($Baseline){'Baseline'}elseif($Hand){'Hand'}else{'Walker'}
 if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
     throw 'Use -InvalidGround with -Stock or -Rescue -Until Portable.'
 }
-if ($Standing -and ($Portable -or $Trial -notin 'Full','Picker')) { throw 'Use -Standing with Full or Picker on terrain.' }
+if ($Standing -and $Rescue -and !$DirectUse) { throw 'Use -Standing with -DirectUse for a physical tree recovery.' }
+if ($Standing -and $Controls -and ($Portable -or $Trial -notin 'Full','Picker')) { throw 'Use -Standing with Full or Picker on terrain.' }
 if (($Own -or $Portable) -and $Trial -notin 'Full','Picker') { throw 'Use -Own or -Portable with Full or Picker.' }
 if ($DirectUse -and ($Until -notin 'Clip','Pull','Drive' -or $FocusedWalker -or $InvalidGround)) {
     throw 'Use -DirectUse with a supervised tree recovery, Clip, Pull or Drive.'
@@ -223,7 +224,7 @@ try {
                 $result.controls=Invoke-FieldControls $run $Driver $Trial -Portable:$Portable -Own:$Own -Standing:$Standing
             } elseif ($Rescue) {
                 Write-FieldProgress "Testing a walking recovery with $Driver driving" 100
-                $result.rescue=Invoke-FieldRescue $run $Driver $Until -FocusedWalker:$FocusedWalker -InvalidGround:$InvalidGround -DirectUse:$DirectUse
+                $result.rescue=Invoke-FieldRescue $run $Driver $Until -FocusedWalker:$FocusedWalker -InvalidGround:$InvalidGround -DirectUse:$DirectUse -Standing:$Standing
             } elseif ($Exercise) {
                 Write-FieldProgress 'Testing walking, boarding, driving and the hook in both games' 100
                 $result.route=Invoke-FieldExercise $run
