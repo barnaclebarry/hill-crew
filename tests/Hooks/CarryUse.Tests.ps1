@@ -1,0 +1,116 @@
+#Requires -Version 7.2
+# Synthetic paired observations. No view operation, field input or file exchange.
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/../../live/Local/Monitor.ps1"
+. "$PSScriptRoot/../../live/Local/Proof/Exercise.ps1"
+. "$PSScriptRoot/../../live/Local/Proof/Rescue.ps1"
+. "$PSScriptRoot/../../live/Local/Proof/CarryUse.ps1"
+
+function Test-CarryAction($Driver,$Stage,$Fault) {
+    $rider=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
+    $ids=@{Host=3;Guest=4}
+    $carrying=$Stage -ceq 'Clip'
+    $route=@{driver=$Driver;walker=$rider;people=$ids;pids=@{Host=123;Guest=124};run='test';owner=$ids[$Driver]
+        truck=10+$ids[$Driver];home=10+$ids[$rider];generation=7;socket=2
+        origin=@{x=2;y=.8;z=3};end=@{x=10;y=1;z=5}}
+    $want=if ($carrying) { $route.end } else { $route.origin }
+    $sim=@{reads=0;aims=0;keys=@();ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}
+    function Invoke-ViewAim($Run,$Role,$World) {
+        if ($Role -cne $rider -or $Run -cne 'test' -or $sim.reads -ne 1 -or
+            ($World -join ',') -cne (@($want.x,$want.y,$want.z) -join ',')) { throw 'Wrong aim.' }
+        $sim.aims++
+        return @{step='Aim';role=$Role;mode='Walking';truck=$route.home;generation=5
+            aimError=if ($Fault -eq 'aim') { .6 } else { .16 };trace='aim.ndjson';picture='aim.png'}
+    }
+    function Send-FieldAction($Dir,$Role,$Action) {
+        $sim.keys+="$Dir-$Role-$Action"
+        if ($Fault -eq 'release') { throw 'Missed key release.' }
+    }
+    function Wait-FieldFact($Dir,$Name,$Accept) {
+        $sim.reads++
+        $rows=@{}
+        foreach ($role in 'Host','Guest') {
+            $persons=foreach ($player in $ids.Values) {
+                @{owner=$player;mesh=$true;drawnLayer=$true;supported=$true;seated=$player -eq $route.owner
+                    carrying=$player -ne $route.owner -and $carrying;x=1;y=1;z=2}
+            }
+            $vehicle=@{id=$route.truck;owner=$route.owner;local=$role -eq $Driver;kinematic=$role -eq 'Guest'
+                stock=@{cable=@{attached=$false}};cable=@{generation=7;attached=$false;id=0}}
+            $rows[$role]=@{run='test';me=$ids[$role];server=$role -eq 'Host';pid=$route.pids[$role];rig=@{}
+                people=$persons;cars=@($vehicle,@{id=$route.home;owner=$ids[$rider]});current=$route.truck
+                mode='Driving';state='StateGame';tick=24+$sim.reads;atMs=$sim.ms+1000*$sim.reads}
+        }
+        $v=$rows[$rider]
+        $v.mode='Walking'
+        $v.paused=$false
+        $v.tools=@{active=$false}
+        $v.view=@{first=$true;truck=$route.home;generation=5}
+        $v.hook=@{carrying=$carrying;truck=$route.truck;generation=7;socket=2;kind='Tree';objectId=0
+            end=$route.end.Clone();hand=$want;ready=$sim.aims -eq 1}
+        $slot=@{truck=$route.truck;owner=$route.owner;generation=7;index=2;position=$route.origin}
+        $v.picker=@{hand=$want;stage='Closed';awaiting=$false;carrying=$carrying;sockets=@($slot)}
+        $v.offer=$want.Clone()+@{truck=$route.truck;generation=7;socket=2;seat=0;objectId=0
+            kind=if ($carrying) { 'Clip' } else { 'TakeHook' }; type=if ($carrying) { 'Tree' } else { 'None' }
+            prompt=if ($carrying) { 'E   clip tree' } else { "E   take P$($route.owner) hook 2" }}
+        if ($sim.reads -eq 1) { $v.offer=$null }
+        if ($sim.reads -eq 1 -and $Fault -eq 'unheld') { $v.hook.carrying=$false }
+        if ($sim.reads -eq 2 -and $Fault -eq 'first') { $v.offer.truck=$route.home }
+        if ($sim.reads -eq 3) {
+            switch ($Fault) {
+                'stale'      { $rows[$Driver].tick-- }
+                'timestamp'  { $v.atMs-=1000 }
+                'run'        { $rows[$Driver].run='other' }
+                'truck'      { $v.offer.truck=$route.home }
+                'generation' { $v.offer.generation++ }
+                'socket'     { $v.offer.socket++ }
+                'type'       { $v.offer.type='Portable' }
+                'object'     { $v.offer.objectId=22 }
+                'door'       { $v.offer.kind='Board' }
+                'prompt'     { $v.offer.prompt=$v.offer.prompt.Replace('   ',' ') }
+                'gone'       { $v.offer=$null }
+                'picker'     { $v.picker.stage='Sockets' }
+                'camera'     { $v.view.generation++ }
+                'reach'      { $v.picker.hand=$v.hook.hand=@{x=20;y=1;z=2} }
+                'duplicate'  { $v.picker.sockets+=@($slot) }
+                'motion'     { $v.offer.x+=.03 }
+                'nearby'     { $v.offer.x+=.12; $v.hook.end.x+=.12 }
+                'lost'       { $v.hook.carrying=$false }
+                'preview'    { $v.hook.end.x+=.12 }
+            }
+        }
+        if ($Fault -eq 'fallback' -and $v.offer) { $v.offer.prompt="E   take Truck $($route.truck) hook 2" }
+        if (!(& $Accept $rows)) { throw "No matching observation for $Name." }
+        return $rows
+    }
+    $failure=$null
+    try { $report=Invoke-CarryUse -Dir test -Plan $route -Step $Stage }
+    catch { $failure=$_ }
+    $case="$Driver $Stage $Fault"
+    if ($Fault -in 'ok','motion','fallback','release') {
+        if ($sim.aims -ne 1 -or $sim.reads -ne 3 -or ($sim.keys -join ',') -cne "test-$rider-use") {
+            throw "Incorrect test input for $case ($failure)."
+        }
+        if ($Fault -eq 'release') {
+            if (!$failure) { throw "Ignored failed input for $case." }
+            return
+        }
+        if ($failure) { throw $failure }
+        $kind=if ($carrying) { 'Clip' } else { 'TakeHook' }
+        if ($report.step -cne $Stage -or $report.kind -cne $kind -or $report.truck -ne $route.truck -or
+            $report.generation -ne 7 -or $report.socket -ne 2 -or $report.aimError -ne .16 -or
+            $report.firstTick -ne 26 -or $report.lastTick -ne 27 -or !$report.prompt -or !$report.picture) {
+            throw "Incomplete report for $case."
+        }
+    } elseif (!$failure -or $sim.keys.Count -or ($Fault -eq 'unheld' -and $sim.aims)) { throw "Unsafe input for $case." }
+}
+
+$checked=0
+foreach ($driver in 'Host','Guest') {
+    foreach ($step in 'Pickup','Clip') {
+        $cases=@('ok','release','stale','timestamp','aim','run','truck','generation','socket','type',
+            'object','door','prompt','gone','picker','reach','first','camera')
+        $cases+=if ($step -eq 'Pickup') { 'motion','duplicate','fallback' } else { 'nearby','preview','lost','unheld' }
+        foreach ($case in $cases) { Test-CarryAction $driver $step $case; $checked++ }
+    }
+}
+Write-Host "PASS $checked synthetic E pickup and tree clip checks."
