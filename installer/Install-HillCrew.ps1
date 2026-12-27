@@ -204,6 +204,14 @@ function Get-HillPrerequisites([string]$Root,[string]$Temp) {
         if ($version -lt [version]'0.7.3' -or $version -ge [version]'0.8.0') {
             throw "Found MelonLoader $version. Use a separate game copy with MelonLoader 0.7.3 or another compatible 0.7.x build."
         }
+        if ([IO.FileInfo]::new($proxy).Length -eq 0) {
+            throw 'Found an empty version.dll. Repair MelonLoader or select a clean copy.'
+        }
+        $harmony = Get-HillSafePath $Root 'MelonLoader/net6/0Harmony.dll'
+        if (![IO.File]::Exists($harmony) -or [IO.FileInfo]::new($harmony).Length -eq 0) {
+            throw 'Missing or empty 0Harmony.dll. Repair MelonLoader or select a clean copy.'
+        }
+        [void](Get-HillAssembly $harmony '0Harmony')
         Write-Host "Keeping existing MelonLoader $version."
     } else {
         foreach ($conflict in 'version.dll','MelonLoader','winhttp.dll','winmm.dll','doorstop_config.ini','BepInEx') {
@@ -214,7 +222,7 @@ function Get-HillPrerequisites([string]$Root,[string]$Temp) {
         Write-Host 'Getting MelonLoader 0.7.3 x64 from LavaGang on GitHub...'
         $file = Join-Path $Temp 'loader.zip'
         Receive-HillFile $loaderUrl $file
-        $payload = Read-HillArchive $file $loaderHash @('MelonLoader/net6/MelonLoader.dll','version.dll') -Loader
+        $payload = Read-HillArchive $file $loaderHash @('MelonLoader/net6/MelonLoader.dll','MelonLoader/net6/0Harmony.dll','version.dll') -Loader
         foreach ($name in $payload.Keys | Sort-Object) { $plan[$name] = $payload[$name] }
     }
     $frameworkName = 'UserLibs/JoofOTHFramework.dll'

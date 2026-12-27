@@ -298,6 +298,36 @@ try {
     [IO.File]::WriteAllText((Join-Path $conflict 'version.dll'),'another loader')
     Confirm-HillRefusal { Install-HillCrew } 'partial or different loader'
     Confirm-HillTest (![IO.Directory]::Exists((Join-Path $conflict 'Mods'))) 'no changes on conflict'
+
+    # Leave a real loader in place while the proxy or Harmony dependency is incomplete.
+    $net = Join-Path $conflict 'MelonLoader/net6'
+    [void][IO.Directory]::CreateDirectory($net)
+    [IO.File]::Copy($loader,(Join-Path $net 'MelonLoader.dll'))
+    $proxy = Join-Path $conflict 'version.dll'
+    $harmony = Join-Path $net '0Harmony.dll'
+    $good = Join-Path $game 'MelonLoader/net6/0Harmony.dll'
+    [IO.File]::Copy($good,$harmony)
+    [IO.File]::WriteAllBytes($proxy,[byte[]]::new(0))
+    Confirm-HillRefusal { Install-HillCrew } 'empty version\.dll'
+    [IO.File]::Copy((Join-Path $game 'version.dll'),$proxy,$true)
+    [IO.File]::Delete($harmony)
+    Confirm-HillRefusal { Install-HillCrew } 'missing or empty 0Harmony'
+    [IO.File]::WriteAllBytes($harmony,[byte[]]::new(0))
+    Confirm-HillRefusal { Install-HillCrew } 'missing or empty 0Harmony'
+    [IO.File]::WriteAllText($harmony,'not an assembly')
+    Confirm-HillRefusal { Install-HillCrew } 'Cannot verify 0Harmony'
+    [IO.File]::Copy($loader,$harmony,$true)
+    Confirm-HillRefusal { Install-HillCrew } 'unrelated file'
+    Confirm-HillTest ((Get-HillFileDigest $harmony) -ceq (Get-HillFileDigest $loader)) 'foreign assembly preserved'
+    [IO.File]::Delete($harmony)
+    # The loader is read-only on update. A mod manager can hardlink its
+    # libraries. Reject a foreign assembly even through that path.
+    [void](New-Item -ItemType HardLink -Path $harmony -Target $loader)
+    try { Confirm-HillRefusal { Install-HillCrew } 'unrelated file' }
+    finally { [IO.File]::Delete($harmony) }
+    foreach ($folder in 'Mods','UserLibs','UserData') {
+        Confirm-HillTest (!(Test-Path -LiteralPath (Join-Path $conflict $folder))) 'no writes on incomplete loader'
+    }
     $broken = Join-Path $fixture 'rollback'
     New-HillFixture $broken
     [IO.File]::WriteAllText((Join-Path $broken 'Blocked'),'existing file')
