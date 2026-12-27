@@ -24,6 +24,7 @@ namespace HillCrew.Foot.Tests
             var pose=new Pose(1,default,0,5.4f,false);
             static Piece[] Soles(HumanRig rig) => rig.Pieces.ToArray().Where(p=>p.Rgb==0x282523).ToArray();
             float nearest=2, widest=0, stride=0;
+            int flight=0;
             for (int frame=0;frame<90;frame++)
             {
                 forward.Walk(pose,1f/60,new Vec(0,0,1),false);
@@ -38,9 +39,12 @@ namespace HillCrew.Foot.Tests
                 widest=MathF.Max(widest,separation);
                 Test(Near(a[0].Center.Z-a[1].Center.Z,b[1].Center.Z-b[0].Center.Z) &&
                     Near(a[0].Center.Y,b[0].Center.Y),"reverse strides in body space");
-                Test(Near(c[0].Center.Z,c[1].Center.Z) && Near(c.Min(p=>p.Center.Y-p.Size.Y/2),0),
-                    "level sidestep and planted sole");
+                float low=c.Min(p=>p.Center.Y-p.Size.Y/2);
+                if (!Near(low,0)) flight++;
+                Test(Near(c[0].Center.Z,c[1].Center.Z) && low>=-.0001f && low<.19f,
+                    "level sidestep with ground clearance");
             }
+            Test(flight is >=34 and <=66,"bounded side sprint flight and return to stance");
             Test(stride>.52f && nearest>.15f && widest>.44f,"extended sprint and side stance without crossing");
             forward.Walk(pose with { Carrying=true },.1f,default,true);
             var glove=forward.Pieces[^1].Center;

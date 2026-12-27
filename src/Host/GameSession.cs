@@ -164,7 +164,8 @@ public sealed partial class GameSession : IDisposable
             rig.SetCarryDisplay(glove.CarryDisplay,pitch);
             rig.SetEquipment(glove.Raised, new RigContact(glove.Center,glove.Rotation), glove.ThumbPad,glove.IndexPad);
         };
-        walker.SetFooting = static (rig,left,right,climb) => rig.SetFooting(left,right,climb);
+        walker.SetContacts = static (rig,f) =>
+            rig.SetFooting(f.LeftRise,f.RightRise,f.Climb,f.Mantle,f.Height,f.Heading,f.Lip);
         seats = host.Module<SeatModule>();
         winch = host.Module<WinchModule>();
         hooks = host.Module<HookModule>();

@@ -383,13 +383,17 @@ namespace HillCrew.Foot.Tests
             foreach(float speed in new[]{0,1.5f,2.15f,5.4f})
             {
                 bool planted=true;
+                int flight=0;
                 for(int frame=0;frame<100;frame++)
                 {
                     human.Walk(p with {SpeedMps=speed},.016f);
                     var soles=human.Pieces.ToArray().Where(a=>a.Rgb==0x282523).ToArray();
-                    planted &= soles.Length==2 && Near(soles.Min(a=>a.Center.Y-a.Size.Y/2),0);
+                    float low=soles.Min(a=>a.Center.Y-a.Size.Y/2);
+                    if (!Near(low,0)) flight++;
+                    planted &= soles.Length==2 && low>=-.0001f && low<.19f;
                 }
-                Test(planted,"grounded stance foot");
+                Test(planted && (speed<=2.15f ? flight==0 : flight is >=25 and <=55),
+                    "grounded walk and bounded sprint flight");
             }
         }
 
@@ -493,6 +497,14 @@ namespace HillCrew.Foot.Tests
             Action(ActionKind.CancelHook);
             bus.Tick();
             Test(!world.Visible[2].Carrying,"cancel");
+            Action(ActionKind.TakeHook);
+            bus.Emit(new Intent(ActionKind.CancelHook,T2));
+            bus.Tick();
+            Test(world.Visible[2].Carrying,"unrelated cancel leaves this hook");
+            bus.Emit(new Intent(ActionKind.CancelHook,T1));
+            bus.Tick();
+            Test(!world.Visible[2].Carrying && !bus.Last<LocalPose>().Value.Carrying,
+                "drop local hook with the rope before network approval");
             bus.Emit(Riding);
             Test(!world.Active && world.Stops==1,"release before boarding");
             bus.Tick();
@@ -583,6 +595,9 @@ namespace HillCrew.Foot.Tests
             bus.Emit(new RemotePose(pose));
             bus.Tick();
             Test(world.Visible.ContainsKey(1),"remote visibility restored");
+            bus.Emit(new Intent(ActionKind.CancelHook,T1));
+            bus.Tick();
+            Test(rig.Carrying,"local cancel never drops a remote carrier");
             Hook(ActionKind.CancelHook,2);
             bus.Emit(new RemotePose(pose with {Carrying=true}));
             bus.Tick();

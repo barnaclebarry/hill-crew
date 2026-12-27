@@ -89,6 +89,14 @@ namespace HillCrew.Foot
                 seats.Remove((left.Home, 1));
             }));
             subscriptions.Add(bus.On<RemotePose>(Receive));
+            // HookModule drops the local line at cancel time. A round trip for
+            // the decision must not re-draw a held hook without its line.
+            subscriptions.Add(bus.On<Intent>(intent =>
+            {
+                if (intent.Kind == ActionKind.CancelHook &&
+                    actors.TryGetValue(bus.Current.Me, out var me) && me.Hook == intent.Truck)
+                    me.Hook = null;
+            }));
             subscriptions.Add(bus.On<Decision>(Decide));
             subscriptions.Add(bus.On<WinchReadback>(Cable));
             subscriptions.Add(bus.On<Input>(Handle));
