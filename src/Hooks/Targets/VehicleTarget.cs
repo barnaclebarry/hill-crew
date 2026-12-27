@@ -92,6 +92,7 @@ internal static class VehicleTarget
             current == target.Destination.NetworkId && (expectedPlayer == 0 || expectedPlayer == driver) &&
             Live.Same(slot, Live.Get(marker, "transform")) && Live.TryPosition(position, out world) &&
             Live.TryPosition(Live.Call(system!.GetType(), "ToLocal", body, position), out var local) &&
-            HookPoints.Distance(local, target.DestinationLocal) <= HookPoints.VehicleTolerance;
+            HookPoints.Distance(local, target.DestinationLocal) <= (expectedBody == null
+                ? HookPoints.VehicleTolerance : .04f);
     }
 }

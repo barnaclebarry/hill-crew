@@ -126,7 +126,8 @@ internal static partial class Program
             Check(port.TryRead(T1,out var cable) && Matches(cable.Cable),"confirmed two local endpoints on the expected body");
             far.carRigidbody.QuarterTurn = false;
             far.carRigidbody.position = new(3,0,1);
-            finish.position = point.Position = new(2.125f,.438f,1);
+            // The guest had 15.2 mm of visual lag at peak measured load.
+            finish.position = point.Position = new(2.141f,.438f,1);
             rig.RopeLength -= .41f;
             Check(port.TryRead(T1,out var moved) && cable.Cable == moved.Cable && Matches(moved.Cable),
                 "same cable after realignment and a shorter rope");

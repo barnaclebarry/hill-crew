@@ -128,8 +128,8 @@ public static class HookPoints
     // Both point transforms are passed through ToLocal. Stock compressed
     // readback rounds each component to a millimetre.
     internal const float LocalTolerance = .002f;
-    // Stock paired playback showed up to 3.6 mm of interpolation at the
-    // rendered socket while pulling. Keep the identity check within 1 cm.
+    // Parked selection uses both identities and the original slot location.
+    // Under load the rendered socket can drift over 15 mm on the guest.
     internal const float VehicleTolerance = .01f;
 
     internal static bool SameVehicle(Target actual, Target shown) =>
