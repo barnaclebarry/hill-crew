@@ -154,6 +154,7 @@ namespace HillCrew.Foot.Tests
             RigTests();
             AnimationTests();
             PlayerTests();
+            RecoveryWarningTests();
             RemoteTests();
             ReplayTests();
             AdapterTests();

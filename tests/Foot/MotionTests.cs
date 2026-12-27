@@ -326,6 +326,35 @@ namespace HillCrew.Foot.Tests
             Test(!world.Active && world.Visible.Count==0 && world.Starts==world.Stops,"plugin unload");
         }
 
+        // A stationary walker returned home during a loaded pull on build
+        // 27598189. The obstruction and repeat trip here are synthetic.
+        private static void RecoveryWarningTests()
+        {
+            var world=new Scene();
+            var bus=new Bus();
+            using var module=new WalkerModule(world);
+            module.Bind(bus);
+            var driver=Riding with { Mode=Mode.Driving, Current=T2, Seat=0 };
+            var walking=driver with { Mode=Mode.Walking, Seat=-1, Position=default };
+            for (int trip=1;trip<=2;trip++)
+            {
+                world.Clear=_=>true;
+                bus.Emit(driver);
+                bus.Emit(walking);
+                bus.Tick();
+                world.Clear=_=>false;
+                for (int i=0;i<24;i++) bus.Tick(20);
+                Test(world.Active && bus.Count<Intent>()==trip-1,"short loss of clearance waits for recovery");
+                bus.Tick(20);
+                bus.Emit(walking); // the last state can repeat while waiting for home
+                bus.Tick(20);
+                Test(!world.Active && bus.Count<Intent>()==trip && bus.Last<Intent>().Kind==ActionKind.ReturnHome,
+                    "one recovery request per obstructed trip");
+                Test(bus.Events.OfType<string>().Count(s=>s=="Walking surface lost. Returning home.")==trip,
+                    "report a repeated loss of clearance once on each trip");
+            }
+        }
+
         private static void RemoteTests()
         {
             var world=new Scene();

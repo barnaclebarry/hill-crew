@@ -158,6 +158,8 @@ namespace HillCrew.Foot
             {
                 pendingUntil=0;
                 if (state.Mode!=Mode.Walking) view=null;
+                // The same recovery must warn again on a new local trip.
+                else lastError=null;
                 blockSprint=blockJump=true;
             }
             if (state.Player == bodyOwner) ReleaseBody();
