@@ -12,9 +12,12 @@ public static class Ledge
     public const float MaxRise=1.10f;
     private const float Padding=.065f;
 
-    public static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing)
+    public static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing) =>
+        TryLanding(world,from,direction,carrying,out landing,out _);
+
+    internal static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge)
     {
-        landing=default;
+        landing=edge=default;
         float length=MathF.Sqrt(direction.X*direction.X+direction.Z*direction.Z);
         if (!(length>.01f && float.IsFinite(length)) || !FootMath.Valid(from) ||
             !world.TryFloor(from,out var baseFloor) || !ExitSolver.Walkable(baseFloor) ||
@@ -39,6 +42,7 @@ public static class Ledge
             pad=pad with { Y=top.Height };
             if (!Supported(world,pad) || !ClearPath(world,from,pad)) return false;
             landing=pad;
+            edge=At(reach) with { Y=lip.Height };
             return true;
         }
         return false;
@@ -75,18 +79,18 @@ public static class Ledge
 
 internal sealed partial class FootMotor
 {
-    private readonly record struct Climb(Vec From,Vec To,float Duration,float Progress,bool Retreat);
+    private readonly record struct Climb(Vec From,Vec To,Vec Lip,float Duration,float Progress,bool Retreat);
     private Climb? climbing;
     internal FootingSample Brace => climbing is Climb c
-        ? FootingSample.Brace(c.From,c.To,c.Progress) : default;
+        ? FootingSample.Brace(c.From,c.To,c.Progress,c.Lip) : default;
 
     private bool Mantle(IFootGround world,IFootPort port,ref Vec feet,Vec desired,WalkAxes axes,bool carrying,float dt)
     {
         if (climbing is not Climb path)
         {
             if (!Grounded || buffered<=0 || axes.Forward<.45f ||
-                !Ledge.TryLanding(world,feet,desired,carrying,out var end)) return false;
-            path=new(feet,end,carrying ? .94f : .82f,0,false);
+                !Ledge.TryLanding(world,feet,desired,carrying,out var end,out var lip)) return false;
+            path=new(feet,end,lip,carrying ? .94f : .82f,0,false);
             if (port is UnityFootPort unity) unity.SetBank(false);
             Grounded=jumping=false;
             flightTime=unsupportedFor=grace=vertical=0;

@@ -154,7 +154,8 @@ function Set-TraverseDriveResult($Score,$Pair) {
 }
 
 function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,
-        [ValidateSet(50,65,250,1000)][int]$DistanceM=50) {
+        [ValidateSet(50,65,250,1000)][int]$DistanceM=50,[switch]$Climb,[switch]$MotorRange) {
+    if ($MotorRange -and ($DistanceM -ne 65 -or $Climb)) { throw 'Test the operator range on a separate 65 m walk.' }
     $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
     $file="$Dir/$walker.traverse"
     if ([IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls' -or
@@ -163,11 +164,16 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
         [IO.File]::Exists("$Dir/stop") -or [IO.File]::Exists($file) -or [IO.File]::Exists("$file.resume")) {
         throw 'A fresh supervised traversal is required.'
     }
-    $score=$pair=$null
+    if ($Climb) { return Invoke-CrewClimbTrial $Dir $Driver $DistanceM }
+    $score=$pair=$motor=$null
     $time=[Diagnostics.Stopwatch]::StartNew()
     $stage='exit'
     try {
         $start=Invoke-ControlExit $Dir $walker
+        if ($MotorRange) {
+            $motor=Start-MotorRange $Dir $walker $Driver
+            $start=$motor.initial
+        }
         $score=New-TraverseScore $start $Driver $DistanceM
         $r=$score.report
         Save-RescueCheckpoint $Dir 'traverse-start' $start
@@ -187,6 +193,7 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
                     $line=@{ms=$v.atMs; mode=$v.mode; peer=(Get-FieldPerson $pair[$Driver] $v.me); body=$v.traversal}
                     [IO.File]::AppendAllText($path,($line | ConvertTo-Json -Compress -Depth 4)+[Environment]::NewLine)
                     Add-TraverseSample $score $pair
+                    if ($motor) { Update-MotorRange $motor $pair }
                     $seen=$time.Elapsed.TotalSeconds
                 }
                 if ($score.pause -and !$drove -and $v.atMs-$score.pause[$walker].atMs -gt 600) {
@@ -215,6 +222,7 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
         }
         if ($score.phase -cne 'Done') { throw 'Distance route did not complete in time.' }
         Save-RescueCheckpoint $Dir 'traverse-home' $pair
+        if ($motor) { $r.motorBoundary=Complete-MotorRange $motor $pair }
         $stage='deliberate recovery'
         Reset-ControlDriver $Dir $walker $score.home.id
         $r.returnReason='Ctrl+Home after arrival'
@@ -229,5 +237,6 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
         throw
     } finally {
         if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) }
+        if ($motor) { Stop-MotorRange $motor }
     }
 }

@@ -141,6 +141,7 @@ namespace HillCrew.Foot.Tests
                             continuous &= !motor.Grounded && motor.Traversal.Progress>=progress &&
                                 motor.Traversal.Climb==1 && motor.Traversal.LastSafeFeet==default &&
                                 motor.Brace.Mantle==motor.Traversal.Progress && Near(motor.Brace.Height,height) &&
+                                motor.Brace.Lip is Vec lip && Near(lip.Y,height) && Near(lip.Z,.49f) &&
                                 Near(motor.Brace.Heading,0) && (i==0 || p.Yaw==90);
                             progress=motor.Traversal.Progress;
                         }
