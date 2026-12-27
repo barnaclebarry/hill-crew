@@ -358,7 +358,7 @@ public sealed partial class GameSession : IDisposable
             string reel = walking ? Control(LocalButton.Reel) : Key(ActionKind.ReelIn);
             string pay = walking ? Control(LocalButton.Pay) : Key(ActionKind.PayOut);
             string detach = walking ? cancel : Key(ActionKind.Detach);
-            lines.Add(MotorBound ? $"{reel} reel     {pay} pay out     {Key(ActionKind.Stop)} stop     {detach} detach" :
+            lines.Add(MotorBound ? $"{reel} reel     {pay} pay out     Release to stop     {detach} detach" :
                 "Use stock driver controls");
         }
         if (last - lastNotice < 3300 && notice.Length > 0) lines.Add(notice);

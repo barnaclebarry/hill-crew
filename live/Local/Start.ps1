@@ -10,6 +10,9 @@ Use -Trial Walk|Cabin|Picker to rerun a single stage. Picker can exercise
 the walker's -Own truck and -Portable inventory.
 -Exercise drives the fixed local route. -FocusCheck waits for a tester to select each window.
 -Rescue -Driver Host -Until Pull uses a walking Guest for a real cable test.
+Add -DirectUse for aimed E pickup and tree clip with R/T/X on foot. Use
+it with Clip, Pull or Drive. The separate legacy and focus runs preserve
+previous shortcut coverage.
 Add -FocusedWalker to keep the actual foreground checks and manually focus
 the walking window through the entire trial. Drive adds a passenger ride
 after the pull. Portable tests the walking tools UI. Anchor uses that
@@ -31,6 +34,7 @@ param(
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
     [Parameter(ParameterSetName='Controls')][switch]$Own,
     [Parameter(ParameterSetName='Rescue',Mandatory)][switch]$Rescue,
+    [Parameter(ParameterSetName='Rescue')][switch]$DirectUse,
     [Parameter(ParameterSetName='Rescue')][switch]$FocusedWalker,
     [Parameter(ParameterSetName='Controls')][Parameter(ParameterSetName='Rescue')][ValidateSet('Host','Guest')][string]$Driver='Host',
     [Parameter(ParameterSetName='Rescue')][ValidateSet('Clip','Pull','Portable','Drive','Anchor')][string]$Until='Pull',
@@ -42,6 +46,9 @@ if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
     throw 'Use -InvalidGround with -Stock or -Rescue -Until Portable.'
 }
 if (($Own -or $Portable) -and $Trial -notin 'Full','Picker') { throw 'Use -Own or -Portable with Full or Picker.' }
+if ($DirectUse -and ($Until -notin 'Clip','Pull','Drive' -or $FocusedWalker -or $InvalidGround)) {
+    throw 'Use -DirectUse with a supervised tree recovery, Clip, Pull or Drive.'
+}
 if ($FocusedWalker -and $Until -ne 'Pull') { throw 'Use -FocusedWalker only with -Rescue -Until Pull.' }
 if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
     throw 'Use the signed-in Windows desktop for local game tests.'
@@ -51,6 +58,10 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
 if ($Exercise -or $Controls -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
 if ($Exercise -or $Rescue -or $Controls) { . "$PSScriptRoot/Proof/Rescue.ps1" }
 if ($Controls) { . "$PSScriptRoot/Proof/Controls.ps1" }
+if ($DirectUse) {
+    . "$PSScriptRoot/Proof/ViewTrial.ps1"
+    . "$PSScriptRoot/Proof/CarryUse.ps1"
+}
 
 function Write-FieldProgress([string]$Line,[int]$Percent) {
     if ($ProgressState) {
@@ -136,7 +147,7 @@ try {
         $run=New-FieldTrip $base
         if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base }
         $mode=if ($InvalidGround -and $Stock){'StockGround'}elseif ($InvalidGround){'RescueGround'}
-            elseif ($Controls){'Controls'}elseif ($FocusedWalker){'FocusedRescue'}elseif ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}
+            elseif ($Controls -or $DirectUse){'Controls'}elseif ($FocusedWalker){'FocusedRescue'}elseif ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}
             elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
             elseif ($Stock -and $ToolsOnly){'StockTools'}elseif ($Stock){'Stock'}else{'Live'}
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
@@ -168,7 +179,7 @@ try {
                 $result.controls=Invoke-FieldControls $run $Driver $Trial -Portable:$Portable -Own:$Own
             } elseif ($Rescue) {
                 Write-FieldProgress "Testing a walking recovery with $Driver driving" 100
-                $result.rescue=Invoke-FieldRescue $run $Driver $Until -FocusedWalker:$FocusedWalker -InvalidGround:$InvalidGround
+                $result.rescue=Invoke-FieldRescue $run $Driver $Until -FocusedWalker:$FocusedWalker -InvalidGround:$InvalidGround -DirectUse:$DirectUse
             } elseif ($Exercise) {
                 Write-FieldProgress 'Testing walking, boarding, driving and the hook in both games' 100
                 $result.route=Invoke-FieldExercise $run

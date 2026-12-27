@@ -281,7 +281,8 @@ function Invoke-LoadedWinch([string]$Dir,$Plan) {
     foreach ($step in 'reel','payout') {
         $direction=if ($step -eq 'reel') { 'Pulling' } else { 'Extending' }
         $marker=if ($step -eq 'reel') { 'rig-reel-in' } else { 'rig-pay-out' }
-        Send-FieldAction $Dir $walker $step
+        $action=if ($Plan.directUse -and $step -eq 'payout') { 'pay' } else { $step }
+        Send-FieldAction $Dir $walker $action
         $released=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $after=Wait-FieldFact $Dir "$step and neutral hold" { param($s)
             $s.Host.atMs -gt $released+900 -and $s.Guest.atMs -gt $released+900 -and
@@ -300,7 +301,8 @@ function Invoke-LoadedWinch([string]$Dir,$Plan) {
         $before=$after
     }
     if ($summary.reel.operation -eq $summary.payout.operation) { throw 'Cable operation reused.' }
-    Send-FieldAction $Dir $walker detach
+    if ($Plan.directUse) { Send-FieldAction $Dir $walker drop }
+    else { Send-FieldAction $Dir $walker detach }
     $firstClear=Wait-FieldFact $Dir 'released physical cable in both games' { param($s) Test-ReleasedPair $s $Plan }
     # A client can predict release for a single tick while the authoritative
     # vehicle stays attached. Inspect every sample through network settling.

@@ -154,7 +154,9 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
                 }
             } else {
                 $until,$driver = $Name.Split('-')
-                Assert-CrewRescueResult $data $Summary.revision $Summary.pluginSHA256 $driver $until
+                $direct=$data.rescue.Contains('directUse')
+                Assert-CrewRescueResult $data $Summary.revision $Summary.pluginSHA256 $driver $until -DirectUse:$direct
+                if ($direct) { $row.aimedCarry=$true }
                 $load = $data.rescue.loadedWinch
                 $row.pullM = [math]::Round($load.reel.fromM - $load.reel.toM,3)
                 $row.payM = [math]::Round($load.payout.toM - $load.payout.fromM,3)

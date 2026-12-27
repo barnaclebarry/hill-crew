@@ -165,13 +165,14 @@ try {
                 $phase = "$name changed checkout or failed signed-in test"
                 if ((Get-CandidateRevision) -cne $revision) { throw $phase }
                 $log = Join-Path $dir "$name.log"
-                try { & "$root/live/Local/Start.ps1" -Rescue -Driver $driver -Until $until *> $log }
+                $directUse=$RunControls -and $until -ceq 'Drive'
+                try { & "$root/live/Local/Start.ps1" -Rescue -Driver $driver -Until $until -DirectUse:$directUse *> $log }
                 catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
                 $lines = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
                 if ($lines.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
                 $phase = "$name missing or inconsistent recovery evidence"
                 $field = $lines[0] | ConvertFrom-Json
-                Assert-CrewRescueResult $field $revision $hash $driver $until
+                Assert-CrewRescueResult $field $revision $hash $driver $until -DirectUse:$directUse
                 $load = $field.rescue.loadedWinch
                 $matrix[$name] = [ordered]@{ seconds=$field.seconds
                     pullM=[math]::Round($load.reel.fromM-$load.reel.toM,3)
@@ -180,6 +181,10 @@ try {
                     slowestStopMs=[math]::Max($load.reel.driverSettleMs,$load.payout.driverSettleMs)
                     releaseSamples=$load.releaseSamples }
                 if ($until -eq 'Drive') { $matrix[$name].rideM=$field.rescue.passengerDrive.rideM }
+                if ($directUse) {
+                    $e=$field.rescue.directUse
+                    $matrix[$name].maxAimErrorDeg=[math]::Round([math]::Max([double]$e.pickup.aimError,[double]$e.clip.aimError),3)
+                }
             }
         }
         $result | Add-Member -NotePropertyName rescues -NotePropertyValue $matrix

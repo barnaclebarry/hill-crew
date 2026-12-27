@@ -138,7 +138,7 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
             }
             reel { }
             pay { }
-            detach { $sim.attached=$false }
+            drop { $sim.attached=$false }
             default { throw "Unexpected synthetic action $Action." }
         }
     }
@@ -205,7 +205,7 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
     }
     $report=Invoke-PickerRoute -Dir $folder -Walker $Operator -Driver $Vehicle -Portable:$Place
     $expected=if ($Place) { 'tools,choose-anchor,cancel-tools,tools,choose-anchor,use,tools,cancel-tools,' } else { '' }
-    $expected+='menu,next,use,next,menu,menu,next,use,next,use,reel,pay,detach'
+    $expected+='menu,next,use,next,menu,menu,next,use,next,use,reel,pay,drop'
     Assert-Picker (($sim.keys -join ',') -ceq $expected) 'exact scripted key sequence'
     Assert-Picker ($report.status -ceq 'PASS' -and $report.sequence -eq 8 -and $report.truck -eq $vehicleId -and
         $report.loadedWinch.detached -and $report.loadedWinch.reel.activeSamples -eq 2 -and

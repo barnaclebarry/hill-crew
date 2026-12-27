@@ -28,6 +28,7 @@ $fixtures = [ordered]@{
     Cabin    = 'tests/Foot/Test-CabinWalk.ps1'
     Controls = 'tests/Foot/Test-Controls.ps1'
     Picker   = 'tests/Hooks/PickerTrial.Tests.ps1'
+    Carry    = 'tests/Hooks/CarryUse.Tests.ps1'
     Views    = 'tests/Seats/Views/Test-ViewTrial.ps1'
     Solo     = 'live/Solo/Test.ps1'
     Native   = 'live/Native/Test.ps1'

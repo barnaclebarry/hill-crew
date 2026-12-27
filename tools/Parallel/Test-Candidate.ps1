@@ -220,6 +220,45 @@ foreach ($until in 'Drive','Anchor') {
         if (!$refused) { throw "Unexpected $until acceptance for $case" }
     }
 }
+# Reuse the same loaded-pull evidence. An aimed carry also needs two ordered
+# observations of the exact physical hook and tree on the walking client.
+$aimed=$valid | ConvertTo-Json -Depth 7 | ConvertFrom-Json -AsHashtable
+$aimed.rescue.directUse=@{
+    pickup=@{step='Pickup';kind='TakeHook';type='None';prompt='E   take P1 hook 1';truck=7;socket=1
+        generation=2; objectId=0; firstTick=71; lastTick=74; aimError=.35
+        picture=('Guest.view.'+('a'*32)+'.png'); trace=('Guest.view.'+('a'*32)+'.ndjson')}
+    clip=@{step='Clip';kind='Clip';type='Tree';prompt='E   clip tree';truck=7;socket=1
+        generation=2; objectId=0; firstTick=120; lastTick=128; aimError=.02
+        picture=('Guest.view.'+('b'*32)+'.png'); trace=('Guest.view.'+('b'*32)+'.ndjson')}
+}
+Assert-CrewRescueResult $aimed $revision $hash Host Drive -DirectUse
+$badUses=@(
+    { $r.Remove('directUse') }
+    { $p.kind='Clip' }
+    { $c.type='Portable' }
+    { $c.objectId=873 }
+    { $c.firstTick=$p.lastTick }
+    { $p.lastTick=$p.firstTick }
+    { $p.generation++ }
+    { $p.truck++ }
+    { $c.socket++ }
+    { $p.aimError=[double]::NaN }
+    { $c.aimError=.51 }
+    { $p.aimError=$null }
+    { $p.prompt='Ctrl+G' }
+    { $c.prompt='E   take P1 hook 1' }
+    { $c.picture=$p.picture; $c.trace=$p.trace }
+    { $c.trace=$p.trace }
+    { $p.picture=$p.picture.Replace('Guest','Host'); $p.trace=$p.trace.Replace('Guest','Host') }
+)
+foreach ($case in $badUses) {
+    $field=$aimed | ConvertTo-Json -Depth 7 | ConvertFrom-Json -AsHashtable
+    $r=$field.rescue; $p=$r.directUse.pickup; $c=$r.directUse.clip
+    . $case
+    $refused=$false
+    try { Assert-CrewRescueResult $field $revision $hash Host Drive -DirectUse } catch { $refused=$true }
+    if (!$refused) { throw "Unexpected aimed carry acceptance for $case" }
+}
 . "$PSScriptRoot/Controls.ps1"
 function New-ControlCapture([string]$Role,[string]$Step,[int]$Truck,[int]$Seat) {
     $side=2*$Seat-1
@@ -304,4 +343,4 @@ foreach ($driver in 'Host','Guest') {
         }
     }
 }
-"PASS $($controlChecks+$cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+5) synthetic candidate checks"
+"PASS $($controlChecks+$cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+$badUses.Count+6) synthetic candidate checks"
