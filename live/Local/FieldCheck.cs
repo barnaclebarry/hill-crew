@@ -12,17 +12,18 @@ namespace HillCrew.Local;
 internal sealed class FieldCheck : IDisposable
 {
     private readonly string command;
-    private readonly bool exercise, rescue;
+    private readonly bool exercise, rescue, controls;
     private readonly Action<string> log;
     private long next, until;
-    private UnityKey ctrl, key;
+    private UnityKey modifier, key;
     private string action;
     private bool held, releasing;
 
     private readonly GroundTrial ground;
 
-    public FieldCheck(string file, Action<string> log, bool exercise, bool rescue, GroundTrial ground)
+    public FieldCheck(string file, Action<string> log, bool exercise, bool rescue, GroundTrial ground, bool controls = false)
     {
+        this.controls = controls;
         this.exercise = exercise;
         this.rescue = rescue;
         this.ground = ground;
@@ -69,12 +70,13 @@ internal sealed class FieldCheck : IDisposable
                 }
                 if (!held && now >= until)
                 {
-                    if (ctrl != null && !ctrl.Down) { Finish("modifier not ready"); return; }
+                    if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
                     key.Press();
                     held = true;
                     until = now + (action switch
                     {
-                        "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" => 850,
+                        "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" or "pay" => 850,
+                        "jump" => 1350, "sprint" => 465, "stride" => 395,
                         _ when action.StartsWith("walk-") => 700,
                         _ when action.StartsWith("step-") => 190,
                         _ => 140
@@ -82,7 +84,7 @@ internal sealed class FieldCheck : IDisposable
                 }
                 else if (held && now >= until)
                 {
-                    if (ctrl == null || !key.Down) Finish(key.Down ? "released" : "missed");
+                    if (modifier == null || !key.Down) Finish(key.Down ? "released" : "missed");
                     else { key.Release(); releasing = true; until = now + 80; }
                 }
                 return;
@@ -121,6 +123,16 @@ internal sealed class FieldCheck : IDisposable
                 "walk-back" or "step-back" => "sKey",
                 "walk-left" or "step-left" => "aKey",
                 "walk-right" or "step-right" => "dKey",
+                "use" when controls => "eKey",
+                "menu" when controls => "qKey",
+                "tools" when controls => "dKey",
+                "view" when controls => "bKey",
+                "sprint" or "stride" when controls => "wKey",
+                "jump" when controls => "spaceKey",
+                "next" when controls => "tabKey",
+                "drop" when controls => "xKey",
+                "pay" when controls => "tKey",
+                "reel" when controls => "rKey",
                 "exit" => "eKey",
                 "return" => "homeKey",
                 "board" => "jKey",
@@ -142,10 +154,17 @@ internal sealed class FieldCheck : IDisposable
             action = request;
             var keyboard = UnityKey.Keyboard;
             key = new UnityKey(keyboard, field);
-            if (action is "exit" or "return" or "board" or "pickup" or "cancel" or "clip" or "plant" or "detach")
+            string chord = action switch
             {
-                ctrl = new UnityKey(keyboard, "leftCtrlKey");
-                ctrl.Press();
+                "tools" => "qKey",
+                "sprint" => "leftShiftKey",
+                "exit" or "return" or "board" or "pickup" or "cancel" or "clip" or "plant" or "detach" => "leftCtrlKey",
+                _ => null
+            };
+            if (chord != null)
+            {
+                modifier = new UnityKey(keyboard, chord);
+                modifier.Press();
             }
             until = now + 100;
             log("check start " + action);
@@ -160,8 +179,8 @@ internal sealed class FieldCheck : IDisposable
     private void Finish(string reason)
     {
         try { key?.Release(); }
-        finally { ctrl?.Release(); }
-        key = ctrl = null;
+        finally { modifier?.Release(); }
+        key = modifier = null;
         held = releasing = false;
         log("check " + action + " " + reason);
         next = Environment.TickCount64 + 400;

@@ -164,6 +164,12 @@ try {
     Assert-Route (Test-FieldSelection $p Guest $true) 'only the selected player exited'
     $p.Host.people[1].visible=$false
     Assert-Route (!(Test-FieldActor $p Walking)) 'invisible remote guest'
+    $p.Host.people[1].outsideFrame=$true
+    Assert-Route (Test-FieldActor $p Walking) 'hip genuinely outside hood frustum retains a valid mesh'
+    $p.Host.people[1].supported=$false
+    Assert-Route (!(Test-FieldActor $p Walking)) 'frustum cannot excuse a failed mesh'
+    $p.Host.people[1].supported=$true
+    $p.Host.people[1].outsideFrame=$false
     $p.Host.people[1].visible=$true
     $p.Host.people[1].carrying=$true
     Assert-Route (!(Test-FieldActor $p Walking $true)) 'hook only on one side'

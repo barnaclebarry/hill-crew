@@ -12,7 +12,7 @@ namespace HillCrew.Local;
 public sealed class FieldMod : MelonMod
 {
     private string run, name;
-    private bool host, active, quitting, selected, exercise, supervised, survey, requestSeen;
+    private bool host, active, quitting, selected, exercise, supervised, survey, requestSeen, controls;
     private System.Diagnostics.Process partner;
     private bool PartnerFocused() => selected && proof.Both && partner != null && !partner.HasExited && PaneWindow.IsForeground(partner.Id);
 
@@ -85,19 +85,21 @@ public sealed class FieldMod : MelonMod
             Note("Read-only save guard installed for disposable slot 5.");
             var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
             bool single = mode is "Stock" or "StockTools" or "StockGround";
-            bool rescue = mode is "Rescue" or "FocusedRescue" or "RescueGround";
+            controls = mode == "Controls";
+            bool rescue = controls || mode is "Rescue" or "FocusedRescue" or "RescueGround";
             // FocusedRescue uses the real foreground guard and input map. The
             // pair exercises the same fixed walker keys without patching Active.
-            exercise = mode is "Rescue" or "Exercise" or "RescueGround";
+            exercise = controls || mode is "Rescue" or "Exercise" or "RescueGround";
             supervised = File.Exists(Path.Combine(run, "watch"));
+            if (controls && !supervised) throw new InvalidOperationException("Controls requires a supervised run.");
             panes = new FieldPanes(host, Note, exercise || single);
             if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance, mode == "RescueGround");
-            proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace);
+            proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace, controls);
             map = new FieldMap(host, "R1A1_Valley", Note, single);
             survey = rescue || mode == "Survey";
             running = survey || mode is "Live" or "Verify" or "Exercise";
             if (exercise || rescue || mode == "Verify")
-                check = new FieldCheck(FileFor(".request"), Note, exercise || rescue, rescue, trace?.Ground);
+                check = new FieldCheck(FileFor(".request"), Note, exercise || rescue, rescue, trace?.Ground, controls);
             if (exercise) FieldCheck.UseLocalKeyboard(HarmonyInstance);
             if (single)
             {
@@ -150,7 +152,8 @@ public sealed class FieldMod : MelonMod
             }
             if (now >= next)
             {
-                next = now + (trace != null && stock == null ? 80 : 250);
+                bool tracking = controls && File.Exists(FileFor(".track"));
+                next = now + (tracking ? 44 : trace != null && stock == null ? 80 : 250);
                 if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
                     now > stopAt) { Stop("end of run"); return; }
                 if (supervised && DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(run, "watch")) > TimeSpan.FromSeconds(60))
@@ -166,6 +169,7 @@ public sealed class FieldMod : MelonMod
                 if (selected && stock == null)
                 {
                     Write(".json", proof.Sample(panes.Focused, check != null));
+                    if (tracking && proof.Motion != null) File.AppendAllText(FileFor(".motion.ndjson"), proof.Motion + "\n");
                     if (survey && proof.Both && File.Exists(Path.Combine(run, "survey")))
                     {
                         // Require a later frame than the snapshot which triggered this request.
@@ -190,7 +194,9 @@ public sealed class FieldMod : MelonMod
                 }
                 return;
             }
-            check?.Tick(proof.Both && (exercise || panes.Focused) && selected && link?.Ready == true);
+            bool allowed = proof.Both && (exercise || panes.Focused) && selected && link?.Ready == true;
+            check?.Tick(allowed);
+            if (controls) ViewTrial.Tick(FileFor(".view"), allowed);
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
             if (selected) map.Tick(windowed && running && hostReady);
             if (host && !announced && link?.Ready == true && proof.CanJoin)
