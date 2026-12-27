@@ -12,6 +12,8 @@ internal sealed partial class UnitySeatPort
     private readonly WalkingView walk = new();
     private readonly Type? cameraType = Live.TypeOf("UnityEngine.Camera");
     private readonly Type? cursorType = Live.TypeOf("UnityEngine.Cursor");
+    private readonly Type? application = Live.TypeOf("UnityEngine.Application");
+    private readonly Type? timeType = Live.TypeOf("UnityEngine.Time");
     private readonly Type? mouseType = Live.TypeOf("UnityEngine.InputSystem.Mouse") ??
         Live.TypeOf("Il2CppUnityEngine.InputSystem.Mouse");
     private readonly Type? physics = Live.TypeOf("UnityEngine.Physics");
@@ -23,6 +25,7 @@ internal sealed partial class UnitySeatPort
     private bool visible;
     private object? lens;
     private float fov, near;
+    private int lastRendered = -1;
 
     internal void UnsubscribeView()
     {
@@ -74,11 +77,26 @@ internal sealed partial class UnitySeatPort
 
     private void ReadView(ViewInput input)
     {
-        if (!followingWalker) return;
-        paused = input.Ui || !input.Focused;
-        walk.Read(input, paused ? default : ReadPointer());
-        Grab(walk.Grab);
-        bus.Emit(walk.Heading);
+        paused = input.Ui;
+        // Leave an unfocused window's camera in place while releasing relative
+        // input. A real menu, on the other hand, supplies its own temporary view.
+        bool capture = input.AllowCursor && Live.Get(application, "isFocused") is true;
+        if (input.AllowCursor && !capture) input = input with { Focused = false };
+        if (followingWalker)
+        {
+            walk.Read(input, paused || !input.Focused ? default : ReadPointer());
+            Grab(capture && walk.Grab);
+            bus.Emit(walk.Heading);
+        }
+        else
+        {
+            try { ReadMount(input, capture); }
+            catch (Exception e)
+            {
+                EndViews();
+                bus.Report("Seats", "Mounted camera unavailable. " + e.GetBaseException().Message);
+            }
+        }
         if (paused) RestoreLens();
     }
 
@@ -94,9 +112,36 @@ internal sealed partial class UnitySeatPort
 
     private void Render(RenderView _)
     {
-        if (!followingWalker || paused) return;
+        if (paused || (!followingWalker && mount == null)) return;
         var camera = Live.Get(cameraType, "main");
         if (!Live.Alive(camera)) return;
+        // A late fallback and the game's final Cinemachine callback may both
+        // fire. Reapply the final pose but advance the smoothing clock only once.
+        float seconds = bus.Current.DeltaSeconds;
+        if (Live.Get(timeType, "frameCount") is int frame)
+        {
+            if (frame == lastRendered) seconds = 0;
+            lastRendered = frame;
+        }
+        if (!followingWalker)
+        {
+            try { RenderMount(camera!, seconds); }
+            catch (Exception e)
+            {
+                EndViews();
+                bus.Report("Seats", "Mounted camera lost. " + e.GetBaseException().Message);
+            }
+            return;
+        }
+        SaveLens(camera!);
+        var pose = walk.Place(eye, seconds, Clearance);
+        SetPose(ReadTransform(camera), ToVec(pose.Position), new Vec(pose.Pitch, pose.Yaw, 0));
+        if (fov > 0) Live.Set(camera, "fieldOfView", 68f);
+        if (near > 0) Live.Set(camera, "nearClipPlane", .045f);
+    }
+
+    private void SaveLens(object camera)
+    {
         if (!Live.Same(lens, camera))
         {
             RestoreLens();
@@ -104,10 +149,6 @@ internal sealed partial class UnitySeatPort
             fov = Live.Get(camera, "fieldOfView") as float? ?? 0;
             near = Live.Get(camera, "nearClipPlane") as float? ?? 0;
         }
-        var pose = walk.Place(eye, bus.Current.DeltaSeconds, Clearance);
-        SetPose(ReadTransform(camera), ToVec(pose.Position), new Vec(pose.Pitch, pose.Yaw, 0));
-        if (fov > 0) Live.Set(camera, "fieldOfView", 68f);
-        if (near > 0) Live.Set(camera, "nearClipPlane", .045f);
     }
 
     private void RestoreLens()
@@ -122,8 +163,8 @@ internal sealed partial class UnitySeatPort
 
     private void ReleaseView()
     {
+        mount = null;
         try { Grab(false); }
         finally { RestoreLens(); }
-        paused = false;
     }
 }

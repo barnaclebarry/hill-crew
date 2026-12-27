@@ -13,6 +13,7 @@ namespace UnityEngine
 {
     public class Object
     {
+        public static Object[] FindObjectsOfType(Type type) => VehicleCameraController.All;
         public bool Destroyed { get; private set; }
         public static implicit operator bool(Object? value) => value is { Destroyed: false };
         public static void Destroy(Object value) => value.Destroyed = true;
@@ -24,6 +25,10 @@ namespace UnityEngine
     {
         public Vector3 position { get; set; }
         public Vector3 eulerAngles { get; set; }
+        public Quaternion rotation { get; set; }
+        public Transform? Parent;
+        public bool IsChildOf(Transform parent) => Parent == parent;
+        public Vector3 InverseTransformPoint(Vector3 p) => new(p.x - position.x, p.y - position.y, p.z - position.z);
     }
 
     public sealed class GameObject : Object
@@ -80,11 +85,12 @@ namespace Il2Cpp
 
     public sealed class Player
     {
+        public Vehicle? vehicleBase;
         public VehicleInput vehicleInput { get; } = new();
         public CameraFollowUpdater cameraFollowUpdater { get; } = new();
     }
 
-    public sealed class Vehicle : UnityEngine.Object
+    public sealed partial class Vehicle : UnityEngine.Object
     {
         public Player CachedFusionPlayer { get; } = new();
         public Transform transform { get; } = new();
@@ -96,6 +102,7 @@ internal static partial class Spec
     private static void Projection()
     {
         ViewTests();
+        MountTests();
         using var bus = new CrewBus(new(3, 2, false, 0, .02f));
         var target = new Vehicle();
         var home = new Vehicle();

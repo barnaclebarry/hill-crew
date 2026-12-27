@@ -9,6 +9,10 @@ using V = System.Numerics.Vector3;
 
 namespace UnityEngine
 {
+    public static class Application
+    {
+        public static bool isFocused = true;
+    }
     public enum CursorLockMode { None, Confined, Locked }
     public static class Cursor
     {

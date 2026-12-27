@@ -1,0 +1,212 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using HillCrew.Host;
+using HillCrew.Seats;
+using HillCrew.V1;
+using Il2Cpp;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using V = System.Numerics.Vector3;
+using Q = System.Numerics.Quaternion;
+
+namespace UnityEngine
+{
+    public readonly record struct Quaternion(float x, float y, float z, float w);
+    public enum QueryTriggerInteraction { Ignore }
+    public sealed record Collider(Transform transform);
+    public sealed record RaycastHit(float distance, Collider collider);
+    public static class Physics
+    {
+        public static RaycastHit[] Obstacles = Array.Empty<RaycastHit>();
+        public static RaycastHit[] SphereCastAll(Vector3 from, float radius, Vector3 direction,
+            float distance, int mask, QueryTriggerInteraction mode) => Obstacles;
+    }
+}
+
+namespace Il2Cpp
+{
+    public sealed record Wheel(float tireRadius, Vector3 Center);
+    public sealed record WheelState(Wheel wheelCol);
+    public sealed partial class Vehicle
+    {
+        public VehicleCameraAnchor? Hood;
+        public VehicleCameraAnchor[] GetComponentsInChildren(Type type, bool inactive) =>
+            Hood == null ? Array.Empty<VehicleCameraAnchor>() : new[] { Hood };
+        public WheelState[] wheelState { get; } =
+        {
+            new(new(.45f, new(-.91f, .35f, -1.5f))), new(new(.45f, new(.91f, .35f, -1.5f))),
+            new(new(.45f, new(-.91f, .35f, 1.5f))), new(new(.45f, new(.91f, .35f, 1.5f)))
+        };
+        public Vector3 GetWheelLocalPosition(Wheel wheel) => wheel.Center;
+    }
+
+    // Camera defaults measured on the stock trial vehicle in 27598189.
+    public enum VehicleCameraView { Orbit, Hood, Rear }
+    public sealed class VehicleCameraAnchor : UnityEngine.Object
+    {
+        public VehicleCameraView View => VehicleCameraView.Hood;
+        public float MaxLookYaw => 60;
+        public float MaxLookPitchUp => 30;
+        public float MaxLookPitchDown => 15;
+        public Vector3 GetLookDownOffset(float amount) => new(0, amount * .19283628f, amount * .22981334f);
+        public Transform transform { get; } = new();
+    }
+
+    public sealed class VehicleCameraController : UnityEngine.Object
+    {
+        public static VehicleCameraController[] All = Array.Empty<VehicleCameraController>();
+        public readonly Dictionary<VehicleCameraView, VehicleCameraAnchor> anchors = new();
+        public int Selections;
+        public readonly Player localPlayer;
+        public VehicleCameraView SelectedView { get; private set; }
+        public VehicleCameraView LiveView { get; set; }
+        public float mousePixelsForFullLook => 300;
+        public float fieldOfView => 65;
+        public bool HasView(VehicleCameraView v) => anchors.ContainsKey(v);
+        public bool TrySelect(VehicleCameraView v)
+        {
+            if (v != VehicleCameraView.Orbit && !HasView(v)) return false;
+            Selections++;
+            SelectedView = LiveView = v;
+            return true;
+        }
+        public VehicleCameraController(Vehicle car)
+        {
+            localPlayer = car.CachedFusionPlayer;
+            localPlayer.vehicleBase = car;
+            var p = car.transform.position;
+            car.Hood = new();
+            car.Hood.transform.Parent = car.transform;
+            car.Hood.transform.position = new(p.x, p.y + 1.45f, p.z + .75f);
+            anchors[VehicleCameraView.Hood] = car.Hood;
+        }
+    }
+}
+
+internal static partial class Spec
+{
+    private static void MountTests()
+    {
+        using var bus = new CrewBus(new(3, 2, false, 0, 1f / 60));
+        var car = new Vehicle();
+        var other = new Vehicle();
+        other.transform.position = new(12, 3, 24);
+        var local = new VehicleCameraController(car);
+        var foreign = new VehicleCameraController(other);
+        VehicleCameraController.All = new[] { foreign, local };
+        CameraFollowUpdater.ActiveCameraUpdater = car.CachedFusionPlayer.cameraFollowUpdater;
+        using var module = new SeatModule();
+        module.Bind(bus);
+        bus.Track(T1, other);
+        bus.Track(T2, car);
+        bus.Emit(Truck1);
+        bus.Emit(Truck2);
+        bus.Emit(Drive);
+        var mouse = Mouse.current;
+        var camera = Camera.main;
+        var scripted = Play with { AllowCursor = false };
+        Vector3 Move(float x = 0, float y = 0)
+        {
+            mouse.delta.Value = new(x, y, 0);
+            for (int i = 0; i < 50; i++)
+            {
+                bus.Emit(scripted);
+                mouse.delta.Value = default;
+                bus.Emit(new RenderView());
+            }
+            return camera.transform.position;
+        }
+        Move();
+        Check(local.Selections == 1 && local.LiveView == VehicleCameraView.Hood && foreign.Selections == 0 &&
+            Cursor.visible && Cursor.lockState == CursorLockMode.Confined, "Native local Hood once, no scripted grab");
+        Physics.Obstacles = new[] { new RaycastHit(.01f, new(car.Hood!.transform)) };
+        var side = Move(-865);
+        Check(side.x < -1.3f && side.z < .35f, "Driver sees along the body on the left, ignoring own hull");
+        var down = Move(0, -425);
+        var q = camera.transform.rotation;
+        var ray = V.Transform(V.UnitZ, new Q(q.x, q.y, q.z, q.w));
+        Check(ray.Y < -.99f && down.x < -1.3f, "Steep aim reaches driver-side ground beyond the stock pitch limit");
+        Check(Move() == down && local.Selections == 1, "Hold inspection beyond native recenter delay");
+        local.LiveView = VehicleCameraView.Orbit;
+        camera.transform.position = new Vector3(5, 7, 9);
+        Check(Move(999) == new Vector3(5, 7, 9), "Temporary orbit has presentation priority");
+        local.LiveView = VehicleCameraView.Hood;
+        Check(Move(999) == down, "Ignore stale delta on the first hood frame");
+        var forward = Move(865, 425);
+        Check(forward == car.Hood.transform.position, "Looking forward returns to the stock anchor");
+        bus.Emit(scripted with { Toggle = true });
+        Move();
+        Check(local.Selections == 2 && local.LiveView == VehicleCameraView.Orbit, "One exterior toggle");
+        bus.Emit(scripted with { Toggle = true });
+        Check(local.Selections == 3 && local.LiveView == VehicleCameraView.Hood, "Return to native Hood");
+        local.TrySelect(VehicleCameraView.Orbit);
+        Move();
+        Check(local.Selections == 4, "Native manual switch is never fought");
+        bus.Emit(Walk);
+        bus.Emit(Ride);
+        Physics.Obstacles = Array.Empty<RaycastHit>();
+        Check(Move() == other.Hood!.transform.position && camera.fieldOfView == 65, "Borrow the occupied hood only");
+        var right = Move(865, -425);
+        Check(right.x > 13.3f && right.z > 24 && other.transform.position == new Vector3(12, 3, 24) &&
+            foreign.Selections == 0 && foreign.LiveView == VehicleCameraView.Orbit, "Passenger inspects right independently");
+        bus.Emit(scripted with { Focused = false, Toggle = true });
+        camera.transform.position = default;
+        bus.Emit(new RenderView());
+        Check(camera.transform.position == right && camera.fieldOfView == 65,
+            "Background passenger retains the last independent view with no toggle");
+        var barrier = new Collider(new Transform());
+        Physics.Obstacles = new[] { new RaycastHit(1.1f, barrier), new RaycastHit(.015f, new(other.Hood.transform)),
+            new RaycastHit(.52f, barrier) };
+        var blocked = Move();
+        Check(blocked.x > 12 && blocked.x < 12.5f, "Nearest exterior obstruction limits a passenger lean");
+        bus.Emit(scripted with { Toggle = true });
+        camera.transform.position = new(5, 4, 3);
+        Check(Move() == new Vector3(5, 4, 3) && camera.fieldOfView == 52 && camera.nearClipPlane == .3f,
+            "Passenger exterior releases the borrowed hood lens");
+        Physics.Obstacles = Array.Empty<RaycastHit>();
+        bus.Emit(Drive);
+        Move();
+        Check(local.LiveView == VehicleCameraView.Hood && foreign.Selections == 0, "Return to one's own hood");
+        bus.Emit(Play);
+        Check(Cursor.lockState == CursorLockMode.Locked, "Focused owner gets relative mouse look");
+        Application.isFocused = false;
+        bus.Emit(Play);
+        Check(Cursor.visible && Cursor.lockState == CursorLockMode.Confined, "Unity blur cannot hold the system cursor");
+        Application.isFocused = true;
+        bus.Emit(new Reset(4, "scene changed"));
+        Check(local.LiveView == VehicleCameraView.Orbit && foreign.Selections == 0 && GameInput.Maps.Count == 0,
+            "Reset restores original native view even when already driving");
+        VehicleCameraController.All = Array.Empty<VehicleCameraController>();
+        CameraFollowUpdater.ActiveCameraUpdater = null;
+        Sightlines();
+    }
+
+    private static void Sightlines()
+    {
+        foreach (int hz in new[] { 30, 60, 120 })
+        foreach (int side in new[] { -1, 1 })
+        foreach (float slope in new[] { 0f, .24f, -.17f })
+        {
+            var model = new HoodLook();
+            model.Configure(side == 1, 1.1f, .24f, new(0, .19283628f, .22981334f), 60, 30, 15, 300);
+            model.Read(true, default);
+            model.Read(true, new(865 * side, -425, 0, false, false));
+            var truck = Q.CreateFromYawPitchRoll(.71f, slope, slope / 3);
+            var hood = new V(0, 1.45f, .75f);
+            var heading = V.Transform(V.UnitZ, model.Rotation(truck));
+            for (int n = 0; n < hz * 2; n++)
+            {
+                var position = V.Transform(V.UnitZ * (.4f * n / hz), truck);
+                var camera = position + V.Transform(hood + model.Offset(hood, 1f / hz), truck);
+                if (n < hz) continue;
+                var up = V.Transform(V.UnitY, truck);
+                var ground = camera - heading * (V.Dot(camera - position, up) / V.Dot(heading, up));
+                var contact = V.Transform(ground - position, Q.Conjugate(truck));
+                Check(side * contact.X is > 1.25f and < 1.55f && MathF.Abs(contact.Z) < .4f,
+                    "Ground sightline stays beside occupied door while crawling on a slope");
+            }
+        }
+        Console.WriteLine("Synthetic hood. Two seats, level and inclined crawls at 30, 60 and 120 Hz, wall shortening.");
+    }
+}

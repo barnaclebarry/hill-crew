@@ -183,6 +183,7 @@ internal sealed partial class UnitySeatPort : ISeatPort, ISeatVisual
         overridden = true;
         Retarget(updater, transform);
         followingWalker = false;
+        EnterPassenger(occupied, transform);
     }
 
     public void FollowWalker(CameraTarget target)
@@ -196,6 +197,7 @@ internal sealed partial class UnitySeatPort : ISeatPort, ISeatVisual
         if (!followingWalker)
         {
             ReleaseView();
+            SelectExterior();
             var source = ReadTransform(passengerTruck ?? vehicle);
             walk.Exit(Live.Position(Live.Get(source, "eulerAngles")).Y);
             bus.Emit(walk.Heading);
@@ -215,8 +217,7 @@ internal sealed partial class UnitySeatPort : ISeatPort, ISeatVisual
         var before = (Snapshot)saved;
         try
         {
-            try { ReleaseView(); }
-            finally { if (overridden) Retarget(before.Updater, before.Parent); }
+            if (overridden) Retarget(before.Updater, before.Parent);
         }
         finally
         {

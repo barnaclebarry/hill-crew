@@ -2,6 +2,9 @@ namespace HillCrew.Seats;
 
 // Local only. The host resolves control remaps, focus and UI priority before Frame,
 // then signals the final camera pass after the game's camera update.
-public readonly record struct ViewInput(bool Focused, bool Ui, bool Toggle);
+public readonly record struct ViewInput(bool Focused, bool Ui, bool Toggle)
+{
+    public bool AllowCursor { get; init; } = true;
+}
 public readonly record struct RenderView();
 public readonly record struct LocalView(float Yaw, bool FirstPerson, bool Steer);
