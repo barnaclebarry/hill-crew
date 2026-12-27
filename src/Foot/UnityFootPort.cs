@@ -157,7 +157,12 @@ namespace HillCrew.Foot
             // the ground under the body is an independently supported bank.
             if (overlap is not true || !TryFloor(feet,out var floor) || ExitSolver.Walkable(floor) ||
                 !Trail.Standable(this,feet,floor) || MathF.Abs(feet.Y-floor.Height)>.24f) return false;
-            return BankClearance(feet,radius,height,floor.NormalY);
+            if (BankClearance(feet,radius,height,floor.NormalY)) return true;
+            // A 43.5 to 46.4 degree transition on the cabin hill contacts
+            // the steeper surface about 6 cm before the centre ray crosses
+            // it. Recheck the full capsule using that verified tangent.
+            return Trail.SteeperBank(this,feet,floor,out var high) &&
+                BankClearance(feet,radius,height,high.NormalY);
         }
 
         internal bool BankClearance(Vec feet,float radius,float height,float up)

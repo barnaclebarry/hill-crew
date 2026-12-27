@@ -62,15 +62,17 @@ internal static class Trail
         ExitSolver.Walkable(f) || (Supports(f) && Bank(ground,at,f));
 
     // The lower hemisphere touches a bank before its centre crosses the
-    // seam. A nearby normal is usable only on the same continuous support.
+    // seam. The centre must already be supported. A steeper neighbour
+    // must be part of the same continuous face, even between two banks.
     internal static bool Shoulder(IFootGround ground,Vec feet,Floor under,float x,float z,out Floor contact)
     {
         const float span=.15f;
         contact=under;
         float length=MathF.Sqrt(x*x+z*z);
-        if (!ExitSolver.Walkable(under) || length<.00001f) return false;
+        if (!Supports(under) || length<.00001f) return false;
         var p=feet with { X=feet.X+x*span/length,Z=feet.Z+z*span/length };
         if (!ground.TryFloor(p,out var high) || ExitSolver.Walkable(high) || !Supports(high) ||
+            high.NormalY>=under.NormalY ||
             high.Height-under.Height is <.025f or >.21f || !Bank(ground,p,high)) return false;
         contact=high;
         return true;
@@ -79,4 +81,13 @@ internal static class Trail
     internal static bool Neighbour(IFootGround ground,Vec at,Floor under,out Floor contact) =>
         Shoulder(ground,at,under,1,0,out contact) || Shoulder(ground,at,under,-1,0,out contact) ||
         Shoulder(ground,at,under,0,1,out contact) || Shoulder(ground,at,under,0,-1,out contact);
+
+    // The centre already passed Standable and failed its own tangent
+    // clearance. Never borrow an adjacent bank while above the surface.
+    internal static bool SteeperBank(IFootGround ground,Vec feet,Floor under,out Floor high)
+    {
+        high=under;
+        return !ExitSolver.Walkable(under) && MathF.Abs(feet.Y-under.Height)<=.035f &&
+            Neighbour(ground,feet,under,out high);
+    }
 }

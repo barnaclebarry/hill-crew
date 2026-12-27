@@ -679,9 +679,8 @@ internal static class TraverseTrial
         private void Inspect(Vec p,IFootGround ground,float heading)
         {
             var readings=new List<object>();
-            for (int i=-2;i<=4;i++)
+            foreach (float d in new[]{-.30f,-.15f,0,.015f,.03f,.06f,.09f,.12f,.15f,.30f,.45f,.60f})
             {
-                float d=i*.15f;
                 var at=new Vec(p.X+MathF.Sin(heading)*d,p.Y+.56f,p.Z+MathF.Cos(heading)*d);
                 if (!ground.TryFloor(at,out var floor)) { readings.Add(new {d,missing=true}); continue; }
                 var feet=at with { Y=floor.Height };

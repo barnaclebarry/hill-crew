@@ -266,6 +266,7 @@ namespace HillCrew.Foot.Tests
         private static void TrailTests()
         {
             BankProfile();
+            CompoundBank();
             // The field capture stopped on a 27 degree face while a ray just
             // 15 cm uphill met a 48.4 degree bank 13 cm higher.
             var lower=new Floor(0,.8908f);
@@ -328,6 +329,54 @@ namespace HillCrew.Foot.Tests
                 for (int i=0;i<fps*2;i++) walker.Step(1f/fps,new WalkAxes(0,1,0,true,true),false,world,world);
                 Test(walker.Grounded && world.Feet==default && walker.Pose.Position==default,
                     "jump toward an unloaded tile returns to verified takeoff");
+            }
+        }
+
+        private static void CompoundBank()
+        {
+            // The lower normal and the sample at +15 cm are from a real
+            // 43.52° to 46.42° seam. The direction was oblique to both faces.
+            static Floor Sample(float z) => z<.063f
+                ? new Floor(.697f*z,.7251869f)
+                : new Floor(.043911f+.853f*(z-.063f),.6894026f);
+            var terrain=new Scene { FloorAt=p=>Sample(p.Z) };
+            var under=Sample(.02f);
+            var p=new Vec(0,under.Height,.02f);
+            Test(MathF.Abs(Sample(.15f).Height-.118f)<.001f && Trail.Bank(terrain,p,under) &&
+                Trail.SteeperBank(terrain,p,under,out var high) && high.NormalY==.6894026f,
+                "neighbour contact on two verified steep faces");
+            Test(!Trail.SteeperBank(terrain,p with {Y=p.Y+.05f},under,out _) &&
+                !Trail.SteeperBank(terrain,p,under with { WaterDepth=.7f },out _),
+                "no slope credit off the surface or in deep water");
+
+            // A sphere tangent to the upper plane needs another few mm of
+            // clearance during a short portion of this stride.
+            float Need(float z)=>ExitSolver.Radius/.6894026f+.043911f+.853f*(z-.063f)-Sample(z).Height;
+            float Height(float normal)=>ExitSolver.Radius/normal+.012f;
+            Test(Height(under.NormalY)<Need(p.Z) && Height(.6894026f)>Need(p.Z),
+                "reproduce the measured contact before the higher ray");
+            terrain.Clear=feet=>
+            {
+                var center=Sample(feet.Z);
+                return Height(center.NormalY)>=Need(feet.Z) ||
+                    Trail.SteeperBank(terrain,feet,center,out var next) && Height(next.NormalY)>=Need(feet.Z);
+            };
+            foreach (int hz in new[]{30,60,120})
+            foreach (bool holding in new[]{false,true})
+            {
+                var walker=new FootMotor();
+                terrain.SetBody(true,default);
+                walker.Start(2,default,0);
+                for (int i=0;i<hz/2;i++) walker.Step(1f/hz,new WalkAxes(0,1,0),holding,terrain,terrain);
+                Test(walker.Pose.Position.Z>.40f && walker.Grounded,"two-bank ascent with a verified footprint");
+                for (int i=0;i<hz/2;i++) walker.Step(1f/hz,new WalkAxes(0,-1,0),holding,terrain,terrain);
+                Test(walker.Pose.Position.Z<0 && walker.Grounded,"two-bank descent through the same contact");
+            }
+            foreach (var rejected in new Floor?[]{null,new Floor(.132f,.58f),new Floor(.132f,.68f,.62f),
+                new Floor(.45f,.69f),new Floor(.132f,.74f)})
+            {
+                terrain.FloorAt=q=>q.Z<.063f ? Sample(q.Z) : rejected;
+                Test(!Trail.SteeperBank(terrain,p,under,out _),"no unsupported high contact");
             }
         }
 
