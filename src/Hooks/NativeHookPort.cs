@@ -16,6 +16,7 @@ internal sealed class NativeHookPort : IHookPort
     private readonly Func<int, Hand?> handNow;
     private readonly List<HookSocket> sockets = new();
     private readonly List<HookAnchor> anchors = new();
+    private readonly List<Vec> locations = new();
     private readonly HashSet<Vec> stumps = new();
     private readonly HashSet<Vec> upright = new();
     private (Truck Truck, int Socket, long At) treeSample;
@@ -107,6 +108,7 @@ internal sealed class NativeHookPort : IHookPort
     internal IReadOnlyList<HookAnchor> Scan(int player, HookSocket socket, bool manual, bool force)
     {
         anchors.Clear();
+        locations.Clear();
         if (!socket.CanSelect || handNow(player) is not Hand hand) return anchors;
         try
         {
@@ -148,6 +150,9 @@ internal sealed class NativeHookPort : IHookPort
 
             foreach (var point in Candidates(winch, location, local ? upright : null))
             {
+                // Even a body we cannot attach to makes an overlapping
+                // endpoint ambiguous to the owner's native confirmation.
+                locations.Add(point.World);
                 if (!manual && HookPoints.Distance(hand.World, point.World) > HookPoints.HandReach + HookPoints.MatchTolerance) continue;
                 var collider = Live.Get(point.Native, "Collider");
                 var vehicle = collider != null && Flag(Live.Get(point.Native, "IsRigidbody")) is true
@@ -155,6 +160,7 @@ internal sealed class NativeHookPort : IHookPort
                 if (InspectCandidate(winch, point, location, manual ? null : hand, vehicle, Live.StockAnchorId, Warn) is HookAnchor anchor)
                     anchors.Add(anchor);
             }
+            anchors.RemoveAll(anchor => !UniqueLocation(locations, anchor.World));
         }
         catch (Exception e)
         {
@@ -162,6 +168,14 @@ internal sealed class NativeHookPort : IHookPort
             Warn($"Could not validate stock anchors ({e.GetType().Name}).");
         }
         return anchors;
+    }
+
+    internal static bool UniqueLocation(List<Vec> locations, Vec end)
+    {
+        int near = 0;
+        foreach (var point in locations)
+            if (HookPoints.Distance(point, end) <= HookPoints.MatchTolerance && ++near > 1) return false;
+        return near == 1;
     }
 
     // Local to one scan. Never retain an IL2CPP candidate across frames or send it.
@@ -323,6 +337,7 @@ internal sealed class NativeHookPort : IHookPort
         refreshed.Clear();
         sockets.Clear();
         anchors.Clear();
+        locations.Clear();
         stumps.Clear();
         upright.Clear();
         treeSample = default;

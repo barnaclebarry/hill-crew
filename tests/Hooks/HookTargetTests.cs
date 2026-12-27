@@ -56,6 +56,17 @@ internal static partial class Program
                 view.Emit(new Input(ActionKind.TakeHook,true));
                 Check(requests.Count == 1 && requests[0] == take, "unspooled socket pickup");
                 view.Emit(new Decision(new Request(1,walker,1,take),true,""));
+                var loose = new AnchorPoint { Position = tree.Position, IsRigidbody = true,
+                    Collider = new Collider { attachedRigidbody = system.carRigidbody } };
+                system.WorldAnchorPoints.Add(loose);
+                view.Emit(glove);
+                var hidden = new List<Intent>();
+                hooks.CollectUses(hidden);
+                hooks.CollectMarkers(hidden);
+                Check(hidden.Count == 1 && hidden[0].Target.World == Live.Position(other.Position) &&
+                    hooks.Preview?.CanClip == false && !hooks.Use(clip),
+                    "unsupported raw duplicate suppresses just the overlapping tree");
+                system.WorldAnchorPoints.Remove(loose);
                 view.Emit(glove);
                 Check(hooks.Preview?.CanClip == true && hooks.Preview?.Target == target,
                     "empty stock cache still shows the surveyed colliderless tree");

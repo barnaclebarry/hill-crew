@@ -77,6 +77,37 @@ internal static partial class Program
                 hooks.CollectUses(choices);
                 Check(choices.Count == 0 && !hooks.Use(shown),"distant circle is not an E offer");
             }
+            // An unsupported loose body inside the owner's ambiguity radius
+            // must suppress both the walking cue and a cached Q choice.
+            var overlap = new AnchorPoint { Position = new(4.25f,.438f,0), IsRigidbody = true,
+                Collider = new Collider { attachedRigidbody = far.carRigidbody } };
+            rig.WorldAnchorPoints.Add(overlap);
+            var owner = new NativeWinchPort(truck => truck == T1 ? rig : truck == T2 ? far : null);
+            Check(!owner.TryClip(T1,expected), "owner refuses unsupported raw neighbour");
+            choices.Clear();
+            if (manual)
+            {
+                Check(!hooks.SelectTarget(shown), "cached Q choice is no longer unique");
+                var sockets = new List<HookSocket>();
+                hooks.CollectSockets(sockets);
+                Check(hooks.SelectSocket(sockets.Single()), "source remains available");
+                hooks.CollectTargets(choices);
+                Check(choices.Count == 0, "ambiguous tow is not a Q option");
+                rig.WorldAnchorPoints.Remove(overlap);
+                Check(hooks.SelectSocket(sockets.Single()), "reselect after obstruction clears");
+                hooks.CollectTargets(choices);
+                Check(choices.Single() == shown, "Q recovers the original socket");
+            }
+            else
+            {
+                bus.Emit(new Hand(walker,new Vec(3.7f,1f,0)));
+                hooks.CollectMarkers(choices);
+                hooks.CollectUses(choices);
+                Check(choices.Count == 0 && !hooks.Use(shown), "no E marker, offer or action for ambiguous tow");
+                rig.WorldAnchorPoints.Remove(overlap);
+                hooks.CollectUses(choices);
+                Check(choices.Single() == shown, "E recovers the original socket");
+            }
             far.carRigidbody.position = new(4,0,0);
             far.carRigidbody.QuarterTurn = true;
             finish.position = point.Position = new(4,.438f,.875f);

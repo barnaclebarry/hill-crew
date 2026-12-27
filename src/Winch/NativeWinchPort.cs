@@ -207,13 +207,7 @@ public sealed class NativeWinchPort : IWinchPort
             NativeHookPort.InspectCandidate(winch, match, origin, hand, vehicle, portableIdentity) is not HookAnchor anchor ||
             anchor.Kind != target.Kind || anchor.ObjectId != target.ObjectId ||
             !anchor.InNativeRange || !anchor.Clear) return false;
-        if (locations != null)
-        {
-            int near = 0;
-            foreach (var location in locations)
-                if (HookPoints.Distance(location, anchor.World) <= HookPoints.MatchTolerance) ++near;
-            if (near != 1) return false;
-        }
+        if (locations != null && !NativeHookPort.UniqueLocation(locations, anchor.World)) return false;
         // The wire preserves each float. The wider ambiguity and compressed
         // readback tolerances must never let a nearby replacement take a Q clip.
         if (manual && !HookModule.SamePoint(anchor.At(target.Socket), target)) return false;
