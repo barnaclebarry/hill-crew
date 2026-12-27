@@ -1,14 +1,44 @@
-# Local recovery checks
+# Local controls and recovery checks
 
 Run the offline checks with PowerShell 7.2 or later from the repository root.
 
 ```powershell
 ./live/Local/Proof/Test.ps1
 ./live/Local/Proof/Test-Route.ps1
+./tests/Foot/Test-MotionTrial.ps1
+./tests/Foot/Test-CabinWalk.ps1
+./tests/Seats/Views/Test-ViewTrial.ps1
+./tests/Hooks/PickerTrial.Tests.ps1
 ./live/Rigging/Test.ps1
 ```
 
 The fixtures use relative coordinates and synthetic identities. They cover both driver roles, passive stock observations, travel, seat ownership and cable controls. The stock fixture reflects the call order and physical readback on build 27598189 at the Emerald Lake cabin. These tests do not launch the game. A fixture pass only verifies the checks themselves.
+
+On Windows with an existing [private lab cache](../../README.md#isolated-real-unity-player), run `./live/Local/Proof/Test-Bindings.ps1` to inspect the pinned Unity and game assemblies without launching a player. It reports missing signatures and generated methods that throw, including calls forwarded within the same type. The side-view collision checks use the seven-argument `SphereCastNonAlloc`. The corresponding `SphereCastAll` overload throws on build 27598189. A metadata pass still needs a runtime check.
+
+## Controls on Emerald Lake
+
+Use the [Windows launcher setup](../README.md#first-setup-for-a-developer) and a clean, reviewed checkout. Reserve the desktop for the authorized session, close the ordinary game and confirm the disposable Player5 profile. Leave the keyboard and mouse free. The scripted route queues input on each private Unity instance. Manual play has no command reader.
+
+The four sessions below make up the Controls portion of `./tools/Test-Candidate.ps1 -RunLab -RunControls -Json`. The candidate first includes the `-Exercise` cabin route. Add `-RunRescue` for the four separate recovery sessions. Use the individual commands to investigate one case at a time.
+
+```powershell
+./live/Local/Start.ps1 -Controls -Driver Host  -Trial Full
+./live/Local/Start.ps1 -Controls -Driver Guest -Trial Full
+./live/Local/Start.ps1 -Controls -Driver Host  -Trial Picker -Own -Portable
+./live/Local/Start.ps1 -Controls -Driver Guest -Trial Picker -Own -Portable
+```
+
+`-Driver` names the player who stays seated. The other player walks. Full uses the seated driver's front winch and a tree. With `-Own -Portable`, the walker uses their own rear winch and places a portable anchor through the stock Tools interface. Each run must finish with both players back in their original trucks.
+
+| Trial | Required observations |
+| --- | --- |
+| `Walk` | Start in hood view, toggle the exterior view, then exit with E. Verify the walker's first-person view, walk, sprint, jump and landing. The other player must see the movement and jump. Switch to follow view and move in all four directions over at least five seconds with no mouse turn. Camera yaw drift must stay within 2 degrees. |
+| `Cabin` | Aim at the walker's driver door, a physical hook on the other truck and its passenger door. Verify the displayed E action before each use, cancel pickup, board, switch views, check both seats and exit. |
+| `Picker` | Use Q to select the socket and point, cancel without changing stock or cable state, reopen and confirm with E. Match the attachment in both games beyond hand reach. Require a loaded R pull, T payout, release to neutral and sustained detach. The portable route also checks cancellation, one charge and exhausted stock. |
+| `Full` | Complete Walk, Cabin and Picker in one pair. Walk or Cabin alone isolates a failure without earning Full coverage. |
+
+**Seat sightlines.** The driver uses the native Hood setting. The passenger borrows the occupied truck's hood anchor while the passenger's own native controller stays on Orbit. On the same parked truck, the driver looks along the left side and down at the ground by the door while the passenger holds a forward view. Both return forward and swap the inspection role for the right side. Require a clear lens, the correct terrain hit, no steering input and overlapping forward and ground samples. The [Engine rehearsal](../../Duo/README.md#camera-rehearsal) covers a fixed wall and a banked turn with synthetic motion. The signed-in route selects `Parked`. A field claim for `Slope` or `Wall` needs fresh observations in that setting.
 
 ## Signed-in Windows exercise
 
@@ -26,11 +56,15 @@ Use the prepared private local game copies and disposable cabin profile. The lau
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Anchor` | Adds a loaded pull from the rear socket on the other vehicle to that same registered object |
 | `./live/Local/Start.ps1 -Exercise` | Cabin route including direct boarding and driving with both vehicle owners |
 
-Set `-Driver Guest` to reverse roles. For the foreground check add `-FocusedWalker` to the Pull command and select the walker's window during launch. Keep it focused through the test. The driver must report the actual background input map and remain able to relay cable controls.
+Set `-Driver Guest` to reverse roles. Run the two foreground checks separately from the candidate. For `./live/Local/Start.ps1 -FocusCheck`, select Guest and then Host as prompted. Wait for each player's exit and return before switching. For `./live/Local/Start.ps1 -Rescue -Driver Host -Until Pull -FocusedWalker`, select Guest at the prompt and keep it focused throughout. The driver must report the background map and relay cable controls while its local controls stay paused. A physical keyboard or controller needs a separate playtest.
 
 ## Reading the evidence
 
-Each run folder under `%LOCALAPPDATA%/HillCrew/Field/27598189/runs` is private. Use the folder name of a completed solo run as `$solo`. An optional `$walk` names a completed Portable or Anchor run. The following command rechecks the solo trace, compares the walking tools sequence with the same checks and prints a summary without positions, identities or raw game logs.
+Each folder under `%LOCALAPPDATA%\HillCrew\Field\27598189\runs` is private. For a Controls failure, check `controls-error.json` and any `picker-*-divergence.json` first. For visual review, match each role's `*.view.*.png` to the same capture's `.ndjson` trace. Check the view, UI prompts and any clipping in the image. The automated reader checks PNG completeness and measured poses. A screenshot by itself cannot prove the peer held the other view.
+
+Let the launcher close both processes before restoring screen settings and checking the saved inventory. If a window remains open, close it normally and follow the [recovery guide](../README.md#data-boundaries-and-recovery). Check `after.json` and the final `verdict.json` before accepting a result. A missing verdict or a save or mod difference needs investigation. Keep the backup. Cleanup leaves raw images, motion and cable samples, coordinates, process IDs and logs on the test PC. Keep them private during review and remove unneeded captures only after resolving the run. Publish only reviewed summaries. One-PC loopback leaves online and two-PC play untested.
+
+For stock comparisons use the folder name of a completed solo run as `$solo`. An optional `$walk` names a completed Portable or Anchor run. The following command rechecks the solo trace, compares the walking tools sequence with the same checks and prints a summary without positions, identities or raw game logs.
 
 ```powershell
 ./live/Local/Proof/Read-Stock.ps1 -Run $solo -WalkingRun $walk

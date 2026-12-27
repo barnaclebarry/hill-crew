@@ -4,7 +4,15 @@ For real co-op on one PC, use the [Emerald Lake launcher](Local/README.md). It s
 
 **Manual play** uses **Over the Hill - Local Co-op** or [Play-OverTheHill.cmd](../Play-OverTheHill.cmd). Click a window or press Alt+Tab. [Play-HillCrew.cmd](../Play-HillCrew.cmd) opens the separate [practice yard](Play/README.md) with simulated vehicles and Tab switching.
 
-**Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. When the coordinator has approval for signed-in testing and a prepared PC, add `-RunField` to launch the actual game route alongside them and compare all three DLL hashes. For a complete release check, use `-RunRescue` in its place. It includes the cabin run, then a tree-to-ride test and a portable-anchor test for both driver assignments. The [stock comparison](Local/Proof/README.md) is separate. Reserve the Windows desktop and both private game copies for that run. The field launcher handles normal shutdown even when other tests fail. GitHub Actions only runs synthetic checks of these rules.
+**Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. With approval for signed-in testing on a prepared Windows PC, the coordinator can add `-RunField` for the cabin route and a comparison of all three DLL hashes. Reserve the desktop, both private game copies and disposable Player5 for the entire signed-in run. GitHub Actions runs synthetic checks of the field rules.
+
+For a **0.4.0 release candidate**, run the combined check from a clean, reviewed checkout.
+
+```powershell
+./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json
+```
+
+Both switches include `-RunField`. The cabin route runs once alongside CI and Duo. The launcher then runs each signed-in pair separately. `-RunControls` adds two Full runs with the other truck's winch and a tree, then two Picker runs with the walker's own winch and a portable anchor. `-RunRescue` adds four recoveries covering both drivers and both anchor types. Each pair must close and pass its cleanup checks. Run the [stock comparison](Local/Proof/README.md), `-FocusCheck` and `-FocusedWalker` separately. These commands describe required tests. They confer no signed-in result on an untested revision.
 
 Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what to capture, replay, vary and recheck in the game. The [verification record](../sprint/VERIFICATION.md) lists measured results and remaining playtests.
 
@@ -13,7 +21,8 @@ Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what t
 | Change | Fast check | Fresh test before claiming the behavior works |
 |---|---|---|
 | One module or rule | `./Build.ps1 -Suite Seats` or the affected suite | Repeat the applicable row below for a behavior change |
-| Runtime integration or controls | `./Build.ps1 -Suite Runtime` | Engine keyboard checks and supervised Solo with a free hook |
+| Runtime integration or shortcuts | `./Build.ps1 -Suite Runtime` | Engine keyboard checks and supervised Solo with a free hook |
+| On-foot controls, E prompts, Q winch selection or camera views | `./Build.ps1 -Suite Seats` and `./live/Local/Proof/Test-Bindings.ps1` with the prepared cache | Engine, then [Controls](Local/Proof/README.md#controls-on-emerald-lake) with both driver assignments |
 | Character, collision, passenger pose or line renderer | `./Build.ps1 -Suite Foot`, `Seats` or `Hooks` | Engine, then Solo for world-dependent behavior |
 | Winch inputs, stop, timeout or release | `./Build.ps1 -Suite Winch` and `Linked` | Engine for input bits, passive Rigging with a real attached stock cable for rope motion |
 | Co-op logic, passenger controls, shared winching or link recovery | `./live/Duo/Test.ps1` or `./Build.ps1 -Suite Linked` | `./live/Lab/Run.ps1 -Suite Duo` runs both driver assignments automatically |
@@ -62,9 +71,11 @@ This runs full CI alongside the two-player Unity lab. It requires both Boot and 
 |---|---|
 | `./live/Lab/Run.ps1 -Suite Duo` | Two copies of the game, two independent keyboards, a private connection and both driving roles |
 | `./live/Lab/Run.ps1 -Suite Boot` | Check the probe, a Unity frame and the loaded plugin |
-| `./live/Lab/Run.ps1` | Boot plus 26 checks for the virtual keyboard, winch inputs, avatar, wall, seat and hook |
+| `./live/Lab/Run.ps1` | Boot plus 34 Engine milestones for the keyboard, winch, walking, seat, cameras and hook |
 | `./live/Lab/Run.ps1 -Mode window` | Same checks on an isolated virtual display with software rendering |
 | `./live/Lab/Run.ps1 -Json` | Machine-readable summary, including per-file hashes and missing checks |
+
+Each player needs all [34 current Engine milestones](Evidence/README.md#separate-engine-trial). The 26-milestone Engine recording preserves a historical 0.2.2 run. The [camera rehearsal](Duo/README.md#camera-rehearsal) uses real Unity physics with private geometry. The signed-in Controls route checks the two occupied seats on a parked truck. Online play still needs separate two-PC tests.
 
 Exit 0 means pass. A failed check or invalid evidence fails the run. Missing evidence returns 2. Investigate a startup exit, memory limit or timeout using the private `artifacts/live/<run>/summary.json` and logs. A later successful run is a separate attempt. Do not silently retry a failed check.
 

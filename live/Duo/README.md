@@ -20,6 +20,14 @@ The candidate commands require a clean, reviewed Git checkout. The lab verifies 
 
 The lab runs Boot and Engine in both players before the cooperative route. It requires the plugin to be running with the optional HillNet bridge registered. It stops if a normal game session starts. The test uses separate production `GameSession` objects with a two-truck test roster. Their five modules and wire protocol run from the staged Hill Crew binary. The test plugs a private loopback adapter into `INetworkTransport` for this route. The adapter carries the mod's serialized control and movement packets and enforces an ordered, bounded exchange per simulation step.
 
+## Camera rehearsal
+
+Each player's Engine pass runs [ViewEngine](../Engine/ViewEngine.cs) on seven private objects. The fixture reads the transforms of two disabled Unity cameras without taking over the main camera or reading the desktop mouse. The checks cover eye position, follow distance against a solid wall, smooth recovery, separate left and right hood views, floor hits beside each door and restoration of the original lens settings.
+
+The same course becomes a 13-degree incline with 8 degrees of bank. A synthetic truck follows a constant 7-degree steering arc at 1.8 m/s. Across 77 steps the two cameras look sideways and down, sometimes in different directions. The passenger view must clear a fixed wall both when leaning out and when sliding back toward the door. The driver's view must stay aligned with the moving truck. The test rechecks both views beyond the wall and destroys its objects before the 180-frame limit.
+
+This rehearses moving geometry and collision queries in Unity. The [signed-in Controls route](../Local/Proof/README.md#controls-on-emerald-lake) checks actual hood selection, rendered views and driver independence on a parked Emerald Lake truck. Claims about a moving occupied truck on real slopes or near obstacles need a separate field observation.
+
 ## What the trip checks
 
 The host is always player 1. The first trip puts the host behind the wheel with a tree target. Both processes release their session state and swap assignments for a second trip with a pre-placed portable anchor target. Only the designated player supplies an action. Each player must observe its own result.
@@ -43,7 +51,7 @@ The two clocks have independent origins. The test advances them in 50 ms increme
 
 ## Evidence and diagnosis
 
-A complete run has three Boot checks and 26 Engine checks per player, plus 60 Duo checkpoints per player. The [contract](Evidence.ps1) records the ordered simulation ticks observed on the two-player route. The hosted test runs the same [route](DuoTrip.cs) through the production DLL in two .NET processes and compares both checkpoint sequences to that contract. Its result is simulation only.
+A complete run requires **3 Boot, 34 Engine and 60 Duo checkpoints per player**. The 26 Engine checks in the [historical 0.2.2 recording](../Evidence/README.md#repository-recording-requirements) omit eight current movement and view checks. The [contract](Evidence.ps1) records the ordered simulation ticks observed on the two-player route. The hosted test runs the same [route](DuoTrip.cs) through the production DLL in two .NET processes and compares both checkpoint sequences to that contract. Its result is simulation only.
 
 The live reader requires a fresh shared run, complementary player identities, matching plugin hashes, reciprocal command and pose counts, and matching SHA-256 digests of the actual transmitted frames in **both** directions. It excludes empty synchronization frames and intentionally lost packets. A copied, malformed or contradictory log fails. Early termination or missing observations cannot pass.
 

@@ -28,7 +28,7 @@ Solo, Rigging and the paired suites require Observe on each participating machin
 | PairedSeats | Driver observes direct boarding. Guest exit, avatar hand, walk, board, passenger suppression and follow, dismount and recovery. |
 | PairedRigging | Direct tree clip, remote operation, reel in, pay out, stop and detach. Guest pickup and cancel. |
 | Paired | Both paired suites in the same trial. |
-| Engine | Separate engine file with all 26 engine checks described below. |
+| Engine | Separate engine file with all 34 current milestones described below, per player. |
 | Duo | Two separate [Duo streams](../Duo/README.md#evidence-and-diagnosis) from the same local run. Check reciprocal instance IDs, plugin, 60 ordered checks each, tick offsets, traffic counts and two matching transmission digests. |
 
 For a pair, assign both peers **one shared fresh run token** in separate private launch directories. The five-field schema has no other trial key. Supply the driver with `-Path` and the guest with `-PeerPath`. Logs must differ, carry the expected token throughout and report matching plugin versions. Each peer must earn its own checks. Clocks are process-local. Use a new token for a second trial with roles reversed.
@@ -39,14 +39,17 @@ For a pair, assign both peers **one shared fresh run token** in separate private
 pwsh -NoProfile -File ./live/Evidence/Read.ps1 -Path ./engine/events.jsonl -Run $trial -Suite Engine -Json
 ```
 
-Engine uses the same five fields in its own file. Require `engine-loaded` then `engine-ready`, all 23 checks below in any order, then `engine-complete`. Older logs without the virtual Unity keyboard checks are UNRUN.
+Engine uses the same five fields in its own file. Require `engine-loaded` then `engine-ready`, all 31 checks below in any order, then `engine-complete`. That makes **34 milestones in each player**. The Duo route's 60 checkpoints per player and the three Boot checks belong to their own streams.
 
 - `engine-key-press`, `engine-key-release`, `engine-key-cleanup`
 - `engine-winch-struct`, `engine-winch-axes`, `engine-winch-reel`, `engine-winch-pay`, `engine-winch-stop`, `engine-winch-release`, `engine-winch-timeout`, `engine-winch-loss`
-- `engine-people-ground`, `engine-people-avatar`, `engine-people-walk`, `engine-people-wall`, `engine-people-seat`, `engine-people-cleanup`
+- `engine-people-ground`, `engine-people-avatar`, `engine-people-walk`, `engine-people-wall`, `engine-people-sprint`, `engine-people-jump`, `engine-people-eye`, `engine-people-seat`, `engine-people-cleanup`
+- `engine-view-eye`, `engine-view-wall`, `engine-view-recovery`, `engine-view-hood`, `engine-view-cleanup`
 - `engine-rig-pickup`, `engine-rig-carry`, `engine-rig-retarget`, `engine-rig-blocked`, `engine-rig-hide`, `engine-rig-cleanup`
 
-Fixed details may contain punctuation and must fit 160 characters. Both `engine-error` and `probe-error` are fatal. Each family rejects the other's milestones. An Engine pass cannot stand in for the game probe or a paired session.
+The [camera rehearsal](../Duo/README.md#camera-rehearsal) checks independent sightlines with private cameras, a synthetic truck and real Unity collision queries. The flat and moving passes both contribute to `engine-view-hood`. A current log missing any required observation is UNRUN unless it contains an error. Fixed details may contain punctuation and must fit 160 characters. Both `engine-error` and `probe-error` are fatal. Each family rejects the other's milestones.
+
+The signed-in [Controls exercise](../Local/Proof/README.md#controls-on-emerald-lake) has separate run files and a cleanup verdict. Keep the PNG captures, motion samples, traces, logs and private verdicts on the test machine. The export commands below accept Engine and Solo probe streams only. Neither a headless run nor a one-PC loopback run establishes a two-PC Paired result.
 
 ## Reading results
 
@@ -65,7 +68,7 @@ pwsh -NoProfile -File ./live/Evidence/Export.ps1 -Path $soloEvents -Run $soloRun
 
 Each input path points to the raw `events.jsonl` for one trial. The exporter creates the destination directory and refuses to overwrite an existing file. For updates, export to a fresh staging filename, review it and replace the corresponding tracked anchor deliberately. Commit only the reviewed JSON files. Either suite can be recorded independently.
 
-Engine requires its exact 26 IDs. Solo requires the five Observe IDs followed by four walking and return IDs. An additional matching pickup and cancellation pair is allowed. Missing checks, mixed scenarios, partial pickup coverage, malformed data, downgrades, unexpected IDs and invalid hashes fail export. All failures produce a fixed message and exit 1.
+New Engine exports require the exact 34 IDs. Solo requires the five Observe IDs followed by four walking and return IDs. An additional matching pickup and cancellation pair is allowed. Missing checks, mixed scenarios, partial pickup coverage, malformed data, downgrades, unexpected IDs and invalid hashes fail export. All failures produce a fixed message and exit 1.
 
 The canonical single-line UTF-8 file stores the RECORDED label, schema, suite, target build, plugin version and its source, uppercase plugin SHA-256, check count, elapsed milliseconds, a fixed set of ID-to-time offsets from the first event and an integrity checksum. There is no run token, path, raw detail, wall time or private log digest. Solo takes the numeric version from the validated plugin milestone. Engine has no version milestone, so export it from the project revision used for the trial. Its version is labelled `project`. The target build is the lab's pinned 27598189. The supplied DLL hash and project target are metadata from the operator and build, independent of the observations.
 
@@ -79,6 +82,8 @@ Successful replay reports **RECORDED**. It checks canonical encoding and integri
 
 ## Repository recording requirements
 
-`Test.ps1` requires both `recorded/Engine.json` and `recorded/Solo.json`. Each file must pass canonical replay. Engine must retain all 26 milestones. Solo must retain all 11, including `rig-pickup` and `rig-cancel`. The plugin version and production DLL SHA-256 must match across both files. Update the pair together when changing the recorded binary.
+`Test.ps1` requires both `recorded/Engine.json` and `recorded/Solo.json`. Each file must pass canonical replay. Current coverage requires 34 Engine milestones and 11 Solo milestones, including `rig-pickup` and `rig-cancel`. The plugin version and production DLL SHA-256 must match across both files. Update the pair together when changing the recorded binary.
+
+The preserved **0.2.2** pair has 26 Engine and 11 Solo milestones. [Anchor.ps1](Anchor.ps1) recognizes that exact historical version and DLL hash during replay. The live reader must report UNRUN with exactly the three new people checks (sprint, jump and eye) and all five view checks missing. Only then can the archived Engine record replay as RECORDED. This exception never applies to fresh trials or exports.
 
 Standalone export and replay still accept independent nine- or eleven-event Solo recordings. The repository gate rejects a downgrade to nine, a missing recording, a different plugin version or hash, corrupted contents and unexpected filenames. Synthetic tests exercise these cases before the tracked pair is replayed. The results describe offline regression checks only.
