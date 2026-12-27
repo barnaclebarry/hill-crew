@@ -36,8 +36,8 @@ if ($play) {
     if (Test-PracticeExit) { return }
     "STAGE|Checking the private game copy"
 }
-if ($duo -and $Mode -eq 'window' -and !$PSBoundParameters.ContainsKey('TimeoutSeconds')) {
-    $TimeoutSeconds=480  # software rendering two displays is much slower than batch
+if ($Mode -eq 'window' -and !$PSBoundParameters.ContainsKey('TimeoutSeconds')) {
+    $TimeoutSeconds=480  # allow for startup and software rendering on each private display
 }
 $dir=Get-LabRun (Join-Path $root 'artifacts/live') $id
 $fixture=Join-Path $dir 'fixture'

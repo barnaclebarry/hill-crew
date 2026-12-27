@@ -82,7 +82,7 @@ This runs full CI alongside the two-player Unity lab. It requires both Boot and 
 | `./live/Lab/Run.ps1 -Suite Duo` | Two copies of the game, two independent keyboards, a private connection and both driving roles |
 | `./live/Lab/Run.ps1 -Suite Boot` | Check the probe, a Unity frame and the loaded plugin |
 | `./live/Lab/Run.ps1` | Boot plus 34 Engine milestones for the keyboard, winch, walking, seat, cameras and hook |
-| `./live/Lab/Run.ps1 -Mode window` | Same checks on an isolated virtual display with software rendering |
+| `./live/Lab/Run.ps1 -Mode window` | Same checks on an isolated virtual display with software rendering. This mode allows 360 seconds for the engine course and 480 seconds for the whole player after startup. The 180-frame safety limit and all milestones remain in force. |
 | `./live/Lab/Run.ps1 -Json` | Machine-readable summary, including per-file hashes and missing checks |
 
 Each player needs all [34 current Engine milestones](Evidence/README.md#separate-engine-trial). The 26-milestone Engine recording preserves a historical 0.2.2 run. The [camera rehearsal](Duo/README.md#camera-rehearsal) uses real Unity physics with private geometry. The signed-in Controls route checks the two occupied seats on a parked truck. Online play still needs separate two-PC tests.
