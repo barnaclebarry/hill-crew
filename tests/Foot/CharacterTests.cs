@@ -1,0 +1,82 @@
+using System;
+using System.Numerics;
+using HillCrew.V1;
+using static HillCrew.Foot.Skeleton;
+
+namespace HillCrew.Foot.Tests;
+
+public static partial class Program
+{
+    private static void CharacterChecks()
+    {
+        static float Distance(Vec a,Vec b)=>Vector3.Distance(V(a),V(b));
+        static bool Finite(Link link) =>
+            FootMath.Valid(Game(link.P)) && MathF.Abs(link.Q.LengthSquared()-1)<.0002f;
+        var level=new Pose(2,new Vec(43,7,-12),0,0,false);
+        foreach(int fps in new[]{30,60,120})
+        {
+            float dt=1f/fps;
+            var rig=new HumanRig(2);
+            var normal=new HumanRig(2);
+            var remote=new RigContact(new Vec(43.15f,8.338f,-11.56f),Turn(-10,-9,2));
+            var frame=new Link(V(remote.World),remote.Rotation);
+            bool finite=true, buttons=true, stable=true;
+            float maxReach=0,minimum=.8f;
+            for(int i=0;i<fps*2;i++)
+            {
+                float u=(float)i/fps;
+                var a=Game(frame.Point(u<1?-.015f:.015f,.016f,i%3==1?-.017f:-.021f));
+                var b=Game(frame.Point(.016f,.004f,i%4==2?.018f:.022f));
+                rig.SetEquipment(1,remote,a,b);
+                rig.Walk(level,dt);
+                normal.Walk(level,dt);
+                foreach(var part in rig.Joints) finite &= Finite(part);
+                buttons &= Distance(a,rig.RightThumbPad.World)<.0002f &&
+                    Distance(b,rig.RightIndexPad.World)<.0002f;
+                stable &= Distance(normal.Hand,rig.Hand)<.0002f;
+            }
+            Test(finite && rig.Joints.Length==Count,$"all {Count} finite animated joints at {fps}");
+            Test(buttons,$"thumb and index on moving IN, OUT and release faces at {fps}");
+            Test(stable,$"presentation never changes hook reach at {fps}");
+            rig.SetEquipment(0,default,default,default);
+            normal.SetFooting(0,.18f,.8f);
+            rig.SetFooting(0,.18f,.8f);
+            var carry=level with { Carrying=true };
+            var shown=new Vec(43.21f,8.333f,-11.53f);
+            for(int i=0;i<fps;i++)
+            {
+                rig.SetCarryDisplay(shown);
+                rig.Walk(carry,dt);
+                normal.Walk(carry,dt);
+                maxReach=MathF.Max(maxReach,Distance(rig.Hand,normal.Hand));
+            }
+            Test(maxReach<.0001f && Distance(rig.CarryDisplay.World,shown)<.002f,
+                $"camera-corrected grip leaves the gameplay grip alone at {fps}");
+            Test(MathF.Abs(rig.RightBoot.World.Y-7.18f)<.007f &&
+                MathF.Abs(rig.LeftBoot.World.Y-7)<.007f,$"uneven footing at {fps}");
+            rig.SetCarryDisplay(null);
+            rig.SetFooting(0,0,0);
+            var motion=level with { SpeedMps=2.15f };
+            Vector3 last=default;
+            int samples=0;
+            float worstSlip=0;
+            for(int i=0;i<fps*3;i++)
+            {
+                rig.Walk(motion with { Position=new Vec(43,7,-12+2.15f*i*dt) },dt,new(0,0,1),false);
+                var foot=V(rig.LeftBoot.World);
+                if(i>fps && MathF.Abs(foot.Y-7)<.0002f && MathF.Abs(last.Y-7)<.0002f)
+                {
+                    samples++;
+                    worstSlip=MathF.Max(worstSlip,Vector3.Distance(foot,last));
+                }
+                last=foot;
+                minimum=MathF.Min(minimum,foot.Y-7);
+            }
+            Test(samples>fps/2 && worstSlip<.022f && minimum>-.006f,
+                $"stance samples {samples} planted at {fps}, max drift {worstSlip:0.000} m");
+            rig.Sit(new SeatPose(T1,0,new Vec(1,2,3),new Vec(12,120,8)),dt);
+            Test(rig.Pelvis.World==new Vec(1,2,3) && !rig.Carrying &&
+                Distance(rig.RightWrist.World,rig.LeftWrist.World)>.30f,$"wheel contacts at {fps}");
+        }
+    }
+}

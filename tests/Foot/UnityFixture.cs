@@ -149,6 +149,7 @@ namespace HillCrew.Foot.Tests
     {
         private static void AdapterTests()
         {
+            CharacterChecks();
             var bus=new Bus();
             bus.SetPlayer(0,true);
             var vehicle=new GameObject("fixture");
