@@ -17,6 +17,8 @@ internal static class CharacterTrial
     private readonly record struct Bake(int Frame,float Glove,float Boot);
     private static readonly Dictionary<(int Player,string Phase),Bake> bakes=new();
     private static readonly HashSet<string> pictures=new(StringComparer.Ordinal);
+    private static string pending;
+    private static double changed;
 
     private static Vector3 Point(Vec v)=>new(v.X,v.Y,v.Z);
 
@@ -133,12 +135,24 @@ internal static class CharacterTrial
     {
         try
         {
-            if(pictures.Count>=MaxStages || active?.Host?.Complete!=true || active.Paused) return;
+            if(pictures.Count>=MaxStages || active?.Host?.Complete!=true || active.Paused || !active.Scripted) return;
             int me=active.Host.Bus.Current.Me;
             var walkers=active.Host.Module<WalkerModule>();
             if(walkers==null || !walkers.TryGetHuman(me,out var human)) return;
             string stage=Phase(human,walkers,me);
-            if(!pictures.Add(stage) || Path.GetFileName(request) is not ("Host.view" or "Guest.view")) return;
+            // The first follow frame is still inside the avatar. Wait for
+            // the camera to pull back and for the wrist to finish the draw.
+            // Keep short phases such as a pickup within the contact window.
+            double now=Time.realtimeSinceStartupAsDouble;
+            if(stage!=pending) { pending=stage; changed=now; return; }
+            if(pictures.Contains(stage)) return;
+            double settle=stage switch
+            {
+                "Third"=>.39, "Hook"=>.16, "Remote"=>.14, "Reach"=>.036,
+                "Air"=>.17, "Walk" or "Sprint"=>.072, _=>.12
+            };
+            if(now-changed<settle || !pictures.Add(stage) ||
+                Path.GetFileName(request) is not ("Host.view" or "Guest.view")) return;
             var run=Path.GetDirectoryName(request);
             var watch=Path.Combine(run,"watch");
             if(!File.Exists(Path.Combine(run,"live")) || File.Exists(Path.Combine(run,"stop")) ||
