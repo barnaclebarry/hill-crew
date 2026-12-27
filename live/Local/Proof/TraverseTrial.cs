@@ -143,6 +143,8 @@ internal static class TraverseTrial
         public float Angle,Rise,WallRise;
         public int Rays,Banks,Steps,Blocked;
         private int issues,offset,available;
+        private readonly List<Vector3> trees=new();
+        private float truckOffset,truckLength;
         private readonly List<object> alternatives=new();
         public bool Edge,Found,Ready;
         private static FieldSurvey.Point Point(Vec p) => new(p.X,p.Y,p.Z);
@@ -151,7 +153,7 @@ internal static class TraverseTrial
             ready=Ready, found=Found, rays=Rays, banks=Banks, ledges=Steps,
             kind=Edge ? "Ledge" : "Bank", slope=Angle, rise=Rise, start=Point(Start), top=Point(Top),
             axis=Point(Axis), blocked=Blocked, wall=Point(Wall), wallRise=WallRise, approach=Point(Approach),
-            clipped=issues, turn=offset, available, alternatives
+            clipped=issues, turn=offset, available, truckOffset, truckLength, alternatives
         };
 
         public Course(int range,GameSession session,WalkerModule walker,VehicleBase own)
@@ -166,6 +168,13 @@ internal static class TraverseTrial
                 origin=new Vec(at.x,at.y,at.z);
                 yaw=other.transform.eulerAngles.y;
                 radius=Math.Min(range,160);
+                var map=TerrainTreeManager.Instance;
+                if (map!=null)
+                {
+                    var nearby=new Il2CppSystem.Collections.Generic.List<CustomTreeInstance>();
+                    map.GetCloseTrees(ref nearby,at,radius,TerrainTreeManagerConfig.TreeProperties.Winchable);
+                    for (int i=0;i<nearby.Count;i++) trees.Add(nearby[i].WorldPosition);
+                }
                 return;
             }
             throw new InvalidOperationException("Missing driver");
@@ -233,6 +242,34 @@ internal static class TraverseTrial
                     }
                 }
             }
+        }
+
+        // A truck on the first straight line met an obstacle 22 m before
+        // the bank. Check its full approach, including winchable trunks and
+        // undergrowth hidden by the high survey ray. This can reject an
+        // approach or select a detour, never prove the truck actually stalled.
+        private float TruckPath(Vec axis,float length,float lateral)
+        {
+            float y=origin.Y;
+            for (float d=3.7f;d<length-1.5f;d+=.52f)
+            {
+                float offset=0;
+                if (d<length-6 && lateral!=0)
+                    offset=lateral*MathF.Sin(MathF.PI*d/(length-6));
+                float x=origin.X+axis.X*d+axis.Z*offset,z=origin.Z+axis.Z*d-axis.X*offset;
+                foreach (var tree in trees)
+                {
+                    float dx=x-tree.x,dz=z-tree.z;
+                    if (dx*dx+dz*dz<1.38f*1.38f && MathF.Abs(tree.y-y)<4) return d;
+                }
+                Rays++;
+                if (!Physics.Raycast(new Vector3(x,y+2,z),Vector3.down,out var hit,4,~(1<<2),
+                    QueryTriggerInteraction.Ignore) || hit.rigidbody!=null || MathF.Abs(hit.point.y-y)>.6f) return d;
+                y=hit.point.y;
+                if (Physics.CheckSphere(new Vector3(x,y+1.26f,z),.89f,~(1<<2),QueryTriggerInteraction.Ignore))
+                    return d;
+            }
+            return 0;
         }
 
         public void Scan(IFootGround ground)
@@ -327,6 +364,7 @@ internal static class TraverseTrial
                 if (!Probe(entry,out var approach,out _) || !Clear(approach)) continue;
                 int clipped=0,tooSteep=0;
                 float steep=0,h=approach.Y;
+                Vec foot=start,last=approach;
                 for (float r=entry;r<exitTo;r+=.125f)
                 {
                     if (!Probe(r,out var sample,out float up) || up<.6156f ||
@@ -334,17 +372,32 @@ internal static class TraverseTrial
                         MathF.Abs(contact.Height-sample.Y)>.12f || contact.WaterDepth>ExitSolver.MaxWaterDepth)
                         tooSteep++;
                     else if (!ground.CanStand(sample,ExitSolver.Radius,ExitSolver.Height)) clipped++;
-                    else if (up<.742f) steep+=.125f;
+                    else if (up<.742f)
+                    {
+                        // The longer bank has a second steep section after a
+                        // short shelf. Measure from the first contact shared
+                        // by truck and walker, including the lower face.
+                        if (!edge && steep==0 && r<toe && sample.Y>h && Clear(last)) foot=last;
+                        steep+=.125f;
+                    }
                     h=sample.Y;
+                    last=sample;
                 }
-                if (alternatives.Count<32)
-                    alternatives.Add(new { degree, metres=d, tooSteep, clipped, steep, edge });
                 if (tooSteep!=0 || (!edge && steep<.125f)) continue;
+                start=foot;
+                float length=(start.X-origin.X)*axis.X+(start.Z-origin.Z)*axis.Z;
+                float first=TruckPath(axis,length,0),detour=0;
+                if (first!=0 && length>24)
+                    foreach (float side in new[]{2.8f,-2.8f,4.8f,-4.8f})
+                        if (TruckPath(axis,length,side)==0) { detour=side; break; }
+                if (alternatives.Count<32)
+                    alternatives.Add(new { degree, metres=d, tooSteep, clipped, steep, edge, first, detour });
+                if (first!=0 && detour==0) continue;
                 if (clipped==0) available++;
                 float rise=top.Y-start.Y;
                 float slope=edge ? 90 : MathF.Acos(normal)*180/MathF.PI;
                 float score=(edge ? 3 : 0)+MathF.Min(2,rise)*3+(slope-42)*.06f-
-                    MathF.Abs(degree)*.15f-d*.028f-24*clipped+MathF.Min(1,steep);
+                    MathF.Abs(degree)*.12f-d*.028f-24*clipped+MathF.Min(4,steep)*1.25f-MathF.Abs(detour)*.24f;
                 if (score>best)
                 {
                     best=score;
@@ -352,6 +405,8 @@ internal static class TraverseTrial
                     Approach=approach;
                     issues=clipped;
                     offset=degree;
+                    truckOffset=detour;
+                    truckLength=length;
                     Start=start;
                     Top=top;
                     Axis=axis;

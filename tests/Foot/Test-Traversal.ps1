@@ -137,6 +137,21 @@ $local.speed=7
 if ((Get-ClimbDriveSample $course $local $truck 0).command -cne 'rollRight') { throw 'Lost steering on coast.' }
 Write-Output 'PASS replicated driver throttle, steering lead and coast steering.'
 
+# At the first real approach obstruction, the truck was within 21 cm of
+# the line with full throttle and zero speed, but 22 m short of the bank.
+$blocked=$truck.Clone()
+$blocked.x=1.20
+$blocked.z=$course.start.z-22.03
+$route=$course.Clone()
+$route.truckLength=36.18
+$route.truckOffset=2.8
+$right=Get-ClimbDriveSample $route $blocked
+$route.truckOffset=-2.8
+$left=Get-ClimbDriveSample $route $blocked
+if ($right.stopped -or $left.stopped -or $right.command -cne 'right' -or $left.command -cne 'left' -or
+    (Get-ClimbDriveSample $route $truck).command -cne 'ahead') { throw 'Confused approach with the bank.' }
+Write-Output 'PASS early tree obstruction, both detours and final re-alignment at the bank.'
+
 # Mirror Unity's long-lived reader while the supervisor refreshes the drive
 # transcript. Replacing this file caused intermittent access-denied errors.
 $journal=Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())

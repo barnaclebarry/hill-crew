@@ -284,6 +284,12 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0) {
     $heading=$f.x*$a.x+$f.z*$a.z
     $tx=$Course.top.x-$Car.x
     $tz=$Course.top.z-$Car.z
+    if ($Course.truckOffset -and $Course.truckLength -gt 24 -and $along -lt -8) {
+        $distance=[math]::Min($Course.truckLength-6,$Course.truckLength+$along+7.5)
+        $shift=$Course.truckOffset*[math]::Sin([math]::PI*$distance/($Course.truckLength-6))
+        $tx=$Course.start.x+($distance-$Course.truckLength)*$a.x+$shift*$a.z-$Car.x
+        $tz=$Course.start.z+($distance-$Course.truckLength)*$a.z-$shift*$a.x-$Car.z
+    }
     $angle=[math]::Atan2($tx*$f.z-$tz*$f.x,$tx*$f.x+$tz*$f.z)
     $limit=if ([math]::Abs($angle) -gt .55) { 3.5 } else { 6 }
     # A turn takes several samples to unwind. Anticipate continued rotation
@@ -318,7 +324,7 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
     $base=$Initial[$role].cars | Where-Object id -eq $id
     $path="$Dir/$role.traverse.drive"
     $timer=[Diagnostics.Stopwatch]::StartNew()
-    $since=$last=$rate=0
+    $since=$last=$rate=$early=0
     $previous=$null
     Add-ClimbCommand $path start
     try {
@@ -360,6 +366,14 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
                 $step.atMs=$v.atMs
                 [IO.File]::AppendAllText("$Dir/climb-drive.ndjson",($step|ConvertTo-Json -Compress)+[Environment]::NewLine)
                 $confirmed=$step.stopped -and (Get-RescueDistance $real[0] $copy[0]) -le .55
+                if ($step.along -lt -3.15 -and $step.throttle -gt .55 -and $step.speed -lt .2) {
+                    if (!$early) { $early=$v.atMs }
+                    if ($v.atMs-$early -ge 3500) {
+                        $Report.truckClimb='APPROACH_BLOCKED'
+                        Save-RescueCheckpoint $Dir 'climb-early' $pair
+                        throw 'The comparison truck stopped before reaching the walked bank.'
+                    }
+                } else { $early=0 }
                 if ($v.atMs-$last -gt 450 -or !$confirmed) { $since=0 }
                 if ($confirmed -and !$since) { $since=$v.atMs }
                 $last=$v.atMs
