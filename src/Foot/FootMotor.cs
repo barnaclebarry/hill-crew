@@ -22,7 +22,7 @@ namespace HillCrew.Foot
         void Hide(int player);
     }
 
-    internal sealed class FootMotor
+    internal sealed partial class FootMotor
     {
         private const float Walk = 2.15f, Sprint = 5.4f, Gravity = 18f;
         private const float MaxDrop = 1.2f, Launch = 5.6f, AirAcceleration = 8;
@@ -30,6 +30,10 @@ namespace HillCrew.Foot
         private float vertical, unsupportedFor, grace, buffered, takeoffY, flightTime;
         private bool jumpHeld, jumping;
         private Vec velocity;
+        private Vec lastSafe;
+        private string groundFailure;
+        private float slope, climbStep;
+        public TraversalSample Traversal { get; private set; }
 
         public Pose Pose { get; private set; }
         public Vec Travel { get; private set; }
@@ -52,6 +56,10 @@ namespace HillCrew.Foot
             flightTime=0;
             vertical = 0;
             unsupportedFor = 0;
+            slope=0;
+            lastSafe=feet;
+            groundFailure=null;
+            Traversal=new(TraversalPhase.Grounded,feet,0,0,0,"");
         }
 
         public Pose Step(float elapsed, WalkAxes axes, bool carrying, IFootGround world, IFootPort port,
@@ -64,7 +72,7 @@ namespace HillCrew.Foot
             float speed = (axes.Sprint && !carrying ? Sprint : Walk) / MathF.Max(input, 1);
             var desired = input < .08f ? default :
                 FootMath.Offset(default, axes.CameraYaw%360, axes.Right * speed, 0, axes.Forward * speed);
-            if (axes.Jump && !jumpHeld && dt>0) buffered=Buffer;
+            if (axes.Jump && !jumpHeld && dt>0 && Traversal.Phase!=TraversalPhase.Waiting) buffered=Buffer;
             jumpHeld=axes.Jump;
             var start = Pose.Position;
             var feet = start;
@@ -78,7 +86,7 @@ namespace HillCrew.Foot
                     float target = MathF.Atan2(desired.X,desired.Z) * 180 / MathF.PI;
                     yaw = FootMath.Angle(yaw, target, 1-MathF.Exp(-22*h));
                 }
-                if (Grounded) velocity=desired;
+                if (Grounded || Traversal.Phase==TraversalPhase.Waiting) velocity=desired;
                 else
                 {
                     // Preserve take-off momentum. Turning, releasing and reversing
@@ -88,7 +96,8 @@ namespace HillCrew.Foot
                     float f=delta==0 ? 0 : MathF.Min(1,AirAcceleration*h/delta);
                     velocity=new Vec(velocity.X+sx*f,0,velocity.Z+sz*f);
                 }
-                if (buffered>1e-5f && grace>1e-5f)
+                if (buffered>1e-5f && grace>1e-5f && (!Grounded ||
+                    world.TryFloor(feet,out var under) && Trail.Standable(world,feet,under)))
                 {
                     buffered=grace=0;
                     Grounded=false;
@@ -99,6 +108,7 @@ namespace HillCrew.Foot
                 }
                 buffered=MathF.Max(0,buffered-h);
                 float x = velocity.X*h, z = velocity.Z*h;
+                climbStep=(carrying ? .9f : 1.2f)*h;
                 float dy=(vertical-Gravity*h*.5f)*h;
                 bool safe=Slide(world,port,ref feet,x,z,dy);
                 // A low roof can block the rise even in place. Keep clear
@@ -107,6 +117,11 @@ namespace HillCrew.Foot
                 {
                     vertical=0;
                     safe=Slide(world,port,ref feet,x,z,0);
+                }
+                if (!safe && groundFailure!=null)
+                {
+                    WaitForGround(world,port,ref feet);
+                    continue;
                 }
                 if (!safe) Grounded=false;
                 vertical=Grounded ? 0 : vertical-Gravity*h;
@@ -118,6 +133,10 @@ namespace HillCrew.Foot
                 unsupportedFor=safe && flightTime<1 ? 0 : unsupportedFor+h;
                 if (unsupportedFor >= .5f-.00001f)
                     throw new InvalidOperationException("Walking surface lost. Returning home.");
+                if (Grounded) lastSafe=feet;
+                Traversal=new(!Grounded ? TraversalPhase.Airborne :
+                    slope>ExitSolver.SlopeLimitDegrees ? TraversalPhase.Scramble : TraversalPhase.Grounded,
+                    lastSafe,slope,feet.Y-lastSafe.Y,0,safe ? "" : "Clearance");
             }
             float dx = feet.X-start.X, dz = feet.Z-start.Z;
             Travel=new Vec(dx,0,dz);
@@ -133,35 +152,91 @@ namespace HillCrew.Foot
 
         private bool TryStep(IFootGround world, IFootPort port, ref Vec feet, float x, float z, float dy)
         {
+            // Each failed diagonal is retried vertically. Only the final failure
+            // at the current capsule distinguishes lost ground from a side wall.
+            groundFailure=null;
             var next = feet with { X=feet.X+x, Z=feet.Z+z };
             bool found=world.TryFloor(next,out var floor);
+            // Reuse the normal movement probe. Only a bank or its transition
+            // needs a second sample at the reduced walking distance.
+            if (!jumping && found && Trail.Supports(floor) &&
+                (Traversal.Phase==TraversalPhase.Scramble || !ExitSolver.Walkable(floor)))
+            {
+                float cap=climbStep*(floor.Height<feet.Y ? 4f/3 : 1);
+                float distanceSquared=x*x+z*z;
+                if (distanceSquared>cap*cap)
+                {
+                    float scale=cap/MathF.Sqrt(distanceSquared);
+                    x*=scale;
+                    z*=scale;
+                    next=feet with { X=feet.X+x, Z=feet.Z+z };
+                    found=world.TryFloor(next,out floor);
+                }
+            }
             bool land=false;
             if (found)
             {
-                if (!ExitSolver.Walkable(floor)) return false;
+                if (!Trail.Standable(world,next,floor))
+                {
+                    groundFailure=floor.WaterDepth>ExitSolver.MaxWaterDepth ? "Water" : "Slope";
+                    return false;
+                }
                 float rise=floor.Height-feet.Y;
-                if (rise>ExitSolver.MaxStep || (!jumping && rise < -MaxDrop)) return false;
-                if (!Grounded && rise>MathF.Max(0,dy)+.09f) return false;
-                land=dy<=0 && (rise>=dy || (Grounded && rise>=-.09f));
+                if (rise>ExitSolver.MaxStep || (!jumping && rise < -MaxDrop))
+                {
+                    groundFailure="Height";
+                    return false;
+                }
+                if (!Grounded && Traversal.Phase!=TraversalPhase.Waiting && rise>MathF.Max(0,dy)+.09f) return false;
+                land=dy<=0 && (rise>=dy || ((Grounded || Traversal.Phase==TraversalPhase.Waiting) &&
+                    rise>=-SupportSlack(floor)));
                 if (land) dy=rise;
             }
             // A deliberate arc can cross a ray gap or rise beyond the ordinary
             // ground probe. Never accept an unlimited fall through unloaded terrain.
-            if ((!found && !jumping) || (jumping && feet.Y+dy<takeoffY-MaxDrop)) return false;
+            if ((!found && (!jumping || feet.Y+dy<takeoffY-.06f)) || (jumping && feet.Y+dy<takeoffY-MaxDrop))
+            {
+                groundFailure=found ? "Drop" : "MissingFloor";
+                return false;
+            }
             next = next with { Y=feet.Y+dy };
             if (!world.CanStand(next,ExitSolver.Radius,ExitSolver.Height)) return false;
             if (port != null)
             {
+                if (port is UnityFootPort unity) unity.SetBank(land && !ExitSolver.Walkable(floor));
                 var result = port.MoveBody(new Vec(x,dy,z));
                 if (!FootMath.Valid(result) || FootMath.DistanceSquared(result,next) > .36f)
                     throw new InvalidOperationException("Controller moved outside walking bounds.");
                 if (dy>0 && result.Y<next.Y-.005f) vertical=0;
-                if (land && MathF.Abs(result.Y-next.Y)>.09f) land=false;
+                if (land && MathF.Abs(result.Y-next.Y)>SupportSlack(floor)) land=false;
                 next=result;
             }
             Grounded=land;
+            slope=land ? Trail.Angle(floor) : 0;
             feet=next;
             return true;
+        }
+
+        private static float SupportSlack(Floor f) => MathF.Max(.09f,
+            ExitSolver.Radius*(1/MathF.Max(.6f,f.NormalY)-1)+.04f);
+
+        // A missing tile, deep water or a rejected bank does not imply a lost
+        // player. Stop vertical motion and retry a short, clear step next frame.
+        // An unsupported jump can retreat only to still-valid takeoff ground.
+        private void WaitForGround(IFootGround world, IFootPort port, ref Vec feet)
+        {
+            if (jumping && FootMath.DistanceSquared(feet,lastSafe)<=25 &&
+                world.TryFloor(lastSafe,out var prior) && Trail.Standable(world,lastSafe,prior) &&
+                MathF.Abs(prior.Height-lastSafe.Y)<=SupportSlack(prior) &&
+                world.CanStand(lastSafe,ExitSolver.Radius,ExitSolver.Height))
+            {
+                feet=lastSafe;
+                port?.SetBody(true,feet);
+            }
+            Grounded=jumping=false;
+            buffered=grace=vertical=flightTime=unsupportedFor=0;
+            velocity=default;
+            Traversal=new(TraversalPhase.Waiting,lastSafe,0,0,0,groundFailure);
         }
     }
 

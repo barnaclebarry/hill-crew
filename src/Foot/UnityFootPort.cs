@@ -28,7 +28,7 @@ namespace HillCrew.Foot
         private readonly object collide=EnumValue("QueryTriggerInteraction","Collide");
         private int waterMask, floorMask;
         private object body, transform, controller;
-        private bool inputWarning;
+        private bool inputWarning, scrambling;
 
 #if HILLCREW_MELON
         internal static bool InGame => true;
@@ -149,6 +149,14 @@ namespace HillCrew.Foot
             // Lift the lower sphere just enough to clear a supporting 42 degree slope.
             var bottom=Live.Vector(feet with {Y=feet.Y+radius+.115f});
             var top=Live.Vector(feet with {Y=feet.Y+height-radius});
+            var overlap=Live.Call(physics,"CheckCapsule",bottom,top,radius,floorMask,ignore);
+            if (overlap is false) return true;
+            // A capsule tangent to a bank sits r/cos(angle) above the point
+            // beneath its centre. Keep the ordinary exit and wall bound unless
+            // the ground under the body is an independently supported bank.
+            if (overlap is not true || !TryFloor(feet,out var floor) || ExitSolver.Walkable(floor) ||
+                !Trail.Standable(this,feet,floor) || MathF.Abs(feet.Y-floor.Height)>.24f) return false;
+            bottom=Live.Vector(feet with {Y=feet.Y+radius/floor.NormalY+.012f});
             return Live.Call(physics,"CheckCapsule",bottom,top,radius,floorMask,ignore) is false;
         }
 
@@ -184,6 +192,7 @@ namespace HillCrew.Foot
         public void SetBody(bool active,Vec feet)
         {
             var prior=body;
+            scrambling=false;
             body=transform=controller=null;
             Destroy(prior);
             if (!active) return;
@@ -211,6 +220,14 @@ namespace HillCrew.Foot
                 SetBody(false,default);
                 throw;
             }
+        }
+
+        internal void SetBank(bool enabled)
+        {
+            if (scrambling==enabled) return;
+            Require(Live.Alive(controller) && Live.Set(controller,"slopeLimit",
+                enabled ? Trail.MaxSlope : ExitSolver.SlopeLimitDegrees),"controller slope");
+            scrambling=enabled;
         }
 
         public Vec MoveBody(Vec delta)

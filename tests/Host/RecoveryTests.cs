@@ -15,10 +15,58 @@ internal static partial class Program
         InputTests();
         Recovery(1);
         Recovery(2);
+        LongWalk(1);
+        LongWalk(2);
         GameTests();
     }
 
     static partial void GameTests();
+
+    // Exercise the actual message codec and both independent clocks. A flat
+    // course tests the walking policy. Streaming still needs the live route.
+    private static void LongWalk(int driver)
+    {
+        using var trip=new Convoy(driver);
+        var p=trip.Rider;
+        var d=trip.Driver;
+        d.Cable=77;
+        p.Tap(ActionKind.Exit);
+        trip.Advance(8);
+        var parked=p.Feet;
+        trip.Position=new Vec(0,0,1000);
+        trip.Advance(36);
+        trip.Assert(p.Body && p.Feet==parked && p.Self.Mode==Mode.Walking && p.LookingAtWalker,
+            "stationary walker stays put when the other truck leaves");
+        trip.Position=default;
+        trip.Advance(8);
+        foreach (int distance in new[] { 50,59,61,250,1000 })
+        {
+            p.Axes=new(0,1,0,true);
+            int frames=(int)Math.Ceiling((distance-p.Feet.Z)/(.025*5.4));
+            trip.Advance(frames+1);
+            p.Axes=default;
+            trip.Advance(14);
+            trip.Assert(p.Body && p.Parked && p.Feet.Z>=distance-.08f && p.Feet.Z<distance+.4f &&
+                p.Self.Mode==Mode.Walking && d.People[p.Me].Mode==Mode.Walking && !d.Humans[p.Me].Seated &&
+                Math.Abs(d.Humans[p.Me].Pieces[0].Center.Z-p.Feet.Z)<.15f &&
+                !p.Decisions.Any(x=>x.Request.Intent.Kind==ActionKind.ReturnHome),
+                $"walker, peer and parked controls agree at {distance} m");
+            if (distance is 59 or 61)
+            {
+                p.Key(ActionKind.ReelIn,true);
+                trip.Advance(8);
+                trip.Assert(d.Buttons(d.Bus.Current.NowMs).AttachAndPullWinch==(distance==59) &&
+                    p.Self.Mode==Mode.Walking,$"only motor eligibility changes at {distance} m");
+                p.Key(ActionKind.ReelIn,false);
+                trip.Advance(20);
+            }
+        }
+        p.Tap(ActionKind.ReturnHome);
+        trip.Advance(8);
+        trip.Assert(p.Self.Mode==Mode.Driving && p.Self.Current==p.Home && !p.Body &&
+            p.Decisions.Count(x=>x.Request.Intent.Kind==ActionKind.ReturnHome && x.Accepted)==1,
+            "manual return still works after a kilometre");
+    }
 
     private static void InputTests()
     {

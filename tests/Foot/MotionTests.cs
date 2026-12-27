@@ -74,10 +74,96 @@ namespace HillCrew.Foot.Tests
             Test(falling.Position.Y<0 && falling.Position.Y>-.2f,"gravity");
             Test(Near(Move(default).Position.Y,-.36f) && Near(Move(default).Position.Y,-.65f),"grounded");
             ground.FloorAt=p=>null;
-            for (int i=0;i<4;i++) Move(default);
-            bool lost=false;
-            try { Move(default); } catch(InvalidOperationException) { lost=true; }
-            Test(lost,"controller cannot float indefinitely after terrain unload");
+            var edge=motor.Pose.Position;
+            for (int i=0;i<25;i++) Move(forward);
+            Test(motor.Pose.Position==edge && !motor.Grounded,"unloaded terrain holds the last step without returning to the car");
+            ground.FloorAt=p=>new Floor(-.65f,1);
+            Test(Move(forward).Position.X>edge.X && motor.Grounded,"movement resumes when terrain loads");
+            TrailTests();
+            SurfaceLossTests();
+        }
+
+        private static void SurfaceLossTests()
+        {
+            var world=new Scene();
+            var bus=new Bus();
+            using var walker=new WalkerModule(world);
+            walker.Bind(bus);
+            bus.Emit(View with { Truck=T2,Driver=2 });
+            bus.Emit(Riding with { Mode=Mode.Walking, Seat=-1, Position=default });
+            bus.Tick();
+            var parked=world.Feet;
+            world.Axes=new WalkAxes(0,1,0,true,true);
+            foreach(string reason in new[]{"MissingFloor","Water","Slope","Height"})
+            {
+                world.FloorAt=_=>reason switch {
+                    "Water" => new Floor(0,1,1),
+                    "Slope" => new Floor(0,.1f),
+                    "Height" => new Floor(3,1),
+                    _ => null
+                };
+                for(int i=0;i<48;i++) bus.Tick(50);
+                Test(walker.Traversal.Phase==TraversalPhase.Waiting && walker.Traversal.Reason==reason &&
+                    world.Active && world.Feet==parked && bus.Count<Intent>()==0,
+                    $"hold position without a forced return during {reason}");
+            }
+            world.FloorAt=p=>p.Z<0 ? new Floor(0,1) : null;
+            world.Axes=new WalkAxes(0,-1,0);
+            bus.Tick(50);
+            Test(walker.Grounded && world.Feet.Z<0 && world.Starts==1,"retreat onto verified footing");
+            world.FloorAt=_=>null;
+            bus.Tick(50);
+            bus.Emit(new Input(ActionKind.ReturnHome,true));
+            Test(bus.Count<Intent>()==1 && bus.Last<Intent>()==new Intent(ActionKind.ReturnHome,T2),
+                "manual recovery remains available while waiting");
+        }
+
+        private static void TrailTests()
+        {
+            foreach(int fps in new[]{30,60,120})
+            {
+                foreach(float degrees in new[]{35,42,45,50,52,55,65,90})
+                {
+                    float a=degrees*MathF.PI/180;
+                    float grade=degrees==90 ? 10 : MathF.Tan(a);
+                    var scene=new Scene {FloorAt=p=>new Floor(MathF.Max(0,p.Z)*grade,p.Z>0 ? MathF.Cos(a) : 1)};
+                    var motor=new FootMotor();
+                    scene.SetBody(true,default);
+                    motor.Start(2,default,0);
+                    for (int i=0;i<fps;i++)
+                        motor.Step(1f/fps,new WalkAxes(0,1,0,true),false,scene,scene);
+                    var top=motor.Pose.Position;
+                    if (degrees>52)
+                    {
+                        Test(top==default && motor.Grounded,$"block {degrees} degree bank at {fps} Hz");
+                        for (int i=0;i<fps*3;i++)
+                            motor.Step(1f/fps,new WalkAxes(0,1,0,true,i%3==0),false,scene,scene);
+                        Test(motor.Pose.Position.Z==0,"no repeated jumps up a cliff");
+                        continue;
+                    }
+                    Test(top.Z>1 && Near(top.Y,top.Z*grade) && motor.Grounded,"traverse a supported bank");
+                    if (degrees>42)
+                        Test(top.Z<1.21f && motor.Traversal.Phase==TraversalPhase.Scramble &&
+                            !ExitSolver.Walkable(new Floor(0,MathF.Cos(a))),"scramble only after exit");
+                    for(int i=0;i<fps*2 && motor.Pose.Position.Z>0;i++)
+                        motor.Step(1f/fps,new WalkAxes(0,-1,0,true),false,scene,scene);
+                    Test(motor.Grounded && motor.Pose.Position.Z<=0 && Near(motor.Pose.Position.Y,0),
+                        $"supported descent {degrees}° {fps}Hz from {top} to {motor.Pose.Position}, {motor.Traversal}");
+                }
+                var walker=new FootMotor();
+                var world=new Scene {FloorAt=p=>p.Z>0 ? new Floor(p.Z,.7071f) : new Floor(0,1)};
+                world.SetBody(true,default);
+                walker.Start(2,default,0);
+                for (int i=0;i<fps;i++) walker.Step(1f/fps,new WalkAxes(0,1,0,true),true,world,world);
+                Test(Near(walker.Pose.Position.Z,.9f) && walker.Pose.Carrying,"one free hand on the bank");
+                world.FloorAt=p=>new Floor(0,1);
+                world.SetBody(true,default);
+                walker.Start(2,default,0);
+                world.FloorAt=p=>p.Z>0 ? null : new Floor(0,1);
+                for (int i=0;i<fps*2;i++) walker.Step(1f/fps,new WalkAxes(0,1,0,true,true),false,world,world);
+                Test(walker.Grounded && world.Feet==default && walker.Pose.Position==default,
+                    "jump toward an unloaded tile returns to verified takeoff");
+            }
         }
 
         private static void JumpTests()
@@ -155,10 +241,16 @@ namespace HillCrew.Foot.Tests
                 motor.Start(2,default,0);
                 Tick();
                 ground.FloorAt=_=>null;
-                int failed=0;
-                try { for (;failed<fps*2;failed++) Tick(); }
-                catch (InvalidOperationException) { }
-                Test(failed>fps*.6f && failed<fps*1.45f,"bounded recovery over missing terrain");
+                int waiting=0;
+                for (;waiting<fps*2 && motor.Traversal.Phase!=TraversalPhase.Waiting;waiting++) Tick();
+                Test(waiting>fps*.54f && waiting<fps*.75f && !motor.Grounded &&
+                    motor.Pose.Position.Y>=-.07f,"bound falling when an entire tile unloads in air");
+                var hold=motor.Pose.Position;
+                for (int i=0;i<fps;i++) Tick();
+                Test(motor.Pose.Position==hold && motor.Traversal.Reason=="MissingFloor","wait for streamed floor");
+                ground.FloorAt=_=>new Floor(0,1);
+                Tick();
+                Test(motor.Grounded && Near(motor.Pose.Position.Y,0),"regain loaded floor without a fresh jump");
             }
         }
 

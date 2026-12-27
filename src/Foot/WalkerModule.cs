@@ -96,6 +96,9 @@ namespace HillCrew.Foot
         }
 
         public bool Grounded => bodyOwner.HasValue && motor.Grounded;
+        public TraversalSample Traversal => bodyOwner.HasValue ? motor.Traversal : default;
+        public Action<HumanRig,float,float,float> SetFooting { get; set; }
+        public Action<HumanRig,Pose> PrepareEquipment { get; set; }
 
         // The local view can arrive after this frame's simulation. Change the
         // obstructing renderers immediately so a view toggle never flashes a face.
@@ -297,6 +300,7 @@ namespace HillCrew.Foot
                     try
                     {
                         var pose=Advance(actor,frame);
+                        Prepare(actor.Rig,pose,motor.Grounded,motor.Traversal.Climb);
                         actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,!motor.Grounded);
                         crew.Emit(new LocalPose(pose));
                         crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + 1.55f }, pose.Yaw));
@@ -320,11 +324,26 @@ namespace HillCrew.Foot
                     if (!FootMath.Valid(pose.Position)) continue;
                     // The ordered host decision also arrives in a late join snapshot.
                     // A delayed or lost motion sample must never undo pickup or cancel.
-                    actor.Rig.Walk(pose with { Carrying=actor.Hook.HasValue },frame.DeltaSeconds,
-                        actor.Remote.Travel,actor.Remote.Airborne(frame.NowMs));
+                    bool airborne=actor.Remote.Airborne(frame.NowMs);
+                    pose=pose with { Carrying=actor.Hook.HasValue };
+                    Prepare(actor.Rig,pose,!airborne,0);
+                    actor.Rig.Walk(pose,frame.DeltaSeconds,actor.Remote.Travel,airborne);
                 }
                 Show(actor);
             }
+        }
+
+        private void Prepare(HumanRig rig,Pose pose,bool grounded,float climb)
+        {
+            if (PrepareEquipment!=null)
+                try { PrepareEquipment(rig,pose); } catch (Exception e) { Report(e); }
+            if (SetFooting==null) return;
+            try
+            {
+                var contact=grounded ? FootingSample.For(ground,pose,climb) : default;
+                SetFooting(rig,contact.LeftRise,contact.RightRise,contact.Climb);
+            }
+            catch (Exception e) { Report(e); }
         }
 
         private void Show(Actor actor)
