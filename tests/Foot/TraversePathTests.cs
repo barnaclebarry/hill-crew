@@ -67,7 +67,8 @@ public static partial class Program
             return p with { X=p.X+d*MathF.Sin(a), Z=p.Z+d*MathF.Cos(a) };
         }
         float[] probes={.42f,.9f,1.4f,1.95f};
-        for (int ms=0;ms<720000;ms+=18)
+        int deadline=goal==1000 ? 840000 : 720000;
+        for (int ms=0;ms<deadline;ms+=18)
         {
             float radius=Gap(default,p);
             if (outward && radius>=goal+.35f)

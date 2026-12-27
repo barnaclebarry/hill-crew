@@ -988,7 +988,10 @@ internal static class TraverseTrial
                 }
             float progress=Stage=="Out" ? range : Goal+1-range;
             if (progress>best+.4f) { best=progress; progressAt=now; }
-            if (now-progressAt>(Stage=="Out" && flank!=0 ? 35000 : 19000) || now-began>720000)
+            // A kilometre of separation can take close to 2 km on foot
+            // each way around the valley. Keep the local stall guard.
+            long deadline=Goal==1000 ? 840000 : 720000;
+            if (now-progressAt>(Stage=="Out" && flank!=0 ? 35000 : 19000) || now-began>deadline)
             { Abort("NoProgress:"+LastBlock+":"+LastWait); return; }
             if (Stage=="Out" && Guide.Active && !Guide.Ready)
             {

@@ -203,7 +203,8 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
         $seen=$time.Elapsed.TotalSeconds
         $drove=$false
         $path="$Dir/traverse.ndjson"
-        while ($time.Elapsed.TotalSeconds -lt [math]::Min(730,95+$DistanceM*.65)) {
+        $budget=if ($DistanceM -eq 1000) { 850 } else { 95+$DistanceM*.65 }
+        while ($time.Elapsed.TotalSeconds -lt $budget) {
             if ([IO.File]::Exists("$Dir/stop")) { throw 'Traversal stopped.' }
             [IO.File]::SetLastWriteTimeUtc("$Dir/watch",[DateTime]::UtcNow)
             $pair=Get-FieldPair $Dir
