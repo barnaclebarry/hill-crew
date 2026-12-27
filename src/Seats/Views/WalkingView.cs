@@ -67,7 +67,7 @@ internal sealed class WalkingView
         }
         // A held drag carried across a menu, a blur or a mode switch needs a release.
         fresh = available && (fresh || !pointer.Pressed);
-        Heading = new(Yaw, FirstPerson, Grab && (FirstPerson || pointer.Right));
+        Heading = new(Yaw, FirstPerson, Grab && (FirstPerson || pointer.Right), Pitch);
     }
 
     public ViewPose Place(Vec eye, float seconds, Func<Vector3, Vector3, float, float> clearance)

@@ -335,6 +335,7 @@ internal static partial class Program
         Mod.OnDeinitializeMelon();
         Assert(Mod.HarmonyInstance.Removed == 1 && Mod.HarmonyInstance.Callback == null && GameObject.All.All(o => o.Dead),
             "quit and deinitialize are idempotent");
+        passes += HandTests.Run();
         Console.WriteLine($"PASS {passes} projected loader checks (offline)");
     }
 }
