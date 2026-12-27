@@ -61,6 +61,76 @@ function Receive-HillFile([string]$Url,[string]$OutFile) {
         else { throw 'Unexpected network address.' }
     [IO.File]::Copy($source,$OutFile)
 }
+function Test-HillSettingsUpdates {
+    # The public installer preserves existing settings verbatim. The runtime
+    # supplies new controls in memory. Pin the exact default file at 03d4b9b.
+    $stock = @'
+{
+  "Enabled": true,
+  "Multiplayer": true,
+  "ShowHints": true,
+  "Diagnostics": false,
+  "Help": "F9",
+  "Keys": {
+    "Exit": "Ctrl+E",
+    "Board": "Ctrl+J",
+    "ReturnHome": "Ctrl+Home",
+    "TakeHook": "Ctrl+G",
+    "CancelHook": "Ctrl+B",
+    "Clip": "Ctrl+C",
+    "Plant": "Ctrl+P",
+    "ReelIn": "[",
+    "PayOut": "]",
+    "Stop": "\\",
+    "Detach": "Ctrl+X"
+  }
+}
+'@
+    $stock = $stock.Replace("`r",'') + "`n"
+    Confirm-HillTest ((Get-HillHash ([Text.Encoding]::UTF8.GetBytes($stock))) -ceq
+        '393e4c4507a561183e100b84378fd7410257845fd5d7cdc922a85fb03ff15b45') 'exact stock 0.3.0 settings'
+    $legacy = $stock | ConvertFrom-Json
+    $legacy.ShowHints = $false
+    $legacy.Keys.Board = 'Ctrl+L'
+    $legacy.Keys.ReturnHome = 'Ctrl+End'
+    $layouts = [ordered]@{
+        Stock03=$stock
+        Custom03=($legacy | ConvertTo-Json -Depth 4 -Compress)
+        Custom04='{"Help":"F8","Controls":{"Use":"U","Menu":"M","Sprint":"RightShift","Jump":"RightAlt"}}'
+    }
+
+    # An empty test-only assembly supplies the 0.3.0 identity checked by the
+    # installer. No previous release binary is downloaded or run.
+    $prior = Join-Path $fixture 'HillCrew.dll'
+    $source = Join-Path $fixture 'Prior.cs'
+    [IO.File]::WriteAllText($source,'[assembly: System.Reflection.AssemblyVersion("0.3.0.0")] internal class Prior {}')
+    $compiler = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    & $compiler /nologo /target:library "/out:$prior" $source
+    Confirm-HillTest ($LASTEXITCODE -eq 0 -and (Get-HillAssembly $prior 'HillCrew').ToString(3) -ceq '0.3.0') 'prior plugin identity'
+    $backupDir = Join-Path $game 'UserData/HillCrew/Backups'
+    foreach ($case in $layouts.Keys) {
+        [IO.File]::Copy($prior,$plugin,$true)
+        [IO.File]::WriteAllText($config,$layouts[$case],[Text.UTF8Encoding]::new($false))
+        $before = @(Get-ChildItem -LiteralPath $backupDir -Filter '*.bak' | ForEach-Object Name)
+        $protected = @{}
+        foreach ($file in $config,$loader,$framework,$other,$otherConfig,$wheelSettings) {
+            $protected[$file] = @((Get-HillFileDigest $file),[IO.File]::GetLastWriteTimeUtc($file))
+        }
+        $count = $script:downloads
+        foreach ($attempt in 1,2) {
+            Install-HillCrew
+            Confirm-HillTest ($script:downloads -eq $count+$attempt -and
+                (Get-HillFileDigest $plugin) -ceq $build.pluginSHA256) "$case update $attempt gets only current package"
+            $saved = @(Get-ChildItem -LiteralPath $backupDir -Filter '*.bak' | Where-Object { $_.Name -notin $before })
+            Confirm-HillTest ($saved.Count -eq 1 -and (Get-HillFileDigest $saved[0].FullName) -ceq (Get-HillFileDigest $prior)) "$case recoverable 0.3.0 backup"
+            foreach ($file in $protected.Keys) {
+                Confirm-HillTest ((Get-HillFileDigest $file) -ceq $protected[$file][0] -and
+                    [IO.File]::GetLastWriteTimeUtc($file) -eq $protected[$file][1]) "$case preserves $([IO.Path]::GetFileName($file))"
+            }
+            if ($attempt -eq 1) { $protected[$plugin] = @((Get-HillFileDigest $plugin),[IO.File]::GetLastWriteTimeUtc($plugin)) }
+        }
+    }
+}
 function Test-HillFrameworkUpdate {
     $dllName = 'UserLibs/JoofOTHFramework.dll'
     $noticeName = 'UserLibs/JoofOTHFramework.NOTICE.txt'
@@ -180,7 +250,8 @@ try {
     $script:running = $false
     $other = Join-Path $game 'Mods/WheelTuning.dll'
     $otherConfig = Join-Path $game 'UserData/Friend.cfg'
-    foreach ($path in $other,$otherConfig) {
+    $wheelSettings = Join-Path $game 'UserData/WheelTuning.json'
+    foreach ($path in $other,$otherConfig,$wheelSettings) {
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
         [IO.File]::WriteAllText($path,'fixture only')
     }
@@ -192,6 +263,12 @@ try {
     Confirm-HillTest ($script:downloads -eq 3) 'fresh install downloads dependencies'
     Confirm-HillTest ((Get-FileHash -LiteralPath $plugin).Hash -eq $build.pluginSHA256) 'plugin digest'
     Confirm-HillTest (([IO.File]::ReadAllText($config) | ConvertFrom-Json).Multiplayer) 'fresh multiplayer settings'
+    if ([version]$build.version -ge [version]'0.4.0') {
+        $controls = ([IO.File]::ReadAllText($config) | ConvertFrom-Json).Controls
+        Confirm-HillTest ($controls.Use -ceq 'E' -and $controls.Menu -ceq 'Q' -and $controls.View -ceq 'B' -and
+            $controls.Sprint -ceq 'LeftShift' -and $controls.Jump -ceq 'Space' -and
+            $controls.Reel -ceq 'R' -and $controls.Pay -ceq 'T' -and $controls.Cancel -ceq 'X') 'fresh direct controls'
+    }
     Confirm-HillTest ((Get-HillAssembly $framework 'JoofOTHFramework').ToString(3) -eq '1.2.0') 'framework install'
     Confirm-HillTest ([IO.File]::Exists((Join-Path $game 'UserLibs/JoofOTHFramework.LICENSE.txt'))) 'framework license'
     Confirm-HillTest ((Get-HillAssembly $loader 'MelonLoader').ToString(3) -eq '0.7.3') 'loader install'
@@ -210,7 +287,8 @@ try {
     Confirm-HillTest ((Get-FileHash $plugin).Hash -eq $build.pluginSHA256) 'plugin updated'
     Test-HillFrameworkUpdate
     Confirm-HillTest ([IO.File]::ReadAllText($config) -ceq '{"ShowHints":false}') 'custom settings preserved'
-    foreach ($path in $other,$otherConfig) { Confirm-HillTest ([IO.File]::ReadAllText($path) -ceq 'fixture only') 'other mods untouched' }
+    Test-HillSettingsUpdates
+    foreach ($path in $other,$otherConfig,$wheelSettings) { Confirm-HillTest ([IO.File]::ReadAllText($path) -ceq 'fixture only') 'other mods untouched' }
     [IO.File]::WriteAllText($plugin,'unrecognized file')
     Confirm-HillRefusal { Install-HillCrew } 'Cannot verify HillCrew'
     Confirm-HillTest ([IO.File]::ReadAllText($plugin) -ceq 'unrecognized file') 'foreign binary preserved'
