@@ -13,6 +13,7 @@ function Test-CarryAction($Driver,$Stage,$Fault) {
     $route=@{driver=$Driver;walker=$rider;people=$ids;pids=@{Host=123;Guest=124};run='test';owner=$ids[$Driver]
         truck=10+$ids[$Driver];home=10+$ids[$rider];generation=7;socket=2
         origin=@{x=2;y=.8;z=3};end=@{x=10;y=1;z=5}}
+    $route.standing=$Fault -notin 'stump','wrong-tree'
     $want=if ($carrying) { $route.end } else { $route.origin }
     $sim=@{reads=0;aims=0;keys=@();ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}
     function Invoke-ViewAim($Run,$Role,$World) {
@@ -59,7 +60,7 @@ function Test-CarryAction($Driver,$Stage,$Fault) {
             @{style='Aimed';textured=$true;depth=1.1;truck=$v.offer.truck;generation=7;socket=2
                 objectId=0;kind=$v.offer.kind;type=$v.offer.type;world=$want.Clone()}
         )
-        if ($Fault -eq 'stump') { $v.offer.prompt='E   clip stump' }
+        if ($Fault -in 'stump','wrong-stump') { $v.offer.prompt='E   clip stump' }
         if ($sim.reads -eq 1) { $v.offer=$null }
         if ($sim.reads -eq 1 -and $Fault -eq 'unheld') { $v.hook.carrying=$false }
         if ($sim.reads -eq 2 -and $Fault -eq 'first') { $v.offer.truck=$route.home }
@@ -110,6 +111,12 @@ function Test-CarryAction($Driver,$Stage,$Fault) {
             return
         }
         if ($failure) { throw $failure }
+        if ($carrying) {
+            $point=if ($route.standing) { 'Standing' } else { 'Stump' }
+            if ($report.point -cne $point -or $report.handM -ne 0 -or (Get-RescueDistance $want $report.end) -ne 0) {
+                throw "Unproven physical endpoint for $case."
+            }
+        }
         $kind=if ($carrying) { 'Clip' } else { 'TakeHook' }
         if ($report.step -cne $Stage -or $report.kind -cne $kind -or $report.truck -ne $route.truck -or
             !$report.textured -or $report.generation -ne 7 -or $report.socket -ne 2 -or $report.aimError -ne .16 -or
@@ -119,13 +126,38 @@ function Test-CarryAction($Driver,$Stage,$Fault) {
     } elseif (!$failure -or $sim.keys.Count -or ($Fault -eq 'unheld' -and $sim.aims)) { throw "Unsafe input for $case." }
 }
 
+# Reduced cabin survey. The unobstructed stump is farther from the socket
+# than the tree. A raw linecast stops on the trunk's own terrain surface.
+$stump=@{standing=$false;clear=$true;inRange=$true;distance=7.59;moving=$false
+    end=@{x=7.58;y=.3;z=.24};ground=@{point=@{x=6.68;y=-.5;z=.21}}}
+$tree=@{standing=$true;clear=$false;inRange=$true;distance=6.17;moving=$false;hitGap=.14
+    contact=@{isTerrain=$true};end=@{x=5.02;y=.12;z=3.59};ground=@{point=@{x=4.29;y=-.62;z=3.06}}}
+$front=@{index=1;position=@{x=0;y=0;z=0};local=@{x=0;z=2};trees=@($stump,$tree)}
+$survey=@{Host=@{sockets=@($front);facing=@{z=1};truck=4;owner=3;range=10;treesLoaded=$true}}
+$pair=@{Host=@{me=3;current=4;cars=@(@{id=4;cable=@{generation=4;id=0;attached=$false}})};Guest=@{me=2}}
+$ordinary=New-RescuePlan $pair Host $survey -DirectUse
+$standing=New-RescuePlan $pair Host $survey -DirectUse -Standing
+if ($ordinary.standing -or !$standing.standing -or (Get-RescueDistance $ordinary.end $stump.end) -ne 0 -or
+    (Get-RescueDistance $standing.end $tree.end) -ne 0 -or (Get-FieldDistanceM $standing.approach $tree.end) -gt 1.3) {
+    throw 'Wrong surveyed cabin approach.'
+}
+foreach ($fault in @{inRange=$false},@{standing=$false},@{moving=$true},@{hitGap=1},@{contact=@{isTerrain=$false}}) {
+    $invalid=$tree.Clone()
+    foreach ($key in $fault.Keys) { $invalid[$key]=$fault[$key] }
+    $front.trees=@($stump,$invalid)
+    try { $null=New-RescuePlan $pair Host $survey -DirectUse -Standing }
+    catch { if ($_.Exception.Message -like 'No reachable winchable tree*') { continue }; throw }
+    throw 'Selected an invalid standing tree or substituted a stump.'
+}
+
 $checked=0
 foreach ($driver in 'Host','Guest') {
     foreach ($step in 'Pickup','Clip') {
         $cases=@('ok','release','stale','timestamp','aim','run','truck','generation','socket','type',
             'object','door','prompt','gone','picker','reach','first','camera',
             'ring-offscreen','ring-fallback','ring-double','ring-missing','ring-wrong','ring-world','ring-not-ready')
-        $cases+=if ($step -eq 'Pickup') { 'motion','duplicate','fallback' } else { 'nearby','preview','lost','unheld','stump' }
+        $cases+=if ($step -eq 'Pickup') { 'motion','duplicate','fallback' }
+                else { 'nearby','preview','lost','unheld','stump','wrong-tree','wrong-stump' }
         foreach ($case in $cases) { Test-CarryAction $driver $step $case; $checked++ }
     }
 }
