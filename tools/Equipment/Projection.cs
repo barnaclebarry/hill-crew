@@ -1,0 +1,167 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HillCrew.Hands;
+using HillCrew.Hooks;
+using HillCrew.Host;
+using HillCrew.V1;
+using UnityEngine;
+
+// Minimal signatures for the private projected runtime. Deliberately isolated
+// from the other suites. No copied assets, loader dependency or game process.
+namespace UnityEngine
+{
+    public readonly record struct Vector3(float x, float y, float z);
+    public readonly record struct Vector2(float x, float y);
+    public readonly record struct Quaternion(float x, float y, float z, float w);
+    public readonly record struct Color(float r, float g, float b, float a);
+    public enum TextureFormat { RGBA32 }
+    public enum FilterMode { Point }
+    public enum LineTextureMode { Tile }
+    public class Object
+    {
+        public static readonly HashSet<Object> Alive = new();
+        protected Object() => Alive.Add(this);
+        public static implicit operator bool(Object obj) => Alive.Contains(obj);
+        public static void Destroy(Object o)
+        {
+            if (o is GameObject owner)
+            {
+                foreach (var child in owner.transform.Children) Destroy(child);
+                foreach (var part in owner.Components) Destroy(part);
+            }
+            Alive.Remove(o);
+        }
+    }
+    public sealed class Texture2D : Object
+    {
+        public FilterMode filterMode;
+        public readonly Color[,] pixels;
+        public Texture2D(int w, int h, TextureFormat format, bool mip) => pixels = new Color[w, h];
+        public void SetPixel(int x, int y, Color c) => pixels[x, y] = c;
+        public void Apply(bool update, bool unreadable) { }
+    }
+    public sealed class Shader
+    {
+        public static Shader Find(string name) => new();
+        public bool isSupported => true;
+    }
+    public sealed class Material : Object
+    {
+        public Material(Shader shader) { }
+        public Texture2D mainTexture;
+        public Vector2 mainTextureScale;
+        public Color color;
+    }
+    public sealed class ProjectedArray<T>
+    {
+        public readonly T[] Values;
+        public ProjectedArray(T[] values) => Values = values;
+    }
+    public sealed class Mesh : Object
+    {
+        public ProjectedArray<Vector3> vertices { get; set; }
+        public ProjectedArray<Vector2> uv { get; set; }
+        public ProjectedArray<int> triangles { get; set; }
+        public void RecalculateNormals()
+        {
+            if (vertices.Values.Length != uv.Values.Length || triangles.Values.Length == 0)
+                throw new Exception("Incomplete upload");
+        }
+        public void RecalculateBounds() { }
+    }
+    public sealed class MeshFilter : Object { public Mesh sharedMesh; }
+    public sealed class MeshRenderer : Object { public Material sharedMaterial; }
+    public sealed class LineRenderer : Object
+    {
+        public bool enabled = true, useWorldSpace, generateLightingData;
+        public int positionCount, numCornerVertices, numCapVertices;
+        public float startWidth, endWidth;
+        public Material sharedMaterial;
+        public LineTextureMode textureMode;
+        public readonly Vector3[] Path = new Vector3[13];
+        public void SetPosition(int i, Vector3 v) => Path[i] = v;
+    }
+    public sealed class Transform
+    {
+        public GameObject owner;
+        public Vector3 position, localPosition;
+        public readonly List<GameObject> Children = new();
+        public void SetParent(Transform parent, bool keepWorld) => parent.Children.Add(owner);
+        public void SetPositionAndRotation(Vector3 v, Quaternion q) => position = v;
+    }
+    public sealed class GameObject : Object
+    {
+        public readonly string name;
+        public readonly Transform transform = new();
+        public readonly List<Object> Components = new();
+        public GameObject(string title) { name = title; transform.owner = this; }
+        public Object AddComponent(Type t)
+        {
+            var instance = (Object)Activator.CreateInstance(t);
+            Components.Add(instance);
+            return instance;
+        }
+        public void SetActive(bool value) { }
+    }
+}
+
+internal static class Projection
+{
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new Exception("Projected equipment: " + message);
+    }
+
+    public static void Main()
+    {
+        int checks = HandTests.Run();
+        Require(UnityEngine.Object.Alive.Count == 0, "replay leaked a Unity object");
+        static T[] All<T>() => UnityEngine.Object.Alive.OfType<T>().ToArray();
+        static Vector3 Key(string name) => All<GameObject>().Single(o => o.name == "HillCrew " + name)
+            .transform.localPosition;
+        using var bus = new CrewBus(new Frame(2, 7, false, 1000, .02f),
+            (area, text) => throw new Exception(area + " " + text));
+        using var equipment = new Equipment(bus);
+        bus.Register(equipment);
+        var renderer = new HookRenderer(bus);
+        var truck = new Truck(4, 1);
+        var pose = new Pose(7, default, 0, 0, true);
+        var hint = new HookLine(new Hand(7, new(1, 1, 1)), new(truck, 1, new(0, .3f, 0), 14), default, HookProblem.NoAnchor);
+        var grip = new Vec(.22f, 1.328f, .45f);
+        void Wait(int frames)
+        {
+            for (int n = 0; n < frames; n++)
+            {
+                bus.Advance(bus.Current with { NowMs = bus.Current.NowMs + 20 });
+                var p = equipment.Prepare(pose, true, 0, false);
+                equipment.Display(7, grip, System.Numerics.Quaternion.Identity, p.ThumbPad, p.IndexPad);
+            }
+        }
+        Wait(1);
+        renderer.Show(hint);
+        var line = All<LineRenderer>().Single();
+        Require(line.generateLightingData && line.Path[0].y == .3f &&
+            MathF.Abs(line.Path[12].z - (grip.Z - .102f)) < .0001f, "braided line pins");
+        Require(All<MeshRenderer>().Length == 1, "one hook");
+        bus.Emit(new Decision(new Request(2, 7, 3, new Intent(ActionKind.Clip, truck)), true, ""));
+        bus.Emit(new WinchReadback(truck, 8, true, 3, 0, false, false));
+        renderer.Hide(7);
+        pose = pose with { Carrying = false };
+        Wait(20);
+        Require(!line.enabled && All<LineRenderer>().Length == 0 && All<MeshRenderer>().Length == 5, "handoff");
+        bus.Emit(new Intent(ActionKind.ReelIn, truck, Cable: 8));
+        Wait(10);
+        Require(Key("In").z == .004f && Key("Out").z == 0, "IN");
+        bus.Emit(new Intent(ActionKind.PayOut, truck, Cable: 8));
+        Wait(12);
+        Require(Key("Out").z == .004f && Key("In").z == 0, "OUT");
+        bus.Emit(new Intent(ActionKind.Detach, truck, Cable: 8));
+        Wait(6);
+        Require(Key("Trigger").z == -.004f && Key("Out").z == 0, "detach");
+        renderer.Clear();
+        bus.Emit(new Reset(3, "travel"));
+        Require(UnityEngine.Object.Alive.Count == 0, "reset leaked a Unity object");
+        Console.WriteLine($"PASS {checks} equipment checks at 30, 60 and 120 fps and projected mesh lifecycle");
+    }
+}

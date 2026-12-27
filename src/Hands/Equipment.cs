@@ -144,7 +144,7 @@ public sealed partial class Equipment : IDisposable
             a.Cable = 0;
             a.Release = a.Rejected = 0;
             if (i.Kind == ActionKind.TakeHook) return;
-            a.Pending = Now + 2900;
+            a.Pending = Now + 4000; // Same confirmation window as HookModule.
             if (cables.TryGetValue(i.Truck, out var read) && Now - read.Seen < 250)
             {
                 a.Cable = read.Value.Cable;
@@ -226,6 +226,13 @@ public sealed partial class Equipment : IDisposable
         grip = default;
         rotation = Quaternion.Identity;
         return false;
+    }
+
+    internal void ReleaseHook(int player)
+    {
+        if (!actors.TryGetValue(player, out var a) || !a.Carrying) return;
+        a.Carrying = false;
+        Hide(player);
     }
 
     private void Lost(Truck truck)

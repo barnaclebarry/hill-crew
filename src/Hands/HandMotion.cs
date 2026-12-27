@@ -17,6 +17,7 @@ internal static class HandSpace
 {
     internal const float Stroke = .004f;
     internal static readonly Vector3 Grip = new(.040f, -.013f, .008f);
+    internal static readonly Vector3 Swivel = new(0, -.013f, -.102f);
     internal static Vector3 Point(Vec p) => new(p.X, p.Y, p.Z);
     internal static Vec Game(Vector3 v) => new(v.X, v.Y, v.Z);
     internal static Vector3 Thumb(Direction button, float travel) =>
@@ -68,12 +69,12 @@ internal sealed class HandMotion
         float shorten = Math.Clamp(-angle / 70f, 0, 1);
         float pace = Math.Clamp(actor.SpeedMps / 4, 0, 1);
         float sway = (.002f + pace * .006f) * MathF.Sin((now % 10000) * MathF.PI * .0028f);
-        Vector3 arm = new(.163f + sway, -.149f + sway * .7f, .420f);
+        Vector3 arm = new(.146f + sway, -.118f + sway * .7f, .368f);
         var center = eyes + Vector3.Transform(arm * (1 - shorten * .28f), look);
         var rotation = look * Quaternion.CreateFromYawPitchRoll(.33f, .29f, -.108f - 1.6f * sway);
         Vec Pad(Vector3 deck) => HandSpace.Game(center + Vector3.Transform(deck, rotation));
         Vec? display = actor.Carrying && eye ? HandSpace.Game(eyes + Vector3.Transform(
-            new Vector3(.204f + sway, -.189f + sway, .468f) * (1 - shorten * .29f), look)) : null;
+            new Vector3(.186f + sway, -.169f + sway, .468f) * (1 - shorten * .29f), look)) : null;
         var phase = actor.Carrying ? Gesture.Hook : raise == 0 ? Gesture.Idle : !remote ? Gesture.Stowing :
             raise < 1 ? Gesture.Drawing : press == 1 || trigger == 1 ? Gesture.Held :
             press > 0 || trigger > 0 ? (contact || release ? Gesture.Pressing : Gesture.Returning) :

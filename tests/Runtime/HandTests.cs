@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using HillCrew.Hands;
+using HillCrew.Hooks;
 using HillCrew.Host;
 using HillCrew.V1;
 
@@ -8,7 +10,7 @@ internal static class HandTests
 {
     public static int Run()
     {
-        int checks = 0;
+        int checks = Geometry();
         foreach (int fps in new[] { 30, 60, 120 })
         {
             void Check(bool ok, string message)
@@ -24,6 +26,7 @@ internal static class HandTests
             using var equipment = new Equipment(bus);
             using var watch = bus.On<Intent>(_ => ++intents);
             using var motors = bus.On<DriveWinch>(_ => ++drives);
+            Drape(fps, Check);
             HandPose Step(int ms = 1, bool paused = false, float pitch = 0, int player = 7)
             {
                 HandPose value = default;
@@ -71,6 +74,8 @@ internal static class HandTests
             Check(press.InTravel == 1 && press.OutTravel == 0 && press.Phase == Gesture.Held &&
                 Gap(press, press.ThumbPad, HandSpace.Thumb(Direction.In, 1)) < .00001f,
                 "remapped IN with physical contact");
+            Check(Gap(press, press.ThumbPad, HandSpace.Thumb(Direction.In, 0) +
+                  RecoveryKit.Stroke(GearPart.In, press)) < .00001f, "thumb follows actual IN mesh");
             Check(press.Lamp == Panel.Ready && press.Motor == Direction.Neutral, "no invented motor movement");
             bus.Emit(line with { LengthM = 3.5f });
             Check(Step().Lamp == Panel.In, "measured reel-in");
@@ -84,6 +89,8 @@ internal static class HandTests
             var reverse = Step(210);
             Check(reverse.OutTravel == 1 && Gap(reverse, reverse.ThumbPad, HandSpace.Thumb(Direction.Out, 1))
                 < .00001f, "remapped OUT contact");
+            Check(Gap(reverse, reverse.ThumbPad, HandSpace.Thumb(Direction.Out, 0) +
+                  RecoveryKit.Stroke(GearPart.Out, reverse)) < .00001f, "thumb follows actual OUT mesh");
             bus.Emit(line);
             Check(Step().Lamp == Panel.Out, "measured pay-out");
             Decide(ActionKind.PayOut, false);
@@ -99,6 +106,8 @@ internal static class HandTests
             var release = Step(100);
             Check(release.Lamp == Panel.Release && release.ReleaseTravel == 1 &&
                 Gap(release, release.IndexPad, HandSpace.Index(1)) < .00001f, "index follows quick detach");
+            Check(Gap(release, release.IndexPad, HandSpace.Index(0) +
+                  RecoveryKit.Stroke(GearPart.Trigger, release)) < .00001f, "index follows actual rear mesh");
             Check(Step(400).Raised == 0, "remote stowed");
             Check(intents == 4 && drives == 0, "animation never emits an intent or motor command");
 
@@ -125,5 +134,63 @@ internal static class HandTests
             Check(Step(480).Raised == 0, "travel drops every contact");
         }
         return checks;
+    }
+
+    private static int Geometry()
+    {
+        int checks = 0, count = 0;
+        var palette = new HashSet<uint>();
+        foreach (var part in Enum.GetValues<GearPart>())
+        {
+            var mesh = RecoveryKit.Create(part);
+            var v = mesh.Vertices;
+            var t = mesh.Triangles;
+            if (t.Count == 0 || t.Count % 3 != 0 || v.Count != mesh.Tints.Count)
+                throw new Exception($"Bad geometry buffers for {part}");
+            count += v.Count;
+            for (int i = 0; i < t.Count; i += 3)
+            {
+                Vector3 a = v[t[i]], b = v[t[i + 1]], c = v[t[i + 2]];
+                var n = Vector3.Cross(b - a, c - a);
+                if (!float.IsFinite(n.LengthSquared()) || n.LengthSquared() < 1e-24f ||
+                    MathF.Max(a.Length(), MathF.Max(b.Length(), c.Length())) > .2f)
+                    throw new Exception($"Invalid triangle {i / 3} on {part}");
+                int j = t[i];
+                uint color = mesh.Tints[j];
+                if (color != mesh.Tints[t[i + 1]] || color != mesh.Tints[t[i + 2]])
+                    throw new Exception($"Atlas UV bleed on {part}");
+                palette.Add(color);
+            }
+            ++checks;
+        }
+        if (count > 20000 || palette.Count is > 256 or < 12)
+            throw new Exception("Equipment exceeds shared palette or mesh budget");
+        return checks + 1;
+    }
+
+    private static void Drape(int fps, Action<bool, string> check)
+    {
+        var source = new HookSocket(new Truck(7, 3), 1, new(0, .55f, 0), 18);
+        var hand = new Hand(8, new(4, 1.2f, 0));
+        var hint = new HookLine(hand, source, default, HookProblem.NoAnchor);
+        var eye = new Vec(3.95f, 1.16f, .07f);
+        var points = new Vec[CableDrape.Count];
+        var drape = new CableDrape();
+        int probes = 0;
+        float? Floor(Vec p) { ++probes; return p.X > 1.6f && p.X < 2.4f ? .70f : null; }
+        drape.Update(hint, eye, 0, points, Floor);
+        check(points[0] == source.World && points[^1] == eye && hint.Hand == hand, "true pin and independent display end");
+        check(points[6].Y > .70f && drape.Supported > 0 && drape.Sag > .05f, "slack settles on a shelf");
+        drape.Update(hint, eye, 0, points, Floor);
+        check(probes == CableDrape.Count - 2, "repeat preview reuses samples within a frame");
+        var moved = eye with { Z = 1.07f };
+        drape.Update(hint, moved, 1000 / fps, points, Floor);
+        check(points[^1] == moved && points[6].Z < moved.Z / 2 - .05f, "middle has inertia while pins follow");
+        for (int frame = 2; frame <= fps; ++frame)
+            drape.Update(hint, moved, frame * 1000 / fps, points, Floor);
+        check(MathF.Abs(points[6].Z - moved.Z / 2) < .005f, "motion damps at rest");
+        check(probes < 220, "stationary support queries are amortized");
+        drape.Update(hint, new(18, .55f, 0), 1100, points, null);
+        check(drape.Sag < .001f && points[6] == new Vec(9, .55f, 0), "no slack beyond native range");
     }
 }
