@@ -414,14 +414,15 @@ internal sealed class FieldProof : IDisposable
         foreach (var car in s.cars)
         {
             if (!walkers.TryGetHuman(car.owner, out var human) || human.Pieces.Length == 0) continue;
-            var hip = human.Pieces[0].Center;
+            var hip = human.Pelvis.World;
             var person = new Person { owner = car.owner, seated = human.Seated, carrying = human.Carrying,
                 x = hip.X, y = hip.Y, z = hip.Z };
             s.people.Add(person);
             if (Live.Get(Live.Get(Live.Get(walkers, "port"), "view"), "models") is not System.Collections.IDictionary models ||
-                Live.Get(models[car.owner], "Transforms") is not object[] pieces || pieces.Length == 0 ||
+                Live.Get(models[car.owner], "Bones") is not object[] pieces || pieces.Length != 55 ||
+                Live.Get(models[car.owner], "Skins") is not object[] skins || skins.Length != 4 ||
                 pieces[0] is not Transform piece || piece == null || !piece.gameObject.activeInHierarchy) continue;
-            var render = Live.Component(piece, typeof(Renderer)) as Renderer;
+            var render = skins[1] as Renderer;
             if (render == null || !render.enabled) continue;
             person.mesh = true;
             person.visible = render.isVisible;

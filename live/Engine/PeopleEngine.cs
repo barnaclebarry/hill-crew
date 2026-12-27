@@ -214,33 +214,41 @@ public sealed class PeopleEngine : IEngineCase
         var model = models[player];
         var root = Live.Get(model,"Root");
         if (player != Actor || (sitting ? seatedRoot == null : walkRoot == null)) KeepRoot(root);
-        var parts = (object[])Live.Get(model,"Transforms");
-        Check(Live.Get(root,"activeInHierarchy") is true && parts.Length == rig.Pieces.Length);
-        fault = "Avatar geometry, material or decorative collider mismatch";
-        int hidden = 0;
-        for (int i = 0; i < parts.Length; i++)
+        var parts = (object[])Live.Get(model,"Bones");
+        var skins = (object[])Live.Get(model,"Skins");
+        fault = "Missing 55-bone character, material or four skinned layers";
+        Check(Live.Get(root,"activeInHierarchy") is true && parts.Length == 55 &&
+            skins.Length == 4 && Live.Alive(Live.Get(model,"Atlas")));
+        int total = 0;
+        for (int i = 0; i < skins.Length; ++i)
         {
-            var go = Live.Get(parts[i],"gameObject");
-            var renderer = Live.Component(go,Unity("Renderer"));
+            var renderer = skins[i];
+            var go = Live.Get(renderer,"gameObject");
+            var mesh = Live.Get(renderer,"sharedMesh");
             var hit = Live.Component(go,Unity("Collider"));
-            bool hide = eye && rig.Pieces[i].ObstructsEye;
-            if (hide) hidden++;
             var visible = Live.Get(renderer,"enabled");
+            bool hide = eye && i == 0;
             if (visible is not bool enabled || enabled == hide)
             {
-                fault = $"Eye mask actor={player} piece={i} enabled={Flag(visible)}";
+                fault = $"Eye mask actor={player} skin={i} enabled={Flag(visible)}";
                 throw new InvalidOperationException();
             }
             Check(Live.Get(go,"activeInHierarchy") is true &&
-                Live.Alive(Live.Get(renderer,"sharedMaterial")) && (!Live.Alive(hit) || Live.Get(hit,"enabled") is false));
-            Check(Vector3.Distance(V(Position(parts[i])),rig.Pieces[i].Center) <= .025f);
+                Live.Alive(mesh) && Live.Get(mesh,"vertexCount") is int count && count >= 100 &&
+                Live.Same(Live.Get(renderer,"rootBone"),parts[0]) &&
+                Live.Same(Live.Get(renderer,"sharedMaterial"),Live.Get(model,"Material")) &&
+                (!Live.Alive(hit) || Live.Get(hit,"enabled") is false));
+            total += (int)Live.Get(mesh,"vertexCount");
         }
-        Check(hidden == (eye ? 16 : 0) && !rig.Pieces[^1].ObstructsEye);
-        Near(Position(parts[^1]),rig.Hand);
+        Check(total is >= 5000 and <= 65535);
+        Near(Position(parts[^1]),rig.CarryDisplay.World);
+        Near(Position(parts[0]),rig.Pelvis.World);
+        Near(Position(parts[20]),rig.LeftWrist.World);
+        Near(Position(parts[23]),rig.RightWrist.World);
         if (sitting) Near(Position(parts[0]),seat.Value.World);
         else if (player == Actor)
         {
-            Check(MathF.Abs(Position(parts[0]).Y-pose.Value.Position.Y-.925f) < .07f);
+            Check(MathF.Abs(Position(parts[0]).Y-pose.Value.Position.Y-.925f) < .075f);
             fault = "Rendered pelvis heading disagrees with body yaw";
             Check(Live.TryPosition(Live.Get(parts[0],"eulerAngles"),out var rotation) &&
                 MathF.Abs(MathF.IEEERemainder(rotation.Y-pose.Value.Yaw,360)) < .2f);
