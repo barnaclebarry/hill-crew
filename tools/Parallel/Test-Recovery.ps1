@@ -32,6 +32,15 @@ $sample=@{
     }
 }
 $cases=0
+foreach ($visibility in 'Visible','OutsideFrame','NotVisible') {
+    $v=$sample|ConvertTo-Json -Depth 7|ConvertFrom-Json
+    $v.traverse.farPeer=$visibility
+    $v.traverse.peerVisible=$visibility -ceq 'Visible'
+    $v.traverse.farGapM=.10
+    $v.traverse.farFloorGapM=if ($v.traverse.peerVisible) { .28 } else { -.28 }
+    $null=Get-CrewTraversalProof $v $revision $hash Host 65
+    $cases++
+}
 foreach ($driver in 'Host','Guest') {
     $walker=if ($driver -ceq 'Host') { 'Guest' } else { 'Host' }
     $sample.tow.driver=$sample.traverse.driver=$driver
@@ -57,6 +66,13 @@ foreach ($driver in 'Host','Guest') {
         )
         if ($kind -ceq 'Hand') { $tow+={ $v.hands.hook=0 } }
         $travel=@(
+            { $v.traverse.farPeer='UNRUN' },{ $v.traverse.farPeer=$null },
+            { $v.traverse.peerVisible='true' },{ $v.traverse.peerVisible=$false },
+            { $v.traverse.farGapM=.101 },{ $v.traverse.farGapM=-.001 },
+            { $v.traverse.farGapM=$null },{ $v.traverse.farGapM=[double]::NaN },
+            { $v.traverse.farFloorGapM=.281 },{ $v.traverse.farFloorGapM=-.281 },
+            { $v.traverse.farFloorGapM=$null },{ $v.traverse.farFloorGapM='0' },
+            { $v.traverse.farFloorGapM=[double]::NaN },{ $v.traverse.farFloorGapM=$false },
             { $v.traverse.milestones=@(50,59) },{ $v.traverse.stationary='UNRUN' },
             { $v.traverse.reachedM=59.9 },{ $v.traverse.walker=$driver },
             { $v.traverse.returnReason='Unexpected Driving' },{ $v.traverse.driveAwayM=0 },

@@ -1,8 +1,8 @@
 #Requires -Version 7.2
 # Same-build reporting for signed-in 0.5 routes. These readers can also be
 # used on saved reports. They never drive a player or credit a different DLL.
-function Test-CrewMeasure($Value) {
-    return $Value -is [ValueType] -and $Value -isnot [bool] -and [double]::IsFinite($Value) -and $Value -ge 0
+function Test-CrewMeasure($Value,[switch]$Signed) {
+    return $Value -is [ValueType] -and $Value -isnot [bool] -and [double]::IsFinite($Value) -and ($Signed -or $Value -ge 0)
 }
 
 function Get-CrewTowProof($Field,$Revision,$FixtureHash,[ValidateSet('Host','Guest')]$Driver,[bool]$Hand) {
@@ -89,8 +89,16 @@ function Get-CrewTraversalProof($Field,$Revision,$FixtureHash,[ValidateSet('Host
     Assert-CrewPair $Field $Revision $FixtureHash
     $r=$Field.traverse
     $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
-    foreach ($k in 'reachedM','furthestM','homewardM','maxPeerGapM','checks','driveAwayM') {
+    foreach ($k in 'reachedM','furthestM','homewardM','maxPeerGapM','checks','driveAwayM','farGapM') {
         if (!(Test-CrewMeasure $r.$k)) { throw "Invalid walking sample $k." }
+    }
+    # Match the settled pair in Add-TraverseSample. The floor offset is signed.
+    # A replicated walker may be outside the observing player's camera.
+    if ($r.farGapM -gt .10 -or !(Test-CrewMeasure $r.farFloorGapM -Signed) -or
+        [math]::Abs([double]$r.farFloorGapM) -gt .28 -or $r.peerVisible -isnot [bool] -or
+        $r.farPeer -isnot [string] -or $r.farPeer -cnotin 'Visible','OutsideFrame','NotVisible' -or
+        ($r.farPeer -ceq 'Visible' -and !$r.peerVisible)) {
+        throw 'Missing or inconsistent peer and floor observations at the far stop.'
     }
     if ($r.status -cne 'PASS' -or $r.driver -cne $Driver -or $r.walker -cne $walker -or
         $r.targetM -ne $DistanceM -or $r.reachedM -lt $DistanceM -or $r.furthestM -lt $r.reachedM -or

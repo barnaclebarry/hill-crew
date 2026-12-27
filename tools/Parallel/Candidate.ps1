@@ -139,6 +139,9 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
         $take=$r.directUse.pickup
         $clip=$r.directUse.clip
         foreach ($a in $take,$clip) {
+            if ($a.textured -isnot [bool] -or !$a.textured) {
+                throw 'Missing a painted circle at pickup or clip.'
+            }
             foreach ($value in $a.owner,$a.truck,$a.generation,$a.socket,$a.objectId,$a.firstTick,$a.lastTick,$a.aimError) {
                 if ($value -isnot [ValueType] -or $value -is [bool] -or ![double]::IsFinite($value) -or $value -lt 0) {
                     throw 'Missing or invalid aimed carry sample.'

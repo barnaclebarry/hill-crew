@@ -50,7 +50,7 @@ function New-CrewRecovery([string]$Driver,[string]$Kind,[switch]$DirectUse) {
     } elseif ($DirectUse) {
         $owner = if ($Driver -eq 'Host') { 1 } else { 2 }
         $label = if ($Driver -eq 'Host') { "P$owner" } else { "Truck $($r.truck)" }
-        $hook = @{truck=$r.truck; socket=$r.socket; owner=$owner; generation=2; objectId=0; aimError=.2}
+        $hook = @{truck=$r.truck; socket=$r.socket; owner=$owner; generation=2; objectId=0; aimError=.2; textured=$true}
         $pickup = "$($r.operator).view." + ('a' * 32)
         $clip = "$($r.operator).view." + ('b' * 32)
         $r.directUse = @{
@@ -342,6 +342,16 @@ Assert-CrewDigest ($rows.'TowE-Host'.status -eq 'RECORDED' -and $rows.'TowE-Host
     $rows.'TowQ-Host'.status -eq 'UNVERIFIED') 'tow assignment isolated'
 Assert-CrewDigest ($rows.'Traverse-Host'.status -eq 'RECORDED' -and $rows.'Traverse-Host'.checks -eq 302 -and
     $rows.'Climb-Host'.checkpoint -ceq 'climb-crest') 'walk and climb progress'
+$unpainted = New-CrewRecovery Host Drive -DirectUse
+$unpainted.rescue.directUse.clip.textured=$false
+Write-CrewFieldFixture Drive-Host $unpainted
+$walk.traverse.farFloorGapM=$null
+Write-CrewFieldFixture Traverse-Host $walk
+$rows=(Read-CrewFixture).routes
+Assert-CrewDigest ($rows.'Drive-Host'.status -eq 'UNVERIFIED' -and
+    $rows.'Drive-Host'.reason -eq 'invalid-evidence') 'missing clip circle'
+Assert-CrewDigest ($rows.'Traverse-Host'.status -eq 'UNVERIFIED' -and
+    $rows.'Traverse-Host'.reason -eq 'invalid-evidence') 'missing floor measurement at the far stop'
 $partial = '2' * 32
 $work = Join-Path $candidates $partial
 [void][IO.Directory]::CreateDirectory($work)

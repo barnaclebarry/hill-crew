@@ -236,14 +236,20 @@ $aimed.hands=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=
         reeling=11;payingOut=6;stalled=0;peakSagM=.218;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
 $aimed.rescue.directUse=@{
     pickup=@{step='Pickup';owner=1;kind='TakeHook';type='None';prompt='E   take P1 hook 1';truck=7;socket=1
-        generation=2; objectId=0; firstTick=71; lastTick=74; aimError=.35
+        generation=2; objectId=0; firstTick=71; lastTick=74; aimError=.35; textured=$true
         picture=('Guest.view.'+('a'*32)+'.png'); trace=('Guest.view.'+('a'*32)+'.ndjson')}
     clip=@{step='Clip';owner=1;kind='Clip';type='Tree';prompt='E   clip tree'; point='Standing'; handM=.981;truck=7;socket=1
-        generation=2; objectId=0; firstTick=120; lastTick=128; aimError=.02
+        generation=2; objectId=0; firstTick=120; lastTick=128; aimError=.02; textured=$true
         picture=('Guest.view.'+('b'*32)+'.png'); trace=('Guest.view.'+('b'*32)+'.ndjson')}
 }
 Assert-CrewRescueResult $aimed $revision $hash Host Drive -DirectUse
 $badUses=@(
+    { $p.textured=$false }
+    { $c.textured=$false }
+    { $p.textured=1 }
+    { $c.textured='true' }
+    { $p.Remove('textured') }
+    { $c.Remove('textured') }
     { $c.point='Stump' }
     { $c.handM=1.501 }
     { $c.handM=[double]::NaN }
