@@ -20,7 +20,7 @@ foreach ($name in 'Candidate.ps1','Controls.ps1','Read-Field.ps1') {
 $reader = Join-Path $scripts 'Read-Field.ps1'
 $revision = 'a' * 40
 $hash = 'b' * 64
-$equipment=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;stowed=18
+$equipment=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;squeezes=1;stowed=18
         reeling=11;payingOut=6;stalled=0;peakSagM=.218;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
 $pair = @{
     status='PASS'; revision=$revision; plugin=$hash; seconds=83; area='R1A1_Valley'

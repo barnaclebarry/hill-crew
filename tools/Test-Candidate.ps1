@@ -9,7 +9,9 @@ with both driving assignments, one disposable session at a time.
 both walkers operating their own winch at an equipped portable anchor.
 -RunRecovery adds both driving assignments for carried E and ranged Q towing
 and a marked round trip with the second truck moving while the walker waits.
-Set -DistanceM to 65, 250 or 1000 for both sides of the operator radius.
+The default traversal combines one 65 m walk with the remote cutoff test.
+Other distances get a separate 65 m cutoff trip. A single additional session
+compares real uphill traversal and a driven truck on the surveyed route.
 .EXAMPLE
 ./tools/Test-Candidate.ps1 -RunLab -Json
 #>
@@ -148,13 +150,16 @@ try {
                 if ((Get-CandidateRevision) -cne $revision) { throw $phase }
                 $own=$trial -ceq 'Picker'
                 $log=Join-Path $dir "$name.log"
-                try { & "$root/live/Local/Start.ps1" -Controls -Driver $driver -Trial $trial -Own:$own -Portable:$own *> $log }
+                $standing=$RunRecovery -and !$own -and $driver -eq 'Host'
+                try { & "$root/live/Local/Start.ps1" -Controls -Driver $driver -Trial $trial -Own:$own -Portable:$own -Standing:$standing *> $log }
                 catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
                 $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
                 if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
                 $phase="$name incomplete control, camera, motion or winch evidence"
                 $field=$rows[0] | ConvertFrom-Json
                 $outcomes[$name]=Get-CrewControlProof $field $revision $hash $driver $trial
+                if ($standing -and $field.controls.winch.point -cne 'Standing') { throw 'No independent standing tree.' }
+                $outcomes[$name].point=$field.controls.winch.point
             }
         }
         $result | Add-Member -NotePropertyName controls -NotePropertyValue $outcomes
@@ -188,22 +193,35 @@ try {
                 if ($until -eq 'Drive') { $matrix[$name].rideM=$field.rescue.passengerDrive.rideM }
                 if ($directUse) {
                     $e=$field.rescue.directUse
+                    $matrix[$name].point=if ($e.clip.prompt -cmatch 'stump$') { 'Stump' } else { 'Standing' }
                     $matrix[$name].maxAimErrorDeg=[math]::Round([math]::Max([double]$e.pickup.aimError,[double]$e.clip.aimError),3)
                 }
             }
+        }
+        if ($RunControls -and $RunRecovery -and
+            'Stump' -notin @($matrix['Drive-Host'].point,$matrix['Drive-Guest'].point)) {
+            throw 'Missing a physical E clip to a native stump.'
         }
         $result | Add-Member -NotePropertyName rescues -NotePropertyValue $matrix
         $result.stockCable='PASS'
     }
     if ($RunRecovery) {
         $measures=[ordered]@{}
-        foreach ($route in 'TowQ','TowE','Traverse') {
+        $routes=@('TowQ','TowE','Traverse','Climb')
+        if ($DistanceM -ne 65) { $routes+='Cutoff' }
+        foreach ($route in $routes) {
             foreach ($driver in 'Host','Guest') {
+                if (($route -eq 'Climb' -and $driver -ne 'Host') -or
+                    ($route -eq 'Cutoff' -and $driver -ne 'Guest')) { continue }
+                $motor=$route -eq 'Cutoff' -or ($route -eq 'Traverse' -and $driver -eq 'Guest' -and $DistanceM -eq 65)
+                $targetM=if ($route -in 'Cutoff','Climb') { 65 } else { $DistanceM }
                 $name="$route-$driver"
                 $phase="$name changed checkout or failed the signed-in check"
                 $log=Join-Path $dir "$name.log"
                 if ((Get-CandidateRevision) -cne $revision) { throw $phase }
-                $argsForRun=if ($route -eq 'Traverse') { @{Traverse=$true; DistanceM=$DistanceM} }
+                $argsForRun=if ($route -in 'Traverse','Climb','Cutoff') {
+                    @{Traverse=$true; DistanceM=$targetM; MotorRange=$motor; Climb=$route -eq 'Climb'}
+                }
                     else { @{Tow=$true; Hand=$route -eq 'TowE'} }
                 try { & "$root/live/Local/Start.ps1" -Driver $driver @argsForRun *> $log }
                 catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
@@ -211,8 +229,10 @@ try {
                 if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
                 $phase="$name incomplete recovery evidence"
                 $field=$rows[0] | ConvertFrom-Json
-                $measures[$name]=if ($route -eq 'Traverse') {
-                    Get-CrewTraversalProof $field $revision $hash $driver $DistanceM
+                $measures[$name]=if ($route -eq 'Climb') {
+                    Get-CrewClimbProof $field $revision $hash $driver $targetM
+                } elseif ($route -in 'Traverse','Cutoff') {
+                    Get-CrewTraversalProof $field $revision $hash $driver $targetM -MotorRange:$motor
                 } else { Get-CrewTowProof $field $revision $hash $driver ($route -eq 'TowE') }
             }
         }

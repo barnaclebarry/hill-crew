@@ -39,8 +39,43 @@ function Get-CrewTowProof($Field,$Revision,$FixtureHash,[ValidateSet('Host','Gue
         peak=[math]::Round($t.peers.Host.peak,1); released=[math]::Min($t.peers.Host.released,$t.peers.Guest.released)}
 }
 
+function Get-CrewClimbProof($Field,$Revision,$FixtureHash,[ValidateSet('Host','Guest')]$Driver,[int]$RadiusM) {
+    Set-StrictMode -Version Latest
+    Assert-CrewPair $Field $Revision $FixtureHash
+    $r=$Field.traverse
+    $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
+    foreach ($k in 'slopeDeg','riseM','truckTravelM','stuckSeconds','rejectedRiseM') {
+        if (!(Test-CrewMeasure $r.$k)) { throw "Invalid climbing sample $k." }
+    }
+    if ($r.status -cne 'PASS' -or $r.driver -cne $Driver -or $r.walker -cne $walker -or
+        $r.targetM -ne $RadiusM -or $r.trial -cne 'Climb' -or $r.kind -cnotin 'Bank','Ledge' -or
+        $r.accepted -cne 'PASS' -or $r.rejected -cne 'PASS' -or $r.rejectedRiseM -lt 1.1 -or
+        $r.riseM -lt .30 -or $r.returned -cne 'PASS' -or $r.truckClimb -cne 'BLOCKED' -or
+        $r.truckTravelM -lt 3 -or $r.stuckSeconds -lt 2) {
+        throw 'Missing matched ascent and descent, high obstacle refusal or in-game truck stall.'
+    }
+    return $r
+}
+
+function Assert-CrewMotorBoundary($Drive,$Walker) {
+    Set-StrictMode -Version Latest
+    foreach ($k in 'truck','cable','lastInsideM','firstOutsideM','neutralBeforeReleaseMs','heldInsideMs','outsidePaySamples') {
+        if (!(Test-CrewMeasure $Drive.$k)) { throw "Invalid motor sample $k." }
+    }
+    if ($Drive.status -cne 'PASS' -or $Drive.release -cne 'PASS' -or $Drive.operator -cne $Walker -or $Drive.truck -le 0 -or $Drive.cable -le 0 -or
+        $Drive.lastInsideM -gt 60 -or $Drive.lastInsideM -lt 58.8 -or $Drive.firstOutsideM -lt 60 -or
+        $Drive.firstOutsideM -gt 61.2 -or $Drive.neutralBeforeReleaseMs -le 0 -or
+        $Drive.heldInsideMs -lt 180 -or $Drive.outsidePaySamples -lt 3) { throw 'Missing 60 m motor cutoff or rearm.' }
+    foreach ($p in $Drive.owner,$Drive.peer) {
+        foreach ($key in 'slackM','outboundM','freshM','neutralSamples') {
+            if (!(Test-CrewMeasure $p.$key) -or $p.$key -lt .015) { throw 'Missing motor travel.' }
+        }
+        if ($p.neutralSamples -lt 10) { throw 'Missing sustained stop across motor range.' }
+    }
+}
+
 function Get-CrewTraversalProof($Field,$Revision,$FixtureHash,[ValidateSet('Host','Guest')]$Driver,
-        [ValidateSet(50,65,250,1000)][int]$DistanceM) {
+        [ValidateSet(50,65,250,1000)][int]$DistanceM,[switch]$MotorRange) {
     Set-StrictMode -Version Latest
     Assert-CrewPair $Field $Revision $FixtureHash
     $r=$Field.traverse
@@ -54,10 +89,15 @@ function Get-CrewTraversalProof($Field,$Revision,$FixtureHash,[ValidateSet('Host
         $r.stationary -cne 'PASS' -or $r.returnReason -cne 'Ctrl+Home after arrival') {
         throw 'Missing supported walk, stationary hold or manual return.'
     }
+    if ($MotorRange) {
+        if ($DistanceM -ne 65) { throw 'Expected a supervised 65 m motor exercise.' }
+        Assert-CrewMotorBoundary $r.motorBoundary $walker
+    }
     foreach ($mark in 50,59,61,250,1000) {
         if ($mark -le $DistanceM -and $mark -notin $r.milestones) { throw "Missing ground at $mark m." }
     }
     return [ordered]@{reachedM=$r.reachedM; homewardM=$r.homewardM; driveAwayM=$r.driveAwayM
         maxPeerGapM=$r.maxPeerGapM; checks=$r.checks; peerVisible=$r.peerVisible; milestones=$r.milestones
+        farPeer=$r.farPeer; farGapM=$r.farGapM; farFloorGapM=$r.farFloorGapM
         returnReason=$r.returnReason; motorBoundary=$r.motorBoundary; scramble=$r.scramble; mantle=$r.mantle}
 }

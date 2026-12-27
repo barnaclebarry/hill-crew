@@ -10,7 +10,7 @@ $sample=@{
     status='PASS'; revision=$revision; plugin=$hash; loopback=$true; crew=$true; input=$true
     area='R1A1_Valley'; dynamicBodies=2; savesAndMods='unchanged'; cloudCacheChanges=0
     screenSettingsRestored=0; screenSettingsVerified=$true
-    hands=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;stowed=18
+    hands=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;squeezes=1;stowed=18
         reeling=11;payingOut=6;stalled=0;peakSagM=.218;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
     tow=@{
         status='PASS'; route='Hand'; driver='Host'; operator='Guest'
@@ -25,6 +25,7 @@ $sample=@{
     # synthesized independently, including the missing-drive failure below.
     traverse=@{
         status='PASS'; driver='Host'; walker='Guest'; targetM=65; furthestM=65.41; reachedM=65.41
+        farGapM=.002;farFloorGapM=0;farPeer='Visible'
         homewardM=63.18; maxPeerGapM=1.25; checks=290; driveAwayM=2.6; peerVisible=$true
         milestones=@(50,59,61); stationary='PASS'; returnReason='Ctrl+Home after arrival'
         motorBoundary='UNRUN'; scramble='UNRUN'; mantle='UNRUN'
@@ -44,7 +45,7 @@ foreach ($driver in 'Host','Guest') {
         )
         $tow=@(
             { $v.hands.reeling=0 },{ $v.hands.payingOut=0 },{ $v.hands.pressedIn=4 },
-            { $v.hands.stowed=0 },{ $v.hands.release=0 },{ $v.hands.maxPinMm=[double]::NaN },
+            { $v.hands.squeezes=0 },{ $v.hands.squeezes=2 },{ $v.hands.stowed=0 },{ $v.hands.release=0 },{ $v.hands.maxPinMm=[double]::NaN },
             { $v.hands.samples=$true },{ $v.hands.maxRigMm=7 },{ $v.hands.neutral=0 },
             { $v.tow.route='Baseline' },{ $v.tow.driver=$walker },{ $v.tow.operator=$driver },
             { $v.tow.destination=$v.tow.source },{ $v.tow.sourceSocket=0 },{ $v.tow.destinationSocket=0 },
@@ -77,6 +78,38 @@ foreach ($driver in 'Host','Guest') {
             }
             $cases++
         }
+    }
+}
+$leg=@{slackM=.42;outboundM=.34;freshM=.22;neutralSamples=32}
+$motor=@{status='PASS';release='PASS';operator='Host';truck=12;cable=23;lastInsideM=59.82;firstOutsideM=60.31
+    neutralBeforeReleaseMs=488;heldInsideMs=372;outsidePaySamples=7;owner=$leg;peer=$leg}
+$climb=@{status='PASS';trial='Climb';driver='Host';walker='Guest';targetM=65;kind='Bank';slopeDeg=46
+    riseM=1.6;accepted='PASS';rejected='PASS';rejectedRiseM=1.24;returned='PASS';truckTravelM=18
+    truckClimb='BLOCKED';stuckSeconds=2.1}
+foreach ($route in 'cutoff','climb') {
+    if ($route -eq 'cutoff') {
+        $sample.traverse.motorBoundary=$motor
+        $faults=@({$r.status='UNRUN'},{$r.release='UNRUN'},{$r.operator='Guest'},{$r.heldInsideMs=0},{$r.outsidePaySamples=2},
+            {$r.neutralBeforeReleaseMs=-10},{$r.lastInsideM=58},{$r.firstOutsideM=59},
+            {$r.owner.outboundM=0},{$r.peer.neutralSamples=2},{$r.owner.freshM=[double]::NaN})
+    } else {
+        $sample.traverse=$climb
+        $faults=@({$r.truckClimb='CRESTED'},{$r.accepted='UNRUN'},{$r.walker='Host'},{$r.riseM=.1},
+            {$r.rejected='UNRUN'},{$r.returned='UNRUN'},{$r.stuckSeconds=.5},{$r.truckTravelM=0},
+            {$r.rejectedRiseM=.9},{$r.slopeDeg=[double]::NaN})
+    }
+    $json=$sample|ConvertTo-Json -Depth 8 -Compress
+    foreach ($n in -1..($faults.Count-1)) {
+        $v=$json|ConvertFrom-Json
+        $r=if ($route -eq 'cutoff') { $v.traverse.motorBoundary } else { $v.traverse }
+        if ($n -ge 0) { & $faults[$n] }
+        $failure=$null
+        try {
+            if ($route -eq 'cutoff') { $null=Get-CrewTraversalProof $v $revision $hash Guest 65 -MotorRange }
+            else { $null=Get-CrewClimbProof $v $revision $hash Host 65 }
+        } catch { $failure=$_.Exception.Message }
+        if (($n -lt 0) -eq [bool]$failure) { throw "Unexpected $route result $n $failure" }
+        $cases++
     }
 }
 "PASS $cases paired recovery report checks."

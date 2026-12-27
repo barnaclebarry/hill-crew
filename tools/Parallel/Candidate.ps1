@@ -26,7 +26,7 @@ function Assert-CrewPair($Field,$Revision,$FixtureHash) {
 # native cable while those same buttons were held. No credit for a UI hint.
 function Assert-CrewEquipment($Hands,[bool]$PhysicalHook) {
     Set-StrictMode -Version Latest
-    foreach ($key in 'samples','hook','drawing','neutral','pressedIn','pressedOut','release','stowed',
+    foreach ($key in 'samples','hook','drawing','neutral','pressedIn','pressedOut','release','squeezes','stowed',
             'reeling','payingOut','stalled') {
         $n=$Hands.$key
         if (($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0 -or $n -gt $Hands.samples) {
@@ -39,7 +39,7 @@ function Assert-CrewEquipment($Hands,[bool]$PhysicalHook) {
             throw "Invalid equipment measure for $key."
         }
     }
-    if (($PhysicalHook -and !$Hands.hook) -or !$Hands.neutral -or !$Hands.release -or !$Hands.stowed -or
+    if (($PhysicalHook -and !$Hands.hook) -or !$Hands.neutral -or !$Hands.release -or $Hands.squeezes -ne $Hands.release -or !$Hands.stowed -or
         !$Hands.reeling -or !$Hands.payingOut -or $Hands.reeling -gt $Hands.pressedIn -or
         $Hands.payingOut -gt $Hands.pressedOut -or $Hands.peakSagM -gt 1.2 -or $Hands.maxRigMm -gt 5 -or
         $Hands.maxContactMm -gt 5 -or $Hands.maxPinMm -gt 5) {

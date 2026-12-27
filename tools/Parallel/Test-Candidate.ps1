@@ -232,7 +232,7 @@ foreach ($until in 'Drive','Anchor') {
 # Reuse the same loaded-pull evidence. An aimed carry also needs two ordered
 # observations of the exact physical hook and tree on the walking client.
 $aimed=$valid | ConvertTo-Json -Depth 7 | ConvertFrom-Json -AsHashtable
-$aimed.hands=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;stowed=18
+$aimed.hands=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;squeezes=1;stowed=18
         reeling=11;payingOut=6;stalled=0;peakSagM=.218;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
 $aimed.rescue.directUse=@{
     pickup=@{step='Pickup';owner=1;kind='TakeHook';type='None';prompt='E   take P1 hook 1';truck=7;socket=1
