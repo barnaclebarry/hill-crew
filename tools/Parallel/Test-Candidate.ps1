@@ -110,12 +110,16 @@ foreach ($case in $mutations) {
 }
 $fieldData=@{
     status='PASS'; revision=$revision; plugin=$hash; loopback=$true; area='R1A1_Valley'
-    dynamicBodies=2; crew=$true; input=$true; savesAndMods='unchanged'; cloudCacheChanges=0; screenSettingsRestored=8
+    dynamicBodies=2; crew=$true; input=$true; savesAndMods='unchanged'; cloudCacheChanges=0; screenSettingsRestored=8; screenSettingsVerified=$true
     route=@{ status='PASS'; area='R1A1_Valley'; dynamicBodies=2; directBoarding=$true; passengerCannotDrive=$true
         hookPickupCancel=$true; returnHome=$true; online='UNRUN'; loadedWinch='UNRUN'; walkM=1.5; maxGapM=0.01
         rideM=@{Host=4.8;Guest=4.8};guestDriveM=@{Host=3;Guest=3} }
 }
 Assert-CrewFieldResult $fieldData $revision $hash
+$untouched=$fieldData.Clone()
+$untouched.screenSettingsRestored=0
+Assert-CrewFieldResult $untouched $revision $hash
+Assert-CrewFieldResult ($untouched | ConvertTo-Json -Depth 6 | ConvertFrom-Json) $revision $hash
 $badRuns=@(
     { $field.Remove('route') }
     { $field.status='CONNECTED' }
@@ -126,7 +130,12 @@ $badRuns=@(
     { $field.crew=$false }
     { $field.savesAndMods='changed' }
     { $field.cloudCacheChanges=1 }
-    { $field.screenSettingsRestored=0 }
+    { $field.screenSettingsRestored=-1 }
+    { $field.screenSettingsRestored='1' }
+    { $field.screenSettingsRestored=$true }
+    { $field.screenSettingsRestored=0; $field.Remove('screenSettingsVerified') }
+    { $field.screenSettingsVerified=$false }
+    { $field.screenSettingsVerified='true' }
     { $field.route.area='Other' }
     { $field.route.rideM.Guest=0 }
     { $field.route.guestDriveM.Host=0 }

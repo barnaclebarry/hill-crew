@@ -23,7 +23,7 @@ $hash = 'b' * 64
 $pair = @{
     status='PASS'; revision=$revision; plugin=$hash; seconds=83; area='R1A1_Valley'
     loopback=$true; dynamicBodies=2; crew=$true; input=$true; savesAndMods='unchanged'
-    cloudCacheChanges=0; screenSettingsRestored=8
+    cloudCacheChanges=0; screenSettingsRestored=0; screenSettingsVerified=$true
 }
 $field = $pair + @{route=@{
     status='PASS'; area='R1A1_Valley'; dynamicBodies=2; directBoarding=$true; passengerCannotDrive=$true

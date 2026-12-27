@@ -216,6 +216,7 @@ try {
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges
                 $result.screenSettingsRestored=$after.resolutionRestored
+                $result.screenSettingsVerified=$after.screenSettingsVerified
                 $result.seconds=[int]$started.Elapsed.TotalSeconds
                 $summary=$result | ConvertTo-Json -Depth 12 -Compress
                 [IO.File]::WriteAllText("$run/verdict.json",$summary)

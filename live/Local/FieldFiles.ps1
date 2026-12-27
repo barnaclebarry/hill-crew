@@ -25,7 +25,14 @@ function Restore-FieldScreen([string]$Directory) {
             $restored++
         }
     }
-    return $restored
+    # A windowed launch can leave every value unchanged. Count writes for
+    # diagnostics and independently re-read the complete settings snapshot.
+    $after=Get-FieldScreen
+    $same=$before.Count -gt 0 -and $before.Count -eq $after.Count
+    foreach ($key in $before.Keys) {
+        if (!$after.Contains($key) -or $before[$key] -ne $after[$key]) { $same=$false }
+    }
+    return @{writes=$restored; verified=$same}
 }
 function Get-FreeFieldPort {
     # The trip setup releases its reservation before Fusion starts. Keep the
@@ -127,10 +134,12 @@ function Complete-FieldTrip([string]$Directory) {
     $screen=Restore-FieldScreen $Directory
     $status=& "$PSScriptRoot/../Native/Run.ps1" -Action Status -Run $run -Profile 5 | ConvertFrom-Json
     $status.PSObject.Properties.Remove('run')
-    $status|Add-Member -NotePropertyName resolutionRestored -NotePropertyValue $screen
+    $status|Add-Member -NotePropertyName resolutionRestored -NotePropertyValue $screen.writes
+    $status|Add-Member -NotePropertyName screenSettingsVerified -NotePropertyValue $screen.verified
     $status | ConvertTo-Json -Compress | Set-Content -LiteralPath "$Directory/after.json"
     if ($status.modChanges -or $status.configChanges -or $status.metadataChanged -or $status.originalProfileFilesChanged -or $status.newProfileFiles -or $status.disposableChanges) {
         throw 'Save or mod difference after this trial. Inspect the private backup before another run.'
     }
+    if (!$screen.verified) { throw 'Display settings differ after cleanup. Check the private screen snapshot before another run.' }
     return $status
 }

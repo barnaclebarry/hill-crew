@@ -60,6 +60,34 @@ function Assert-FieldFailure([string]$Message, [scriptblock]$Run) {
 }
 
 try {
+    # Exercise display restoration in memory, including a no-op and a write
+    # that silently fails. The fixture never reads or writes the registry.
+    & {
+        function Assert-LabClosed {}
+        function Get-FieldScreen { return $display.Clone() }
+        function Set-ItemProperty($LiteralPath,$Name,$Type,$Value) {
+            if ($acceptWrite) { $display[$Name]=$Value }
+        }
+        function Remove-ItemProperty($LiteralPath,$Name) { $display.Remove($Name) }
+        $key='Screenmanager Resolution Width_h182942802'
+        $display=@{$key=1250}
+        $display | ConvertTo-Json | Set-Content -LiteralPath "$dir/screen.json"
+        $acceptWrite=$true
+        $result=Restore-FieldScreen $dir
+        if (!$result.verified -or $result.writes -ne 0) { throw 'Unchanged window rejected.' }
+        $display[$key]=960
+        $display['Screenmanager Resolution Window Width_h2524650974']=960
+        $result=Restore-FieldScreen $dir
+        if (!$result.verified -or $result.writes -ne 2) { throw 'Window cleanup failed.' }
+        $display[$key]=960
+        $acceptWrite=$false
+        $result=Restore-FieldScreen $dir
+        if ($result.verified -or $result.writes -ne 1) { throw 'Ineffective write accepted.' }
+        $display=@{}
+        if ((Restore-FieldScreen $dir).verified) { throw 'Missing setting accepted.' }
+        $display=@{$key=1250; 'UnitySelectMonitor_h17969598'=1}
+        if ((Restore-FieldScreen $dir).verified) { throw 'Unexpected monitor change accepted.' }
+    }
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     Save-FieldView (New-FieldView $true 0) $earlier.BeforeHostPath
     Save-FieldView (New-FieldView $false 0) $earlier.BeforeGuestPath
@@ -137,7 +165,7 @@ try {
     if ((& $compare @pair -Recorded | ConvertFrom-Json).status -cne 'RECORDED') { throw 'Old samples earned live credit.' }
     'PASS synthetic field comparisons, both driving roles, stale data, bad authority and missing handshake.'
 } finally {
-    foreach ($path in $pair.Values + $earlier.Values) {
+    foreach ($path in $pair.Values + $earlier.Values + @("$dir/screen.json")) {
         if ([IO.File]::Exists($path)) { Remove-Item -LiteralPath $path }
     }
     [IO.Directory]::Delete($dir)

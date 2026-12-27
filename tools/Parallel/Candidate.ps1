@@ -13,7 +13,10 @@ function Assert-CrewPair($Field,$Revision,$FixtureHash) {
     Set-StrictMode -Version Latest
     if ($Field.status -cne 'PASS' -or $Field.revision -cne $Revision -or $Field.plugin -ine $FixtureHash -or
         $Field.area -cne 'R1A1_Valley' -or $Field.dynamicBodies -ne 2 -or $Field.savesAndMods -cne 'unchanged' -or
-        $Field.cloudCacheChanges -ne 0 -or $Field.screenSettingsRestored -lt 1) { throw 'Field run or cleanup mismatch.' }
+        $Field.cloudCacheChanges -ne 0 -or
+        ($Field.screenSettingsRestored -isnot [int] -and $Field.screenSettingsRestored -isnot [long]) -or
+        $Field.screenSettingsRestored -lt 0 -or $Field.screenSettingsVerified -isnot [bool] -or
+        !$Field.screenSettingsVerified) { throw 'Field run or cleanup mismatch.' }
     foreach ($flag in $Field.loopback,$Field.crew,$Field.input) {
         if ($flag -isnot [bool] -or !$flag) { throw 'Missing field connection.' }
     }
