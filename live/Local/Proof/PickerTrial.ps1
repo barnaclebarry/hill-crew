@@ -257,18 +257,31 @@ function Read-PickerActions([string]$Dir,$Plan,[string]$Role,$Start,$Finish) {
 function Assert-PickerActions($Events,$Plan,[string]$Role,[switch]$Carried) {
     $decisions=@($Events | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'Clip' })
     $issued=@($Events | Where-Object action -CEQ 'AttachToAnchorPoint')
-    $decision=$decisions[0].data
     $portable=$Plan.anchor -gt 0
     if ($Carried) {
         $takes=@($Events | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'TakeHook' })
+        # Check for both decisions before comparing their sequence numbers.
+        if (!$portable -or !$Plan.directUse) { throw "E pickup on $Role failed the direct portable route check." }
+        if (!$takes.Count) { throw "E pickup on $Role has no take decision." }
+        if ($takes.Count -gt 1) { throw "E pickup on $Role has duplicate take decisions." }
+        if (!$decisions.Count) { throw "E pickup on $Role has no clip decision." }
+        if ($decisions.Count -gt 1) { throw "E pickup on $Role has duplicate clip decisions." }
         $take=$takes[0].data
-        if (!$portable -or !$Plan.directUse -or $takes.Count -ne 1 -or $take.Accepted -ne $true -or
-            $take.Sequence -le 0 -or $take.Sequence -ge $decision.Sequence -or $take.Ref -ne 0 -or
-            $take.Sender -ne $Plan.people[$Plan.walker] -or $take.truck -ne $Plan.truck -or
-            $take.generation -ne $Plan.generation -or $take.socket -ne $Plan.socket -or
-            $take.kind -cne 'None' -or $take.ObjectId -ne 0 -or !(Test-RescuePoint $take.end) -or
-            (Get-RescueDistance $take.end $Plan.origin) -gt .2) { throw 'Missing matching E pickup.' }
+        if ($take.Accepted -ne $true) { throw "E pickup on $Role was not accepted." }
+        if ($take.Sequence -le 0 -or $take.Sequence -ge $decisions[0].data.Sequence) {
+            throw "E pickup on $Role must precede the clip."
+        }
+        if ($take.Ref -ne 0) { throw "E pickup on $Role has a manual selection reference." }
+        if ($take.Sender -ne $Plan.people[$Plan.walker]) { throw "E pickup on $Role has the wrong walker." }
+        if ($take.truck -ne $Plan.truck -or $take.generation -ne $Plan.generation) {
+            throw "E pickup on $Role has the wrong source truck or generation."
+        }
+        if ($take.socket -ne $Plan.socket) { throw "E pickup on $Role has the wrong socket." }
+        if ($take.kind -cne 'None' -or $take.ObjectId -ne 0) { throw "E pickup on $Role has a destination." }
+        if (!(Test-RescuePoint $take.end)) { throw "E pickup on $Role has no valid endpoint." }
+        if ((Get-RescueDistance $take.end $Plan.origin) -gt .2) { throw "E pickup on $Role missed the source point." }
     }
+    $decision=$decisions[0].data
     $kind=if ($portable) { 'Portable' } else { 'Tree' }
     if ($decisions.Count -ne 1 -or $decision.Accepted -ne $true -or $decision.Sender -ne $Plan.people[$Plan.walker] -or
         $decision.Sequence -le 0 -or $decision.Ref -ne [int](!$Carried) -or $decision.Cable -ne 0 -or

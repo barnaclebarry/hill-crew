@@ -292,6 +292,42 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place,[swit
         }
         Write-PickerFixture $Vehicle AttachToAnchorPoint $native
         Assert-Picker ((Complete-CarryAnchor $folder $plan $first) -eq 8) 'same E decision and charge on release'
+        # The reader must keep both decisions in the same millisecond and
+        # ignore an identical pickup just beyond the observation window.
+        Write-PickerFixture $Vehicle decision $take 1
+        $captured=@(Read-PickerActions $folder $plan $Vehicle $first $sim.pair)
+        $later=@{}
+        $later[$Vehicle]=@{atMs=$sim.ms+1}
+        $withRepeat=@(Read-PickerActions $folder $plan $Vehicle $first $later)
+        $serialized=$plan | ConvertTo-Json -Depth 12 -Compress
+        $restored=$serialized | ConvertFrom-Json -AsHashtable -Depth 12
+        Assert-Picker ((Assert-PickerActions $captured $restored $Vehicle -Carried) -eq 8) 'round-tripped carried plan'
+        $checks=[ordered]@{
+            'failed the direct portable route check.'={ $changed.directUse=$false }
+            'has no take decision.'={ $records=@($targetClip) }
+            'has duplicate take decisions.'={ $records=$withRepeat }
+            'has no clip decision.'={ $records=@($source) }
+            'has duplicate clip decisions.'={ $records+=@($targetClip) }
+            'was not accepted.'={ $source.data.Accepted=$false }
+            'must precede the clip.'={ $source.data.Sequence=8 }
+            'has a manual selection reference.'={ $source.data.Ref=1 }
+            'has the wrong walker.'={ $source.data.Sender++ }
+            'has the wrong source truck or generation.'={ $source.data.generation++ }
+            'has the wrong socket.'={ $source.data.socket++ }
+            'has a destination.'={ $source.data.ObjectId=42 }
+            'has no valid endpoint.'={ $source.data.end=$null }
+            'missed the source point.'={ $source.data.end.x+=.25 }
+        }
+        foreach ($why in $checks.Keys) {
+            $changed=$serialized | ConvertFrom-Json -AsHashtable -Depth 12
+            $records=@($captured | ConvertTo-Json -Depth 12 -Compress | ConvertFrom-Json -AsHashtable -Depth 12)
+            $source=$records | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'TakeHook' }
+            $targetClip=$records | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'Clip' }
+            . $checks[$why]
+            $problem=''
+            try { $null=Assert-PickerActions $records $changed $Vehicle -Carried } catch { $problem=$_.Exception.Message }
+            Assert-Picker ($problem -ceq "E pickup on $Vehicle $why") 'specific pickup failure without private data'
+        }
         foreach ($change in @('spent','replaced','manual','extra')) {
             switch ($change) {
                 spent { $sim.pair[$Operator].tools.charges++ }
