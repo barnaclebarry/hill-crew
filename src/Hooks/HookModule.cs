@@ -313,6 +313,7 @@ public sealed partial class HookModule : IModule
         foreach (var subscription in subscriptions) subscription.Dispose();
         subscriptions.Clear();
         Clear();
+        portable?.Reset();
         native = null;
         port = null;
         portable = null;

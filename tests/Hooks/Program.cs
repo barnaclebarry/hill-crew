@@ -27,6 +27,7 @@ internal static partial class Program
         Cancellation();
         LostUpdates();
         Placement();
+        PlacementKey();
         TestRuntime();
         StockTreeTargets();
         Picker();

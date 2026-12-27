@@ -108,10 +108,13 @@ public sealed class NativePortablePort : IPortablePort
         }
     }
 
-    public PortableView Observe(Truck home)
+    public PortableView Observe(Truck home) => Observe(home, out _);
+
+    internal PortableView Observe(Truck home, out object? screen)
     {
         var top = Top();
         var state = Live.Project(top, anchor);
+        screen = state;
         if (state != null)
         {
             var winch = Live.Get(state, "VehicleWinchSystem");

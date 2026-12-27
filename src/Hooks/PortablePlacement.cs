@@ -11,6 +11,7 @@ internal sealed class PortablePlacement
     private const int ObservationMs = 4000;
     private readonly ICrew crew;
     private readonly IPortablePort port;
+    private readonly PlacementUse use;
     private Truck home;
     private bool held, disabled;
     private long openingUntil;
@@ -21,10 +22,28 @@ internal sealed class PortablePlacement
     {
         this.crew = crew;
         this.port = port;
+        use = new PlacementUse(crew);
     }
 
     public PortableView? Preview { get; private set; }
     public bool Active => openingUntil != 0 || Preview.HasValue;
+
+    internal void UseKey(string? field) => use.Bind(field);
+
+    // Re-read the exact visible native state and the operator's charge. A true
+    // return only means the game's placement validator received the input.
+    internal bool Confirm()
+    {
+        if (port is not NativePortablePort native || Preview is not
+            { Screen: PortableScreen.Anchor, ItemId: uint item, Cursor: Vec } preview ||
+            observation is not { } prior || prior.Item != item || !Read(item, out var stock) ||
+            stock.Available <= 0 || stock.Equipped <= 0 || stock != prior.Before) return false;
+        try
+        {
+            return native.Observe(home, out var screen) == preview && use.Submit(screen);
+        }
+        catch (Exception error) { use.Unavailable(error); return false; }
+    }
 
     public void Actor(CrewState actor)
     {
@@ -42,6 +61,7 @@ internal sealed class PortablePlacement
 
     private void Clear()
     {
+        use.Stop();
         Preview = null;
         observation = null;
         openingUntil = 0;
@@ -86,7 +106,9 @@ internal sealed class PortablePlacement
         {
             if (Active)
             {
-                var view = port.Observe(home);
+                object? screen = null;
+                var view = port is NativePortablePort native ? native.Observe(home, out screen) : port.Observe(home);
+                use.Observe(view.ItemId is > 0 ? screen : null);
                 if (view.Screen is PortableScreen.Tools or PortableScreen.Anchor or PortableScreen.OtherPlacement)
                 {
                     openingUntil = 0;
