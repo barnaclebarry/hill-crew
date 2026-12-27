@@ -270,6 +270,7 @@ internal static class ViewTrial
     internal static void Tick(string request, bool allowed)
     {
         WatchPicker(request, allowed);
+        HandsTrial.Capture(request, allowed ? Session : null);
         if (allowed) CharacterTrial.Capture(request, Session);
         if (allowed && current == null) WatchRings(request);
         if (current != null) { current.Update(allowed); return; }

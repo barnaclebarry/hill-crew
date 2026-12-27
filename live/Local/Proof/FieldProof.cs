@@ -133,6 +133,7 @@ internal sealed class FieldProof : IDisposable
         public object offer { get; set; }
         public object motion { get; set; }
         public object character { get; set; }
+        public object hands { get; set; }
         public object traversal { get; set; }
         public object picker { get; set; }
         public object rings { get; set; }
@@ -410,6 +411,7 @@ internal sealed class FieldProof : IDisposable
             if (state.Mode == Mode.Walking)
             {
                 s.motion = MotionTrial.Sample(player, active);
+                s.hands = HandsTrial.Sample(active, state.Player);
                 s.traversal = TraverseTrial.Sample(player, active);
             }
         }
