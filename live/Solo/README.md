@@ -10,6 +10,8 @@ Keep the game focused, with no keys held and the truck parked on clear ground. T
 
 ## Route and evidence
 
+The replay uses explicit action chords so a nearby door and a hook socket cannot compete for the same press. It leaves camera control with the supervisor. Each walking step converts the route's world heading into right and forward axes using the current first-person or follow view. An unavailable or invalid heading stops the step with `abort-axes`.
+
 - **Ctrl+E** requests a checked exit. After the walker settles, the recipe can approach a nearby free socket if the path is clear.
 - **Ctrl+G** takes the hook and **Ctrl+B** cancels it when pickup is available. The recipe returns to the door after a socket approach. `-RequireHook` makes both observations mandatory for the supervisor's verdict.
 - The fixture supplies walking axes one step at a time, walks about 2.1 m outward and returns. Production ground and clearance checks stay active. **Ctrl+J** requests the original driver seat.
@@ -25,7 +27,7 @@ Inspect `solo-state.txt` for the waiting guard, `depart-result.txt` for `release
 
 ## Synthetic checks
 
-Run from the repository root without launching the game. The tests use temporary files, a substitute operator and managed runtime doubles.
+Run from the repository root without launching the game. The tests use temporary files, a substitute operator and managed runtime doubles. The Solo tests require normal boarding and both hook observations with the camera still and while turning in both views. They also check that revocation and an invalid heading end the replay and restore the original input provider.
 
 ```powershell
 pwsh -NoProfile -File ./live/Native/Test.ps1

@@ -8,6 +8,7 @@ using HillCrew.Lab;
 using HillCrew.Host;
 using HillCrew.Foot;
 using HillCrew.Hooks;
+using HillCrew.Seats;
 using HillCrew.V1;
 using Il2Cpp;
 using Il2CppFusion;
@@ -219,7 +220,8 @@ internal static class Program
         Test(recipe.Phase==Step.Outward && recipe.Axes==default,"blocked path skipped");
     }
 
-    private static void Trial(string dir,bool interrupt)
+    private enum Route { Normal, Turning, Revoked, MissingView, InvalidView }
+    private static void Trial(string dir,Route route)
     {
         var arm=New(dir,out string folder);
         var trial=new SoloTest();
@@ -301,6 +303,20 @@ internal static class Program
         Test(Status()=="ready" && actions.Count==0,"reacquire after transitions");
         var walker=session.Host.Module<WalkerModule>();
         object original=Live.Get(walker,"input");
+        // Supply the same heading update as a moving mouse after the projection's
+        // fixed camera has sampled input and before the walker consumes its lease.
+        int turns=0;
+        using var views=session.Host.Bus.On<ViewInput>(_=>
+        {
+            if (!ReferenceEquals(Live.Get(walker,"input"),trial)) return;
+            if (route==Route.Turning)
+            {
+                bool eye=turns<24;
+                session.Host.Bus.Emit(new LocalView((turns++*17)%360-180,eye,eye));
+            }
+            if (route==Route.InvalidView)
+                session.Host.Bus.Emit(new LocalView(float.NaN,true,true));
+        });
         RequestAfterReady(folder,"solo.txt");
         string result=Path.Combine(folder,"solo-result.txt");
         bool lease=false;
@@ -315,29 +331,36 @@ internal static class Program
             {
                 lease=true;
                 Test(Live.Get(session,"self") is CrewState { Mode:Mode.Walking },"lease is on-foot only");
-                if (interrupt) { File.WriteAllText(Path.Combine(folder,"solo.txt"),"off"); Frame(); break; }
+                if (route==Route.Revoked) { File.WriteAllText(Path.Combine(folder,"solo.txt"),"off"); Frame(); break; }
+                if (route==Route.MissingView)
+                {
+                    Test(trial.ReadAxes()==default,"no step before a new heading arrives");
+                    break;
+                }
             }
         }
         Test(File.Exists(result),"terminal result");
         string outcome=File.ReadAllText(result).Trim();
-        Console.WriteLine($"Synthetic outcome {outcome}. Actions {string.Join(',',actions)}. Checks {string.Join(',',evidence)}");
+        Console.WriteLine($"Synthetic {route} outcome {outcome}. Actions {string.Join(',',actions)}. Checks {string.Join(',',evidence)}");
         Test(lease && ReferenceEquals(original,Live.Get(walker,"input")),"input restored");
         Test(!Keyboard.current.leftCtrlKey.isPressed && InputControlExtensions.Presses==InputControlExtensions.Releases,
             "all scripted keys released");
         Test(actions.All(a=>a is ActionKind.Exit or ActionKind.Board or ActionKind.ReturnHome or
             ActionKind.TakeHook or ActionKind.CancelHook),"strict action list");
-        if (interrupt)
+        if (route is Route.Revoked or Route.MissingView or Route.InvalidView)
         {
-            Test(outcome.StartsWith("abort-") && !actions.Contains(ActionKind.Board),"no actions after revocation");
+            Test(outcome=="abort-axes" && !actions.Contains(ActionKind.Board) &&
+                !actions.Contains(ActionKind.ReturnHome),"unsafe lease stops without boarding or recovery");
         }
         else
         {
             Test(outcome=="complete" && actions[0]==ActionKind.Exit && actions[^1]==ActionKind.Board,"home by normal boarding");
+            if (route==Route.Turning) Test(turns>24,"eye and orbit both changed during motion");
+            Test(actions.SequenceEqual(new[]{ActionKind.Exit,ActionKind.TakeHook,ActionKind.CancelHook,ActionKind.Board}),
+                "free socket route has one pickup, one cancellation and no recovery");
             foreach (var key in new[]{"people-exit","people-walk","people-return","people-avatar-hand"})
                 Test(evidence.Contains(key),"passive " + key);
-            if (actions.Contains(ActionKind.TakeHook))
-                Test(actions.Contains(ActionKind.CancelHook) && evidence.Contains("rig-pickup") &&
-                    evidence.Contains("rig-cancel"),"matching pickup and cancel");
+            Test(evidence.Contains("rig-pickup") && evidence.Contains("rig-cancel"),"matching pickup and cancel");
         }
         trial.OnDeinitializeMelon();
     }
@@ -349,8 +372,11 @@ internal static class Program
             typeof(PeopleCheck).Assembly==typeof(GameSession).Assembly &&
             typeof(Rigging).Assembly==typeof(GameSession).Assembly,"use the runtime assembly's live checks");
         Policy(Path.Combine(dir,"policy"));
-        Trial(Path.Combine(dir,"complete"),false);
-        Trial(Path.Combine(dir,"interrupt"),true);
+        Trial(Path.Combine(dir,"complete"),Route.Normal);
+        Trial(Path.Combine(dir,"turning"),Route.Turning);
+        Trial(Path.Combine(dir,"interrupt"),Route.Revoked);
+        Trial(Path.Combine(dir,"missing-view"),Route.MissingView);
+        Trial(Path.Combine(dir,"bad-view"),Route.InvalidView);
         Console.WriteLine($"PASS {count} offline SoloTest assertions");
     }
 }
