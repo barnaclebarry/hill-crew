@@ -126,7 +126,7 @@ function Invoke-FieldFocus([string]$Dir) {
         }
         Write-Host "$role controls verified."
     }
-    return @{status='PASS';switchOrder='Guest,Host';pausedPeer=$true;peerRelayReady=$true;input='focused Unity keyboard'}
+    return @{status='PASS';switchOrder='Guest,Host';pausedPeer=$true;peerRelayReady=$true;input='focused Unity keyboard';exitKey='E';returnKey='Ctrl+Home'}
 }
 
 function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Timeout=8,[string]$ToolUser='') {
@@ -139,6 +139,14 @@ function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Ti
         Start-Sleep -Milliseconds 145
     } while ($watch.Elapsed.TotalSeconds -lt $Timeout)
     throw "Live exercise did not confirm $Name."
+}
+function Test-FieldFocusKey([string]$Lines,[string]$Action) {
+    $expected=switch -CaseSensitive ($Action) {
+        'exit' { 'exit plain eKey' }
+        'return' { 'return leftCtrlKey homeKey' }
+        default { return $false }
+    }
+    return $Lines -cmatch "(?m)\bfocus binding $expected\r?$"
 }
 function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
         [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return',
@@ -182,7 +190,12 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
             $reader=[IO.StreamReader]::new($stream)
             try { $lines=$reader.ReadToEnd() } finally { $reader.Dispose() }
         } finally { $stream.Dispose() }
-        if ($lines -match "check $Action released") { return }
+        if ($lines -match "check $Action released") {
+            if ($mode -ceq 'Verify' -and !(Test-FieldFocusKey $lines $Action)) {
+                throw "The $Role game did not verify the expected $Action binding."
+            }
+            return
+        }
         if ($lines -match 'check .*missed|check .*cancelled|check rejected') { break }
     }
     throw "The $Role game did not complete and release $Action."

@@ -32,6 +32,11 @@ function Assert-Route([bool]$Condition,[string]$Name) {
 }
 $count=0
 try {
+    Assert-Route (Test-FieldFocusKey "00:01 focus binding exit plain eKey`r`n00:02 check exit released" exit) 'focus exit uses plain E'
+    Assert-Route (Test-FieldFocusKey '00:01 focus binding return leftCtrlKey homeKey' return) 'focus return uses Ctrl+Home'
+    Assert-Route (!(Test-FieldFocusKey 'focus binding exit leftCtrlKey eKey' exit)) 'legacy exit in focus check'
+    Assert-Route (!(Test-FieldFocusKey 'check exit released' exit)) 'missing focus binding'
+    Assert-Route (!(Test-FieldFocusKey 'focus binding exit plain eKeyOther' exit)) 'wrong focus binding'
     [IO.File]::WriteAllText("$dir/Host.pid",'1002')
     [IO.File]::WriteAllText("$dir/Guest.pid",'1003')
     [IO.File]::WriteAllText("$dir/mode.txt",'Live')

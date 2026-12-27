@@ -158,6 +158,9 @@ internal sealed class FieldCheck : IDisposable
             {
                 "tools" => "qKey",
                 "sprint" => "leftShiftKey",
+                // Verify is the foreground switch check. Exercise plain E there with
+                // the real focus guard. Cabin and rescue still cover legacy Ctrl+E.
+                "exit" when !exercise => null,
                 "exit" or "return" or "board" or "pickup" or "cancel" or "clip" or "plant" or "detach" => "leftCtrlKey",
                 _ => null
             };
@@ -168,6 +171,7 @@ internal sealed class FieldCheck : IDisposable
             }
             until = now + 100;
             log("check start " + action);
+            if (!exercise) log("focus binding " + action + " " + (chord ?? "plain") + " " + field);
         }
         catch (Exception e)
         {

@@ -37,7 +37,7 @@ Only the authorized coordinator runs these checks, one at a time, with the norma
 | Command | Scope |
 |---|---|
 | `./live/Local/Start.ps1 -Check` | Verify two distinct game processes, one loopback host, the correct map, nearby trucks, both drivers, the Hill Crew handshake, outgoing input and HUD. Close and verify cleanup. |
-| `./live/Local/Start.ps1 -FocusCheck` | Select Guest, wait for the exit and return, then select Host when prompted. In-process Unity key presses use the normal focus checks. The other window must pause its controls and stay seated. |
+| `./live/Local/Start.ps1 -FocusCheck` | Select Guest, wait for the E exit and Ctrl+Home return, then select Host when prompted. In-process Unity key presses use the normal focus checks. The other window must pause its controls and stay seated. |
 | `./live/Local/Start.ps1 -Exercise` | Run the cabin route unattended. Check walking, direct boarding, passenger input isolation, driver and passenger motion, hook pickup and cancellation, return and independent Guest driving. Verify both copies agree. |
 | `./live/Local/Start.ps1 -Controls -Driver Host -Trial Full` | Guest walks, sprints and jumps, uses aimed E prompts, boards Host's truck, tests both parked hood views and uses Q to connect Host's winch to a tree. |
 | `./live/Local/Start.ps1 -Controls -Driver Host -Trial Picker -Own -Portable` | Guest places an equipped portable anchor and uses the winch on Guest's own parked truck. Repeat both Controls commands with `-Driver Guest` to put Host on foot. |
