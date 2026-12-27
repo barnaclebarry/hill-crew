@@ -29,7 +29,12 @@ try {
         throw 'Invalid recorded evidence or unearned live result.'
     }
     $settings = [Text.Encoding]::UTF8.GetString($files['UserData/HillCrew.json']) | ConvertFrom-Json
-    if (!$settings.Help -or !$settings.Keys.ReelIn -or !$settings.Keys.PayOut) { throw 'Missing controls.' }
+    if ($settings.Help -cne 'F9' -or !$settings.Keys.ReelIn -or !$settings.Keys.PayOut) { throw 'Missing controls.' }
+    $defaults = @{ Use='E'; Menu='Q'; View='B'; Sprint='LeftShift'; Jump='Space'; Reel='R'; Pay='T'; Cancel='X' }
+    foreach ($key in $defaults.Keys) {
+        if ($settings.Controls.$key -cne $defaults[$key]) { throw "Unexpected default binding for $key." }
+    }
+    if ($build.wireVersion -ne 6) { throw 'Unexpected multiplayer protocol version.' }
     $sums = [Text.Encoding]::UTF8.GetString($files['SHA256SUMS.txt']).Trim() -split '\r?\n'
     if ($sums.Count -ne $allowed.Count-1) { throw 'Invalid manifest count.' }
     if ($build.installerProtocol -ne 1 -or $build.version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Invalid installer metadata.' }

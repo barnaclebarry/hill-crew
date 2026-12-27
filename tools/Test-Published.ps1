@@ -83,7 +83,12 @@ try {
         if (![IO.File]::Exists($path)) { throw "Missing prerequisite $path." }
     }
     if($cycle -eq 1) {
-       if(!([IO.File]::ReadAllText($config)|ConvertFrom-Json).Multiplayer){throw 'Multiplayer disabled'}
+       $fresh=[IO.File]::ReadAllText($config)|ConvertFrom-Json
+       if(!$fresh.Multiplayer){throw 'Multiplayer disabled'}
+       $defaults=$fresh.Controls
+       if($defaults.Use -cne 'E' -or $defaults.Menu -cne 'Q' -or $defaults.View -cne 'B' -or
+          $defaults.Sprint -cne 'LeftShift' -or $defaults.Jump -cne 'Space' -or $defaults.Reel -cne 'R' -or
+          $defaults.Pay -cne 'T' -or $defaults.Cancel -cne 'X'){throw 'Wrong public installer defaults'}
        [IO.File]::WriteAllText($config,'{"ShowHints":false}')
        [IO.File]::WriteAllText($friend,'synthetic mod')
     } else {

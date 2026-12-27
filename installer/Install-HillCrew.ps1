@@ -351,6 +351,9 @@ function Install-HillCrew {
         Install-HillPlan $root $plan
         Write-Host "Hill Crew $($build.version) installed. Build $($build.sourceRevision.Substring(0,10)), protocol $($build.wireVersion)." -ForegroundColor Green
         Write-Host 'Update both PCs with this file. Start the copy you installed to and press F9 in a truck.'
+        if ($build.version -eq '0.4.0') {
+            Write-Host 'Default controls include E to get out or use, B for the camera and Q on foot for winch and tools.'
+        }
         Write-Host 'For your regular installation, launch through Steam. For a test copy, keep using the same target folder on updates.'
         Write-Host 'MelonLoader may finish setting up its runtime on the first launch.'
         Write-Host "Controls and troubleshooting at https://github.com/$repository/blob/master/QUICKSTART.md"

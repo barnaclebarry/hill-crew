@@ -117,7 +117,9 @@ jobs:
             echo
             echo 'A fresh install adds MelonLoader 0.7.3 and the Hill Crew Windows build of JoofOTHFramework 1.2.0. Existing compatible libraries and custom settings are kept. See QUICKSTART.md for setup, controls and rollback.'
             echo
-            echo 'Use matching builds on both PCs. Press **Ctrl+E** to step out, **Ctrl+J** to board and **Ctrl+P** on foot for the stock Tools menu. Take a hook with **Ctrl+G**, clip with **Ctrl+C**, and use **[** or **]** to work the winch. F9 shows your bindings.'
+            echo 'Use the same build on both PCs. Press **E** to get out, board, take a hook or clip it. **B** switches between hood and exterior or first and third person. On foot use **WASD**, **Left Shift** to sprint and **Space** to jump.'
+            echo
+            echo 'Tap **Q** on foot to choose a winch and an attachment point. Hold **Q**, tap **D** and release **Q** for Tools. Hold **R** to reel or **T** to pay out. Release to stop. **X** cancels, drops or detaches. **F9** shows your bindings and version.'
             echo
             echo "Experimental. Hosted checks cover simulations, recorded trips and synthetic installations. See the [verification notes]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/sprint/VERIFICATION.md) for the separate Unity and Steam runs. Check the tested DLL digest and driver roles there. Separate-PC Steam play is still unverified."
             echo

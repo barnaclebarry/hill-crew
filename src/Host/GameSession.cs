@@ -296,7 +296,7 @@ public sealed partial class GameSession : IDisposable
         string Key(ActionKind kind) => settings.Keys[kind.ToString()];
         string use = Control(LocalButton.Use), menu = Control(LocalButton.Menu), viewKey = Control(LocalButton.View);
         string sprint = Control(LocalButton.Sprint), jump = Control(LocalButton.Jump), cancel = Control(LocalButton.Cancel);
-        lines.Add($"HILL CREW   /   P{world.Me}   /   {actor.Mode}     {settings.Help} help");
+        lines.Add($"HILL CREW   /   {status}   /   P{world.Me}   /   {actor.Mode}     {settings.Help} help");
         if (buttons.Conflicts.Length > 0) lines.Add("Rebind in HillCrew.json   /   " + buttons.Conflicts);
         if (hooks.PortableUiActive)
         {

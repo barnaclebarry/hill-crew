@@ -26,6 +26,7 @@ $fixtures = [ordered]@{
     Route    = 'live/Local/Proof/Test-Route.ps1'
     Motion   = 'tests/Foot/Test-MotionTrial.ps1'
     Cabin    = 'tests/Foot/Test-CabinWalk.ps1'
+    Controls = 'tests/Foot/Test-Controls.ps1'
     Picker   = 'tests/Hooks/PickerTrial.Tests.ps1'
     Views    = 'tests/Seats/Views/Test-ViewTrial.ps1'
     Solo     = 'live/Solo/Test.ps1'

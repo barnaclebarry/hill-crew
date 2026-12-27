@@ -1,16 +1,10 @@
-# Hill Crew 0.3.0 alpha
+# Hill Crew 0.4.0 alpha
 
-**Install the same build on both PCs.** Press F9 to compare versions. Version 0.3.0 uses protocol 5 for direct boarding and winching. Earlier clients cannot pair with it. Existing key settings are preserved and retired approval keys are ignored.
+**Install the same release on both PCs.** Version 0.4.0 uses protocol 6. Older builds cannot join this crew. After installing, start a private session in the game, invite your friend as usual and open **F9** in each truck to compare versions. Look for **Host** on one HUD and **Guest** on the other.
 
-**Board with Ctrl+J.** The old Ctrl+F shortcut opens the game's Feedback screen. Since 0.2.2 Hill Crew updates the original default layout in memory and leaves your settings file intact. If you customized the layout and still have Ctrl+F under `Keys.Board`, change it to a free key with the game closed. Check F9 for the active shortcut.
+The player installer supports the normal Steam game on Windows x64. The [two-window developer launcher](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) has its own setup. Use a disposable save for testing. A copied folder can still share your Steam profile and cloud saves.
 
-This build also detects the starter truck's child-mounted winch and stops the walker at solid walls even when Unity ignores contacts on the character layer.
-
-A driver can keep steering while a second player rides, gets out, carries a hook to a tree and operates the winch. Each player keeps their own truck. This build provides one passenger seat.
-
-## Test status
-
-Two real local game processes on Steam build `27598189` passed the Emerald Lake boarding, ride, free hook, return and driving checks. Each driver also passed the window focus test. The [one-PC developer launcher](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) is separate from this player installer. The local pair also tested real tree and portable-anchor attachments under load. A two-PC connection, cab alignment across vehicle models, controller input and long-distance terrain still need playtesting. Use disposable saves and an isolated setup. A copied game folder can share your Steam profile and cloud saves.
+The target is Steam build `27598189`. Check the [release verification](https://github.com/barnaclebarry/rv-over-the-hill-yet/blob/master/sprint/VERIFICATION.md) before testing. Separate-PC Steam play, controller input, long-distance terrain and seat alignment across vehicles still need playtesting.
 
 ## Install or update on Windows x64
 
@@ -41,39 +35,48 @@ For an older or development ZIP, copy the two mod files manually. The included i
 
 ## First trip
 
-Park two trucks side by side on level, dry ground near a stock winch tree. Leave room at the passenger door.
+1. Park side by side on dry ground. Leave room for both doors. Each driver starts on the hood. Look toward your side, then down to check the ground. **B** switches to the exterior and back.
+2. Stop and press **E**. Each exit starts at eye height. Use **WASD** to move, hold **Left Shift** to sprint and press **Space** to jump. Press **B** to follow from behind. Left-drag to orbit, right-drag to turn your character and scroll to zoom.
+3. Look at your friend's **right door**. Wait for the **E ride** prompt, then press **E**. The driver keeps steering. You can inspect the passenger side independently. Stop before getting out. Approach your own left door and use **E** to drive again.
+4. For a recovery, park near a winchable tree. Take a hook or select a point using the steps below. Check the truck number and cable length on the HUD before pulling.
 
-1. Get out with **Ctrl+E**. Walk to the other truck’s right door and press **Ctrl+J**. The passenger boards immediately and the driver keeps steering.
-2. At rest, get out again. Approach a free socket on either truck. Take the hook with **Ctrl+G**, walk toward a tree and stop as soon as the preview says you can clip. Press **Ctrl+C**. Leave room to step back from the trunk. Look for the cable length.
-3. Hold **[** to pull, release to hold and use **]** to pay out. A friend can work the line while the driver steers. **Backslash** stops the motor and leaves the cable attached.
-4. Press **Ctrl+X** and check that the cable has detached. Board again and take a short drive. Stop to get out. Use **Ctrl+Home** to return to your original truck where you left it.
+### On-foot controls
 
-The same controls work solo. Walk to your truck’s left door and press **Ctrl+J** to drive again.
-
-## Controls
-
-| Action | Default key |
+| Key | Action |
 |---|---|
-| Show or hide detailed controls | F9 |
-| Get out when stationary | Ctrl+E |
-| Walk and jog | WASD and left Shift, or left stick and stick click |
-| Board at the nearest door of a stationary truck | Ctrl+J |
-| Recover control of the original truck | Ctrl+Home |
-| Take the nearest eligible hook | Ctrl+G |
-| Cancel carrying | Ctrl+B |
-| Open the stock Tools menu on foot | Ctrl+P |
-| Clip to a reachable tree or existing ground anchor | Ctrl+C |
-| Reel in or pay out | Hold [ or ] |
-| Stop the motor and keep the cable | Release the key or press backslash |
-| Detach | Ctrl+X |
+| E | Use the highlighted door, socket or anchor. Tap again to confirm a new choice. |
+| Q | Tap for Winch. Hold and move the mouse or tap W, A, S or D to select a sector, then release Q. |
+| E or left click | In Winch, confirm the socket, then the attachment point. Aim, use A / D, press Tab or scroll to change the highlighted choice. |
+| R / T | Hold R to pull or T to pay out. Release to stop. |
+| X | Cancel the chooser, drop a loose hook or detach the selected cable. |
+| B | Toggle first person and third person. In a seat, toggle hood and exterior. |
+| F9 | Show the controls, version and input counter. |
+| Ctrl+Home | Return to your original truck where you left it. |
 
-### Ground anchors
+**Carry a hook.** Walk up to a free socket on either parked truck. Aim at the hook and tap **E**. Walk it to a tree or existing portable anchor. When the clip prompt appears, press **E** again. A loose hook exerts no force.
 
-Bring an equipped portable anchor with a charge. Press **Ctrl+P** on foot to open the game's Tools menu. While driving, the stock **P** key can release the cable. Choose the portable anchor, follow the game's placement preview and confirm or cancel. After a successful placement, walk the hook within reach of the new point and press **Ctrl+C**. The game handles terrain checks and inventory. A loose hook exerts no force. Clipping an existing anchor costs no additional charge.
+**Select a point.** Tap **Q**, choose the truck and hook, press **E**, then aim or cycle to a highlighted point and press **E**. The chooser uses the selected truck's native winch points and cable range. The point can be farther away than you can physically reach. Press **Q** or **X** to cancel. Wait for the cable length before using **R** or **T**.
 
-### Settings
+**Place a ground anchor.** Equip a portable anchor with an available charge. Hold **Q**, point right toward **Tools** or tap **D**, then release **Q**. Choose the item in the game's Tools menu. Use the game's placement preview and press **E** to confirm or use the game's cancel control. The game checks the terrain and consumes a charge on placement. You can connect to that point by hand or from the winch chooser. Reusing a point does not consume another charge.
 
-Edit `UserData/HillCrew.json` with the test game closed. Set `ShowHints` to false for a quieter HUD. `Help` and the entries under `Keys` accept distinct letters, digits, F1 through F12, Home, End, Insert, Delete, Space, Tab, Enter, Backspace, PageUp, PageDown and common punctuation. Prefix a key with `Ctrl+` for a chord. Choose a different base key for each action. Walking axes use the built-in movement bindings. Set `Multiplayer` to false for solo testing only. Set `Enabled` to false to disable the plugin on the next start.
+**While seated**, use **E** to exit when stopped and clear of obstacles. The driver's stock Q wheel, gears, brake and winch controls remain available. **[** and **]** operate a connected cable from the seat, backslash stops it and **Ctrl+X** detaches.
+
+### Settings and upgrades
+
+Close the game before editing `UserData/HillCrew.json`. The installer preserves existing settings and other mods. An older settings file gets the new defaults in memory. You can add the following top-level property alongside `Keys` to remap them. Include a comma between JSON properties.
+
+```json
+"Controls": {
+  "Use": "E", "Menu": "Q", "View": "B", "Sprint": "LeftShift",
+  "Jump": "Space", "Reel": "R", "Pay": "T", "Cancel": "X"
+}
+```
+
+Use distinct single keys in `Controls`. `Keys` and `Help` also accept Ctrl chords. Letters, numbers, F1 through F12, Space, Tab, Home, End, Insert, Delete, PageUp, PageDown, Enter, Backspace and common punctuation are supported. Avoid the game's F and V shortcuts for feedback and vehicle reset. A custom plain key in the old map takes priority over a new binding on the same key. The HUD flags which action to rebind.
+
+The original shortcuts still work. **Ctrl+E** exits, **Ctrl+J** boards at the nearest eligible door, **Ctrl+G** takes a hook, **Ctrl+C** clips it, **Ctrl+B** cancels and **Ctrl+P** opens Tools on foot. Replace a custom **Ctrl+F** boarding shortcut if it opens Feedback.
+
+Set `ShowHints` to false for fewer hints, `Multiplayer` to false for solo testing or `Enabled` to false to disable Hill Crew on the next start.
 
 ## Limits and recovery
 
