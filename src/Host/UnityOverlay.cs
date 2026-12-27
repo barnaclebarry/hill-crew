@@ -14,6 +14,9 @@ internal sealed class UnityOverlay
     private readonly Type style = Live.TypeOf("UnityEngine.GUIStyle");
     private readonly Type events = Live.TypeOf("UnityEngine.Event");
     private object text, title, center, highlight, shadow;
+    private object cross, ready, outline;
+    private readonly object[] reticle = new object[5];
+    private float centerX, centerY;
     private int priorFont;
 
     public bool Available => gui != null && rect != null;
@@ -52,7 +55,28 @@ internal sealed class UnityOverlay
         float height = priorFont * (value.Contains('\n') ? 3.75f : 2.5f);
         var box = Area(x - width/2,y - height/2,width,height);
         Live.Invoke(gui,"Box",out _,box,"");
+        // A second pass darkens only the selected translucent tile over bright sky.
+        if (selected) Live.Invoke(gui,"Box",out _,box,"");
         Write(box,value,selected ? highlight : center);
+    }
+
+    private void Crosshair(float x, float y, bool active)
+    {
+        if (x != centerX || y != centerY)
+        {
+            centerX = x;
+            centerY = y;
+            float r = priorFont + 2;
+            object At(float dx, float dy) => Area(x-r+dx, y-r+dy, 2*r, 2*r);
+            reticle[0] = At(-1,0);
+            reticle[1] = At(1,0);
+            reticle[2] = At(0,-1);
+            reticle[3] = At(0,1);
+            reticle[4] = At(0,0);
+        }
+        if (outline != null)
+            for (int i=0; i<4; ++i) Write(reticle[i], "+", outline);
+        Write(reticle[4], "+", active ? ready : cross);
     }
 
     private void Marker(float x, float y, string mark, bool active)
@@ -84,7 +108,7 @@ internal sealed class UnityOverlay
         if (!session.ShowCrosshair) return;
         if (!picker.Open)
         {
-            Marker(x,y,"+",session.Offered.HasValue);
+            Crosshair(x,y,session.Offered.HasValue);
             return;
         }
         var camera = Live.Get(Live.TypeOf("UnityEngine.Camera"),"main");
@@ -117,7 +141,7 @@ internal sealed class UnityOverlay
         if (needed > available && count.Length > 0)
             target = identity + "\n" + (count + direction).TrimStart();
         Tile(x,Math.Max(2*priorFont,height*.14f),Math.Min(available,Math.Max(needed,priorFont*26f)),target,true);
-        Marker(x,y,"+",false);
+        Crosshair(x,y,false);
     }
 
     public void Draw(IReadOnlyList<string> lines, GameSession session = null)
@@ -136,8 +160,11 @@ internal sealed class UnityOverlay
             text = LabelStyle(font, .96f, .96f, .92f);
             title = LabelStyle(font, 1f, .78f, .37f);
             center = Centered(font, .96f, .96f, .92f);
-            highlight = Centered(font+1, 1f, .8f, .34f);
+            highlight = Centered(font+1, 1f, .92f, .56f);
             shadow = Centered(font+1, .02f, .02f, .02f);
+            cross = Centered(font+4, 1f, 1f, 1f);
+            ready = Centered(font+4, 1f, .92f, .56f);
+            outline = Centered(font+4, .02f, .02f, .02f);
         }
         float rise = session?.Picker.Page == PickerPage.Radial ? Math.Min(h * .16f, font * 5.5f) : 0;
         if (session!=null) Equipment(session,w,h,rise);

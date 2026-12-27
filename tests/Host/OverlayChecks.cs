@@ -11,6 +11,16 @@ using UnityEngine;
 namespace UnityEngine
 {
     internal static class Screen { public static int width, height; }
+    internal enum TextAnchor { MiddleCenter }
+    internal readonly record struct Color(float r, float g, float b, float a);
+    internal sealed class GUIStyle
+    {
+        public GUIStyle(GUIStyle _) { }
+        public GUIStyle normal => this;
+        public Color textColor { get; set; }
+        public int fontSize { get; set; }
+        public TextAnchor alignment { get; set; }
+    }
     internal readonly record struct Rect(float x, float y, float width, float height)
     {
         public bool Inside => x >= 0 && y >= 0 && x + width <= Screen.width && y + height <= Screen.height;
@@ -20,9 +30,10 @@ namespace UnityEngine
     internal static class GUI
     {
         public static readonly List<Rect> Boxes = new();
-        public static readonly List<(Rect Box,string Text)> Labels = new();
+        public static readonly object skin = new { label = new GUIStyle(null) };
+        public static readonly List<(Rect Box,string Text,GUIStyle Style)> Labels = new();
         public static void Box(Rect rect, string _) => Boxes.Add(rect);
-        public static void Label(Rect rect, string text) => Labels.Add((rect,text));
+        public static void Label(Rect rect, string text, GUIStyle style) => Labels.Add((rect,text,style));
     }
     internal sealed class Camera
     {
@@ -54,15 +65,22 @@ namespace HillCrew.Tests
                 if (!GUI.Boxes.All(b => b.Inside) || !GUI.Labels.All(l => l.Box.Inside))
                     throw new Exception($"HUD outside {Screen.width}x{Screen.height}");
                 if (picker.Page == PickerPage.Radial) return;
-                var cross = GUI.Labels.Last(l => l.Text == "+").Box;
+                var marks = GUI.Labels.Where(l => l.Text == "+").ToArray();
+                var cross = marks.Last().Box;
+                if (marks.Length != 5 || marks.Take(4).Any(l => l.Style.textColor.r > .1f) ||
+                    marks.Last().Style.textColor.g < .9f || marks.Any(l => l.Style.fontSize * 1.2f + 4 > l.Box.height) ||
+                    cross.x * 2 + cross.width != Screen.width || cross.y * 2 + cross.height != Screen.height)
+                    throw new Exception("Missing centered light glyph with dark outline");
                 if (GUI.Boxes.Any(b => b.Overlaps(cross))) throw new Exception("HUD covered the reticle");
             }
 
-            static bool Fits((Rect Box,string Text) label)
+            static bool Fits((Rect Box,string Text,GUIStyle Style) label)
             {
                 var rows = label.Text.Split('\n');
-                float font = label.Box.height / (rows.Length == 1 ? 2.5f : 3.75f) + 1;
-                return rows.All(line => line.Length * font * .58f <= label.Box.width);
+                float font = label.Style.fontSize;
+                return GUI.Boxes.Count(b => b == label.Box) == 2 && label.Style.textColor.g >= .9f &&
+                    rows.Length * font * 1.2f + 4 <= label.Box.height &&
+                    rows.All(line => line.Length * font * .58f <= label.Box.width);
             }
             static bool Shown(string line) => GUI.Labels.Any(l => l.Text == line ||
                 l.Text == string.Join(" ", line.Split(' ', StringSplitOptions.RemoveEmptyEntries)));
@@ -89,7 +107,9 @@ namespace HillCrew.Tests
                 picker.Begin();
                 picker.Aim(0, 0, WheelItem.Release);
                 Draw(session.Lines());
-                Check(GUI.Boxes.Count >= 6 && GUI.Boxes.SelectMany((box,i) => GUI.Boxes.Skip(i+1)
+                var unique = GUI.Boxes.Distinct().ToArray();
+                Check(Fits(GUI.Labels.Single(l => l.Text == "> RELEASE <")) && GUI.Boxes.Count == unique.Length + 1 &&
+                    unique.Length >= 6 && unique.SelectMany((box,i) => unique.Skip(i+1)
                     .Select(other => box.Overlaps(other))).All(overlap => !overlap),
                     size + " Q menu has five separate tiles clear of instructions");
 
