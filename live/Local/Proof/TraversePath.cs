@@ -39,7 +39,10 @@ internal sealed class TraversePath
     private Vec start,origin;
     private float sin,cos,firstRange,target,bestGap;
     private Node farthest;
-    private bool longWalk;
+    private bool longWalk,retreating;
+    private float spacing;
+    private long retry;
+    public int Retreats { get; private set; }
     private (int X,int Z) CellAt(Vec at) =>
         ((int)MathF.Round((at.X-origin.X)/Grid),(int)MathF.Round((at.Z-origin.Z)/Grid));
     private long began,improved;
@@ -58,8 +61,8 @@ internal sealed class TraversePath
 
     // The grid rotates with the actual WASD vectors. Adjacent centres differ
     // by one of the eight directions a keyboard can produce.
-    private Vec At(Cell c) => new(start.X+Grid*(cos*c.X+sin*c.Z),start.Y,
-        start.Z+Grid*(cos*c.Z-sin*c.X));
+    private Vec At(Cell c) => new(start.X+spacing*(cos*c.X+sin*c.Z),start.Y,
+        start.Z+spacing*(cos*c.Z-sin*c.X));
 
     private void Begin(Vec home,Vec p,float yaw,int goal,long now)
     {
@@ -71,6 +74,10 @@ internal sealed class TraversePath
         // The measured 150 m cabin opening reaches the first junction
         // sooner. Explore farther only when leaving that opening.
         longWalk=goal>=1000 && firstRange>=24;
+        // Resolve narrow gaps near the rim without doubling the cost of
+        // the entire walk. Progress still uses the same 5 m cells.
+        spacing=longWalk && goal-firstRange<60 ? Grid*.5f : Grid;
+        retreating=false;
         // Avoid committing to a blind ridge on the last leg. When the
         // remaining distance is short, seek a complete way through first.
         target=longWalk ? (goal-firstRange<375 ? goal+2 : firstRange+225)
@@ -96,7 +103,7 @@ internal sealed class TraversePath
             var c=new Cell(parent.Cell.X+X[i],parent.Cell.Z+Z[i]);
             if (visited.Contains(c)) continue;
             var q=At(c);
-            float length=(i&1)==0 ? Grid : Grid*1.414214f;
+            float length=(i&1)==0 ? spacing : spacing*1.414214f;
             float gain=Range(origin,q)-firstRange;
             float turn=parent.Direction<0 || parent.Direction==i ? 0 : .65f;
             // Favour outward travel. On long walks reward covering new
@@ -120,6 +127,9 @@ internal sealed class TraversePath
         var dest=At(edge.Cell);
         int count=(int)MathF.Ceiling(edge.Length/.78f);
         float step=edge.Length/count,cost=edge.Length;
+        // The last ridge can exceed 36 degrees even on a walkable floor.
+        // Keep the native slope and capsule tests on every sample.
+        float grade=spacing<Grid ? .84f : .72f;
         float y=a.Y;
         for(int i=1;i<=count;i++)
         {
@@ -129,7 +139,7 @@ internal sealed class TraversePath
                 if(Range(wall,q)<2.35f && Range(wall,q)<Range(wall,a)) return false;
             Samples++;
             if (!ground.TryFloor(q,out var f) || !ExitSolver.Walkable(f) ||
-                f.WaterDepth>.04f || MathF.Abs(f.Height-y)>step*.72f) return false;
+                f.WaterDepth>.04f || MathF.Abs(f.Height-y)>step*grade) return false;
             q=q with { Y=f.Height };
             if (!ground.CanStand(q,ExitSolver.Radius,ExitSolver.Height)) return false;
             cost+=MathF.Abs(f.Height-y)*.85f+(1-f.NormalY)*step;
@@ -185,20 +195,60 @@ internal sealed class TraversePath
         Publish(farthest,now);
     }
 
-    public void Tick(IFootGround ground,Vec home,Vec p,float yaw,int goal,long now)
+    // A short edge into a cul-de-sac can leave no outgoing grid link,
+    // even in the direction we entered. Back out on occupied ground and
+    // sample a fresh grid from the earlier approach. Copy the points as
+    // the live breadcrumb list is pruned while retracing them.
+    private bool Retreat(Vec p,IReadOnlyList<Vec> trail,long now)
+    {
+        if (!longWalk || trail==null || trail.Count<5) return false;
+        route.Clear();
+        cursor=0;
+        for (int i=trail.Count-1;i>=0 && route.Count<9;--i)
+        {
+            var point=trail[i];
+            float gap=Range(p,point);
+            if (route.Count==0 && gap<1.15f) continue;
+            if (Range(route.Count==0 ? p : route[^1],point)>3.1f) break;
+            route.Add(point);
+            if (gap>=8.5f) break;
+        }
+        if (route.Count==0 || Range(p,route[^1])<6) { route.Clear(); return false; }
+        Block(p);
+        Retreats++;
+        retreating=true;
+        bestGap=float.PositiveInfinity;
+        improved=now;
+        Open=Range(p,route[^1]);
+        return true;
+    }
+
+    private void Block(Vec point)
+    {
+        blocked.Add(point);
+        if (blocked.Count>24) blocked.RemoveAt(0);
+    }
+
+    public void Tick(IFootGround ground,Vec home,Vec p,float yaw,int goal,long now,
+        IReadOnlyList<Vec> trail=null)
     {
         if (!Ready)
         {
+            if (now<retry) return;
             if (frontier.Count==0) Begin(home,p,yaw,goal,now);
             Search(ground,now);
-            if (!Ready) return;
+            if (!Ready)
+            {
+                if (frontier.Count>0) return;
+                if (!Retreat(p,trail,now)) { retry=now+300; return; }
+            }
         }
         while (Ready && Range(p,route[cursor])<1.15f)
         {
             // A route around a ridge can run inward for over 100 m. Count
             // actual arrivals on a route that leads farther out. Keep the
             // visited cells across replans so loops cannot refresh the clock.
-            if (Range(origin,route[^1])>firstRange+.4f) arrivals.Add(CellAt(route[cursor]));
+            if (!retreating && Range(origin,route[^1])>firstRange+.4f) arrivals.Add(CellAt(route[cursor]));
             cursor++;
             bestGap=float.PositiveInfinity;
             improved=now;
@@ -214,8 +264,7 @@ internal sealed class TraversePath
         // A narrow collision between samples, a moving vehicle or a loaded
         // tile can invalidate a link. Keep the evidence and try a new branch.
         float ahead=MathF.Min(gap,1.65f);
-        blocked.Add(new Vec(p.X+ahead*MathF.Sin(Aim),p.Y,p.Z+ahead*MathF.Cos(Aim)));
-        if (blocked.Count>24) blocked.RemoveAt(0);
+        Block(new Vec(p.X+ahead*MathF.Sin(Aim),p.Y,p.Z+ahead*MathF.Cos(Aim)));
         Detours++;
         Begin(home,p,yaw,goal,now);
     }
