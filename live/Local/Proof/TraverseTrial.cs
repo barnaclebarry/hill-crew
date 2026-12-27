@@ -113,6 +113,7 @@ internal static class TraverseTrial
             goal=run.Goal, stage=run.Stage, issue=run.Issue, rejected=run.Rejected,
             turns=run.Turns, detours=run.Detours, uphillM=run.Uphill, maxSlope=run.MaxSlope,
             waits=run.Waits, lastBlock=run.LastBlock, lastWait=run.LastWait,
+            bearing=run.Bearing, openM=run.Open,
             course=run.Site?.Read(), braced=run.Braced, elevation=run.ClimbMetres, obstruction=run.Obstruction
         };
     }
@@ -380,6 +381,11 @@ internal static class TraverseTrial
         private float flank,flankYaw,flankRange;
         private long flankStart;
         private Vec flankFrom;
+        public float Bearing,Open;
+        private float corridor,scouted;
+        private Vec scoutFrom;
+        private float scoutScore,scoutAngle,scoutOpen;
+        private int sector=-1;
         private bool waiting;
         private const int Forward=1, Right=2, Back=4, Left=8, Sprint=16, Jump=32;
         private static readonly int[] directions={Forward,Forward|Right,Right,Right|Back,Back,Back|Left,Left,Left|Forward};
@@ -393,6 +399,7 @@ internal static class TraverseTrial
             var p=truck.transform.position;
             home=new Vec(p.x,p.y,p.z);
             launchHeading=truck.transform.eulerAngles.y*MathF.PI/180;
+            corridor=launchHeading+MathF.PI/2;
             last=check=start.Position;
             trail.Add(last);
             checkedAt=progressAt=began;
@@ -591,6 +598,50 @@ internal static class TraverseTrial
             return false;
         }
 
+        // The northern track and its first NE fork both terminate in water
+        // or cliffs before 250 m. For the two long walks, start east after
+        // the cabin and scout the next stretch on loaded, dry ground. A
+        // single bearing per update bounds the cost. This is guidance only,
+        // the short probes and the normal walking controller remain in charge.
+        private void Scout(Vec p,IFootGround ground)
+        {
+            if (Goal<250 || best<7 || best>=Goal-25) return;
+            if (sector<0)
+            {
+                if (best<scouted) return;
+                sector=0;
+                scoutFrom=p;
+                scoutScore=float.NegativeInfinity;
+            }
+            float offset=(sector-6)*12;
+            float angle=launchHeading+(90+offset)*MathF.PI/180;
+            float dx=MathF.Sin(angle),dz=MathF.Cos(angle);
+            float score=-MathF.Abs(offset)*.24f, reach=0, lastY=scoutFrom.Y;
+            for (float d=4;d<=128 && d<=Goal-best+8;d+=4)
+            {
+                var ray=new Vector3(scoutFrom.X+dx*d,lastY+6,scoutFrom.Z+dz*d);
+                if (!Physics.Raycast(ray,Vector3.down,out var hit,12,~(1<<2),QueryTriggerInteraction.Ignore) ||
+                    hit.rigidbody!=null || hit.normal.y<.616f || MathF.Abs(hit.point.y-lastY)>3.6f ||
+                    !ground.TryFloor(new Vec(ray.x,hit.point.y,ray.z),out var floor) ||
+                    floor.WaterDepth>ExitSolver.MaxWaterDepth) break;
+                score+=4-MathF.Abs(floor.Height-lastY)*.8f-(1-floor.NormalY)*6;
+                reach=d;
+                lastY=floor.Height;
+            }
+            if (score>scoutScore)
+            {
+                scoutScore=score;
+                scoutAngle=angle;
+                scoutOpen=reach;
+            }
+            if (++sector<13) return;
+            sector=-1;
+            corridor=scoutAngle;
+            Open=scoutOpen;
+            Bearing=(corridor-launchHeading)*180/MathF.PI;
+            scouted=best+Math.Clamp(Open*.6f,9,68);
+        }
+
         // On the long cabin route the first wide rock face caused repeated
         // short sidesteps and no net progress. Back out on one diagonal,
         // traverse the face on the same side, then regain the outward line.
@@ -598,10 +649,7 @@ internal static class TraverseTrial
         private float Outward(Vec p,float yaw,float range,long now,IFootGround ground)
         {
             float radial=range<6 ? yaw*MathF.PI/180 : MathF.Atan2(p.X-home.X,p.Z-home.Z);
-            // Two field runs met the same broad obstruction 235 m straight
-            // from the cabin. Take the long branch before descending into
-            // that basin. Distance is still measured from the parked body.
-            float course=Goal>=250 && best>=150 ? launchHeading+MathF.PI/4 : radial;
+            float course=Goal>=250 && best>=20 ? corridor : radial;
             if (flank!=0)
             {
                 float lateral=flank*((p.X-flankFrom.X)*MathF.Cos(flankYaw)-(p.Z-flankFrom.Z)*MathF.Sin(flankYaw));
@@ -678,7 +726,7 @@ internal static class TraverseTrial
                 best=0;
                 next=0;
             }
-            if (Stage=="Out") Remember(p);
+            if (Stage=="Out") { Remember(p); Scout(p,ground); }
             if (Stage=="Home")
                 while (trail.Count>1 && Distance(trail[^1],p)<1.10f)
                 {
