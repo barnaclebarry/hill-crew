@@ -5,8 +5,9 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/../../live/Local/Proof/Exercise.ps1"
 . "$PSScriptRoot/../../live/Local/Proof/Rescue.ps1"
 . "$PSScriptRoot/../../live/Local/Proof/CarryUse.ps1"
+. "$PSScriptRoot/../../live/Local/Proof/PickerTrial.ps1"
 
-function Test-CarryAction($Driver,$Stage,$Fault) {
+function Test-CarryAction($Driver,$Stage,$Fault,[switch]$Anchor) {
     $rider=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
     $ids=@{Host=3;Guest=4}
     $carrying=$Stage -ceq 'Clip'
@@ -14,6 +15,11 @@ function Test-CarryAction($Driver,$Stage,$Fault) {
         truck=10+$ids[$Driver];home=10+$ids[$rider];generation=7;socket=2
         origin=@{x=2;y=.8;z=3};end=@{x=10;y=1;z=5}}
     $route.standing=$Fault -notin 'stump','wrong-tree'
+    if ($Anchor) {
+        $route+=@{directUse=$true;anchor=91;item=17;basePoint=@{x=10;y=.06;z=5}
+            requests=0;peerCharges=0;peerPlacements=0}
+        $route.cursor=$route.basePoint
+    }
     $want=if ($carrying) { $route.end } else { $route.origin }
     $sim=@{reads=0;aims=0;keys=@();ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}
     function Invoke-ViewAim($Run,$Role,$World) {
@@ -60,12 +66,42 @@ function Test-CarryAction($Driver,$Stage,$Fault) {
             @{style='Aimed';textured=$true;depth=1.1;truck=$v.offer.truck;generation=7;socket=2
                 objectId=0;kind=$v.offer.kind;type=$v.offer.type;world=$want.Clone()}
         )
+        if ($Anchor) {
+            foreach ($side in 'Host','Guest') {
+                $rows[$side].cars[1].stock=@{portable=@{id=91;position=$route.basePoint.Clone()}}
+            }
+            $rows[$Driver].tools=@{charges=0;placements=0}
+            $v.inventory=@{item=17;available=0;equipped=1}
+            $v.tools+=@{charges=1;placements=1;chargedOwner=$ids[$rider];chargedItem=17
+                placedItem=17;placedAt=$route.basePoint}
+            $v.picker.requests=0
+            if ($carrying -and $v.offer) {
+                $v.rings[1].objectId=$v.offer.objectId=$v.hook.objectId=91
+                $v.rings[1].type=$v.offer.type=$v.hook.kind='Portable'
+                $v.offer.prompt='E   clip ground anchor'
+            }
+        }
         if ($Fault -in 'stump','wrong-stump') { $v.offer.prompt='E   clip stump' }
         if ($sim.reads -eq 1) { $v.offer=$null }
         if ($sim.reads -eq 1 -and $Fault -eq 'unheld') { $v.hook.carrying=$false }
         if ($sim.reads -eq 2 -and $Fault -eq 'first') { $v.offer.truck=$route.home }
         if ($sim.reads -eq 3) {
             switch ($Fault) {
+                'spent-twice' { $v.tools.charges++ }
+                'surprise-Q' { $v.picker.requests++ }
+                'wrong-peer' { $rows[$Driver].tools.charges++ }
+                'replaced' { $rows[$Driver].cars[1].stock.portable.id++ }
+                'wrong-ring-id' { $v.rings[1].objectId++ }
+                'wrong-hook' { $v.hook.objectId++ }
+                'near-eyelet' {
+                    $v.hook.end.y+=.015
+                    $v.offer.y+=.015
+                    $v.rings[1].world.y+=.015
+                }
+                'base' { $v.hook.end=$route.basePoint }
+                'no-end' { $v.hook.end=$null }
+                'picker-far' { $v.picker.hand=@{x=30;y=1;z=5} }
+                'wrong-label' { $v.offer.prompt='E   clip anchor' }
                 'ring-offscreen' { $v.rings[1].depth=-.1 }
                 'ring-fallback'  { $v.rings[1].textured=$false }
                 'ring-double'    { $v.rings+=@($v.rings[1]) }
@@ -112,7 +148,7 @@ function Test-CarryAction($Driver,$Stage,$Fault) {
         }
         if ($failure) { throw $failure }
         if ($carrying) {
-            $point=if ($route.standing) { 'Standing' } else { 'Stump' }
+            $point=if ($Anchor) { 'Portable' } elseif ($route.standing) { 'Standing' } else { 'Stump' }
             if ($report.point -cne $point -or $report.handM -ne 0 -or (Get-RescueDistance $want $report.end) -ne 0) {
                 throw "Unproven physical endpoint for $case."
             }
@@ -162,3 +198,13 @@ foreach ($driver in 'Host','Guest') {
     }
 }
 Write-Host "PASS $checked synthetic E pickup and tree clip checks."
+$portableCases=0
+foreach ($driver in 'Host','Guest') {
+    foreach ($step in 'Pickup','Clip') {
+        $cases=@('ok','spent-twice','wrong-peer','replaced','surprise-Q','reach','ring-wrong','ring-missing',
+            'ring-fallback','ring-double','wrong-ring-id','wrong-label','gone','stale','truck','socket','camera')
+        if ($step -eq 'Clip') { $cases+='wrong-hook','near-eyelet','base','no-end','picker-far','lost' }
+        foreach ($case in $cases) { Test-CarryAction $driver $step $case -Anchor; $portableCases++ }
+    }
+}
+Write-Host "PASS $portableCases synthetic E pickup and portable eyelet checks."

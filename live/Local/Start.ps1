@@ -13,8 +13,8 @@ Use -Trial Walk|Cabin|Picker to rerun a single stage. Picker can exercise
 the walker's -Own truck and -Portable inventory.
 -Exercise drives the fixed local route. -FocusCheck waits for a tester to select each window.
 -Rescue -Driver Host -Until Pull uses a walking Guest for a real cable test.
-Add -DirectUse for aimed E pickup and tree clip with R/T/X on foot. Use
-it with Clip, Pull or Drive. The separate legacy and focus runs preserve
+Add -DirectUse for aimed E pickup and tree or portable clip with R/T/X on foot. Use
+it with Clip, Pull, Drive or Anchor. Separate legacy and focus runs preserve
 previous shortcut coverage.
 Add -FocusedWalker to keep the actual foreground checks and manually focus
 the walking window through the entire trial. Drive adds a passenger ride
@@ -65,8 +65,10 @@ if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
 if ($Standing -and $Rescue -and !$DirectUse) { throw 'Use -Standing with -DirectUse for a physical tree recovery.' }
 if ($Standing -and $Controls -and ($Portable -or $Trial -notin 'Full','Picker')) { throw 'Use -Standing with Full or Picker on terrain.' }
 if (($Own -or $Portable) -and $Trial -notin 'Full','Picker') { throw 'Use -Own or -Portable with Full or Picker.' }
-if ($DirectUse -and ($Until -notin 'Clip','Pull','Drive' -or $FocusedWalker -or $InvalidGround)) {
-    throw 'Use -DirectUse with a supervised tree recovery, Clip, Pull or Drive.'
+$carryAnchor=$Rescue -and $DirectUse -and $Until -eq 'Anchor'
+if ($DirectUse -and ($Until -notin 'Clip','Pull','Drive','Anchor' -or $FocusedWalker -or $InvalidGround -or
+    ($carryAnchor -and $Standing))) {
+    throw 'Use -DirectUse for Clip, Pull, Drive or Anchor. Standing only applies to trees.'
 }
 if ($FocusedWalker -and $Until -ne 'Pull') { throw 'Use -FocusedWalker only with -Rescue -Until Pull.' }
 if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
@@ -77,9 +79,9 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
 $scriptedControls=$Controls -or $Traverse -or $Tow
 if ($Exercise -or $scriptedControls -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
 if ($Exercise -or $Rescue -or $scriptedControls) { . "$PSScriptRoot/Proof/Rescue.ps1" }
-if ($scriptedControls) { . "$PSScriptRoot/Proof/Controls.ps1" }
+if ($scriptedControls -or $carryAnchor) { . "$PSScriptRoot/Proof/Controls.ps1" }
 if ($Tow -or $MotorRange) { . "$PSScriptRoot/Proof/TowTrial.ps1" }
-$checkEquipment=($Tow -and !$Baseline) -or ($DirectUse -and $Until -in 'Drive','Pull') -or
+$checkEquipment=$carryAnchor -or ($Tow -and !$Baseline) -or ($DirectUse -and $Until -in 'Drive','Pull') -or
     ($Controls -and $Trial -in 'Full','Picker')
 if ($checkEquipment) { . "$PSScriptRoot/Proof/HandsTrial.ps1" }
 if ($Traverse) { . "$PSScriptRoot/Proof/TraverseTrial.ps1" }

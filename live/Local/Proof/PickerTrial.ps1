@@ -254,18 +254,28 @@ function Read-PickerActions([string]$Dir,$Plan,[string]$Role,$Start,$Finish) {
     }
 }
 
-function Assert-PickerActions($Events,$Plan,[string]$Role) {
+function Assert-PickerActions($Events,$Plan,[string]$Role,[switch]$Carried) {
     $decisions=@($Events | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'Clip' })
     $issued=@($Events | Where-Object action -CEQ 'AttachToAnchorPoint')
     $decision=$decisions[0].data
     $portable=$Plan.anchor -gt 0
+    if ($Carried) {
+        $takes=@($Events | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'TakeHook' })
+        $take=$takes[0].data
+        if (!$portable -or !$Plan.directUse -or $takes.Count -ne 1 -or $take.Accepted -ne $true -or
+            $take.Sequence -le 0 -or $take.Sequence -ge $decision.Sequence -or $take.Ref -ne 0 -or
+            $take.Sender -ne $Plan.people[$Plan.walker] -or $take.truck -ne $Plan.truck -or
+            $take.generation -ne $Plan.generation -or $take.socket -ne $Plan.socket -or
+            $take.kind -cne 'None' -or $take.ObjectId -ne 0 -or !(Test-RescuePoint $take.end) -or
+            (Get-RescueDistance $take.end $Plan.origin) -gt .2) { throw 'Missing matching E pickup.' }
+    }
     $kind=if ($portable) { 'Portable' } else { 'Tree' }
     if ($decisions.Count -ne 1 -or $decision.Accepted -ne $true -or $decision.Sender -ne $Plan.people[$Plan.walker] -or
-        $decision.Sequence -le 0 -or $decision.Ref -ne 1 -or $decision.Cable -ne 0 -or
+        $decision.Sequence -le 0 -or $decision.Ref -ne [int](!$Carried) -or $decision.Cable -ne 0 -or
         $decision.truck -ne $Plan.truck -or $decision.generation -ne $Plan.generation -or
         $decision.socket -ne $Plan.socket -or $decision.kind -cne $kind -or $decision.ObjectId -ne $Plan.anchor -or
         (Get-RescueDistance $decision.end $Plan.end) -gt .002 -or $issued.Count -ne [int]($Role -eq $Plan.driver)) {
-        throw "Missing, duplicate or mismatched Q action on $Role."
+        throw "Missing, duplicate or mismatched clip action on $Role."
     }
     if ($issued.Count) {
         $call=$issued[0].data

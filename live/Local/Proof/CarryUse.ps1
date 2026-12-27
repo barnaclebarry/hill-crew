@@ -1,14 +1,62 @@
 #Requires -Version 7.2
-# Supervised Controls tree route. Rescue verifies the resulting carry or cable.
+# The cancelled Q preview supplies the stock eyelet without changing any
+# attachment. Placement, pickup and attachment all use real game inputs.
+function Start-CarryAnchor([string]$Dir,$Plan,$Survey,$Start) {
+    $walker=$Plan.walker
+    $driver=$Plan.driver
+    if (!$Plan.directUse -or $walker -eq $driver -or !(Test-PickerStart $Start $walker $driver) -or
+        [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls') {
+        throw 'A carried anchor requires a supervised walker and a separate parked driver.'
+    }
+    $Plan.tag='carry-anchor'
+    $Plan.requests=$Start[$walker].picker.requests
+    $Plan.peerCharges=$Start[$driver].tools.charges
+    $Plan.peerPlacements=$Start[$driver].tools.placements
+    $placed=Invoke-PickerEquipment $Dir $Plan $Start
+    Set-AnchorPlan $Plan $Survey $placed
+    $preview=Select-PickerPoint $Dir $Plan
+    $target=Get-PickerChoice $preview[$walker] $Plan
+    if (!$target -or $target.kind -cne 'Portable' -or $target.objectId -ne $Plan.anchor -or
+        $Plan.anchor -le 0 -or !(Test-RescuePoint $target.end) -or
+        !(Test-PickerEquipment $preview $Plan $true)) { throw 'No registered portable eyelet.' }
+    Save-RescueCheckpoint $Dir 'carry-anchor-preview' $preview
+    Send-FieldAction $Dir $walker menu
+    $closed=Wait-PickerPage $Dir $Plan Closed
+    if (!(Test-PickerIdle $preview[$walker] $closed[$walker]) -or !(Test-PlacementStock $closed $Plan $true)) {
+        throw 'Cancelling the portable target changed stock, registry or cable.'
+    }
+    $Plan.end=$target.end
+    Save-RescueCheckpoint $Dir 'carry-anchor-cancelled' $closed
+    Save-RescueCheckpoint $Dir 'anchor-plan' $Plan
+    return [ordered]@{owner=$Plan.people[$walker];item=$Plan.item;anchor=$Plan.anchor;cancel='PASS'
+        place='PASS';repeat='unavailable';preview='cancelled';replacement='UNRUN';rejectedTerrain='UNRUN'}
+}
+
+function Complete-CarryAnchor([string]$Dir,$Plan,$Start) {
+    $done=Get-FieldPair $Dir
+    if (!(Test-ReleasedPair $done $Plan) -or !(Test-PlacementStock $done $Plan $true) -or
+        $done[$Plan.walker].picker.requests -ne $Plan.requests) { throw 'Anchor, charge or cable changed after X.' }
+    foreach ($role in 'Host','Guest') {
+        $events=@(Read-PickerActions $Dir $Plan $role $Start $done)
+        $id=Assert-PickerActions $events $Plan $role -Carried
+        if ($role -eq 'Host') { $sequence=$id }
+        elseif ($sequence -ne $id) { throw 'Different E clip decisions on the two peers.' }
+    }
+    return $sequence
+}
+
 function Test-CarryOffer($Pair,$Plan,[bool]$Holding) {
     if (!(Test-RescueWalker $Pair $Plan $Holding)) { return $false }
     $v=$Pair[$Plan.walker]
     $p=$v.picker
     $o=$v.offer
+    $expectedId=if ($Holding -and $Plan.anchor) { $Plan.anchor } else { 0 }
+    if ($Plan.anchor -and (!$Plan.directUse -or $Plan.anchor -le 0 -or
+        !(Test-PickerEquipment $Pair $Plan $true) -or $p.requests -ne $Plan.requests)) { return $false }
     if ($v.state -cne 'StateGame' -or $v.paused -ne $false -or $v.tools.active -ne $false -or
         $v.view.first -ne $true -or $p.stage -cne 'Closed' -or $p.awaiting -ne $false -or
         $p.carrying -ne $Holding -or $o.truck -ne $Plan.truck -or $o.generation -ne $Plan.generation -or
-        $o.socket -ne $Plan.socket -or $o.seat -ne 0 -or $o.objectId -ne 0 -or !(Test-RescuePoint $o)) {
+        $o.socket -ne $Plan.socket -or $o.seat -ne 0 -or $o.objectId -ne $expectedId -or !(Test-RescuePoint $o)) {
         return $false
     }
     # An E action must be backed by exactly one painted, textured target.
@@ -20,6 +68,12 @@ function Test-CarryOffer($Pair,$Plan,[bool]$Holding) {
         $ring.generation -ne $o.generation -or $ring.socket -ne $o.socket -or $ring.kind -cne $o.kind -or
         $ring.type -cne $o.type -or $ring.objectId -ne $o.objectId -or !(Test-RescuePoint $ring.world) -or
         (Get-RescueDistance $o $ring.world) -gt $(if ($Holding) {0} else {.04})) { return $false }
+    if ($Holding -and $Plan.anchor) {
+        return ($o.kind -ceq 'Clip' -and $o.type -ceq 'Portable' -and $o.prompt -cmatch '^E +clip ground anchor$' -and
+            (Test-TargetInReach $v $Plan) -and (Test-RescuePoint $v.hook.hand) -and (Test-RescuePoint $v.hook.end) -and
+            (Test-RescuePoint $p.hand) -and (Get-RescueDistance $o $p.hand) -le 1.5 -and
+            (Get-RescueDistance $o $Plan.end) -le .002 -and (Get-RescueDistance $o $v.hook.end) -eq 0)
+    }
     if ($Holding) {
         # The tree's coordinates are its identity. The reach check alone allows
         # a nearby point within the stock cable readback tolerance.
@@ -43,8 +97,9 @@ function Invoke-CarryUse([string]$Dir,$Plan,[ValidateSet('Pickup','Clip')][strin
     $walker=$Plan.walker
     $holding=$Step -eq 'Clip'
     $goal=if ($holding) { $Plan.end } else { $Plan.origin }
-    if (!$Step -or $Plan.anchor -or !(Test-RescuePoint $goal) -or $Plan.socket -lt 1 -or $Plan.generation -lt 1 -or
-        $Plan.truck -lt 1 -or $Plan.owner -ne $Plan.people[$Plan.driver]) { throw 'Invalid tree recovery plan.' }
+    if (!$Step -or ($Plan.anchor -and (!$Plan.directUse -or $Plan.anchor -le 0 -or
+        $Plan.walker -eq $Plan.driver -or !(Test-RescuePoint $Plan.basePoint))) -or !(Test-RescuePoint $goal) -or $Plan.socket -lt 1 -or $Plan.generation -lt 1 -or
+        $Plan.truck -lt 1 -or $Plan.owner -ne $Plan.people[$Plan.driver]) { throw 'Invalid E recovery plan.' }
     # Turning in eye view moves the hand. Require the right carry before
     # looking, but assess final reach only after the view has settled.
     $prior=Wait-FieldFact $Dir "$walker ready to aim for $Step" { param($s)
@@ -83,7 +138,7 @@ function Invoke-CarryUse([string]$Dir,$Plan,[ValidateSet('Pickup','Clip')][strin
         type=$o.type; objectId=$o.objectId; aimError=$aim.aimError; prompt=$o.prompt; trace=$aim.trace
         picture=$aim.picture; firstTick=$first.tick; lastTick=$view.tick; textured=$true}
     if ($holding) {
-        $report.point=if ($o.prompt -cmatch '^E +clip tree$') { 'Standing' } else { 'Stump' }
+        $report.point=if ($Plan.anchor) { 'Portable' } elseif ($o.prompt -cmatch '^E +clip tree$') { 'Standing' } else { 'Stump' }
         $report.end=$view.hook.end
         $report.handM=Get-RescueDistance $view.hook.hand $view.hook.end
     }

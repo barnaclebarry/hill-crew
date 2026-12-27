@@ -14,6 +14,8 @@ Park side by side on Emerald Lake with clear doors and a winchable tree nearby. 
 6. **Climb and return.** Try a continuous bank and a low ledge with **W + Space**. Compare an empty hand with a carried hook. Test **S** to back down, a blocked landing and a steep face. Walking beyond 60 m should leave the walker on foot. The remote must stop out of range. Move back in range, release the keys and press again. Check **Ctrl+Home** and release movement keys before driving.
 7. **Ride together.** Aim at the other truck's right door and press **E**. Only the driver steers. Check independent passenger sightlines, occupied-seat refusal, blocked exit and a safe exit after stopping. Use the left door to drive your own truck. Inspect the hands, feet, seat, garment and gear in motion. Record any clipping or camera discomfort even if the automated checks pass.
 
+To check the portable anchor by hand, run `./live/Local/Start.ps1 -Rescue -Driver Host -Until Anchor -DirectUse` on a prepared test PC. Repeat with `-Driver Guest`. The walker places one anchor through Tools, cancels a Q preview and uses E at the other truck and the anchor. Verify one charge, the same registered anchor after X and a loaded pull. This opt-in route is separate from the release matrix.
+
 ## Repeat a failing check
 
 Use x64 PowerShell 7.2 or later at the repository root. Run the relevant offline test first. For real game checks, follow the [one-PC setup](../live/Local/README.md). Use a trusted clean revision, a backed-up disposable slot 5 and an available desktop. Run **one signed-in pair at a time**. Append the flags below to `./live/Local/Start.ps1`. Swap **Host** and **Guest** to reverse roles.

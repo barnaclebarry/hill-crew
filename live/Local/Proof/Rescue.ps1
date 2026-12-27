@@ -242,9 +242,9 @@ function New-RescuePlan($Pair,$Driver,$Survey,[switch]$Portable,[switch]$DirectU
 
 function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]$FocusedWalker,[switch]$InvalidGround,
         [switch]$DirectUse,[switch]$Standing) {
-    if ($Standing -and !$DirectUse) { throw 'Use -Standing only with a supervised E recovery.' }
-    if ($DirectUse -and ($FocusedWalker -or $InvalidGround -or $Until -notin 'Clip','Pull','Drive' -or
-        [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls')) { throw 'Direct use requires a supervised tree recovery.' }
+    if ($Standing -and (!$DirectUse -or $Until -eq 'Anchor')) { throw 'Use -Standing only with a supervised E tree recovery.' }
+    if ($DirectUse -and ($FocusedWalker -or $InvalidGround -or $Until -notin 'Clip','Pull','Drive','Anchor' -or
+        [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls')) { throw 'Direct use requires a supervised recovery.' }
     $stage='survey'
     try {
         $survey=Invoke-FieldSurvey $Dir
@@ -277,7 +277,12 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         $walking=Wait-FieldFact $Dir 'both walkers at the same exit' { param($s)
             $s[$walker].atMs -gt $start[$walker].atMs+1600 -and (Test-RescueWalker $s $plan $false)
         }
-        if ($useTool) {
+        $carryAnchor=$DirectUse -and $Until -eq 'Anchor'
+        if ($carryAnchor) {
+            $stage='Q Tools placement and cancelled anchor preview'
+            $portable=Start-CarryAnchor $Dir $plan $survey $walking
+            $walking=Get-FieldPair $Dir
+        } elseif ($useTool) {
             $stage='portable placement'
             $portable=Invoke-PortableTrial $Dir $plan $survey -InvalidGround:$InvalidGround -Rear:($Until -eq 'Anchor')
             if ($Until -eq 'Portable') {
@@ -317,7 +322,9 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         $aim=Wait-FieldFact $Dir 'matching stock approach' { param($s)
             (Test-RescueWalker $s $plan $true) -and ($DirectUse -or (Test-TargetInReach $s[$walker] $plan))
         }
-        if ($useTool) { $plan.end=$aim[$walker].hook.end }
+        # A direct portable route already has the exact raised eyelet from
+        # the cancelled Q preview. Never replace it with a nearby hover.
+        if ($useTool -and !$carryAnchor) { $plan.end=$aim[$walker].hook.end }
         Save-RescueCheckpoint $Dir 'target' $aim
         $stage='attachment'
         if ($DirectUse) {
@@ -347,6 +354,11 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         }
         $stage='loaded winch'
         $summary.loadedWinch=Invoke-LoadedWinch $Dir $plan
+        if ($carryAnchor) {
+            $stage='carried anchor identity and consumption after release'
+            $summary.portable.sequence=Complete-CarryAnchor $Dir $plan $start
+            $summary.portable.reuse='PASS'
+        }
         if ($FocusedWalker) { $summary.focusedWalker=$walker }
         if ($Until -eq 'Drive') {
             $stage='board, drive and return'
