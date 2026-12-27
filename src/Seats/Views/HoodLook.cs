@@ -56,10 +56,12 @@ internal sealed partial class HoodLook
         return x * x * (3 - 2 * x);
     }
 
+    private float Outward => MathF.Max(Ease(Yaw * side, inward * .36f, 87), Ease(Pitch, down, 68));
+
     internal Vector3 Offset(Vector3 hood, float dt)
     {
         float nose = Ease(Pitch, 0, down);
-        float outwards = MathF.Max(Ease(Yaw * side, inward * .36f, 87), Ease(Pitch, down, 68));
+        float outwards = Outward;
         lean += (outwards - lean) * (1 - MathF.Exp(-15 * Math.Clamp(dt, 0, .15f)));
         if (MathF.Abs(lean - outwards) < .0005f) lean = outwards;
         var result = hood + lift * MathF.Max(nose, lean);
@@ -69,6 +71,12 @@ internal sealed partial class HoodLook
         return result - hood;
     }
 
-    internal Quaternion Rotation(Quaternion baseRotation) => Quaternion.Normalize(baseRotation *
-        Quaternion.CreateFromYawPitchRoll(Yaw * MathF.PI / 180, Pitch * MathF.PI / 180, 0));
+    internal Quaternion Rotation(Quaternion truck, Quaternion anchor)
+    {
+        // A pitched hood reverses its elevation and adds roll when looking back.
+        // Keep the native forward view, then inspect against the truck's own axes.
+        var basis = Quaternion.Slerp(anchor, truck, Outward);
+        return Quaternion.Normalize(basis *
+            Quaternion.CreateFromYawPitchRoll(Yaw * MathF.PI / 180, Pitch * MathF.PI / 180, 0));
+    }
 }

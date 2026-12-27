@@ -86,6 +86,8 @@ namespace Il2Cpp
             car.Hood = new();
             car.Hood.transform.Parent = car.transform;
             car.Hood.transform.position = new(p.x, p.y + 1.45f, p.z + .75f);
+            // The field truck's hood faces five degrees above its forward axis.
+            car.Hood.transform.eulerAngles = new(355, 0, 0);
             anchors[VehicleCameraView.Hood] = car.Hood;
         }
     }
@@ -112,6 +114,13 @@ internal static partial class Spec
         bus.Emit(Drive);
         var mouse = Mouse.current;
         var camera = Camera.main;
+        bool Looks(float yaw, float pitch)
+        {
+            const float rad = MathF.PI / 180;
+            var actual = camera.transform.rotation;
+            var expected = Q.CreateFromYawPitchRoll(yaw * rad, pitch * rad, 0);
+            return MathF.Abs(Q.Dot(new Q(actual.x, actual.y, actual.z, actual.w), expected)) > .999999f;
+        }
         var scripted = Play with { AllowCursor = false };
         Vector3 Move(float x = 0, float y = 0)
         {
@@ -139,9 +148,10 @@ internal static partial class Spec
         Check(local.Selections == 1 && local.LiveView == VehicleCameraView.Hood && foreign.Selections == 0 &&
             Cursor.visible && Cursor.lockState == CursorLockMode.Confined, "Native local Hood once, no scripted grab");
         Physics.Obstacles = new[] { new RaycastHit(.01f, new(car.Hood!.transform)) };
-        var side = Move(-865);
+        var side = Move(-860, -25);
         Check(side.x < -1.3f && side.z < .35f, "Driver sees along the body on the left, ignoring own hull");
-        var down = Move(0, -425);
+        Check(Looks(-172, 5), "A five-degree hood tilt cannot double the driver side pitch");
+        var down = Move(0, -400);
         var q = camera.transform.rotation;
         var ray = V.Transform(V.UnitZ, new Q(q.x, q.y, q.z, q.w));
         Check(ray.Y < -.99f && down.x < -1.3f, "Steep aim reaches driver-side ground beyond the stock pitch limit");
@@ -170,8 +180,8 @@ internal static partial class Spec
             "Temporary orbit has presentation priority without changing the selected mode");
         local.LiveView = VehicleCameraView.Hood;
         Check(Move(999) == down, "Ignore stale delta on the first hood frame");
-        var forward = Move(865, 425);
-        Check(forward == car.Hood.transform.position, "Looking forward returns to the stock anchor");
+        var forward = Move(860, 425);
+        Check(forward == car.Hood.transform.position && Looks(0, -5), "Looking forward restores the stock anchor and pitch");
         bus.Emit(scripted with { Toggle = true });
         Move();
         Check(local.Selections == 2 && local.LiveView == VehicleCameraView.Orbit, "One exterior toggle");
@@ -188,8 +198,12 @@ internal static partial class Spec
         bus.Emit(Walk);
         bus.Emit(Ride);
         Physics.Obstacles = Array.Empty<RaycastHit>();
-        Check(Move() == other.Hood!.transform.position && camera.fieldOfView == 65, "Borrow the occupied hood only");
-        var right = Move(865, -425);
+        Check(Move() == other.Hood!.transform.position && camera.fieldOfView == 65 && Looks(0, -5),
+            "Borrow the occupied hood including its forward pitch");
+        Move(860, -25);
+        Check(Looks(172, 5), "Passenger side view uses the occupied truck axes");
+        var right = Move(-190, -390);
+        Check(Looks(134, 83), "Passenger ground inspection keeps pitch and roll on a tilted hood");
         Check(right.x > 13.3f && right.z > 24 && other.transform.position == new Vector3(12, 3, 24) &&
             foreign.Selections == 0 && foreign.LiveView == VehicleCameraView.Orbit, "Passenger inspects right independently");
         bus.Emit(scripted with { Focused = false, Toggle = true });
@@ -256,7 +270,8 @@ internal static partial class Spec
             model.Read(true, new(865 * side, -425, 0, false, false));
             var truck = Q.CreateFromYawPitchRoll(.71f, slope, slope / 3);
             var hood = new V(0, 1.45f, .75f);
-            var heading = V.Transform(V.UnitZ, model.Rotation(truck));
+            var anchor = truck * Q.CreateFromYawPitchRoll(0, -5 * MathF.PI / 180, 0);
+            var heading = V.Transform(V.UnitZ, model.Rotation(truck, anchor));
             for (int n = 0; n < hz * 2; n++)
             {
                 var position = V.Transform(V.UnitZ * (.4f * n / hz), truck);

@@ -109,9 +109,9 @@ internal sealed partial class HoodLook
         var origin = Live.Get(anchor, "transform");
         var transform = Live.Get(camera, "transform");
         var position = Vector(Live.Get(origin, "position"));
-        var aim = Rotation(Orientation(origin));
-        var local = Offset(hood, dt);
         var basis = Orientation(root);
+        var aim = Rotation(basis, Orientation(origin));
+        var local = Offset(hood, dt);
         // Move sideways along the hood before going aft toward the door.
         // A wall that shortened the first leg must also prevent a move into the cab.
         var aft = Vector3.UnitZ * MathF.Min(0, local.Z);
