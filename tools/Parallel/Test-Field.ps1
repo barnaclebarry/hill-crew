@@ -348,6 +348,13 @@ $text = (& $reader) -join [Environment]::NewLine
 Assert-CrewDigest ($text -match 'Anchor-Host\s+PENDING\s+last attached\s+closing' -and
     $text -match 'Anchor-Guest\s+FAILED' -and $text -notmatch 'PRIVATE|PASS|[/\\]') 'cleanup pending and explicit failure'
 
+'Observed attached in both games.', 'Rescue stopped at step clear of the front cable. PRIVATE' |
+    Set-Content -LiteralPath "$work/Drive-Guest.log"
+'Observed cleared in both games.' | Set-Content -LiteralPath "$work/Drive-Host.log"
+$checkedClearance = (& $reader -Json | ConvertFrom-Json -AsHashtable).routes
+Assert-CrewDigest ($checkedClearance.'Drive-Host'.checkpoint -eq 'cleared' -and
+    $checkedClearance.'Drive-Guest'.failedAt -eq 'step clear of the front cable') 'clearance checkpoint and safe failure label'
+
 Add-Content -LiteralPath "$dir/Field.log" -Value '{"status":"PASS"}'
 Assert-CrewDigest ((Read-CrewFixture).routes.Field.reason -eq 'multiple-summaries') 'duplicate summary'
 $field.route.directBoarding = $false

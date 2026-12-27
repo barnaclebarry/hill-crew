@@ -59,10 +59,10 @@ $steps = @{
     'Testing a walking recovery with Host driving'='survey'
     'Testing a walking recovery with Guest driving'='survey'
 }
-$observed = 'parked|carried|target|attached|control|reel|payout|detached|door|passenger|driven|returned|' +
+$observed = 'parked|carried|target|attached|cleared|control|reel|payout|detached|door|passenger|driven|returned|' +
     '(?:before|tools|preview)-(?:cancel|place|repeat)|ground|cancelled|placed|exhausted|refused'
 $stages = 'survey|exit|portable placement|rear socket for placed anchor|front socket|pickup|' +
-    'portable approach|tree approach|attachment|loaded winch|board, drive and return'
+    'portable approach|tree approach|attachment|step clear of the front cable|loaded winch|board, drive and return'
 $controlNames = 'Controls-Full-Host','Controls-Full-Guest','Controls-Picker-Host','Controls-Picker-Guest'
 $controlStages = 'paired survey|default driving view and exterior toggle|walk, sprint, landing and orbit|' +
     'use own door|physical hook and passenger entry|independent cameras in both seats|' +
