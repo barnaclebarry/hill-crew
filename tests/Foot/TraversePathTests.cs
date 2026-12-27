@@ -25,6 +25,8 @@ public static partial class Program
         Test(WalkCorridor("offset",0,1000),"keep the fine grid at the next junction after a partial search");
         Test(WalkCorridor("shelf",-1.77f,1000),"a 145 m flank leads to a supported return");
         Test(WalkCorridor("sealed",0,1000),"a sealed kilometre approach must time out without success");
+        foreach (string scene in new[] { "leftFork","rightFork" })
+            Test(WalkCorridor(scene,-1.7733f,1000),$"leave the blocked valley through {scene} and return");
         TightCorners();
         var stationary=new TraversePath();
         var plane=new Surface();
@@ -68,6 +70,8 @@ public static partial class Program
         if (scene is "lip" or "mirror" or "sealed") p=new Vec(0,0,971);
         if (scene=="shelf") p=new Vec(-217,0,946.5f);
         if (scene=="offset") p=new Vec(0,0,944);
+        bool valley=scene is "leftFork" or "rightFork";
+        if (valley) p=new Vec(-178,0,588);
         bool enclosed=scene is "closed" or "sealed";
         var trail=new List<Vec> { p };
         // Start on a tip with no acceptable 5 m or 2.5 m grid link. A
@@ -94,6 +98,7 @@ public static partial class Program
             {
                 "offset" when p.Z<958 && q.Z>984.5f => null,
                 "stream" when Gap(p,q)>97 => null,
+                _ when valley && (MathF.Abs(q.X-p.X)>=225 || MathF.Abs(q.Z-p.Z)>=225) => null,
                 "retreat" when q.X<2 => new Floor(Ramp(q.Z),q.Z>965.3f ? .753f : 1f),
                 "bank" when q.X is < -40 and > -56 && q.Z is > -30 and < 50 => new Floor(0,.53f),
                 "water" when q.X is < -50 and > -260 && q.Z is > -75 and < 78 => new Floor(0,1,.5f),
@@ -101,6 +106,11 @@ public static partial class Program
             },
             Clear=q=>scene switch
             {
+                // Measured fourth-search origin and terminal range, synthetic
+                // forks. The only supported exit starts behind the blind tip.
+                "leftFork" or "rightFork" => q.Z is >508 and <952 &&
+                    (MathF.Abs(q.X+178)<30 || q.Z>663 &&
+                    ((scene=="leftFork" ? -1 : 1)*(q.X+178)>(q.Z<723 ? -30 : 110))),
                 // A narrow obstruction between the old 62.5 cm probes.
                 // Each side needs a different 20 m detour, then a return.
                 "lip" => q.Z is <987.37f or >987.66f || q.X>20,

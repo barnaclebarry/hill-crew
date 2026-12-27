@@ -86,8 +86,10 @@ internal sealed class TraversePath
         retreating=false;
         // Avoid committing to a blind ridge on the last leg. When the
         // remaining distance is short, seek a complete way through first.
-        target=longWalk ? (goal-firstRange<375 ? goal+2 : firstRange+225)
+        bool finish=goal==1000 && goal-firstRange<425;
+        target=longWalk ? (finish ? goal+2 : firstRange+225)
                         : MathF.Min(goal+2,firstRange+150);
+        if (finish && !rim) junction??=p;
         float angle=yaw*MathF.PI/180;
         sin=MathF.Sin(angle);
         cos=MathF.Cos(angle);
@@ -101,6 +103,20 @@ internal sealed class TraversePath
         visited.Add(default);
         Expand(farthest);
     }
+
+    // The straight valley ended at two obstructions at 977 and 987 m.
+    // Explore both sides from the preceding fork. Keep that same reference
+    // across streamed sections so the return to the fork earns no bonus.
+    // This ranks alternatives only. All distances still use the truck.
+    private Vec? junction;
+    private float Flank(Vec q)
+    {
+        if (rim || junction is not Vec j) return 0;
+        float side=MathF.Abs((q.X-j.X)*cos-(q.Z-j.Z)*sin);
+        return 1.75f*MathF.Min(side,225);
+    }
+
+    private float Rank(Vec q) => Range(origin,q)+MathF.Max(0,Flank(q)-Flank(start));
 
     private void Expand(Node parent)
     {
@@ -118,7 +134,7 @@ internal sealed class TraversePath
             float seed=firstRange<24 ? -Grid*(c.X+.45f*c.Z) : 0;
             float merit=longWalk ? 1.6f*gain+.9f*MathF.Min(280,Range(start,q))+2.2f*seed
                                 : 1.85f*gain+1.35f*seed;
-            float priority=parent.Cost+length+turn-merit;
+            float priority=parent.Cost+length+turn-merit-Flank(q);
             frontier.Enqueue(new Edge(parent,c,i,length),priority);
         }
     }
@@ -191,7 +207,8 @@ internal sealed class TraversePath
             {
                 visited.Add(next.Cell);
                 float range=Range(origin,next.Foot);
-                if (range>Range(origin,farthest.Foot) && !arrivals.Contains(CellAt(next.Foot))) farthest=next;
+                if (range>firstRange && Rank(next.Foot)>Rank(farthest.Foot) &&
+                    !arrivals.Contains(CellAt(next.Foot))) farthest=next;
                 if (range>=target) { Publish(next,now); return; }
                 Expand(next);
             }
@@ -207,8 +224,9 @@ internal sealed class TraversePath
         if (farthest.Parent==null) { frontier.Clear(); return; }
         if (longWalk)
         {
-            float retain=firstRange+.62f*(Range(origin,farthest.Foot)-firstRange);
-            while (farthest.Parent!=null && Range(origin,farthest.Parent.Foot)>=retain)
+            float retain=firstRange+.62f*(Rank(farthest.Foot)-firstRange);
+            while (farthest.Parent!=null && Range(origin,farthest.Parent.Foot)>firstRange &&
+                Rank(farthest.Parent.Foot)>=retain)
                 farthest=farthest.Parent;
         }
         Publish(farthest,now);

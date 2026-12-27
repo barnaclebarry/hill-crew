@@ -1062,7 +1062,9 @@ internal static class TraverseTrial
                 heading=choice;
                 wanted=choice<0 ? 0 : directions[choice];
                 if (choice>=0 && !jump && stuck==0 && (Stage=="Out" || Distance(trail[0],p)>3)) wanted|=Sprint;
-                if (jump && now-jumped>1400) jumped=now;
+                // The kilometre is a reversible walk. A short floor rise
+                // alone cannot prove a clear landing or a safe return.
+                if (Goal!=1000 && jump && now-jumped>1400) jumped=now;
                 next=now+120;
             }
             Apply(wanted | (now-jumped<160 && (held&~Jump)==wanted ? Jump : 0));
