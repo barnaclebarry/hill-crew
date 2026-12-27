@@ -157,6 +157,7 @@ namespace HillCrew.Foot.Tests
             RecoveryWarningTests();
             RemoteTests();
             ReplayTests();
+            TraversePathTests();
             AdapterTests();
             Console.WriteLine($"PASS {count} offline Foot assertions");
         }
