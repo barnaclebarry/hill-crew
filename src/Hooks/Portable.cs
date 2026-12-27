@@ -24,7 +24,7 @@ public sealed partial class HookModule
     private PortablePlacement? portable;
     public bool PortableUiActive => portable?.Active == true;
     public PortableView? PortablePreview => portable?.Preview;
-    public void SetUseKey(string? unityKeyField) => portable?.UseKey(unityKeyField);
+    public void SetUseKey(string? unityKeyField, Func<bool>? focused = null) => portable?.UseKey(unityKeyField, focused);
     public bool ConfirmPlacement() => portable?.Confirm() == true;
 
     private void BindPortable(ICrew crew)

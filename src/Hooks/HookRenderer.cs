@@ -88,11 +88,11 @@ internal sealed class HookRenderer
         }
     }
 
-    internal void Hint(HookSocket? socket)
+    internal void Hint(Vec? world)
     {
-        if (!socket.HasValue) { Remove(ref pickup); return; }
+        if (!world.HasValue) { Remove(ref pickup); return; }
         Init();
-        Ring(ref pickup, socket.Value.World, yellow);
+        Ring(ref pickup, world.Value, yellow);
     }
 
     internal void Show(HookLine hint)

@@ -50,12 +50,14 @@ internal static class PickerTrial
         };
     }
 
-    internal static object Sample(FusionPlayer player)
+    internal static object Sample(FusionPlayer player) =>
+        Sample(player, Live.Get(Melon<CrewMod>.Instance, "session") as GameSession);
+
+    internal static object Sample(FusionPlayer player, GameSession active)
     {
         var obj = player?.Object;
         if (obj == null || !obj.IsValid || !obj.HasInputAuthority || obj.Runner == null || obj.Runner.IsResimulation ||
-            Live.Get(Melon<CrewMod>.Instance, "session") is not GameSession active ||
-            !Live.Same(active.Runner, obj.Runner) || active.Host is not CrewHost crew ||
+            active == null || !Live.Same(active.Runner, obj.Runner) || active.Host is not CrewHost crew ||
             Live.Get(active, "self") is not CrewState state || state.Mode != Mode.Walking ||
             state.Player != crew.Bus.Current.Me || state.Player != obj.InputAuthority.RawEncoded ||
             state.Home.NetworkId != obj.Id.Raw || crew.Module<HookModule>() is not HookModule hooks ||
@@ -66,6 +68,9 @@ internal static class PickerTrial
         var hand = World(human.Hand);
         var choices = new List<HookSocket>();
         hooks.CollectSockets(choices);
+        // Never corroborate a selection from a truncated list. The two starter
+        // trucks have far fewer slots and nearby anchors than these bounds.
+        if (choices.Count > 128) return null;
         var sockets = new List<object>();
         var targets = new List<object>();
         object selected = null;
@@ -91,14 +96,22 @@ internal static class PickerTrial
             if (hooks.SelectedSocket is not HookSocket activeSlot || activeSlot.Truck != choice.Truck ||
                 activeSlot.Index != choice.Index) continue;
             selected = socket;
-            if (Live.Get(hooks, "pickerTargets") is not List<Intent> offered) continue;
+            if (Live.Get(hooks, "pickerTargets") is not List<Intent> offered || offered.Count > 256) return null;
             foreach (var intent in offered)
                 if (intent.Truck == choice.Truck && intent.Target.Socket == choice.Index)
                     targets.Add(Target(intent, slot.position, hand));
         }
+        var picker = Live.Get(active, "Picker");
+        var chosen = Live.Get(picker, "Point");
+        if (chosen is Intent request) chosen = request.Target;
         return new
         {
             carrying = hooks.Carrying, awaiting = hooks.Awaiting, hand = At(hand), selected, sockets, targets,
+            stage = Live.Get(picker, "Page")?.ToString(),
+            chosenSocket = Live.Get(picker, "Socket") is HookSocket current ? new
+                { truck = current.Truck.NetworkId, generation = current.Truck.Generation, index = current.Index } : null,
+            chosenPoint = chosen is HillCrew.V1.Target point ? new
+                { kind = point.Kind.ToString(), objectId = point.ObjectId, end = At(World(point.World)) } : null,
             requests = count.Count, last = count.Last
         };
     }

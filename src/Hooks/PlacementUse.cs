@@ -13,15 +13,17 @@ internal sealed class PlacementUse
     private string? field;
     private object? button, action, screen;
     private bool armed;
-    private static bool Focused => Live.Get(Live.TypeOf("UnityEngine.Application"), "isFocused") is true;
+    private Func<bool>? focused;
+    private bool Focused => focused?.Invoke() ?? (Live.Get(Live.TypeOf("UnityEngine.Application"), "isFocused") is true);
 
     internal PlacementUse(ICrew crew) => this.crew = crew;
 
-    internal void Bind(string? key)
+    internal void Bind(string? key, Func<bool>? focus)
     {
-        if (key == field) return;
+        if (key == field && focus == focused) return;
         Stop();
         field = key;
+        focused = focus;
     }
 
     private object? CurrentButton()

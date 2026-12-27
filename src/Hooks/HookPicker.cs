@@ -16,6 +16,29 @@ public sealed partial class HookModule
 
     private readonly List<Intent> pickerTargets = new();
     private long scanAfter;
+    private bool aimedHints;
+    private Intent? highlighted;
+
+    // The reticle may prefer a different nearby truck or tree, or a door.
+    // Keep the physical line at the hand, but mark only the displayed action.
+    public void Highlight(Intent? aimed)
+    {
+        if (native == null) return;
+        if (aimed is not { Kind: ActionKind.TakeHook or ActionKind.Clip, Ref: 0 } intent ||
+            !HookPoints.Valid(intent.Target.World) || !walking.Contains(bus.Current.Me) ||
+            (intent.Kind == ActionKind.Clip) != Carrying) aimed = null;
+        if (aimedHints && highlighted == aimed) return;
+        aimedHints = true;
+        highlighted = aimed;
+        native.Hint(aimed is { Kind: ActionKind.TakeHook } take ? take.Target.World : null);
+        if (Preview is HookLine line) native.Show(AimedLine(line));
+    }
+
+    private HookLine AimedLine(HookLine line) =>
+        highlighted is { Kind: ActionKind.Clip } clip && clip.Truck == line.Socket.Truck &&
+        clip.Target.Socket == line.Socket.Index
+            ? line with { Target = clip.Target, Problem = HookProblem.None }
+            : line with { Target = default, Problem = HookProblem.NoAnchor };
 
     public void CancelSelection()
     {

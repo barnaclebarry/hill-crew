@@ -155,7 +155,7 @@ public sealed partial class HookModule : IModule
             Pickup = HandNow(frame.Me, out var hand) &&
                 HookPoints.Pickup(hand, port!.Sockets(frame.Me), out var s) == HookProblem.None &&
                 Live(s.Truck) ? s : null;
-            native?.Hint(Pickup);
+            if (!aimedHints) native?.Hint(Pickup?.World);
         }
         if (awaiting.HasValue && frame.NowMs >= deadline)
         {
@@ -195,7 +195,7 @@ public sealed partial class HookModule : IModule
             Pickup = null;
             Preview = line;
         }
-        port.Show(line);
+        port.Show(aimedHints && player == bus.Current.Me ? AimedLine(line) : line);
         shown[player] = bus.Current.NowMs;
         return true;
     }
@@ -279,6 +279,7 @@ public sealed partial class HookModule : IModule
         if (carrying) port!.Hide(player);
         if (player != bus.Current.Me) return;
         CancelSelection();
+        highlighted = null;
         Preview = null;
         Pickup = null;
         native?.Hint(null);
@@ -301,6 +302,8 @@ public sealed partial class HookModule : IModule
         sequence.Clear();
         held.Clear();
         CancelSelection();
+        aimedHints = false;
+        highlighted = null;
         Pickup = null;
         Preview = null;
         nextPickup = 0;

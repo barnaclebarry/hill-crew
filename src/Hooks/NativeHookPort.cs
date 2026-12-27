@@ -225,7 +225,7 @@ internal sealed class NativeHookPort : IHookPort
             (Live.Call(struck, "GetInstanceID") is int id && Live.Call(collider, "GetInstanceID") is int expected && id == expected);
     }
 
-    internal void Hint(HookSocket? pickup) => Draw(() => renderer.Hint(pickup));
+    internal void Hint(Vec? world) => Draw(() => renderer.Hint(world));
     public void Show(HookLine line) => Draw(() => renderer.Show(line));
     public void Hide(int player) => Draw(() => renderer.Hide(player));
     private void Draw(Action operation)

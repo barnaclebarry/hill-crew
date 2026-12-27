@@ -28,7 +28,7 @@ internal sealed class PortablePlacement
     public PortableView? Preview { get; private set; }
     public bool Active => openingUntil != 0 || Preview.HasValue;
 
-    internal void UseKey(string? field) => use.Bind(field);
+    internal void UseKey(string? field, Func<bool>? focused) => use.Bind(field, focused);
 
     // Re-read the exact visible native state and the operator's charge. A true
     // return only means the game's placement validator received the input.
