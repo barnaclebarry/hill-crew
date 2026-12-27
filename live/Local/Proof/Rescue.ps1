@@ -82,7 +82,17 @@ function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holdi
     $role=$Plan.walker
     $tree=if ($Holding -and !$Plan.anchor) { $Plan.end }
     $stuck=0
-    $pair=Wait-FieldFact $Dir 'matching walker' { param($s) Test-RescueWalker $s $Plan $Holding }
+    # Background tests can still use the gameplay map. A focus pause must
+    # interrupt the walk before the obstruction counter sees a stationary pose.
+    $after=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $ready={
+        param($s)
+        $v=$s[$role]
+        if ($v.atMs -le $after -or !(Test-RescueWalker $s $Plan $Holding)) { return $false }
+        if ($v.inputMap -cin 'GameHasNoFocus','No focus') { throw "$role walking interrupted by focus loss." }
+        return ($v.paused -is [bool] -and (Test-PlacementMap $v))
+    }
+    $pair=Wait-FieldFact $Dir "$role ready for unpaused walking" $ready
     for ($i=0; $i -lt 24; $i++) {
         $view=$pair[$role]
         $person=Get-FieldPerson $view $view.me
@@ -101,10 +111,9 @@ function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holdi
             elseif ($action -ne 'walk-forward') { $action=$action.Replace('walk-','step-') }
         }
         Send-FieldAction $Dir $role $action
-        $release=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        $pair=Wait-FieldFact $Dir 'walker after a movement key' { param($s)
-            $s[$role].atMs -gt $release+250 -and (Test-RescueWalker $s $Plan $Holding)
-        }
+        # The settled release sample also precedes the next pulse.
+        $after=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+250
+        $pair=Wait-FieldFact $Dir "$role unpaused after $action" $ready
         $next=Get-FieldPerson $pair[$role] $view.me
         if ($Board -and (Test-BoardApproach $pair $Plan)) { return $pair }
         if ((Get-FieldDistanceM $next $person) -lt .08) { $stuck++ } else { $stuck=0 }

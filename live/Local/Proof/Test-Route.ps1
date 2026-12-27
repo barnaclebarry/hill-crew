@@ -280,6 +280,41 @@ try {
         }
         $plan.cable=15
         Assert-Route (Test-RescueClip $pair $plan) "$driver matching native endpoint"
+        # A cancelled menu may be followed by focus loss before or during W.
+        # Keep real obstructions distinct, even with a background test window.
+        & {
+            function Send-FieldAction($Dir,$Role,$Action) { ++$sim.moves }
+            function Wait-FieldFact($Dir,$Name,$Accept) {
+                $v=$sim.pair[$walker]
+                $v.focus=$false; $v.inputMap='UIWithCameraZoomAndOrbit'; $v.paused=$false
+                $v.atMs=0
+                Assert-Route (!(& $Accept $sim.pair)) 'reject stale walk snapshot'
+                if ($sim.moves) {
+                    $v.atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                    Assert-Route (!(& $Accept $sim.pair)) 'keep the release settling interval'
+                }
+                $v.atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+500
+                $v.paused=$null
+                Assert-Route (!(& $Accept $sim.pair)) 'require explicit unpaused state'
+                $v.paused=$true
+                Assert-Route (!(& $Accept $sim.pair)) 'reject paused gameplay map'
+                $v.paused=$sim.moves -eq $loseAt
+                if ($v.paused) { $v.inputMap='GameHasNoFocus' }
+                if (!(& $Accept $sim.pair)) { throw 'Expected a usable walking map.' }
+                return $sim.pair
+            }
+            foreach ($loseAt in 0,1,-1) {
+                $sim=@{pair=($pair | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashtable);moves=0}
+                $reason=''
+                try { $null=Move-RescueWalker $dir $plan @{x=0;z=20} .5 $false }
+                catch { $reason=$_.Exception.Message }
+                if ($loseAt -ge 0) {
+                    Assert-Route ($sim.moves -eq $loseAt -and $reason -like '*focus loss*') 'focus loss cannot count as a blocked path'
+                } else {
+                    Assert-Route ($sim.moves -eq 2 -and $reason -like 'Walking route blocked*') 'keep the two-pulse obstruction limit'
+                }
+            }
+        }
         # Replay the close front corner with only synthetic snapshots and
         # fixed short key strokes. No real observer or keyboard is called.
         & {
