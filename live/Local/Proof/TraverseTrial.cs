@@ -372,11 +372,12 @@ internal static class TraverseTrial
         private static int held,request;
         private static long consumed;
         private static long started;
-        private static bool finished;
+        private static bool finished,stopping;
 
         public static void Tick(string path,bool allowed)
         {
             if (finished) return;
+            if (stopping) { Stop(); return; }
             string file=path+".drive";
             if (keys==null && !File.Exists(file)) return;
             try
@@ -415,6 +416,7 @@ internal static class TraverseTrial
                 {
                     int command=stream.ReadByte();
                     if (consumed++==0 && command!='0') { Stop(); return; }
+                    if (command=='X') { Stop(); return; }
                     request=command switch
                     {
                         'L'=>3,'R'=>5,'W'=>1,'0'=>0,'A'=>2,'D'=>4,_=>-1
@@ -435,6 +437,7 @@ internal static class TraverseTrial
         public static void Stop()
         {
             if (keys==null) return;
+            stopping=true;
             for (int i=0;i<keys.Length;i++)
             {
                 if ((held&(1<<i))==0) continue;
