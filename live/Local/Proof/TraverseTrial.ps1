@@ -269,9 +269,35 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
     }
 }
 
-# Actual starter-truck comparison. Never infer failure from its footprint or
-# from an estimated wheel angle. Measure continuous throttle at the same bank.
-function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0) {
+# Project the two actual grounded front contact patches onto the walker's
+# measured line. The chassis origin can slide to one side while both front
+# tyres are still braced against the bank. No inferred wheelbase or width.
+function Get-ClimbAxle($Course,$Car,$Sample) {
+    if ($Sample.stage -cne 'Truck' -or $Sample.truck -ne $Car.id -or $Sample.frame -le 0) { return }
+    $front=@($Sample.patches | Where-Object {
+        (Test-RescuePoint $_.local) -and $_.local.z -gt 0 -and (Test-RescuePoint $_.point) -and
+        (Test-RescuePoint $_.normal) -and $_.normal.y -gt 0 -and (Get-RescueDistance $_.point $Car) -lt 5
+    })
+    if ($front.Count -ne 2 -or $front[0].local.x*$front[1].local.x -ge 0) { return }
+    $a=$Course.axis
+    $distance=Get-FieldDistanceM $Course.start $Course.top
+    $along=$cross=0.0
+    $touch=$false
+    foreach ($patch in $front) {
+        $x=$patch.point.x-$Course.start.x
+        $z=$patch.point.z-$Course.start.z
+        $d=$x*$a.x+$z*$a.z
+        $side=$x*$a.z-$z*$a.x
+        $along+=$d*.5
+        $cross+=$side*.5
+        if ($d -ge 0 -and $d -lt $distance -and [math]::Abs($side) -lt 1.35 -and
+            $patch.point.y -ge $Course.start.y-.2 -and $patch.point.y -lt $Course.top.y+.18) { $touch=$true }
+    }
+    return [ordered]@{along=$along;side=[math]::Abs($cross);frame=$Sample.frame
+        matched=($touch -and $along -ge 0 -and $along -lt $distance -and [math]::Abs($cross) -lt 1.35)}
+}
+
+function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0,$Axle=$null) {
     $a=$Course.axis
     $f=$Car.stock.facing
     if (!(Test-RescuePoint $Course.start) -or !(Test-RescuePoint $Course.top) -or
@@ -282,7 +308,10 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0) {
     $along=$x*$a.x+$z*$a.z
     $side=[math]::Abs($x*$a.z-$z*$a.x)
     $length=Get-FieldDistanceM $Course.start $Course.top
-    $heading=$f.x*$a.x+$f.z*$a.z
+    # Pitch is not yaw. At a measured 42.29 degrees of pitch even a perfectly
+    # aligned vehicle has less than .74 horizontal forward magnitude.
+    $horizontal=[math]::Sqrt($f.x*$f.x+$f.z*$f.z)
+    $heading=if ($horizontal -gt .2) { ($f.x*$a.x+$f.z*$a.z)/$horizontal } else { 0 }
     $tx=$Course.top.x-$Car.x
     $tz=$Course.top.z-$Car.z
     $guided=$Course.truckGuide -and $along -lt -4
@@ -294,12 +323,18 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0) {
         $shift=$Course.truckGuide[$i]+($Course.truckGuide[$j]-$Course.truckGuide[$i])*($index-$i)
         $tx=$Course.start.x+($distance-$Course.truckLength)*$a.x+$shift*$a.z-$Car.x
         $tz=$Course.start.z+($distance-$Course.truckLength)*$a.z-$shift*$a.x-$Car.z
+    } elseif ($along -gt -2.5) {
+        $look=[math]::Min($length,$along+3.1)
+        $tx=$Course.start.x+$look*$a.x-$Car.x
+        $tz=$Course.start.z+$look*$a.z-$Car.z
     }
     $angle=[math]::Atan2($tx*$f.z-$tz*$f.x,$tx*$f.x+$tz*$f.z)
     $limit=if ([math]::Abs($angle) -gt .55) { 3.5 } elseif ($guided) { 4.3 } else { 6 }
     # A turn takes several samples to unwind. Anticipate continued rotation
     # and keep steering when coasting instead of drifting across the approach.
-    $turn=$angle-.36*$YawRate
+    $lead=if ($along -gt -2.5) { .48 } else { .36 }
+    $turn=$angle-$lead*$YawRate
+    $onLine=$Axle -and $Axle.matched
     $coast=$Car.speed -gt $limit -and $along -lt -4
     $command=if ($turn -gt .09) { if ($coast) {'rollRight'} else {'right'} }
         elseif ($turn -lt -.09) { if ($coast) {'rollLeft'} else {'left'} }
@@ -307,8 +342,10 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0) {
     return [ordered]@{
         command=$command; along=$along; side=$side; heading=$heading; y=$Car.y
         throttle=$Confirmed.throttle; speed=$Car.speed; angle=$angle; rate=$YawRate
+        axle=$Axle; pitch=[math]::Atan2($f.y,$horizontal)*180/[math]::PI
+        entered=($along -gt -3.15 -and $along -lt .5 -and $side -lt 1.35 -and $heading -gt .74 -and $Car.speed -gt .4)
         crossed=($along -ge $length+.20 -and $side -lt 2 -and $Car.y -ge $Course.top.y-.3)
-        stopped=($along -gt -3.15 -and $along -lt $length -and $side -lt 1.35 -and $heading -gt .74 -and
+        stopped=($along -gt -3.15 -and $along -lt $length -and $onLine -and $heading -gt .74 -and
             $Confirmed.throttle -gt .55 -and $Car.speed -ge 0 -and $Car.speed -lt .40 -and $Car.y -lt $Course.top.y+.18)
     }
 }
@@ -331,6 +368,8 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $since=$last=$rate=$early=0
     $previous=$null
+    $entered=$false
+    $lastContact=0
     Add-ClimbCommand $path start
     try {
         while ($timer.Elapsed.TotalSeconds -lt 52) {
@@ -359,7 +398,8 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
                 } else { $rate=0 }
                 $previous=$face
             }
-            $step=Get-ClimbDriveSample $Course $car[0] $remote $rate
+            $axle=Get-ClimbAxle $Course $car[0] $v.traversal
+            $step=Get-ClimbDriveSample $Course $car[0] $remote $rate $axle
             if ($step.crossed) {
                 $Report.truckClimb='CRESTED'
                 throw 'The comparison truck also crested this slope.'
@@ -370,7 +410,11 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
             if ($v.atMs -gt $last) {
                 $step.atMs=$v.atMs
                 [IO.File]::AppendAllText("$Dir/climb-drive.ndjson",($step|ConvertTo-Json -Compress)+[Environment]::NewLine)
-                $confirmed=$step.stopped -and (Get-RescueDistance $real[0] $copy[0]) -le .55
+                if ($step.entered) { $entered=$true }
+                if ($step.along -lt -3.15) { $entered=$false }
+                $confirmed=$entered -and $axle.matched -and $axle.frame -gt $lastContact -and
+                    $step.stopped -and (Get-RescueDistance $real[0] $copy[0]) -le .55
+                if ($axle) { $lastContact=$axle.frame }
                 if ($step.along -lt -3.15 -and $step.throttle -gt .55 -and $step.speed -lt .2) {
                     if (!$early) { $early=$v.atMs }
                     if ($v.atMs-$early -ge 3500) {
@@ -386,6 +430,10 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
                 $Report.stuckSeconds=if ($since) { ($last-$since)/1000.0 } else { 0 }
                 if ($Report.stuckSeconds -ge 2 -and $Report.truckTravelM -gt 3) {
                     $Report.truckClimb='BLOCKED'
+                    $Report.axleOffsetM=[math]::Round($axle.side,2)
+                    $Report.axleAlongM=[math]::Round($axle.along,2)
+                    $Report.truckPitchDeg=[math]::Round($step.pitch,1)
+                    $Report.truckYawAlignment=[math]::Round($step.heading,3)
                     Save-RescueCheckpoint $Dir 'climb-truck' $pair
                     break
                 }

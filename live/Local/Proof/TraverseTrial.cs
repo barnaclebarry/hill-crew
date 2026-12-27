@@ -100,8 +100,9 @@ internal static class TraverseTrial
 
     internal static object Sample(FusionPlayer player,GameSession active)
     {
+        if (run==null) return Comparison.Sample(player);
         var kb=Keyboard.current;
-        if (run==null || kb==null || !kb.enabled || !kb.added ||
+        if (kb==null || !kb.enabled || !kb.added ||
             !Bind(active,out var walker,out var ground,out var pose,out float yaw,out var body,out var truck) ||
             !Live.Same(player,truck.CachedFusionPlayer)) return null;
         var p=body.transform.position;
@@ -559,6 +560,25 @@ internal static class TraverseTrial
         private static long consumed;
         private static long started;
         private static bool finished,stopping;
+        private static uint observedTruck;
+
+        internal static object Sample(FusionPlayer player)
+        {
+            if (keys==null || stopping || finished || player?.Object==null || !player.Object.IsValid ||
+                !player.Object.HasInputAuthority || player.Object.Id.Raw!=observedTruck ||
+                player.vehicleBase==null || player.vehicleBase.wheelState==null) return null;
+            var car=player.vehicleBase;
+            var patches=new List<object>();
+            foreach (var wheel in car.wheelState)
+            {
+                if (wheel.wheelCol==null || !wheel.grounded || !wheel.enabled) continue;
+                var local=car.GetWheelLocalPosition(wheel.wheelCol);
+                var surface=wheel.wheelContact;
+                patches.Add(new { local=FieldSurvey.At(local), point=FieldSurvey.At(surface.point),
+                    normal=FieldSurvey.At(surface.normal) });
+            }
+            return new { stage="Truck", truck=observedTruck, frame=Time.frameCount, patches };
+        }
 
         public static void Tick(string path,bool allowed)
         {
@@ -587,6 +607,7 @@ internal static class TraverseTrial
                     if (driver is not ("Host" or "Guest") || Path.GetFileName(path)!=driver+".traverse" ||
                         File.ReadAllText(Path.Combine(dir,"mode.txt")).Trim()!="Controls") return;
                     started=Environment.TickCount64;
+                    observedTruck=state.Home.NetworkId;
                     keyboard=UnityKey.Keyboard;
                     keys=new[]{new UnityKey(keyboard,"wKey"),new UnityKey(keyboard,"aKey"),new UnityKey(keyboard,"dKey")};
                 }

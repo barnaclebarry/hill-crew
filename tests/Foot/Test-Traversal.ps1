@@ -108,7 +108,8 @@ Write-Output 'PASS traversal scoring, both roles, simulated 65 m round trip, mea
 
 $course=@{start=@{x=1;y=2;z=3}; top=@{x=1;y=3;z=4}; axis=@{x=0;y=0;z=1}}
 $truck=@{x=1;y=2;z=1; speed=.03; throttle=1; stock=@{facing=@{x=0;y=0;z=1}}}
-$climb=Get-ClimbDriveSample $course $truck
+$axle=@{matched=$true;side=0;along=.25;frame=1}
+$climb=Get-ClimbDriveSample $course $truck $truck 0 $axle
 if (!$climb.stopped -or $climb.crossed -or $climb.command -cne 'ahead') { throw 'Missed loaded truck at the lip.' }
 foreach ($case in 'OffLine','Rolling','Coasting','Distant','Crossed','Missed') {
     $bad=$truck.Clone()
@@ -120,7 +121,8 @@ foreach ($case in 'OffLine','Rolling','Coasting','Distant','Crossed','Missed') {
         Crossed { $bad.z=4.5; $bad.y=3 }
         Missed { $bad.stock=@{facing=@{x=1;y=0;z=0}} }
     }
-    $obs=Get-ClimbDriveSample $course $bad
+    $fixture=if ($case -eq 'OffLine') { @{matched=$false} } else { $axle }
+    $obs=Get-ClimbDriveSample $course $bad $bad 0 $fixture
     if ($obs.stopped -or $obs.crossed -ne ($case -eq 'Crossed')) { throw "Incorrect truck claim for $case." }
 }
 Write-Output 'PASS simulated same-slope truck comparison and six negative controls.'
@@ -128,14 +130,42 @@ Write-Output 'PASS simulated same-slope truck comparison and six negative contro
 # A host's local lastConfirmedInput was neutral even during real acceleration.
 $local=$truck.Clone()
 $local.throttle=0
-if (!(Get-ClimbDriveSample $course $local $truck).stopped -or
-    (Get-ClimbDriveSample $course $truck $local).stopped) { throw 'Scored stale driver throttle.' }
+if (!(Get-ClimbDriveSample $course $local $truck 0 $axle).stopped -or
+    (Get-ClimbDriveSample $course $truck $local 0 $axle).stopped) { throw 'Scored stale driver throttle.' }
 $local.z=-25
 $local.stock=@{facing=@{x=-.18;y=0;z=.984}}
 if ((Get-ClimbDriveSample $course $local $truck .49).command -cne 'ahead') { throw 'Steering overshoot.' }
 $local.speed=7
 if ((Get-ClimbDriveSample $course $local $truck 0).command -cne 'rollRight') { throw 'Lost steering on coast.' }
 Write-Output 'PASS replicated driver throttle, steering lead and coast steering.'
+
+# Driver orientation and vehicle origin relative to the cabin bank from
+# the field run. The two contact patches below are simulated observations.
+$bank=@{start=@{x=0;y=0;z=0}; top=@{x=0;y=4.39;z=4.92}; axis=@{x=0;y=0;z=1}}
+$tilted=@{id=42; x=1.5006;y=1.20;z=1.821;speed=.001;throttle=1
+    stock=@{facing=@{x=-.332;y=.6728876;z=.66117}}}
+$leftTyre=@{local=@{x=-.80;y=.35;z=1.4};point=@{x=.28;y=2.24;z=2.52};normal=@{x=0;y=.73;z=-.68}}
+$rightTyre=@{local=@{x=.80;y=.35;z=1.4};point=@{x=1.76;y=2.84;z=3.05};normal=@{x=0;y=.73;z=-.68}}
+$stamp=@{stage='Truck';frame=12;truck=42;patches=@($leftTyre,$rightTyre)}
+$contact=Get-ClimbAxle $bank $tilted $stamp
+$onBank=Get-ClimbDriveSample $bank $tilted $tilted 0 $contact
+if (!$onBank.stopped -or $onBank.entered -or !$contact.matched -or
+    [math]::Abs($onBank.heading-.894) -gt .002 -or [math]::Abs($onBank.pitch-42.29) -gt .1 -or
+    (Get-ClimbDriveSample $bank $tilted).stopped) { throw 'Confused slope pitch, yaw or missing tyre contact.' }
+foreach ($fault in 'one','rear','wrong','far','side') {
+    $bad=$stamp.Clone()
+    $patch=$leftTyre.Clone()
+    $bad.patches=@($patch,$rightTyre)
+    switch ($fault) {
+        one { $bad.patches=@($rightTyre) }
+        rear { $patch.local=@{x=-.80;y=.35;z=-1.4} }
+        wrong { $bad.truck=43 }
+        far { $patch.point=@{x=0;y=0;z=41} }
+        side { $patch.point=@{x=1.41;y=2.24;z=2.52} }
+    }
+    if ((Get-ClimbAxle $bank $tilted $bad).matched) { throw "Accepted bad front contact $fault." }
+}
+Write-Output 'PASS a 42.29 degree pitched truck, horizontal yaw projection and five invalid contact samples.'
 
 # At the first real approach obstruction, the truck was within 21 cm of
 # the line with full throttle and zero speed, but 22 m short of the bank.
@@ -271,6 +301,6 @@ $truck.x=-31.26
 $truck.z=20.78
 $truck.y=1.1
 $truck.stock.facing=$incline.axis
-$aim=Get-ClimbDriveSample $incline $truck
+$aim=Get-ClimbDriveSample $incline $truck $truck 0 $axle
 if ($aim.command -cne 'ahead' -or !$aim.stopped -or $aim.side -gt .05) { throw 'Lost the measured ascent line.' }
 Write-Output 'PASS steering toward the measured 46.4 degree cabin bank and a synthetic stop on its axis.'
