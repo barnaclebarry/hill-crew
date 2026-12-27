@@ -188,6 +188,41 @@ public sealed class SeatModule : IModule
         if (input.Kind == ActionKind.Board && s.Mode != Mode.Riding) Board(s);
     }
 
+    // The contextual prompt is selected across doors AND hook sockets.
+    // Revalidate that exact door before emitting the existing boarding intent.
+    public void CollectDoors(List<Intent> choices)
+    {
+        if (recovering || !Local(out var self) || self.Mode != Mode.Walking) return;
+        foreach (var truck in trucks.Values)
+            if (Door(self,truck,out var offer)) choices.Add(offer);
+    }
+
+    private bool Door(CrewState self, TruckView v, out Intent offer)
+    {
+        offer=default;
+        var source = feet ?? self.Position;
+        bool own = v.Truck == self.Home;
+        if (!Valid(source) || !float.IsFinite(v.SpeedMps) || MathF.Abs(v.SpeedMps)>Parked ||
+            Distance(source,v.Position)>5 || (own ? v.Driver!=self.Player : !FreeSeat(v)) ||
+            !Transform(v,out var world,out var angles)) return false;
+        var door = World(world,angles,own ? Layout.LeftDoor : Layout.RightDoor);
+        if (!Valid(door) || Distance(source,door)>Layout.Reach) return false;
+        // Aim at door-handle height. Distance validation uses the door sill.
+        var aim=World(door,angles,new Vec(0,.85f,0));
+        offer = new Intent(ActionKind.Board, v.Truck, own ? 0 : 1, new Target(0, TargetKind.None, aim));
+        return true;
+    }
+
+    public bool UseDoor(Intent displayed)
+    {
+        if (recovering || !Local(out var s) || s.Mode != Mode.Walking ||
+            !trucks.TryGetValue(displayed.Truck,out var truck) || !Door(s,truck,out var current) ||
+            current.Kind != displayed.Kind || current.Seat != displayed.Seat ||
+            !Valid(displayed.Target.World) || Distance(displayed.Target.World,current.Target.World)>.2f) return false;
+        bus.Emit(new Intent(ActionKind.Board,current.Truck,current.Seat));
+        return true;
+    }
+
     private void Board(CrewState self)
     {
         if (!trucks.TryGetValue(self.Home, out var home) || home.Driver != self.Player) return;

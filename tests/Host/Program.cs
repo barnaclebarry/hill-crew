@@ -30,6 +30,7 @@ internal static partial class Program
             TestBus();
             TestHost();
             MoreTests();
+            ContextChecks();
             Console.WriteLine($"PASS {_passed} offline checks. Modules present: " +
                 string.Join(", ", CrewHost.Discover().Select(x => x.Name)));
             return 0;

@@ -32,6 +32,7 @@ internal static partial class Program
     {
         now += 20;
         Mod.OnUpdate();
+        GUI.Text.Clear();
         Mod.OnGUI();
     }
     private static void Tap(Button button)
@@ -130,6 +131,7 @@ internal static partial class Program
         Assert(sample.Steering == .73f && sample.Throttle == .4f && sample.Buttons.Mask == 2 && Session.MotorBound,
             "unmodified local input when driving");
         ReplaySolo();
+        CrewControls();
         Tap(K.f9Key);
         Assert(GUI.Text.Any(t => t.Contains("input samples")), "keyboard to diagnostics overlay");
         Assert(GUI.Text.Any(t => t.Contains(CrewMod.ReleaseVersion)), "expanded HUD identifies the exact multiplayer build");
@@ -210,6 +212,23 @@ internal static partial class Program
             "sole driver commits a real adapter clip to a simulated stock endpoint");
         Assert(Session.Lines().Any(x => x.Contains("reel") && x.Contains("pay out")) &&
             !Session.Lines().Any(x => x.Contains("request winch")), "direct winch actions appear on connection");
+        K.rKey.isPressed = true;
+        Frame();
+        Assert(Sample(Local).Buttons.Mask==10,"on-foot R writes the existing stock pull bit");
+        GameInput.Covered = true;
+        Frame();
+        Assert(Sample(Local).Buttons.Mask==2,"menu always releases a held contextual lever");
+        GameInput.Covered = false;
+        Frame();
+        Assert(Sample(Local).Buttons.Mask==2,"R held across a menu cannot re-engage");
+        K.rKey.isPressed = false;
+        Frame();
+        K.tKey.isPressed = true;
+        Frame();
+        Assert(Sample(Local).Buttons.Mask==34,"on-foot T writes native pay out without opening Feedback");
+        K.tKey.isPressed = false;
+        Frame();
+        Assert(Sample(Local).Buttons.Mask==2,"context pay release returns to neutral");
         K.leftBracketKey.isPressed = true;
         Frame();
         Assert(Sample(Local).Buttons.Mask == 10, "held pull writes only its network bit");
@@ -232,6 +251,7 @@ internal static partial class Program
         Assert(Sample(Local).Buttons.Mask == 18 && Sample(Local).Buttons.Mask == 2 &&
             winch.Releases == 1 && !winch.WinchIsAttached, "one release edge preserves the lights and does not replay");
         Frame();
+        ClipByMenu();
         Tap(K.fKey);
         Assert(Session.Host.Module<SeatModule>().SuppressDriving, "stock Feedback shortcut cannot board");
         Tap(K.jKey);

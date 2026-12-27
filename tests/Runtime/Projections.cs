@@ -81,7 +81,7 @@ namespace UnityEngine
     {
         public static readonly List<string> Text = new();
         public static Rect Panel { get; private set; }
-        public static void Box(Rect rect, string s) { Panel = rect; Text.Clear(); }
+        public static void Box(Rect rect, string s) { Panel = rect; }
         public static void Label(Rect rect, string s) => Text.Add(s);
     }
     public static partial class Physics
@@ -134,7 +134,7 @@ namespace UnityEngine.InputSystem
         public Button anyKey = new(), enterKey = new();
         public Button leftCtrlKey = new(), eKey = new(), fKey = new(), jKey = new(), gKey = new(), cKey = new(), homeKey = new(),
             rKey = new(), leftBracketKey = new(), rightBracketKey = new(), f9Key = new(), xKey = new(),
-            yKey = new(), nKey = new(), vKey = new(), bKey = new();
+            yKey = new(), nKey = new(), vKey = new(), bKey = new(), qKey = new(), tKey = new(), tabKey = new();
     }
 }
 
