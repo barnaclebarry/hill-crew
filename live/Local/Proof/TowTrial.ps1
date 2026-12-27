@@ -236,6 +236,13 @@ function Invoke-WalkingTow([string]$Dir,$Start,$Plan,[bool]$Hand) {
     if ($outside -or !$Hand) { $null=Move-RescueWalker $Dir $Plan $rear .6 $false }
     if ($Hand) {
         $null=Move-RescueWalker $Dir $Plan (Get-TowWayPoint $Plan .26 .1) .38 $false
+        # Keep the walking player in first person. The parked driver watches
+        # from the stock exterior camera so we can inspect the other end.
+        Send-FieldAction $Dir $driver view
+        $null=Wait-FieldFact $Dir 'driver watching the recovery in Orbit' {param($s)
+            (Test-ControlMount $s[$driver] Driving $false) -and (Test-FieldParked $s) -and
+                (Test-RescueWalker $s $Plan $false) -and $s[$walker].view.first
+        }
         Confirm-TowOffer $Dir $Plan Pickup
         $null=Wait-FieldFact $Dir 'carried tow hook on both peers' {param($s) Test-RescueWalker $s $Plan $true}
         Confirm-TowOffer $Dir $Plan Guide

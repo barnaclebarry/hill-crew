@@ -62,6 +62,8 @@ internal static class HandsTrial
                 !walkers.TryGetHuman(player, out var rig) || rig.Seated ||
                 Field(equipment, "actors", player) is not object actor ||
                 Live.Get(actor, "Pose") is not HandPose pose) return null;
+            bool partner = player != host.Bus.Current.Me;
+            if (partner && !rig.Carrying && pose.Raised < .95f) return null;
             var model = Field(Live.Get(Live.Get(walkers, "port"), "view"), "models", player);
             if (Live.Get(model, "Bones") is not object[] bones || Live.Get(model, "Skins") is not object[] skins)
                 return null;
@@ -95,6 +97,29 @@ internal static class HandsTrial
             var line = Live.Get(Live.Get(rope, "Line"), "Renderer") as LineRenderer;
             var drape = Live.Get(rope, "Drape");
             int knots = line != null && line.enabled ? line.positionCount : 0;
+            if (partner)
+            {
+                // Measure the observer's copy of the equipment independently.
+                // The driver's own hook preview belongs to a different player.
+                bool shown = onScreen && Drawn(mesh, camera) && mesh.isVisible;
+                if (shown && ((hook && knots == 13 && Drawn(line, camera)) || remote))
+                {
+                    partnerCue = hook ? "PartnerHook" : "PartnerRemote";
+                    partnerFrame = Time.frameCount;
+                }
+                var handle = grip.position;
+                var origin = (Truck)Live.Get(actor, "Source");
+                return new
+                {
+                    frame = Time.frameCount, owner = player, shown, tool = hook ? "Hook" : remote ? "Remote" : "None",
+                    gripMm = Mm(grip.position, anchor), knots, lineDrawn = Drawn(line, camera),
+                    swivelMm = knots > 0 && hook ?
+                        Mm(line.GetPosition(knots - 1), root.TransformPoint(0, -.013f, -.102f)) : -1,
+                    truck = origin.NetworkId, generation = origin.Generation,
+                    grip = new { x = handle.x, y = handle.y, z = handle.z },
+                    inMm, outMm, releaseMm, latchMm = safetyMm
+                };
+            }
             var hint = hooks?.Preview;
             var source = (Truck)Live.Get(actor, "Source");
             WinchReadback read = default;
@@ -145,11 +170,39 @@ internal static class HandsTrial
     private static long hookStarted = -1, readyStarted = -1, squeezed = -1;
     private static readonly HashSet<string> shots = new(StringComparer.Ordinal);
 
-    // Called only by the supervised Controls runner. Queue at most seven end-of-frame
+    private static int partnerFrame;
+    private static string partnerCue;
+
+    private static void Save(string request, string cue)
+    {
+        if (cue == null || shots.Contains(cue) || Path.GetFileName(request) is not ("Host.view" or "Guest.view"))
+            return;
+        var dir = Path.GetDirectoryName(request);
+        var watch = Path.Combine(dir, "watch");
+        if (!File.Exists(Path.Combine(dir, "live")) || File.Exists(Path.Combine(dir, "stop")) ||
+            !File.Exists(watch) || (DateTime.UtcNow - File.GetLastWriteTimeUtc(watch)).TotalSeconds is < 0 or > 60 ||
+            File.ReadAllText(Path.Combine(dir, "mode.txt")).Trim() != "Controls") return;
+        shots.Add(cue);
+        var file = Path.ChangeExtension(request, ".hands." + cue + ".png");
+        if (!File.Exists(file)) ScreenCapture.CaptureScreenshot(file);
+    }
+
+    // Called only by the supervised Controls runner. Queue at most nine end-of-frame
     // screenshots per role. Neither sampling nor image writes can delay a control edge.
     internal static void Capture(string request, GameSession session)
     {
-        var next = session is { Scripted: true, Host.Complete: true } && shots.Count < 7 ? session.Host : null;
+        var next = session is { Scripted: true, Host.Complete: true } && shots.Count < 9 ? session.Host : null;
+        if (partnerCue != null)
+        {
+            var cue = partnerCue;
+            partnerCue = null;
+            try
+            {
+                if (next != null && !session.Paused && !session.Picker.Open && partnerFrame == Time.frameCount)
+                    Save(request, cue);
+            }
+            catch (Exception) { /* Optional review only. */ }
+        }
         if (next == watching) return;
         observer?.Dispose();
         watching = next;
@@ -182,16 +235,7 @@ internal static class HandsTrial
                     { Raised: 0 } when next.Module<HookModule>().Pickup.HasValue => "Pickup",
                     _ => null
                 };
-                if (cue == null || shots.Contains(cue) || Path.GetFileName(request) is not ("Host.view" or "Guest.view"))
-                    return;
-                var dir = Path.GetDirectoryName(request);
-                var watch = Path.Combine(dir, "watch");
-                if (!File.Exists(Path.Combine(dir, "live")) || File.Exists(Path.Combine(dir, "stop")) ||
-                    !File.Exists(watch) || (DateTime.UtcNow - File.GetLastWriteTimeUtc(watch)).TotalSeconds is < 0 or > 60 ||
-                    File.ReadAllText(Path.Combine(dir, "mode.txt")).Trim() != "Controls") return;
-                shots.Add(cue);
-                var file = Path.ChangeExtension(request, ".hands." + cue + ".png");
-                if (!File.Exists(file)) ScreenCapture.CaptureScreenshot(file);
+                Save(request, cue);
             }
             catch (Exception) { /* Optional visual review. Never touch the active game or its inputs. */ }
         });

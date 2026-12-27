@@ -81,6 +81,7 @@ internal sealed class FieldProof : IDisposable
         public int owner { get; init; }
         public bool seated { get; init; }
         public bool carrying { get; init; }
+        public object gear { get; set; }
         public float x { get; init; }
         public float y { get; init; }
         public float z { get; init; }
@@ -445,6 +446,9 @@ internal sealed class FieldProof : IDisposable
             person.drawnLayer = camera != null && (camera.cullingMask & (1 << piece.gameObject.layer)) != 0;
             var shade = render.sharedMaterial?.shader;
             person.supported = shade != null && shade.isSupported;
+            if (controls && s.crew && active.Scripted && state.Mode == Mode.Driving && car.owner != s.me &&
+                !person.seated && person.visible && !person.outsideFrame && person.drawnLayer && person.supported)
+                person.gear = HandsTrial.Sample(active, car.owner);
             if (reported.Add("renderer" + car.owner))
                 log($"Avatar renderer layer {piece.gameObject.layer} shader {Asset(shade?.name?.Replace('/', '-'))} supported {person.supported}");
         }
