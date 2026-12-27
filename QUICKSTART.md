@@ -1,6 +1,6 @@
 # Hill Crew 0.4.0 alpha
 
-**Install the same release on both PCs.** Version 0.4.0 uses protocol 6. Older builds cannot join this crew. After installing, start a private session in the game, invite your friend as usual and open **F9** in each truck to compare versions. Look for **Host** on one HUD and **Guest** on the other.
+**Install the same release on both PCs.** Version 0.4.0 uses protocol 6. Older builds cannot join this crew. Start a private session in the game and invite your friend as usual. Wait for **Host** on one Hill Crew panel and **Guest** on the other. Then press **F9** in each truck to compare the build numbers and input counters.
 
 The player installer supports the normal Steam game on Windows x64. The [two-window developer launcher](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) has its own setup. Use a disposable save for testing. A copied folder can still share your Steam profile and cloud saves.
 
@@ -29,7 +29,7 @@ Start the copy you installed to, through Steam for a normal installation, and al
 2. Use [MelonLoader 0.7.3 for Windows x64](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) on the test copy. Let the loader prepare its game libraries once, then close the game.
 3. For co-op, use the [Windows build 2 framework ZIP](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/joof-1.2.0-hc2) on both PCs. On a clean test copy, place `JoofOTHFramework.dll` in `UserLibs` and keep the included license and notice alongside it as `JoofOTHFramework.LICENSE.txt` and `JoofOTHFramework.NOTICE.txt`. Solo play can run without this library. Use a private session with matching copies of Hill Crew and the framework.
 4. From this build, copy `Mods/HillCrew.dll` and `UserData/HillCrew.json` to the corresponding directories under the test game's root. Keep a previous configuration if you have already customized it.
-5. Start the test game and enter a truck. Look for the **Hill Crew** panel. Press **F9** to see the controls and input sample count. Move the steering control. The count should rise. If it stays at zero, retain stock driver winch controls and see the diagnostics below.
+5. Start the game and enter a truck. Wait until the Hill Crew panels show **Host** and **Guest** for co-op, or **Solo** when playing alone. Press **F9** to see the controls and input sample count. Move the steering control. The count should rise. If it stays at zero, use the stock driver winch controls and see the diagnostics below.
 
 For an older or development ZIP, copy the two mod files manually. The included installer always follows the latest master release. Wheel Tuning is optional and independent of the build.
 
@@ -80,6 +80,7 @@ Set `ShowHints` to false for fewer hints, `Multiplayer` to false for solo testin
 
 ## Limits and recovery
 
+- During a co-op connection the guest panel can be hidden or show **Waiting for a compatible host**. If it stays that way, check that both players installed the same package and the Windows build 2 framework, then restart both games and rejoin the private session. The host panel or truck count alone cannot confirm the guest connection.
 - The cab and door offsets use one provisional profile. Verify body alignment on a specific truck before driving. Long-distance terrain visibility and collision need live checks at 50 m, 250 m and 1 km.
 - One person operates each cable at a time. Release before changing directions or handing over. The motor stops after 400 ms without a fresh command. A stopped cable stays attached.
 - After a menu, lost focus or connection problem, release both winch keys and press again. Five seconds of silence on the mod connection can return a passenger to their own truck. Reconnect and board again.

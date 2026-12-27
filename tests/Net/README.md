@@ -22,13 +22,13 @@ The host and the driver use separate monotonic clocks. Motion expires at 400 ms 
 | Fixture | Observable result |
 |---|---|
 | Program and SharedTests | Direct boarding, walking owner, one passenger, safe exits, operator contention, reversal and stop. Wrong reporters, expired commands and retired action tags fail. |
-| TransportTests | Both driving assignments run 70 seconds apart on their local clocks. Version 4 challenges and replies trigger a single mismatch notice. Only the driver receives motor pulses. A refresh waiting in the queue at expiry cannot restart the motor. |
+| TransportTests | Both driving assignments run 70 seconds apart on their local clocks. Version 5 challenges and replies trigger a single mismatch notice in the version 6 receiver. Only the driver receives motor pulses. A refresh waiting in the queue at expiry cannot restart the motor. |
 | Tour | Both assignments board and walk a hook to a tree or registered portable. Synthetic readback starts and ends the cable. A late join sees the carry without replaying physical actions. |
 | Lifecycle and StrokeTests | Departure, rejoin, replacement, migrated host, missing stop, command blackout, delayed audit, invalid poses and stale controls. |
 | HillNetDouble | Registration, per-channel discovery, runner identity, sender, queue priority and disposal using managed stand-ins. |
 
 ## Transport
 
-Register `HillNetTransport.TryCreate(Func<object> runner, Action<string> log)` as `INetworkTransport` before starting the modules. The host coordinates framework ticking, runner lifetime, roster updates, reset and disposal. Solo play retains local validation without a transport. Both online peers need the same build. Packet version 5 keeps the channel names and numeric tags, reserving the retired prompt tag. Players on versions 4 and 5 see a version mismatch before sharing controls. The connection challenge establishes a session generation. The runner callback identifies the sender.
+Register `HillNetTransport.TryCreate(Func<object> runner, Action<string> log)` as `INetworkTransport` before starting the modules. The host coordinates framework ticking, runner lifetime, roster updates, reset and disposal. Solo play retains local validation without a transport. Both online peers need the same build. Packet version 6 identifies explicit winch selections separately from hand clips. A version 5 handshake triggers a mismatch before the players can share controls. The connection challenge establishes a session generation. The runner callback identifies the sender.
 
 Crew IDs use positive `PlayerRef.RawEncoded` or checked `PlayerId + 1`. Discovery uses the framework's original `PlayerId`. The adapter checks host `PlayerHas` and guest `HostHas` where available. Commands take priority over the 10 Hz pose channel. The underlying Joof transport may use one reliable stream.

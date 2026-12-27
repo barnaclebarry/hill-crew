@@ -12,7 +12,8 @@ On a prepared Windows PC, open Steam and double-click **Over the Hill - Local Co
 
 1. Close the game. Use a disposable save for testing. [Download Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) on each PC. GitHub sign-in is unnecessary.
 2. For your usual Steam installation, double-click the installer. **For a separate test copy**, follow the [PowerShell instructions](QUICKSTART.md#install-or-update-on-windows-x64) to set `HILLCREW_GAME_DIR` and run the script in that same shell. Double-clicking can select your usual Steam installation.
-3. Start the copy you installed to. Press **F9** from a truck. Tap **E** at the passenger door to ride. Press **B** for an exterior camera. On foot, tap **Q** to choose a winch or hold **Q** and point right for Tools. Confirm with **E**. Hold **R** to pull or **T** to pay out.
+3. Start the copy you installed to and invite your friend to a private game. Once the Hill Crew panels show **Host** and **Guest**, press **F9** in both trucks to compare versions.
+4. Park, press **E** to get out and aim at the other truck's passenger door. Press **E** again to ride. Press **B** for an exterior camera. On foot, tap **Q** to choose a winch or hold **Q** and point right for Tools. Confirm with **E**. Hold **R** to pull or **T** to pay out.
 
 The installer adds the pinned loader and multiplayer framework when missing, checks download digests, preserves compatible installations and settings, and backs up a replaced Hill Crew DLL. It leaves Wheel Tuning and other mods in place. See the [installer source](installer/Install-HillCrew.ps1), [controls and recovery](QUICKSTART.md) or [latest package](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest).
 
