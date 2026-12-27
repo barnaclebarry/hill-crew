@@ -35,7 +35,7 @@ The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hi
 
 1. **Park both trucks.** Approach either truck with empty hands. Free hook points appear as circles. A **broken white circle** guides you closer. A **solid white circle** is within reach. The **larger gold circle with a dot** is your target. If icons can't draw, look for `o` and `[+]`.
 2. **Aim and press E** at the pickup prompt. A loose rope moves with your glove. It won't pull the truck yet. The display shows how much cable is left and the circles switch to possible destinations.
-3. **Walk to the other end.** Choose a marked tree, stump, existing ground anchor, another point the game accepts or a free socket on a different truck. Aim and press **E** at the clip prompt. If the line is blocked, too long or the target moved, reposition and aim again.
+3. **Walk to the other end.** Look for a circle on a winchable tree or stump, a placed ground anchor, a fixed scenery anchor or a free socket on another truck. Aim and press **E** at the clip prompt. If the line is blocked, too long or the target moved, reposition and aim again.
 4. **Check the driver number, length and tension.** The remote favors your last attached truck, then the nearest truck with a cable in range. Step clear of the truck and line. Hold **R** to reel in or **T** to pay out. Watch the gloved hand press the remote and check the cable length for movement. Release both keys to stop before reversing or handing over.
 5. **Press X** with the menu closed to drop a loose hook or detach the selected cable. Releasing the motor keys leaves the line attached.
 
