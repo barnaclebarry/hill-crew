@@ -17,7 +17,8 @@ internal sealed class NativeHookPort : IHookPort
     private readonly List<HookSocket> sockets = new();
     private readonly List<HookAnchor> anchors = new();
     private readonly HashSet<Vec> stumps = new();
-    private (Truck Truck, int Socket, long At) stumpSample;
+    private readonly HashSet<Vec> upright = new();
+    private (Truck Truck, int Socket, long At) treeSample;
     internal bool IsStump(Vec point) => stumps.Contains(point);
     private readonly Dictionary<Truck, (int Socket, long At)> refreshed = new();
     private readonly HashSet<string> warnings = new();
@@ -137,15 +138,15 @@ internal sealed class NativeHookPort : IHookPort
                 refreshed[socket.Truck] = (socket.Index, now);
             }
 
-            if (player == bus.Current.Me && (stumpSample.Truck != socket.Truck ||
-                stumpSample.Socket != socket.Index || now - stumpSample.At >= 500))
+            bool local = player == bus.Current.Me;
+            if (local && (force || treeSample.Truck != socket.Truck ||
+                treeSample.Socket != socket.Index || now - treeSample.At >= 500))
             {
-                stumps.Clear();
-                foreach (var stump in Terrain(winch, location, "Stump")) stumps.Add(stump.World);
-                stumpSample = (socket.Truck, socket.Index, now);
+                ReadTreeKinds(winch, location, upright, stumps);
+                treeSample = (socket.Truck, socket.Index, now);
             }
 
-            foreach (var point in Candidates(winch, location))
+            foreach (var point in Candidates(winch, location, local ? upright : null))
             {
                 if (!manual && HookPoints.Distance(hand.World, point.World) > HookPoints.HandReach + HookPoints.MatchTolerance) continue;
                 var collider = Live.Get(point.Native, "Collider");
@@ -164,9 +165,26 @@ internal sealed class NativeHookPort : IHookPort
     }
 
     // Local to one scan. Never retain an IL2CPP candidate across frames or send it.
-    internal readonly record struct Point(object Native, Vec World, bool TerrainTree);
+    internal readonly record struct Point(object Native, Vec World, bool TerrainTree)
+    {
+        public bool Upright { get; init; } = false;
+    }
 
-    internal static IEnumerable<Point> Candidates(object winch, object origin)
+    private static void ReadTreeKinds(object winch, object origin, HashSet<Vec> trunks, HashSet<Vec>? cut)
+    {
+        trunks.Clear();
+        cut?.Clear();
+        foreach (var tree in Terrain(winch, origin, "Tree")) trunks.Add(tree.World);
+        foreach (var stump in Terrain(winch, origin, "Stump"))
+        {
+            cut?.Add(stump.World);
+            trunks.Remove(stump.World);
+        }
+    }
+
+    internal static IEnumerable<Point> Candidates(object winch, object origin) => Candidates(winch, origin, null);
+
+    private static IEnumerable<Point> Candidates(object winch, object origin, HashSet<Vec>? trunks)
     {
         object source = Live.Get(winch, "WorldAnchorPoints");
         int count = Size(source, 4096);
@@ -178,7 +196,13 @@ internal sealed class NativeHookPort : IHookPort
                 yield return new(item, world, false);
         }
 
-        foreach (var point in Terrain(winch, origin, "Winchable")) yield return point;
+        foreach (var point in Terrain(winch, origin, "Winchable"))
+        {
+            // The truck owner resolves the classification afresh at dispatch.
+            // A Tree result can never add a target outside the Winchable list.
+            if (trunks == null) ReadTreeKinds(winch, origin, trunks = new(), null);
+            yield return point with { Upright = trunks.Contains(point.World) };
+        }
     }
 
     private static IEnumerable<Point> Terrain(object winch, object origin, string property)
@@ -231,14 +255,15 @@ internal sealed class NativeHookPort : IHookPort
             !Live.Alive(Live.Get(collider, "attachedRigidbody"))))
             return null;
         bool valid = Flag(Live.Call(winch, "IsAnchorInRange", candidate, origin)) is true;
-        bool clear = valid && Live.TryPosition(origin, out var from) && Clear(from, world, collider, warn) &&
-            (!hand.HasValue || Clear(hand.Value.World, world, collider, warn));
+        bool upright = terrainTree && point.Upright;
+        bool clear = valid && Live.TryPosition(origin, out var from) && Clear(from, world, collider, upright, warn) &&
+            (!hand.HasValue || Clear(hand.Value.World, world, collider, upright, warn));
         if (vehicle is HookAnchor socket) return socket with { Clear = clear, InNativeRange = valid };
         var kind = identity.HasValue ? TargetKind.Portable : terrainTree ? TargetKind.Tree : TargetKind.World;
         return new HookAnchor(kind, world, identity ?? 0, Clear: clear, InNativeRange: valid);
     }
 
-    private static bool Clear(Vec from, Vec target, object? collider, Action<string>? warn)
+    private static bool Clear(Vec from, Vec target, object? collider, bool upright, Action<string>? warn)
     {
         object?[] args = { Live.Vector(from), Live.Vector(target), null };
         var physics = Live.TypeOf("UnityEngine.Physics");
@@ -248,10 +273,38 @@ internal sealed class NativeHookPort : IHookPort
             return false;
         }
         if (!blocked) return true;
+        if (collider == null) return upright && args[2] != null && TreeSurface(target, args[2]!);
         var struck = Live.Get(args[2], "collider");
-        if (collider == null || !Live.Alive(struck)) return false;
+        if (!Live.Alive(struck)) return false;
         return ReferenceEquals(struck, collider) ||
             (Live.Call(struck, "GetInstanceID") is int id && Live.Call(collider, "GetInstanceID") is int expected && id == expected);
+    }
+
+    // Terrain trees have no Collider on AnchorPoint. In the stock starter
+    // area every clear-looking upright trunk hit the terrain's shared collider
+    // 14–29 cm before the hook centre. A nearby hit alone does not identify a
+    // tree. Require a surface facing out from this trunk above the ground,
+    // then check the small remaining segment in reverse for other obstacles.
+    // UI may use this only on an already validated native terrain tree.
+    public static bool TreeSurface(Vec target, object hit)
+    {
+        var struck = Live.Get(hit, "collider");
+        if (!Live.Alive(struck) || Live.Alive(Live.Get(struck, "attachedRigidbody")) ||
+            !Live.TryPosition(Live.Get(hit, "point"), out var point) ||
+            !Live.TryPosition(Live.Get(hit, "normal"), out var normal)) return false;
+        float x = point.X - target.X, z = point.Z - target.Z;
+        float radius = MathF.Sqrt(x*x + z*z);
+        if (!(radius > 0 && radius <= .35f) || MathF.Abs(point.Y - target.Y) > .75f ||
+            MathF.Abs(normal.Y) > .05f || x*normal.X + z*normal.Z < radius*.995f) return false;
+        var collider = Live.Component(struck, Live.TypeOf("UnityEngine.TerrainCollider"));
+        if (!Live.Alive(collider) || !Live.Same(collider, struck)) return false;
+        var terrain = Live.Component(struck, Live.TypeOf("UnityEngine.Terrain"));
+        if (!Live.Alive(terrain) || !Live.TryPosition(Live.Get(Live.Get(struck, "transform"), "position"), out var origin) ||
+            Live.Call(terrain, "SampleHeight", Live.Get(hit, "point")) is not float height ||
+            !(point.Y - (origin.Y + height) > .3f)) return false;
+
+        object?[] back = { Live.Vector(target), Live.Get(hit, "point"), null };
+        return Live.Invoke(Live.TypeOf("UnityEngine.Physics"), "Linecast", out var blocked, back) && blocked is false;
     }
 
     internal void Hint(Vec? world) => Draw(() => renderer.Hint(world));
@@ -271,6 +324,7 @@ internal sealed class NativeHookPort : IHookPort
         sockets.Clear();
         anchors.Clear();
         stumps.Clear();
-        stumpSample = default;
+        upright.Clear();
+        treeSample = default;
     }
 }

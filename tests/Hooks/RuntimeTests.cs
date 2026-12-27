@@ -195,20 +195,21 @@ namespace UnityEngine
         public static Camera main { get; } = new();
         public Transform transform { get; } = new();
     }
-    public sealed class Collider : Object
+    public class Collider : Object
     {
         public object? attachedRigidbody { get; set; }
         public Transform? transform;
-        public object? GetComponent(Type type) => transform?.GetComponent(type);
+        public virtual object? GetComponent(Type type) => transform?.GetComponent(type);
     }
-    public readonly record struct RaycastHit(Collider? collider);
+    public readonly record struct RaycastHit(Collider? collider, Vector3 point = default, Vector3 normal = default);
     public static class Physics
     {
         internal static Collider? Blocker;
+        internal static Func<Vector3,Vector3,RaycastHit>? Contact;
         internal static Vector3? BlockFrom;
         public static bool Linecast(Vector3 a, Vector3 b, out RaycastHit hit)
         {
-            hit = new RaycastHit(BlockFrom == null || BlockFrom == a ? Blocker : null);
+            hit = Contact?.Invoke(a,b) ?? new RaycastHit(BlockFrom == null || BlockFrom == a ? Blocker : null);
             return hit.collider != null;
         }
     }

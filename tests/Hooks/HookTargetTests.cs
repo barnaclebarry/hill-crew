@@ -17,6 +17,7 @@ internal static partial class Program
     // Request, obstruction and readback variations below are synthetic.
     private static void StockTreeTargets()
     {
+        UprightTrees();
         VehicleTargets();
         RegisteredBody();
         TurnAtTree();
@@ -290,23 +291,28 @@ namespace Il2Cpp
 {
     public static class TerrainTreeManagerConfig
     {
-        public enum TreeProperties { None, Winchable, Stump }
+        public enum TreeProperties { None, Tree=2, Stump=8, Winchable=16 }
     }
 
     public sealed class TerrainTreeManager
     {
         public static TerrainTreeManager? Instance { get; set; }
-        public readonly List<AnchorPoint> Trees = new(), Stumps = new();
+        public readonly List<AnchorPoint> Trees = new(), Stumps = new(), Upright = new();
         public void GetCloseTrees(ref List<AnchorPoint> points, Vector3 from, float radius, float vertical,
             TerrainTreeManagerConfig.TreeProperties filter, float minDot, Vector3 forward)
         {
             // The observed unfiltered tree call is independent of the camera
             // vector used to refresh general winch candidates.
             if (points.Count != 0 || from != default || radius != 10 || vertical != 20 ||
-                filter is not (TerrainTreeManagerConfig.TreeProperties.Winchable or TerrainTreeManagerConfig.TreeProperties.Stump) ||
                 !float.IsNegativeInfinity(minDot) || forward != default)
                 throw new InvalidOperationException("Wrong stock manual tree query");
-            points.AddRange(filter == TerrainTreeManagerConfig.TreeProperties.Winchable ? Trees : Stumps);
+            points.AddRange(filter switch
+            {
+                TerrainTreeManagerConfig.TreeProperties.Winchable => Trees,
+                TerrainTreeManagerConfig.TreeProperties.Tree => Upright,
+                TerrainTreeManagerConfig.TreeProperties.Stump => Stumps,
+                _ => throw new InvalidOperationException("Unexpected tree filter")
+            });
         }
     }
 }
