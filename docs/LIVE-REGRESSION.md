@@ -29,7 +29,19 @@ On 26 December 2026, five direct runs of the already-built Runtime suite took 31
 
 These suites cover different questions. The current recorder supports reviewed Engine and Solo exports. The signed-in two-window route has its own proof. A cable or inventory trace needs explicit observations and tests before it can become a reusable recording. Do not relabel an existing cabin report as a rescue trial.
 
-## Cases for 0.4.0
+## Recovery regression cases in 0.5.0
+
+Use an individual route while diagnosing a failure. [Field commands](../live/Local/Proof/README.md#recovery-routes) use fresh sessions. The combined run shares a single start with CI and the isolated Unity lab, and tests both players before the candidate is published.
+
+| Observed behavior | Cheap regression | Live reference |
+|---|---|---|
+| The terrain collider can also be a trunk. A stock tree does not necessarily own a separate collider. | `./Build.ps1 -Suite Hooks` checks the in-game height and normal samples, occluded points, separate stump flags and reused vehicle identities. | Compare the independent Tree and Winchable queries with the selected endpoint and load. Check stump, portable and moving vehicle separately. |
+| A local drop can precede the peer decision. The glove once retained a hook after the rope vanished. | `./tests/Runtime/Test-Hands.ps1` and `./Build.ps1 -Suite Foot` check delayed approval, matching truck, skipped handoffs, visibility and cable pins. | Inspect the pickup and cancellation in Full, the loose line in TowE, then both contacts on X. Confirm actual reel direction, release and clean stow. |
+| A moving torso alone can conceal a frozen or detached rig. | `./tests/Foot/CharacterChecks.ps1` checks contact across frame rates. The Foot suite checks stance drift, stride, side clearance and airborne phases. | Compare glove and boot vertices to rig markers using four distinct Unity skin captures, then inspect the settled first and third person views. |
+| A sprint crosses the 60 m motor radius between samples. Distance alone must never return the walker. | `./tests/Hooks/Test-MotorRange.ps1` checks outbound R, T outside and R held on return. `./tests/Foot/Test-Traversal.ps1` covers peer lag, stationarity and the repeated obstruction. | While walking, bracket cutoff with paired readbacks and verify rearming only after a new press. Record distance, terrain support and reason for every return. |
+| At a bank seam, the ground under the capsule was 27° and the next contact 48°. | The Foot suite retains the short measured rise and a too-steep counterexample. It also distinguishes a jump from a ledge brace. | Measure a supported ascent, descent, rejection of an over-height probe and the real truck on the same approach. |
+
+## Camera and interaction cases introduced in 0.4.0
 
 The signed-in stock survey captured the starter truck's actual keyboard map and hood anchor on build `27598189`. V resets the vehicle, F opens feedback and Q opens the stock radial. The normal hood camera has a 60° yaw limit and a 15° downward limit. The extra walking and inspection behavior below is specific to Hill Crew. The [verification record](../sprint/VERIFICATION.md) ties the fresh runs to the tested DLL.
 
@@ -41,7 +53,7 @@ The signed-in stock survey captured the starter truck's actual keyboard map and 
 | A tree silently substituted 12 cm from the chosen point could pass the older readback tolerance. | `./Build.ps1 -Suite Linked` replays both roles, stale selection, late substitution and a fresh retry. Also run Host, Hooks and Winch. | Compare actual truck, socket and object on both sides at Q selection and clip. Keep the short-reach E carry separate from cable range. |
 | The two direct E actions must precede a physical loaded pull. | `./tests/Hooks/CarryUse.Tests.ps1` and `./tools/Parallel/Test-Candidate.ps1` reject a missing prompt, changing hardware or a reused frame. | `-Rescue -DirectUse -Until Drive` in both roles. Require a native attachment, pull, neutral, payout and release on that same cable. |
 
-For a full candidate, run `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json` on the prepared, available desktop. Use `./tools/Parallel/Read-Field.ps1 -Controls -Json` to see the first unfinished stage. Keep the local observations in their private run directory. Preserve only the smallest reviewed constants, timings and regression cases in the repository.
+For a full candidate, run `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -Json` on the prepared, available desktop. Use `./tools/Parallel/Read-Field.ps1 -Controls -Recovery -Json` to see the first unfinished stage. Keep the local observations in their private run directory. Preserve only the smallest reviewed constants, timings and regression cases in the repository.
 
 ## Cases calibrated in 0.3.0
 

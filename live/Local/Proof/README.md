@@ -16,6 +16,28 @@ The fixtures use relative coordinates and synthetic identities. They cover both 
 
 On Windows with an existing [private lab cache](../../README.md#isolated-real-unity-player), run `./live/Local/Proof/Test-Bindings.ps1` to inspect the pinned Unity and game assemblies without launching a player. It reports missing signatures and generated methods that throw, including calls forwarded within the same type. The side-view collision checks use the seven-argument `SphereCastNonAlloc`. The corresponding `SphereCastAll` overload throws on build 27598189. A metadata pass still needs a runtime check.
 
+## Recovery routes
+
+Use the [prepared local setup](../README.md#first-setup-for-a-developer) on a free, authorized desktop. Run one private pair at a time. The default joint release command in the [local guide](../README.md) runs the 16 sessions in sequence while offline checks and the isolated pair run against the same checkout. The shorter commands below isolate a failure.
+
+```powershell
+./live/Local/Start.ps1 -Controls -Trial Picker -Driver Host -Standing
+./live/Local/Start.ps1 -Tow -Driver Host -Baseline
+./live/Local/Start.ps1 -Tow -Driver Guest -Hand
+./live/Local/Start.ps1 -Tow -Driver Guest
+./live/Local/Start.ps1 -Traverse -Driver Guest -DistanceM 65 -MotorRange
+./live/Local/Start.ps1 -Traverse -Driver Host -DistanceM 65 -Climb
+./live/Local/Start.ps1 -Traverse -Driver Host -DistanceM 250
+```
+
+- **Standing tree** requires a selected terrain point outside the stump set. Compare the point with the independent native survey and both cable endpoints. A trunk and ground can belong to the same TerrainCollider. A nearby hit by itself is insufficient.
+- **Tow** uses parked starter trucks with the other player on foot. Swap Host and Guest for the opposite direction. Baseline observes stock seated selection. The carried route aims E at a near and a far socket, checks a guide circle while out of reach and then checks the actual cable under load. Without either option the operator uses Q. Compare each truck's native reel and payout against its idle movement. An observation of the seated menu cannot count for either walking route.
+- **Hands** samples contact, cable endpoints, draw, button travel and stow on the operator's first-person view. A physical carry must have a visible hook. IN and OUT must each coincide with actual cable motion. X needs the visible paddle plus rear trigger. The older trigger-only reader is for historical comparisons. Full also records boot, wrist and skin movement on all four phases. Keep the images private and inspect the settled captures.
+- **Traversal** sends movement through game-local controls. It samples both peers, terrain contact, stationary drift and the reason for return. Use 50, 65, 250 or 1000 metres. The motor exercise uses a separate key stream on the same Unity device during a 65 m route. Hold R outbound, try T while stopped outside the radius, hold R on the way back, then release and press again. Require both native drums to stop before key-up and stay stopped until a fresh press.
+- **Climb** surveys loaded surfaces within the specified radius. A valid result needs a supported ascent, measured over-height rejection, a safe return, and a driven comparison truck stalled on that line. A blocked approach, moving truck or missing peer invalidates the trial.
+
+Use `./tools/Parallel/Read-Field.ps1 -Controls -Recovery -Json` to summarize a combined candidate. The reader exposes fixed checkpoints and measurements. The original logs stay in the lab.
+
 ## Controls on Emerald Lake
 
 Use the [Windows launcher setup](../README.md#first-setup-for-a-developer) and a clean, reviewed checkout. Reserve the desktop for the authorized session, close the ordinary game and confirm the disposable Player5 profile. Leave the keyboard and mouse free. The scripted route queues input on each private Unity instance. Manual play has no command reader.

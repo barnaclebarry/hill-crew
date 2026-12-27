@@ -16,13 +16,13 @@ The optional per-player CPU limit accepts 1 through 6 and defaults to 6. The lau
 
 **Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. With approval for signed-in testing on a prepared Windows PC, the coordinator can add `-RunField` for the cabin route and a comparison of all three DLL hashes. Reserve the desktop, both private game copies and disposable Player5 for the entire signed-in run. GitHub Actions runs synthetic checks of the field rules.
 
-For a **0.4.0 release candidate**, run the combined check from a clean, reviewed checkout.
+For a **0.5.0 release candidate**, run the combined check from a clean, reviewed checkout.
 
 ```powershell
-./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json
+./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -Json
 ```
 
-Both switches include `-RunField`. The cabin route runs once alongside CI and Duo. The launcher then runs each signed-in pair separately. `-RunControls` adds two Full runs with the other truck's winch and a tree, then two Picker runs with the walker's own winch and a portable anchor. `-RunRescue` adds four recoveries covering both drivers and both anchor types. Each pair must close and pass its cleanup checks. Run the [stock comparison](Local/Proof/README.md), `-FocusCheck` and `-FocusedWalker` separately. These commands describe required tests. They confer no signed-in result on an untested revision.
+All three switches include `-RunField`. The cabin route runs once alongside CI and Duo. The launcher then runs each signed-in pair separately. `-RunControls` adds two Full runs with the other truck's winch and a tree, then two Picker runs with the walker's own winch and a portable anchor. `-RunRescue` adds four recoveries covering both drivers and both anchor types. `-RunRecovery` adds four real truck-to-truck tows, two walks and one uphill comparison. A full pass includes a loaded standing tree and a distinct stump, both fingers on X, independent native cable measurements and motor cutoff while the operator stays on foot. Each pair must close and pass its cleanup checks. Run the [stock comparison](Local/Proof/README.md), `-FocusCheck` and `-FocusedWalker` separately. These commands describe required tests. They confer no signed-in result on an untested revision.
 
 Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what to capture, replay, vary and recheck in the game. The [verification record](../sprint/VERIFICATION.md) lists measured results and remaining playtests.
 
