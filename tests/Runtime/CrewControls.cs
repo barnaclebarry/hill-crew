@@ -184,8 +184,25 @@ internal static partial class Program
             Assert(!hooks.Carrying && !hooks.Awaiting && winch.Clips==0,"X drops the hook without attaching");
         }
         finally { Camera.main.transform=original; socket.position=position; }
+        K.wKey.isPressed=K.dKey.isPressed=true;
         Tap(K.homeKey);
         Settle();
         Assert(!seat.SuppressDriving && !picker.Open && winch.Clips==0,"all controls return to driving with no latent clip");
+        var held=Sample(Local);
+        Assert(held.Steering==0 && held.Throttle==0 && held.Buttons.Mask==2,
+            "walking keys held across recovery cannot drive the truck");
+        K.dKey.isPressed=false;
+        Frame();
+        Assert(Sample(Local).Throttle==0 && Session.Lines().Any(s => s.Contains("Release WASD")),
+            "release every walking key to resume driving");
+        K.wKey.isPressed=false;
+        Frame();
+        Assert(Sample(Local).Throttle==.4f && Sample(Local).Steering==.73f &&
+            !Session.Lines().Any(s => s.Contains("Release WASD")), "release restores the stock sample and hides guidance");
+        K.wKey.isPressed=true;
+        Frame();
+        Assert(Sample(Local).Throttle==.4f,"a new W press after release drives normally");
+        K.wKey.isPressed=false;
+        Frame();
     }
 }

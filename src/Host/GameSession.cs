@@ -55,7 +55,8 @@ public sealed partial class GameSession : IDisposable
         keys.Foreground = foreground;
         PairedWindowFocused = companion;
     }
-    private bool relaying;
+    private bool relaying, releaseWalkKeys;
+    private bool MovingOnFoot() => key("wKey") || key("aKey") || key("sKey") || key("dKey");
     public int Samples { get; private set; }
 
     public GameSession(CrewSettings settings, GameWorld game, Func<bool, bool> active, Func<string, bool> key,
@@ -109,7 +110,15 @@ public sealed partial class GameSession : IDisposable
         if (bus.GetService(typeof(IPortablePort)) == null && NativePortablePort.TryCreate(bus) is { } tools)
             bus.Register<IPortablePort>(tools);
         ConnectContext(bus);
-        bus.On<CrewState>(s => { if (s.Player == world.Me) self = s; });
+        bus.On<CrewState>(s =>
+        {
+            if (s.Player != world.Me) return;
+            // A recovery can return the player mid-stride. Avoid treating
+            // held walking keys as fresh driving input on the restored map.
+            if (s.Mode != Mode.Driving) releaseWalkKeys = false;
+            else if (self?.Mode == Mode.Walking) releaseWalkKeys = paused || MovingOnFoot();
+            self = s;
+        });
         bus.On<MemberLeft>(left =>
         {
             if (left.Player == world.Me) self = null;
@@ -250,6 +259,7 @@ public sealed partial class GameSession : IDisposable
         }
         bool connected = self is { } state && state.Home == game.LocalTruck;
         StatusChanged(connected ? game.Status : "Waiting for a compatible host");
+        if (releaseWalkKeys && connected && !paused && !MovingOnFoot()) releaseWalkKeys = false;
         AfterFrame(connected);
         hooks.Highlight(ShowCrosshair && !Picker.Open && buttons.Bound(LocalButton.Use) ? displayed : null);
     }
@@ -270,7 +280,7 @@ public sealed partial class GameSession : IDisposable
         if (!Live.Same(owner, game.LocalPlayer) &&
             !Live.Same(Live.Get(owner, "Object"), Live.Get(game.LocalPlayer, "Object"))) return false;
         Samples++;
-        if (seats.SuppressDriving) InputCapture.SuppressAxes(sample);
+        if (seats.SuppressDriving || releaseWalkKeys) InputCapture.SuppressAxes(sample);
         bool delegated = relaying && PairedWindowFocused?.Invoke() == true &&
             ((control.TryGetValue(game.LocalTruck, out var operation) && operation.Operator != world.Me) ||
              winch.HasPendingPeerRelease(game.LocalTruck));
@@ -296,7 +306,7 @@ public sealed partial class GameSession : IDisposable
             if (host != null && notice.Length > 0 && last - lastNotice < 5000) lines.Add(notice);
             return lines;
         }
-        bool show = Detailed || settings.ShowHints || last - lastNotice < 3300 && notice.Length != 0;
+        bool show = Detailed || settings.ShowHints || releaseWalkKeys || last - lastNotice < 3300 && notice.Length != 0;
         if (!show && !Picker.Open && !hooks.PortableUiActive) return lines;
         var actor = self.Value;
         string Key(ActionKind kind) => settings.Keys[kind.ToString()];
@@ -353,6 +363,7 @@ public sealed partial class GameSession : IDisposable
         }
         else
         {
+            if (releaseWalkKeys) lines.Add("Release WASD to resume driving");
             string door = seats.CanExit is false ? "Stop and check door clearance" : $"{use} get out";
             lines.Add($"{door}     {viewKey} hood / exterior");
         }
@@ -415,6 +426,7 @@ public sealed partial class GameSession : IDisposable
             walker = null;
             hooks = null;
             self = null;
+            releaseWalkKeys = false;
             notice = "";
             world = default;
             control.Clear();
