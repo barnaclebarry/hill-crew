@@ -10,7 +10,7 @@ using HillCrew.Winch;
 namespace HillCrew.Host;
 
 /// <summary>Coordinates a single local user. A runner or role change discards the entire session.</summary>
-public sealed class GameSession : IDisposable
+public sealed partial class GameSession : IDisposable
 {
     private readonly CrewSettings settings;
     private readonly GameWorld game;
@@ -55,7 +55,8 @@ public sealed class GameSession : IDisposable
         keys.Foreground = foreground;
         PairedWindowFocused = companion;
     }
-    private bool relaying;
+    private bool relaying, releaseWalkKeys;
+    private bool MovingOnFoot() => key("wKey") || key("aKey") || key("sKey") || key("dKey");
     public int Samples { get; private set; }
 
     public GameSession(CrewSettings settings, GameWorld game, Func<bool, bool> active, Func<string, bool> key,
@@ -67,6 +68,7 @@ public sealed class GameSession : IDisposable
         this.key = key;
         this.log = log;
         this.services = services;
+        buttons = new ContextInput(settings);
         router = new ControlRouter(settings, Dispatch, () => Detailed = !Detailed);
     }
 
@@ -107,7 +109,16 @@ public sealed class GameSession : IDisposable
         services?.Invoke(bus);
         if (bus.GetService(typeof(IPortablePort)) == null && NativePortablePort.TryCreate(bus) is { } tools)
             bus.Register<IPortablePort>(tools);
-        bus.On<CrewState>(s => { if (s.Player == world.Me) self = s; });
+        ConnectContext(bus);
+        bus.On<CrewState>(s =>
+        {
+            if (s.Player != world.Me) return;
+            // A recovery can return the player mid-stride. Avoid treating
+            // held walking keys as fresh driving input on the restored map.
+            if (s.Mode != Mode.Driving) releaseWalkKeys = false;
+            else if (self?.Mode == Mode.Walking) releaseWalkKeys = paused || MovingOnFoot();
+            self = s;
+        });
         bus.On<MemberLeft>(left =>
         {
             if (left.Player == world.Me) self = null;
@@ -122,8 +133,14 @@ public sealed class GameSession : IDisposable
         });
         bus.On<Decision>(d =>
         {
-            if (d.Request.Sender != world.Me) return;
-            if (!d.Accepted) { Inform(d.Reason); return; }
+            if (d.Request.Sender != world.Me || d.Accepted) return;
+            // An automatic audit can revoke a grant the player's Stop already retired.
+            if (d.Request.Intent.Kind == ActionKind.Revoke)
+            {
+                if (settings.Diagnostics) log($"Winch | Revoke rejected | {d.Reason}");
+                return;
+            }
+            Inform(d.Reason);
         });
         host.Start();
         if (!host.Complete) throw new InvalidOperationException("Incomplete crew modules");
@@ -131,6 +148,8 @@ public sealed class GameSession : IDisposable
         seats = host.Module<SeatModule>();
         winch = host.Module<WinchModule>();
         hooks = host.Module<HookModule>();
+        hooks.SetUseKey(buttons.Bound(LocalButton.Use) ? ControlRouter.KeyName(settings.Controls["Use"]) : null,
+            () => Scripted || Live.Get(Live.TypeOf("UnityEngine.Application"),"isFocused") is true);
         winch.Diagnostics = settings.Diagnostics;
         walker.Suspend();
         winch.Suspend();
@@ -163,6 +182,9 @@ public sealed class GameSession : IDisposable
         if (paused && relaying == keepPeer) return;
         paused = true;
         // Release any local lever before deciding whether to continue relaying to a peer.
+        EndLevers();
+        CloseMenu();
+        buttons.Reset();
         router.Suspend();
         walker?.Suspend();
         relaying = keepPeer;
@@ -175,6 +197,9 @@ public sealed class GameSession : IDisposable
         if (!paused) return;
         paused = false;
         relaying = false;
+        // The anchor preview samples Use during the pause. Require fresh
+        // gameplay presses so a lever held in that preview cannot start a pull.
+        buttons.Reset();
         walker.Resume();
         winch.Resume();
     }
@@ -224,7 +249,11 @@ public sealed class GameSession : IDisposable
         else Pause(!world.Solo && MotorBound && InputMap?.Invoke() == "No focus" &&
             PairedWindowFocused?.Invoke() == true && active.Target is UnityKeys keys && keys.IsGameplay(seats.SuppressDriving));
         var nextFrame = host.Bus.Current with { NowMs = now, DeltaSeconds = Math.Clamp(elapsed * .001f, 0, .1f) };
-        host.Bus.Advance(nextFrame, game.Publish);
+        host.Bus.Advance(nextFrame, bus =>
+        {
+            game.Publish(bus);
+            BeforeFrame(self is CrewState player && player.Home==game.LocalTruck);
+        });
         if (!world.Host && self.HasValue && !host.Module<NetworkModule>().HasHost)
         {
             End();
@@ -233,7 +262,9 @@ public sealed class GameSession : IDisposable
         }
         bool connected = self is { } state && state.Home == game.LocalTruck;
         StatusChanged(connected ? game.Status : "Waiting for a compatible host");
-        router.Sample(connected && !paused, key);
+        if (releaseWalkKeys && connected && !paused && !MovingOnFoot()) releaseWalkKeys = false;
+        AfterFrame(connected);
+        hooks.Highlight(ShowCrosshair && !Picker.Open && buttons.Bound(LocalButton.Use) ? displayed : null);
     }
 
     public void LoseMotorBinding()
@@ -252,7 +283,7 @@ public sealed class GameSession : IDisposable
         if (!Live.Same(owner, game.LocalPlayer) &&
             !Live.Same(Live.Get(owner, "Object"), Live.Get(game.LocalPlayer, "Object"))) return false;
         Samples++;
-        if (seats.SuppressDriving) InputCapture.SuppressAxes(sample);
+        if (seats.SuppressDriving || releaseWalkKeys) InputCapture.SuppressAxes(sample);
         bool delegated = relaying && PairedWindowFocused?.Invoke() == true &&
             ((control.TryGetValue(game.LocalTruck, out var operation) && operation.Operator != world.Me) ||
              winch.HasPendingPeerRelease(game.LocalTruck));
@@ -278,15 +309,18 @@ public sealed class GameSession : IDisposable
             if (host != null && notice.Length > 0 && last - lastNotice < 5000) lines.Add(notice);
             return lines;
         }
-        bool show = Detailed || settings.ShowHints || last - lastNotice < 3300 && notice.Length != 0;
-        if (!show) return lines;
+        bool show = Detailed || settings.ShowHints || releaseWalkKeys || last - lastNotice < 3300 && notice.Length != 0;
+        if (!show && !Picker.Open && !hooks.PortableUiActive) return lines;
         var actor = self.Value;
         string Key(ActionKind kind) => settings.Keys[kind.ToString()];
+        string use = Control(LocalButton.Use), menu = Control(LocalButton.Menu), viewKey = Control(LocalButton.View);
+        string sprint = Control(LocalButton.Sprint), jump = Control(LocalButton.Jump), cancel = Control(LocalButton.Cancel);
         lines.Add($"HILL CREW   /   {status}   /   P{world.Me}   /   {actor.Mode}     {settings.Help} help");
+        if (buttons.Conflicts.Length > 0) lines.Add("Rebind in HillCrew.json   /   " + buttons.Conflicts);
         if (hooks.PortableUiActive)
         {
             lines.Add(hooks.PortablePreview?.Screen == PortableScreen.Anchor
-                ? "Place or cancel with the game's anchor controls"
+                ? $"{use} place anchor     Game controls to aim or cancel"
                 : "Choose a tool in the game menu");
             return lines;
         }
@@ -295,42 +329,62 @@ public sealed class GameSession : IDisposable
             lines.Add(InputMap == null ? "Controls paused" : $"Controls paused   /   {InputMap()}");
             return lines;
         }
-        if (actor.Mode == Mode.Walking)
+        bool walking = actor.Mode == Mode.Walking;
+        if (Picker.Open)
         {
-            if (host.Bus.GetService(typeof(IPortablePort)) != null)
-                lines.Add($"{Key(ActionKind.Plant)} tools and portable anchor");
+            if (Picker.Page == PickerPage.Radial)
+                lines.Add($"Move the mouse or tap WASD     Release {menu} to choose");
+            else
+            {
+                string step = Picker.Page == PickerPage.Sockets ? "Choose a winch" : "Choose an anchor";
+                lines.Add($"{step}     Aim, scroll or tap A / D");
+                lines.Add($"{use} or click to select     {cancel} or {menu} to cancel");
+            }
+            return lines;
+        }
+        var rig = winch.SelectedTruck;
+        bool attached = cables.TryGetValue(rig, out var w) && w.Attached;
+        if (walking)
+        {
+            if (UsePrompt.Length != 0) lines.Add(UsePrompt);
+            else if (hooks.Awaiting) lines.Add("Checking the hook...");
+            else if (!hooks.Carrying && !attached) lines.Add($"Look at a nearby door or hook     {use} use");
             if (hooks.Preview is { } line)
             {
-                string hint = line.CanClip ? Key(ActionKind.Clip) + (line.Target.Kind == TargetKind.Portable ?
-                    " clip ground anchor" : " clip tree") : line.Problem switch
+                string hint = line.CanClip ? "" : line.Problem switch
                 {
                     HookProblem.BeyondCable => "Move closer to the truck",
                     HookProblem.Obstructed => "Clear the path to the anchor",
                     HookProblem.Ambiguous => "Move closer to one anchor",
                     _ => "Approach a tree or ground anchor"
                 };
-                lines.Add($"{hint}     {line.RemainingMetres:0.0} m left     {Key(ActionKind.CancelHook)} cancel");
+                if (hint.Length != 0) lines.Add(hint);
+                lines.Add($"{line.RemainingMetres:0.0} m left     {cancel} drop hook");
             }
-            else
-            {
-                lines.Add($"WASD walk     Shift jog     {Key(ActionKind.Board)} board     {Key(ActionKind.ReturnHome)} recover");
-                if (hooks.Pickup is { } point) lines.Add($"{Key(ActionKind.TakeHook)} take hook from socket {point.Index}");
-            }
+            lines.Add($"WASD walk     {sprint} sprint     {jump} jump");
+            lines.Add($"{menu} winch & tools     {viewKey} {(FirstPerson ? "third person" : "first person")}");
         }
         else
         {
-            string door = seats.CanExit is false ? "Stop and check door clearance" : $"{Key(ActionKind.Exit)} get out";
-            lines.Add(actor.Mode == Mode.Riding ? $"{door}     {Key(ActionKind.ReturnHome)} recover" : door);
+            if (releaseWalkKeys) lines.Add("Release WASD to resume driving");
+            string door = seats.CanExit is false ? "Stop and check door clearance" : $"{use} get out";
+            lines.Add($"{door}     {viewKey} hood / exterior");
         }
-        var rig = winch.SelectedTruck;
-        if (cables.TryGetValue(rig, out var w) && w.Attached)
+        if (attached)
         {
+            if (walking && !hooks.Carrying) lines.Add("Step clear of the truck and cable before pulling");
             string flags = w.Stalled ? "   STALLED" : w.Slipping ? "   SLIPPING" : "";
             lines.Add($"P{winch.SelectedDriver} cable {w.LengthM:0.0} m     tension {Math.Clamp(w.NormalizedTension, 0, 1):0%}{flags}");
             if (control.TryGetValue(rig, out var operation) && operation.Operator != world.Me)
                 lines.Add($"P{operation.Operator} is winching");
-            lines.Add(MotorBound ?
-                $"{Key(ActionKind.ReelIn)} reel     {Key(ActionKind.PayOut)} pay out     {Key(ActionKind.Stop)} stop     {Key(ActionKind.Detach)} detach" :
+        }
+        if (attached || Detailed)
+        {
+            string reel = walking ? Control(LocalButton.Reel) : Key(ActionKind.ReelIn);
+            string pay = walking ? Control(LocalButton.Pay) : Key(ActionKind.PayOut);
+            string detach = walking && (hooks.Carrying || hooks.Awaiting) ? "" :
+                $"     {(walking ? cancel : Key(ActionKind.Detach))} detach";
+            lines.Add(MotorBound ? $"{reel} reel     {pay} pay out     Release to stop{detach}" :
                 "Use stock driver controls");
         }
         if (last - lastNotice < 3300 && notice.Length > 0) lines.Add(notice);
@@ -339,10 +393,11 @@ public sealed class GameSession : IDisposable
 #if HILLCREW_MELON
             lines.Add($"Build {CrewMod.ReleaseVersion}    Use the same Hill Crew version on both PCs");
 #endif
-            lines.Add($"{Key(ActionKind.Exit)} exit     {Key(ActionKind.Board)} board     {Key(ActionKind.ReturnHome)} return home");
-            lines.Add($"{Key(ActionKind.TakeHook)} hook     {Key(ActionKind.Clip)} clip     {Key(ActionKind.CancelHook)} cancel");
-            lines.Add($"{Key(ActionKind.Plant)} tools on foot     {Key(ActionKind.Stop)} stop     {Key(ActionKind.Detach)} detach");
-            lines.Add($"Hold {Key(ActionKind.ReelIn)} to reel or {Key(ActionKind.PayOut)} to extend. Release to hold.");
+            lines.Add($"{use} {(walking ? "board or handle a hook" : "get out")}     {Key(ActionKind.ReturnHome)} recover");
+            lines.Add(walking ? $"Tap {menu} for winch     Hold {menu} + D for tools on foot" :
+                "Driver's winch & tools     Stock radial menu (default Q)");
+            lines.Add("Third person     Left drag orbit     Right drag steer     Scroll zoom");
+            lines.Add("Hood     Turn toward either side and look down");
             lines.Add($"{game.Count} trucks    {InputDescription}    {Samples} input samples");
         }
         return lines;
@@ -371,15 +426,18 @@ public sealed class GameSession : IDisposable
         finally
         {
             if (Network is HillNetTransport bridge) bridge.ClearInbox();
+            ClearInteraction();
             host = null;
             seats = null;
             winch = null;
             walker = null;
             hooks = null;
             self = null;
+            releaseWalkKeys = false;
             notice = "";
             world = default;
             control.Clear();
+            drivers.Clear();
             cables.Clear();
             game.Reset();
         }

@@ -96,8 +96,8 @@ try {
         suites = $results
         liveGame = 'UNRUN'
         twoPCs = 'UNRUN'
-        portableAnchorPlacement = 'Open stock Tools with Ctrl+P while walking. The game controls placement and charge use.'
-        existingPortableAnchor = 'Use Ctrl+C within reach of a registered stock anchor. Both peers check its current identity.'
+        portableAnchorPlacement = 'On foot hold Q, tap D, release Q and choose the anchor in Tools. Press E to confirm the stock preview. The game checks placement and charge use.'
+        existingPortableAnchor = 'Carry a hook and use E at the point, or select it through Q at cable range. Both peers check its current identity.'
         wheelTuning = 'Optional. See sprint/VERIFICATION.md for the separately tested configuration.'
     }
     $files = [ordered]@{

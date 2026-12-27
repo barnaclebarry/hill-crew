@@ -29,6 +29,20 @@ On 26 December 2026, five direct runs of the already-built Runtime suite took 31
 
 These suites cover different questions. The current recorder supports reviewed Engine and Solo exports. The signed-in two-window route has its own proof. A cable or inventory trace needs explicit observations and tests before it can become a reusable recording. Do not relabel an existing cabin report as a rescue trial.
 
+## Cases for 0.4.0
+
+The signed-in stock survey captured the starter truck's actual keyboard map and hood anchor on build `27598189`. V resets the vehicle, F opens feedback and Q opens the stock radial. The normal hood camera has a 60° yaw limit and a 15° downward limit. The extra walking and inspection behavior below is specific to Hill Crew. The [verification record](../sprint/VERIFICATION.md) ties the fresh runs to the tested DLL.
+
+| Observation or failure | Small repeatable check | When to repeat in the game |
+|---|---|---|
+| The installed build exposes a Unity sphere cast whose generated implementation throws. | Run `./live/Local/Proof/Test-Bindings.ps1` with the prepared local cache. Run `./tools/Test-Candidate.ps1 -RunLab -Json` for the buffered cast, incline and clearance. | Inspect the actual side, ground and return frames on both seats when the camera or game build changes. |
+| Reversing must leave the view independent of body travel. A wrong truck or inverted pitch can make a plausible-looking angle invalid. | `./Build.ps1 -Suite Seats` and `./tests/Seats/Views/Test-ViewTrial.ps1` replay wrong mounts, focus loss, clearances and altered traces. | `-Controls -Trial Full` with each driver. Compare the final rendered ray, occupied generation, five-second yaw drift, first person and follow. |
+| The local keyboard, Unity simulation and network can advance at different rates. | `./tests/Foot/Test-MotionTrial.ps1` and `./tests/Foot/Test-Controls.ps1` use a held jump, idle intervals and peer samples. | Record both players in the same interval. Require one takeoff, flight, landing, remote motion, no parked vehicle movement and return to each original truck. |
+| A tree silently substituted 12 cm from the chosen point could pass the older readback tolerance. | `./Build.ps1 -Suite Linked` replays both roles, stale selection, late substitution and a fresh retry. Also run Host, Hooks and Winch. | Compare actual truck, socket and object on both sides at Q selection and clip. Keep the short-reach E carry separate from cable range. |
+| The two direct E actions must precede a physical loaded pull. | `./tests/Hooks/CarryUse.Tests.ps1` and `./tools/Parallel/Test-Candidate.ps1` reject a missing prompt, changing hardware or a reused frame. | `-Rescue -DirectUse -Until Drive` in both roles. Require a native attachment, pull, neutral, payout and release on that same cable. |
+
+For a full candidate, run `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json` on the prepared, available desktop. Use `./tools/Parallel/Read-Field.ps1 -Controls -Json` to see the first unfinished stage. Keep the local observations in their private run directory. Preserve only the smallest reviewed constants, timings and regression cases in the repository.
+
 ## Cases calibrated in 0.3.0
 
 Repeat the [ordinary game traces and paired exercises](../live/Local/Proof/README.md) on a reviewed checkout when the game build changes. The [verification report](../sprint/VERIFICATION.md) separates those runs from offline results. Repeatable checks run in hosted CI on every branch.

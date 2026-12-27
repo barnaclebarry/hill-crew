@@ -19,7 +19,7 @@ function New-TestSide([bool]$Server) {
         run=Split-Path -Leaf $dir; tick=10
         pid=1000+$who; me=$who; host=$Server; server=$Server; gameMode=if ($Server){'Host'}else{'Client'}
         atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();running=$true;spawned=$true;inField=$true
-        area='R1A1_Valley';state='StateGame';both=$true;crew=$true;motor=$true;hud=$true;samples=30
+        area='R1A1_Valley';state='StateGame';both=$true;crew=$true;motor=$true;hud=$true;expiredWinchNotice=$false;samples=30
         mode='Driving';current=500+$who;actors=2;trucks=2;people=$people;cars=$cars
     }
 }
@@ -32,6 +32,11 @@ function Assert-Route([bool]$Condition,[string]$Name) {
 }
 $count=0
 try {
+    Assert-Route (Test-FieldFocusKey "00:01 focus binding exit plain eKey`r`n00:02 check exit released" exit) 'focus exit uses plain E'
+    Assert-Route (Test-FieldFocusKey '00:01 focus binding return leftCtrlKey homeKey' return) 'focus return uses Ctrl+Home'
+    Assert-Route (!(Test-FieldFocusKey 'focus binding exit leftCtrlKey eKey' exit)) 'legacy exit in focus check'
+    Assert-Route (!(Test-FieldFocusKey 'check exit released' exit)) 'missing focus binding'
+    Assert-Route (!(Test-FieldFocusKey 'focus binding exit plain eKeyOther' exit)) 'wrong focus binding'
     [IO.File]::WriteAllText("$dir/Host.pid",'1002')
     [IO.File]::WriteAllText("$dir/Guest.pid",'1003')
     [IO.File]::WriteAllText("$dir/mode.txt",'Live')
@@ -164,6 +169,12 @@ try {
     Assert-Route (Test-FieldSelection $p Guest $true) 'only the selected player exited'
     $p.Host.people[1].visible=$false
     Assert-Route (!(Test-FieldActor $p Walking)) 'invisible remote guest'
+    $p.Host.people[1].outsideFrame=$true
+    Assert-Route (Test-FieldActor $p Walking) 'hip genuinely outside hood frustum retains a valid mesh'
+    $p.Host.people[1].supported=$false
+    Assert-Route (!(Test-FieldActor $p Walking)) 'frustum cannot excuse a failed mesh'
+    $p.Host.people[1].supported=$true
+    $p.Host.people[1].outsideFrame=$false
     $p.Host.people[1].visible=$true
     $p.Host.people[1].carrying=$true
     Assert-Route (!(Test-FieldActor $p Walking $true)) 'hook only on one side'
@@ -251,6 +262,63 @@ try {
         }
         $plan.cable=15
         Assert-Route (Test-RescueClip $pair $plan) "$driver matching native endpoint"
+        # Replay the close front corner with only synthetic snapshots and
+        # fixed short key strokes. No real observer or keyboard is called.
+        & {
+            $sim=@{pair=($pair | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashtable);moves=0}
+            foreach ($v in $sim.pair.Values) {
+                $v.yaw=0
+                $car=Get-RescueCar $v $plan
+                $car.x=0; $car.throttle=0; $car.operation=@{id=0}
+                $car.stock.right=@{x=1;y=0;z=0}
+                $car.stock.facing=@{x=0;y=0;z=1}
+                $car.stock.pull=$car.stock.extend=$car.stock.release=$false
+                $car.cable.length=6; $car.stock.cable.motion='Still'
+                $person=Get-FieldPerson $v $plan.people[$walker]
+                $person.x=1.33; $person.z=2.36
+            }
+            function Wait-FieldFact($Dir,$Name,$Probe) {
+                if (!(& $Probe $sim.pair)) { throw "Synthetic observation rejected: $Name" }
+                return $sim.pair
+            }
+            function Send-FieldAction($Dir,$Role,$Action) {
+                if ($Role -cne $walker -or $Action -cne 'step-forward') { throw 'Unexpected clearance input' }
+                $sim.moves++
+                foreach ($v in $sim.pair.Values) {
+                    $v.atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+1000
+                    if (!$sim.blocked) { (Get-FieldPerson $v $plan.people[$walker]).z+=.44 }
+                }
+            }
+            $view=$sim.pair[$walker]
+            $person=Get-FieldPerson $view $plan.people[$walker]
+            $view.yaw=119
+            $near=Get-TreeClearance $view $plan
+            Assert-Route (!$near.clear -and $near.step -ceq 'step-left' -and $near.gap -lt .15) "$driver aimed tree clearance"
+            $view.yaw=0
+            $result=Move-ClearOfTreeCable $dir $plan
+            Assert-Route ($sim.moves -eq 2 -and (Test-CableHold $result $plan)) "$driver clipped walker steps clear before reel"
+            $null=Move-ClearOfTreeCable $dir $plan
+            Assert-Route ($sim.moves -eq 2) "$driver already clear stays still"
+            $person.x=5; $person.z=2.5
+            $opposite=Get-TreeClearance $view $plan
+            Assert-Route ($opposite.side -eq -1 -and $opposite.step -ceq 'step-back') "$driver opposite side stays off cable"
+            $peer=Get-FieldPerson $sim.pair[$driver] $plan.people[$walker]
+            $peer.x=5; $peer.z=2.95; $person.z=2.75
+            $failed=$false
+            try { $null=Move-ClearOfTreeCable $dir $plan } catch { $failed=$_.Exception.Message -like 'Walker crossed*' }
+            Assert-Route ($failed -and $sim.moves -eq 2) "$driver conflicting cable sides block movement"
+            $person.z=2.95; $sim.blocked=$true
+            $failed=$false
+            try { $null=Move-ClearOfTreeCable $dir $plan } catch { $failed=$_.Exception.Message -like 'Walker crossed*' }
+            Assert-Route ($failed -and $sim.moves -eq 3) "$driver blocked clearance cannot continue to reel"
+            $person.x=1.33; $person.z=2
+            $failed=$false
+            try { $null=Get-TreeClearance $view $plan } catch { $failed=$true }
+            Assert-Route $failed "$driver reject a step into the bumper"
+            $person.x=5; $person.z=2.95
+            (Get-RescueCar $view $plan).cable.id++
+            Assert-Route (!(Test-CableHold $sim.pair $plan)) "$driver reject changed cable during clearance"
+        }
         $plant=$plan.Clone()
         $plant.item=77
         $plant.home=$pair[$walker].current
@@ -422,7 +490,8 @@ try {
         $timeline=@(Read-GuestFixture $events)
         Assert-Route ($timeline.Count -eq 2 -and !$timeline[0].repeated -and $timeline[1].repeated -and
             !$timeline[0].operation.id -and $timeline[1].operation.id -eq 1) 'ordered guest messages, one physical tick'
-        foreach ($change in @({$r.cars[0].x++},{$r.cars[0].stock.cable.length+=.01},{$r.samples=36},
+        foreach ($change in @({$r.expiredWinchNotice=$true},{$r.Remove('expiredWinchNotice')},
+            {$r.cars[0].x++},{$r.cars[0].stock.cable.length+=.01},{$r.samples=36},
             {$r.tick--; $bad[2].tick--},{$r.atMs=1501},{$r.atMs=999},{$bad[1].data.Grant++},{$bad[1].data.Cable++})) {
             $bad=$duplicate|ConvertFrom-Json -AsHashtable -Depth 11
             $r=$bad[2].data

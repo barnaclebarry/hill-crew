@@ -1,0 +1,38 @@
+[
+  {
+    "lane": "camera",
+    "paths": [
+      "src/Seats/SeatControls.cs",
+      "src/Seats/UnitySeatPort.cs",
+      "src/Seats/Views",
+      "tests/Seats/ProjectionTests.cs",
+      "tests/Seats/Views",
+      "live/Local/Proof/ViewTrial.cs",
+      "live/Local/Proof/ViewTrial.ps1"
+    ],
+    "task": "Own local walking and vehicle views. Begin with a pure view controller, camera traces and a small test for the current yaw feedback on reversing. Consume the coordinator's view events through a narrow adapter. Never derive look yaw from travel yaw. Level eye view on exit, native Hood on local seat entry including passenger when supported, V toggles third person. Use the occupied truck's view, keep the driver independent and restore prior camera, cursor, FOV and map ownership on cleanup. Verify VehicleCameraController.HasView, TrySelect, SelectedView and LiveView against the coordinator's baseline. Do not continuously force a view. Let both seated players use ordinary mouse look from hood view to inspect the length of their side of the truck and look steeply down at the ground beside the door and tire without switching modes. Verify VehicleCameraAnchor.GetLookDownOffset and the native yaw and pitch limits first. Where necessary, blend toward the occupied seat's outside edge using the actual truck dimensions. Clamp against obstacles, keep the view steady while looking down and blend back to the original hood position as the player looks forward. Never move the other player's camera or steer the truck. Provide a two-seat sightline test with rendered frames and replayable traces while parked, crawling on a slope and near a wall. Provide frame-rate-independent follow, collision shortening and recovery, wheel zoom, left orbit and right steer on foot, with no movement-induced yaw. Suppress look during native UI, release grabs on blur and avoid a first-frame jump on return. Add tests for stationary aim, W/S, A/D, rapid turns, corners, focus and state changes. Only the coordinator launches games. Run ./Build.ps1 -Suite Seats and report metrics and any live dependencies."
+  },
+  {
+    "lane": "movement",
+    "paths": [
+      "src/Foot",
+      "tests/Foot",
+      "live/Local/Proof/MotionTrial.cs",
+      "live/Local/Proof/MotionTrial.ps1",
+      "tools/Test-Installer.ps1"
+    ],
+    "task": "Own local movement, human presentation, remote visual sampling and the motion trace. Keep input yaw separate from travel and body yaw. Adapt existing walk and Shift jog to walk and deliberate sprint, plus Space on a fresh grounded edge. Use the existing capsule and scaled time, ceiling and wall contacts, slope and ledge landings, jump buffering and a short grace window. Distinguish a deliberate arc from the existing missing-ground safety return. Preserve emergency recovery and the carried hook's real hand position. Hide only local obstructing head/torso renderers in eye view and keep the remote human visible. Run ./Build.ps1 -Suite Foot. Replay movement at multiple frame rates with remote delays and lost samples. Flag any required wire change to the coordinator. When movement stabilizes, cover upgrades from stock 0.3.0 and customized configs with synthetic installer fixtures, leaving releases and real installations to the coordinator. No live game, system changes or publishing."
+  },
+  {
+    "lane": "rigging",
+    "paths": [
+      "src/Hooks",
+      "src/Winch/NativeWinchPort.cs",
+      "tests/Hooks",
+      "tests/Winch/NativeTests.cs",
+      "live/Local/Proof/PickerTrial.cs",
+      "live/Local/Proof/PickerTrial.ps1"
+    ],
+    "task": "Own native Q winch and Tools workflows and precise aimed E hook candidates. First trace the recorded radial path and make a small mock for the own versus borrowed truck case. Keep native in-car Q working. On foot use the game's registered radial and point-selection route where it is safe. Reuse the game's eligible points, ranges, previews, equipment actions and the correct truck owner's final attachment. Do not let the radial bind to the inactive home truck. Separate manual selection at native range from physical hand-to-point carry. If a mounted-only screen cannot be reused, use only a thin picker over verified stock results, never guessed point lists or simulated physics. Revalidate the exact displayed target, forbid double dispatch on Q release and report success only on stock readback. Return a failure case for unknown, removed or ambiguous targets. Notify the coordinator about request and host checks. Run ./Build.ps1 -Suite Hooks and ./Build.ps1 -Suite Winch. Give the coordinator focused solo and two-role test cases. No signed-in games."
+  }
+]

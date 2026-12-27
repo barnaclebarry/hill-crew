@@ -216,6 +216,35 @@ internal sealed class StockExercise : IDisposable
         return ready.Count == 1 ? ready[0] : null;
     }
 
+    // Observe the same map order that UnityKeys uses. StateGame can remain
+    // on top while the registered vehicle radial is already accepting input.
+    private void RadialMaps(RadialMenu menu, bool tools, string phase)
+    {
+        try
+        {
+            var maps = GameInput.GetActiveMaps();
+            var order = new List<string>();
+            for (int i = 0; maps != null && i < maps.Length && i < 12; ++i)
+                order.Add(FieldProof.Asset(maps[i].ToString()));
+            object current = GameInput.CurrentMap;
+            string fallback = Live.Get(current, "HasValue") is false ? "" :
+                FieldProof.Asset((Live.Get(current, "Value") ?? Live.Get(current, "value") ?? current)?.ToString());
+            trace.Record("radial maps", new
+            {
+                phase, tools, held = key.Down, game = Top<StateGame>() != null,
+                open = menu != null && menu.isOpen, active = menu != null && menu.isActiveAndEnabled,
+                bound = menu != null && Live.Same(menu.localPlayerCarWinchSystem, winch) &&
+                    Live.Same(menu.localPlayerVehicleInput, winch.vehicleInput),
+                maps = order, current = fallback, top = order.Count == 0 ? fallback : order[0],
+                driving = GameInput.IsMapActive(GameInput.Map.Driving)
+            });
+        }
+        catch (Exception e)
+        {
+            trace.Record("radial maps", new { phase, tools, error = e.GetBaseException().GetType().Name });
+        }
+    }
+
     private IEnumerable<Wait> OpenMenu(bool tools)
     {
         var action = tools ? Keys.m_RadialMenu_ToolsMenuAction : Keys.m_RadialMenu_WinchAction;
@@ -239,18 +268,23 @@ internal sealed class StockExercise : IDisposable
         trace.Record("control", new { purpose = "open radial", binding = field });
         if (field == null) throw new MissingMemberException();
         key = new UnityKey(UnityKey.Keyboard, field);
+        RadialMaps(menu, tools, "before");
         key.Press();
         yield return Until("open radial", () => key.Down && menu != null && menu.isActiveAndEnabled && menu.isOpen, 2200);
+        RadialMaps(menu, tools, "open");
         yield return Delay("radial UI", 300);
         if (!key.Down || !menu.isOpen || !menu.isActiveAndEnabled || !Live.Same(menu.localPlayerCarWinchSystem, winch) ||
             !Live.Same(menu.localPlayerVehicleInput, winch.vehicleInput)) throw new InvalidOperationException();
+        RadialMaps(menu, tools, "before action");
         trace.Record("radial action", new { tools, shortcut = Binding(action) });
         if (tools) menu.PerformToolsMenuAction();
         else menu.PerformWinchAction();
         // Do not also execute a hovered item when the held menu closes.
         if (menu != null && menu.isOpen) menu.CloseRadialMenu(false);
+        RadialMaps(menu, tools, "closed");
         key.Release();
         yield return Until("release radial", () => key.Up, 700);
+        RadialMaps(menu, tools, "released");
         key = null;
     }
 
@@ -442,11 +476,64 @@ internal sealed class StockExercise : IDisposable
             first.Portable?.id > 0 && first.Portable?.position == trace.PlacedAt && repeat.Portable == first.Portable;
     }
 
+    private IEnumerable<Wait> ObserveDriving()
+    {
+        // Fields from the game's generated Input Actions object. Only record
+        // game action identifiers and the locally bound key, never raw input.
+        var inputs = new SortedDictionary<string,string>();
+        foreach (var property in typeof(PlayerInputActions).GetProperties())
+        {
+            if (!property.Name.StartsWith("m_", StringComparison.Ordinal) ||
+                property.PropertyType != typeof(InputAction) || property.GetIndexParameters().Length != 0) continue;
+            if (property.GetValue(Keys) is InputAction action && Binding(action) is string binding)
+                inputs[property.Name.Substring(2)] = binding;
+        }
+        trace.Record("drivingKeys", inputs);
+        foreach (var view in Resources.FindObjectsOfTypeAll<VehicleCameraController>())
+        {
+            if (!view.isActiveAndEnabled || !Live.Same(view.localPlayer, player)) continue;
+            var original = view.SelectedView;
+            void Snapshot(string stage)
+            {
+                var angles = new Dictionary<string,object>();
+                foreach (var anchor in player.vehicleBase.GetComponentsInChildren<VehicleCameraAnchor>(true))
+                {
+                    var tr = player.vehicleBase.transform;
+                    angles[anchor.view.ToString()] = new {
+                        local = At(tr.InverseTransformPoint(anchor.transform.position)),
+                        yaw = anchor.maxLookYaw, up = anchor.maxLookPitchUp, down = anchor.maxLookPitchDown,
+                        downTravel = At(anchor.GetLookDownOffset(1f))
+                    };
+                }
+                var camera = Camera.main;
+                trace.Record("drivingView", new {
+                    stage, selected = view.SelectedView.ToString(), visible = view.LiveView.ToString(),
+                    angles, fov = view.fieldOfView, near = view.nearClipPlane,
+                    full = view.mousePixelsForFullLook, recenter = view.mouseRecenterDelay,
+                    orbit = Live.Alive(Live.Get(view, "orbitCamera")),
+                    look = view.look.ToString(), offset = view.lookDownOffset.ToString(),
+                    eye = camera == null ? default : At(player.vehicleBase.transform.InverseTransformPoint(camera.transform.position))
+                });
+            }
+            Snapshot("initial");
+            if (view.TrySelect(VehicleCameraView.Hood))
+            {
+                yield return Delay("stock hood", 750);
+                Snapshot("hood");
+                view.TrySelect(original);
+                yield return Delay("restore stock view", 750);
+                Snapshot("restore");
+            }
+            yield break;
+        }
+    }
+
     private IEnumerable<Wait> Run()
     {
         yield return Until("parked solo truck", () => winch.carRigidbody.linearVelocity.magnitude <= .12f &&
             !winch.carRigidbody.isKinematic && Top<StateGame>() != null, 12000);
         yield return Delay("stationary control", 4500);
+        foreach (var wait in ObserveDriving()) yield return wait;
         trace.Record("survey", trace.Survey(player, trees));
         trace.Record("keyboard", new
         {

@@ -23,6 +23,8 @@ $engine = @(
     'engine-winch-struct','engine-winch-axes','engine-winch-reel','engine-winch-pay'
     'engine-winch-stop','engine-winch-release','engine-winch-timeout','engine-winch-loss'
     'engine-people-ground','engine-people-avatar','engine-people-walk','engine-people-wall'
+    'engine-people-sprint','engine-people-jump','engine-people-eye'
+    'engine-view-eye','engine-view-wall','engine-view-recovery','engine-view-hood','engine-view-cleanup'
     'engine-people-seat','engine-people-cleanup'
     'engine-rig-pickup','engine-rig-carry','engine-rig-retarget','engine-rig-blocked'
     'engine-rig-hide','engine-rig-cleanup','engine-complete'

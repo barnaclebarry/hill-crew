@@ -9,6 +9,7 @@ namespace HillCrew.Hooks;
 public readonly record struct HookSocket(Truck Truck, int Index, Vec World, float MaxRange,
     bool Available = true, bool CanTake = true)
 {
+    public bool CanSelect { get; init; } = true;
     public Target Pickup => new(Index, TargetKind.None, World);
 }
 
@@ -65,8 +66,8 @@ public static class HookPoints
         return MathF.Sqrt(x*x + y*y + z*z);
     }
 
-    private static bool Usable(HookSocket s) => s.Available && s.Truck.Generation != 0 &&
-        s.Index > 0 && float.IsFinite(s.MaxRange) && s.MaxRange > 0 && Valid(s.World);
+    internal static bool Usable(HookSocket s) => s.Available && s.Truck.Generation != 0 &&
+        s.Index is > 0 and <= 128 && float.IsFinite(s.MaxRange) && s.MaxRange > 0 && Valid(s.World);
 
     public static HookProblem Pickup(Hand hand, IReadOnlyList<HookSocket> sockets, out HookSocket socket)
     {
@@ -110,14 +111,15 @@ public static class HookPoints
     private static bool Identified(TargetKind kind, uint id) =>
         (kind == TargetKind.Tree && id == 0) || (kind == TargetKind.Portable && id != 0);
 
-    internal static HookProblem Validate(Hand hand, HookSocket socket, HookAnchor anchor)
+    internal static HookProblem Validate(Hand? hand, HookSocket socket, HookAnchor anchor)
     {
         if (!Usable(socket) || !Identified(anchor.Kind, anchor.ObjectId) ||
-            !Valid(hand.World) || !Valid(anchor.World)) return HookProblem.InvalidPoint;
+            hand.HasValue && !Valid(hand.Value.World) || !Valid(anchor.World)) return HookProblem.InvalidPoint;
         if (!anchor.InNativeRange || Distance(socket.World, anchor.World) > socket.MaxRange ||
-            Distance(socket.World, hand.World) > socket.MaxRange) return HookProblem.BeyondCable;
+            hand.HasValue && Distance(socket.World, hand.Value.World) > socket.MaxRange) return HookProblem.BeyondCable;
         if (!anchor.Clear) return HookProblem.Obstructed;
-        return Distance(hand.World, anchor.World) > HandReach ? HookProblem.OutOfReach : HookProblem.None;
+        return hand.HasValue && Distance(hand.Value.World, anchor.World) > HandReach
+            ? HookProblem.OutOfReach : HookProblem.None;
     }
 
     // Local preview chooses the nearest reachable stock target to the hand.
@@ -154,6 +156,10 @@ public static class HookPoints
 
     // Repeat against the authority's own anchor list. Do not silently fall back to a different tree.
     public static HookProblem Resolve(Hand hand, HookSocket socket, Target target,
+        IReadOnlyList<HookAnchor> anchors, out int index) => ResolvePoint(hand, socket, target, anchors, out index);
+
+    // A null hand is the point picker. It still needs a clear socket-to-point path.
+    internal static HookProblem ResolvePoint(Hand? hand, HookSocket socket, Target target,
         IReadOnlyList<HookAnchor> anchors, out int index)
     {
         index = -1;

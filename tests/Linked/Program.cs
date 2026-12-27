@@ -44,6 +44,13 @@ internal static partial class Program
             Scenario(2);
             RunStress(1,seed,trips);
             RunStress(2,unchecked(seed+1426),trips);
+            if (args.Length == 0)
+                foreach (int driver in new[] { 1, 2 })
+                {
+                    WalkingControls(driver, true);
+                    WalkingControls(driver, false);
+                    WalkingControls(driver, true, lateTree: true);
+                }
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         Console.WriteLine($"PASS {count} linked plugin checks (two isolated assembly contexts, simulated framework)");

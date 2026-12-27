@@ -54,6 +54,8 @@ export HILLCREW_LAB_DIR='Z:\lab\runs'
 echo fixture-ready
 case "$1" in
     window)
+        # The offscreen software renderer can take over a second per Unity frame.
+        export HILLCREW_LAB_RENDER=1
         export LP_NUM_THREADS=4
         if [ "${HILLCREW_LAB_PEER:-0}" = 0 ]; then
             set -- -force-d3d11 -screen-width 960 -screen-height 540 -screen-fullscreen 0

@@ -18,7 +18,10 @@ public interface IEngineCase : IDisposable
 public sealed class EngineMod : MelonMod
 {
     private Milestones log;
-    private IEngineCase people, rigging, winch, keyboard;
+    private IEngineCase people, rigging, winch, keyboard, views;
+    // The software-rendered variant advances the same 157-frame course slowly.
+    // Keep the step ceiling and motion clocks identical in both environments.
+    private long wallLimitMs;
     private int frame;
     private bool ready, failed;
 
@@ -27,6 +30,7 @@ public sealed class EngineMod : MelonMod
         if (Environment.GetEnvironmentVariable("HILLCREW_LAB_ENGINE") != "1" ||
             Environment.GetEnvironmentVariable("HILLCREW_LAB_DIR") != @"Z:\lab\runs" ||
             !string.Equals(Path.GetFullPath(Environment.CurrentDirectory), @"Z:\lab\game", StringComparison.OrdinalIgnoreCase)) return;
+        wallLimitMs = Environment.GetEnvironmentVariable("HILLCREW_LAB_RENDER") == "1" ? 360_000 : 120_000;
         log = Milestones.Open(Environment.GetEnvironmentVariable("HILLCREW_LAB_RUN"), @"Z:\lab\runs\engine");
         log?.Report("engine-loaded", true, "isolated-engine");
     }
@@ -50,7 +54,7 @@ public sealed class EngineMod : MelonMod
         try
         {
             if (!log.Active) { Stop(); return; }
-            if (frame > 180 || log.Now > 120000) { Report("engine-error", false, "timeout"); Stop(); return; }
+            if (frame > 180 || log.Now > wallLimitMs) { Report("engine-error", false, "timeout"); Stop(); return; }
             if (!ready)
             {
                 var plugin = Melon<CrewMod>.Instance;
@@ -62,6 +66,7 @@ public sealed class EngineMod : MelonMod
                 rigging = new RiggingEngine();
                 winch = new WinchEngine();
                 keyboard = new KeyboardEngine();
+                views = new ViewEngine();
                 Report("engine-ready", true, "unity-update");
                 ready = true;
             }
@@ -69,8 +74,9 @@ public sealed class EngineMod : MelonMod
             Tick(ref winch);
             Tick(ref people);
             Tick(ref keyboard);
+            Tick(ref views);
             frame++;
-            if (people == null && rigging == null && winch == null && keyboard == null)
+            if (people == null && rigging == null && winch == null && keyboard == null && views == null)
             {
                 Report("engine-complete", !failed, "cases-finished");
                 Stop();
@@ -93,7 +99,9 @@ public sealed class EngineMod : MelonMod
         catch (Exception) { log?.Report("engine-error", false, "winch-dispose"); }
         try { keyboard?.Dispose(); }
         catch (Exception) { log?.Report("engine-error", false, "keyboard-dispose"); }
-        people = rigging = winch = keyboard = null;
+        try { views?.Dispose(); }
+        catch (Exception) { log?.Report("engine-error", false, "view-dispose"); }
+        people = rigging = winch = keyboard = views = null;
         log?.Dispose();
         log = null;
     }

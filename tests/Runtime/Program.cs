@@ -32,6 +32,7 @@ internal static partial class Program
     {
         now += 20;
         Mod.OnUpdate();
+        GUI.Text.Clear();
         Mod.OnGUI();
     }
     private static void Tap(Button button)
@@ -45,6 +46,41 @@ internal static partial class Program
     private static NetworkInputData Sample(FusionPlayer player)
     {
         return Mod.HarmonyInstance.Sample(player);
+    }
+
+    private static void LateRevoke(Request stop)
+    {
+        // Focused field replay. A late audit can ask for cleanup after the
+        // actual Stop was already accepted on this cable and grant.
+        const string expired = "Winch command expired";
+        var bus = Session.Host.Bus;
+        bool ErrorVisible()
+        {
+            GUI.Text.Clear();
+            Mod.OnGUI();
+            return GUI.Text.Contains(expired);
+        }
+        var settings = (CrewSettings)Live.Get(Session, "settings");
+        var diagnostics = settings.Diagnostics;
+        var revoke = stop with { Sequence = stop.Sequence + 1, Intent = stop.Intent with { Kind = ActionKind.Revoke } };
+        int observed = 0;
+        using var watch = bus.On<Decision>(d => { if (d.Request == revoke && !d.Accepted) observed++; });
+        try
+        {
+            settings.Diagnostics = false;
+            int logs = Mod.LoggerInstance.Lines.Count;
+            bus.Emit(new Decision(revoke, false, expired));
+            Assert(observed == 1 && !ErrorVisible() && Mod.LoggerInstance.Lines.Count == logs,
+                "accepted stop followed by rejected automatic revoke stays quiet on the walking HUD");
+            settings.Diagnostics = true;
+            bus.Emit(new Decision(revoke, false, expired));
+            Assert(observed == 2 && !ErrorVisible() &&
+                Mod.LoggerInstance.Lines.Skip(logs).Any(s => s.Contains("Revoke") && s.Contains(expired)),
+                "automatic cleanup rejection remains observable in diagnostics");
+            bus.Emit(new Decision(stop with { Sequence = revoke.Sequence + 1 }, false, expired));
+            Assert(ErrorVisible(), "a rejected user stop still displays the same error");
+        }
+        finally { settings.Diagnostics = diagnostics; }
     }
 
     private static void WinchMounts()
@@ -107,6 +143,7 @@ internal static partial class Program
         Local.Object.Player = Local;
         WinchMounts();
         OverlandNetworkRunner.Instance.SpawnedCharacters.Add(Runner.LocalPlayer, Local.Object);
+        PlacementControls();
         var camera = CameraFollowUpdater.ActiveCameraUpdater;
         var original = camera.parent;
         var winch = Local.vehicleBase.winch;
@@ -130,9 +167,14 @@ internal static partial class Program
         Assert(sample.Steering == .73f && sample.Throttle == .4f && sample.Buttons.Mask == 2 && Session.MotorBound,
             "unmodified local input when driving");
         ReplaySolo();
+        CrewControls();
         Tap(K.f9Key);
         Assert(GUI.Text.Any(t => t.Contains("input samples")), "keyboard to diagnostics overlay");
         Assert(GUI.Text.Any(t => t.Contains(CrewMod.ReleaseVersion)), "expanded HUD identifies the exact multiplayer build");
+        Assert(GUI.Text.Any(t => t.Contains("Stock radial menu (default Q)")) &&
+            GUI.Text.Any(t => t.Contains("[ reel") && t.Contains("] pay out") && t.Contains("Ctrl+X detach")) &&
+            !GUI.Text.Any(t => t.Contains("Tap Q") || t.Contains("Hold Q") || t.Contains("Hold R") || t.Contains("R reel") ||
+                t.Contains("T pay out") || t.Contains("X drop")), "seated F9 shows stock wheel and seated winch bindings");
         var panel = GUI.Panel;
         Assert(panel.width > 0 && panel.height > 0 && panel.x >= 0 && panel.y >= 0 &&
             panel.x + panel.width <= Screen.width && panel.y + panel.height <= Screen.height,
@@ -210,6 +252,32 @@ internal static partial class Program
             "sole driver commits a real adapter clip to a simulated stock endpoint");
         Assert(Session.Lines().Any(x => x.Contains("reel") && x.Contains("pay out")) &&
             !Session.Lines().Any(x => x.Contains("request winch")), "direct winch actions appear on connection");
+        Assert(Session.Lines().Contains("Step clear of the truck and cable before pulling"),
+            "a walking operator sees a clearance reminder with the attached cable");
+        K.rKey.isPressed = true;
+        Frame();
+        Assert(Sample(Local).Buttons.Mask==10,"on-foot R writes the existing stock pull bit");
+        GameInput.Covered = true;
+        Frame();
+        Assert(Sample(Local).Buttons.Mask==2,"menu always releases a held contextual lever");
+        GameInput.Covered = false;
+        Frame();
+        Assert(Sample(Local).Buttons.Mask==2,"R held across a menu cannot re-engage");
+        K.rKey.isPressed = false;
+        Frame();
+        K.tKey.isPressed = true;
+        Frame();
+        Assert(Sample(Local).Buttons.Mask==34,"on-foot T writes native pay out without opening Feedback");
+        Request stop = default;
+        using (Session.Host.Bus.On<Decision>(d =>
+            { if (d.Accepted && d.Request.Intent.Kind == ActionKind.Stop) stop = d.Request; }))
+        {
+            K.tKey.isPressed = false;
+            Frame();
+        }
+        Assert(Sample(Local).Buttons.Mask==2,"context pay release returns to neutral");
+        Assert(stop.Intent.Ref > 0 && stop.Intent.Cable > 0, "pay release retires the live grant and cable");
+        LateRevoke(stop);
         K.leftBracketKey.isPressed = true;
         Frame();
         Assert(Sample(Local).Buttons.Mask == 10, "held pull writes only its network bit");
@@ -232,6 +300,7 @@ internal static partial class Program
         Assert(Sample(Local).Buttons.Mask == 18 && Sample(Local).Buttons.Mask == 2 &&
             winch.Releases == 1 && !winch.WinchIsAttached, "one release edge preserves the lights and does not replay");
         Frame();
+        ClipByMenu();
         Tap(K.fKey);
         Assert(Session.Host.Module<SeatModule>().SuppressDriving, "stock Feedback shortcut cannot board");
         Tap(K.jKey);

@@ -10,22 +10,33 @@ Use [the real one-PC pair](../live/Local/README.md) on a prepared Windows develo
 | Anchor selection and reach | `./Build.ps1 -Suite Hooks` | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Clip` |
 | Winch controls and cable identity | `./Build.ps1 -Suite Winch`, `./Build.ps1 -Suite Linked` | `./live/Local/Start.ps1 -Rescue -Driver Guest -Until Pull` |
 | Placement and stock inventory | `./live/Local/Proof/Test-Route.ps1` | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Portable` |
-| All recovery actions before a release | `./tools/Test-Candidate.ps1 -RunLab -Json` | `./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json` |
+| Movement, contextual E and both views | `./tests/Foot/Test-Controls.ps1`, `./tests/Seats/Views/Test-ViewTrial.ps1` | `./live/Local/Start.ps1 -Controls -Driver Host -Trial Full` |
+| Q, placement and own truck | `./tests/Hooks/PickerTrial.Tests.ps1` | `./live/Local/Start.ps1 -Controls -Driver Guest -Trial Picker -Own -Portable` |
+| E pickup and tree clip under load | `./tests/Hooks/CarryUse.Tests.ps1` | `./live/Local/Start.ps1 -Rescue -Driver Guest -DirectUse -Until Drive` |
+| 0.4.0 release | `./tools/Test-Candidate.ps1 -RunLab -Json` | `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json` |
 
-The final command includes the cabin run, then tree recovery with a passenger drive and a separate portable recovery with each player driving. Keep the two-window desk free. Only use a trusted clean build with the backed-up disposable slot. The stock reference and foreground switching checks run separately.
+The release command includes one cabin run, two walking and camera runs with a borrowed winch, two own-truck portable picker runs, two tree recoveries with a passenger drive and two loaded portable recoveries. Both players take each role. Keep the two-window desk free. Only use a trusted clean build with the backed-up disposable slot. The stock reference and foreground switching checks run separately.
+
+## Check the camera and movement
+
+Start with a hood view. Inspect the near tire and ground, look down the length of the truck, then return to forward. Toggle **B** twice. Stop and press **E** once. Hold it through the transition and verify you stay outside. On foot check eye height, free look, walking, sprinting with Left Shift and one jump per Space press. Toggle **B** to third person. Run forward and backward, then left and right for five seconds. The view should stay steady. Orbit with left drag, turn with right drag and adjust distance with the wheel. Check the camera shortens at a wall and recovers smoothly.
+
+Board with **E** at the other truck's right door. The passenger looks down the opposite side while the driver looks forward. Try both seat assignments and inspect each local capture. Repeat on a slope and in motion when testing a new vehicle. A passing numerical check still needs a human assessment of visibility and comfort.
 
 ## Walk through the recovery
 
-1. Start with two parked trucks. Exit one truck and walk to the other. Take the free bumper hook with **Ctrl+G**. Check both views. The loose line should exert no force.
-2. Carry the hook to one clear, reachable stock tree. Turn out of reach and confirm the clip hint disappears. Step back and clip once with **Ctrl+C**. Check the cable owner, socket, fixed endpoint and length on both clients.
-3. Leave the throttle at zero. Hold **[** to reel under load. Compare chassis travel toward the fixed endpoint against parked drift. Release, check neutral with the same cable, hold **]** to pay out, let go and press **Ctrl+X**. Both players should see the cable stay detached.
-4. Go to the right door and press **Ctrl+J**. The passenger boards immediately. Only the driver should steer. Drive, stop and get out. Use **Ctrl+Home** to recover your original truck.
-5. In a fresh session use **Ctrl+P** on foot. Choose the equipped portable anchor, cancel and check the remaining count. Confirm on valid ground, check one stock charge and locate the placed object in both views. Carry the rear hook to it and repeat the loaded recovery. Reuse of the point must cost nothing.
+1. Start with two parked trucks. Exit one truck and walk to the other. Take the free bumper hook with **E**. Check both views. The loose line should exert no force.
+2. Carry the hook to one clear, reachable stock tree. Turn out of reach and confirm the clip hint disappears. Step back and clip once with **E**. Check the cable owner, socket, fixed endpoint and length on both clients.
+3. Leave the throttle at zero. Hold **R** to reel under load. Compare chassis travel toward the fixed endpoint against parked drift. Release, check neutral with the same cable, hold **T** to pay out, let go and press **X**. Both players should see the cable stay detached.
+4. Go to the right door and press **E**. The passenger boards immediately. Only the driver should steer. Drive, stop and get out. Use **Ctrl+Home** to recover your original truck.
+5. In a fresh session hold **Q**, tap **D** and release **Q** on foot. Choose the equipped portable anchor, cancel and check the remaining count. Confirm on valid ground, check one stock charge and locate the placed object in both views. Carry the rear hook to it and repeat the loaded recovery. Reuse of the point must cost nothing.
 6. Swap players. Check a passenger entering while the owner is outside, an occupied seat, safe dismount, a blocked door and a lost control message. A silent operator must stop by the first motor tick at or after 400 ms since the last accepted command. Releasing and pressing again must work without touching the driver's keyboard.
+
+Also try the range picker. Tap **Q** on foot, select a free socket with **E** and select a reachable point with **E**. Exercise both trucks and change targets with Tab. Confirm a removed or ambiguous point cannot attach. Try **X** before confirming, then check cancellation during a carry and detachment with the line active.
 
 ## Solo baseline
 
-The isolated engine and approved supervised Steam test both passed on build 27598189. To reproduce the signed-in route, follow the [native guide](../live/Native/README.md) with the Emerald Lake starter and `-RequireHook`. A 9-event trip can prove the walking loop. The repository baseline requires all 11 events. A carried hook is a preview until the stock system confirms attachment.
+The historical 0.2.2 engine and supervised Steam recordings both passed on build 27598189. Compare DLL hashes before attributing a result to a release. To reproduce the signed-in route, follow the [native guide](../live/Native/README.md) with the Emerald Lake starter and `-RequireHook`. A 9-event trip can prove the walking loop. The repository baseline requires all 11 events. A carried hook is a preview until the stock system confirms attachment.
 
 ## Remaining two-PC matrix
 

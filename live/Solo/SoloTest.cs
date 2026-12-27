@@ -125,6 +125,16 @@ internal sealed class Recipe
     private static WalkAxes Toward(Vec from,Vec to) =>
         new(0,.72f,MathF.Atan2(to.X-from.X,to.Z-from.Z)*180/MathF.PI);
 
+    // The route specifies a world heading. The input lease ends in ReadAxes,
+    // so the walker can apply the current eye or orbit yaw before moving.
+    internal WalkAxes RelativeTo(float yaw)
+    {
+        float delta=(Axes.CameraYaw-yaw)*MathF.PI/180;
+        float s=MathF.Sin(delta), c=MathF.Cos(delta);
+        return Axes with { Right=c*Axes.Right+s*Axes.Forward,
+            Forward=c*Axes.Forward-s*Axes.Right, CameraYaw=yaw };
+    }
+
     // Approach a nearby socket from outside the truck. Never cross the vehicle
     // centreline or choose a socket belonging to a different truck.
     internal static Vec? StandBySocket(Vec door,Vec truck,Truck home,IReadOnlyList<HookSocket> sockets)
@@ -309,6 +319,8 @@ public sealed class SoloTest : MelonMod, IWalkingInput
     private Pose? pose;
     private long poseFrame;
     private IDisposable poses;
+    private LocalView? view;
+    private IDisposable views;
 
     public override void OnInitializeMelon()
     {
@@ -457,6 +469,7 @@ public sealed class SoloTest : MelonMod, IWalkingInput
                     if (item.Value.Player!=driver.Player) return;
                     pose=item.Value; poseFrame=host.Bus.Current.NowMs;
                 });
+                views=host.Bus.On<LocalView>(item=>view=item);
                 permit.Note("park");
                 permit.Note(Departure.Mount(vehicle));
             }
@@ -511,6 +524,7 @@ public sealed class SoloTest : MelonMod, IWalkingInput
             {
                 if (state.Driver || prior!=null || Live.Get(walker,"input") is not IWalkingInput input)
                     throw new InvalidOperationException();
+                view=null; // Require the heading sampled just before this movement step.
                 prior=input;
                 if (!Live.Set(walker,"input",this)) throw new InvalidOperationException();
             }
@@ -545,7 +559,8 @@ public sealed class SoloTest : MelonMod, IWalkingInput
         try
         {
             if (!ended && permit.Valid() && permit.Millis-lastFresh<=1500 &&
-                Inspect(out var current) && !current.Driver) return recipe.Axes;
+                Inspect(out var current) && !current.Driver && view is { } camera && float.IsFinite(camera.Yaw))
+                return recipe.RelativeTo(camera.Yaw%360);
             Stop("abort-axes");
         }
         catch (Exception) { Stop("abort-axes"); }
@@ -567,7 +582,7 @@ public sealed class SoloTest : MelonMod, IWalkingInput
         try
         {
             try { keys?.Release(); }
-            finally { Restore(); poses?.Dispose(); }
+            finally { Restore(); poses?.Dispose(); views?.Dispose(); }
         }
         catch (Exception) { code="abort-restore"; }
         finally { try { permit?.Finish(code); } catch (Exception) { } }

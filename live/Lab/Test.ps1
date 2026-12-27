@@ -33,14 +33,21 @@ foreach ($bad in 'tcp://invalid.invalid:2375','ssh://example','npipe:////remote/
 $fake=[ordered]@{
     Name="/hillcrew-lab-$id"
     Config=@{Labels=@{'hillcrew.run'=$id};User='10001:10001'}
-    HostConfig=@{NetworkMode='none';Privileged=$false;CapDrop=@('ALL');SecurityOpt=@('no-new-privileges')}
+    HostConfig=@{NanoCpus=6000000000L;NetworkMode='none';Privileged=$false;CapDrop=@('ALL');SecurityOpt=@('no-new-privileges')}
     Mounts=@(@{Destination='/snapshot';RW=$false;Type='bind'},@{Destination='/fixture';RW=$false;Type='bind'})
 } | ConvertTo-Json -Depth 7 | ConvertFrom-Json
 Assert-LabContainer $fake $id
+Assert-Check ((Get-LabCpuLimit '') -eq 6)
+foreach ($n in 1..6) { Assert-Check ((Get-LabCpuLimit "$n") -eq $n) }
+foreach ($n in '0','7','3.2','--cpus=1',' 3',"3`n") { Assert-Denied { Get-LabCpuLimit $n } }
+Assert-Denied { Assert-LabContainer $fake $id '' 3 }
+$limited=$fake|ConvertTo-Json -Depth 7|ConvertFrom-Json
+$limited.HostConfig.NanoCpus=3000000000L
+Assert-LabContainer $limited $id '' 3
 Assert-Denied { Assert-LabContainer $fake ('c'*32) }
 foreach ($change in @(
     {$test.Name='other'},{$test.Config.User='root'},{$test.Config.Labels.'hillcrew.run'='different'},
-    {$test.HostConfig.NetworkMode='bridge'},{$test.HostConfig.Privileged=$true},
+    {$test.HostConfig.NanoCpus=0},{$test.HostConfig.NetworkMode='bridge'},{$test.HostConfig.Privileged=$true},
     {$test.HostConfig.SecurityOpt=@()},{$test.HostConfig.CapDrop=@()},
     {$test.Mounts[0].RW=$true},{$test.Mounts[1].Type='volume'},
     {$test.Mounts[0].Destination='/extra'},{$test.Mounts+=$test.Mounts[0]}

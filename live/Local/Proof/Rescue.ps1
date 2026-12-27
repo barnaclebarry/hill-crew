@@ -135,6 +135,59 @@ function Save-RescueCheckpoint([string]$Dir,[string]$Stage,$Pair) {
     Write-Host "Observed $Stage in both games."
 }
 
+function Get-TreeClearance($View,$Plan) {
+    $car=Get-RescueCar $View $Plan
+    $person=Get-FieldPerson $View $Plan.people[$Plan.walker]
+    $socket=$car.stock.cable.socketLocal
+    $tree=$car.stock.cable.end
+    if ($Plan.anchor -or !(Test-RescuePoint $socket) -or $socket.z -lt 1 -or
+        !(Test-RescuePoint $tree) -or !(Test-RescuePoint $person)) { throw 'Missing front cable geometry.' }
+    # Reconstruct the live socket on the banked truck. Its local height also
+    # contributes to X/Z through the truck's up axis (forward cross right).
+    $f=$car.stock.facing
+    $r=$car.stock.right
+    $start=Get-RescueDoor $car $socket.x $socket.z
+    $start.x+=$socket.y*($f.y*$r.z-$f.z*$r.y)
+    $start.z+=$socket.y*($f.x*$r.y-$f.y*$r.x)
+    $length=Get-FieldDistanceM $start $tree
+    if ($length -lt 1) { throw 'No reliable front cable direction.' }
+    $nx=($start.z-$tree.z)/$length
+    $nz=($tree.x-$start.x)/$length
+    $gap=($person.x-$start.x)*$nx+($person.z-$start.z)*$nz
+    $side=[math]::Sign($gap)
+    $distance=Get-FieldDistanceM $person $car
+    $outward=$side*(($person.x-$car.x)*$nx+($person.z-$car.z)*$nz)
+    # The close cabin tree leaves the walker alongside the front corner.
+    # Stay on the same side of the line and never step back into that bumper.
+    if ([math]::Abs($gap) -lt .02 -or ($outward -lt 0 -and $distance -lt 3.75)) {
+        throw 'No clear step away from both the truck and the front cable.'
+    }
+    $goal=@{x=$person.x+$side*$nx;z=$person.z+$side*$nz}
+    return @{side=$side;gap=[math]::Abs($gap);clear=([math]::Abs($gap) -ge .8 -and $distance -ge 3.05)
+        step=(Get-RescueStep $person $goal $View.yaw)}
+}
+
+function Move-ClearOfTreeCable([string]$Dir,$Plan) {
+    $pair=Wait-FieldFact $Dir 'stationary front cable' { param($s) Test-CableHold $s $Plan }
+    $last=$null
+    for ($i=0; $i -le 3; $i++) {
+        $local=Get-TreeClearance $pair[$Plan.walker] $Plan
+        $remote=Get-TreeClearance $pair[$Plan.driver] $Plan
+        if ($local.side -ne $remote.side -or ($last -and
+            ($local.side -ne $last.side -or $local.gap -lt $last.gap+.08))) {
+            throw 'Walker crossed the cable, stalled or disagreed with the peer.'
+        }
+        if ($local.clear -and $remote.clear) { return $pair }
+        if ($i -eq 3) { throw 'Walker did not clear the truck and cable.' }
+        $last=$local
+        Send-FieldAction $Dir $Plan.walker $local.step
+        $released=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $pair=Wait-FieldFact $Dir 'both players clear after a short step' { param($s)
+            $s.Host.atMs -gt $released+250 -and $s.Guest.atMs -gt $released+250 -and (Test-CableHold $s $Plan)
+        }
+    }
+}
+
 function New-RescuePlan($Pair,$Driver,$Survey,[switch]$Portable) {
     $walker=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
     $world=$Survey[$Driver]
@@ -167,7 +220,9 @@ function New-RescuePlan($Pair,$Driver,$Survey,[switch]$Portable) {
     }
 }
 
-function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]$FocusedWalker,[switch]$InvalidGround) {
+function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]$FocusedWalker,[switch]$InvalidGround,[switch]$DirectUse) {
+    if ($DirectUse -and ($FocusedWalker -or $InvalidGround -or $Until -notin 'Clip','Pull','Drive' -or
+        [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls')) { throw 'Direct use requires a supervised tree recovery.' }
     $stage='survey'
     try {
         $survey=Invoke-FieldSurvey $Dir
@@ -177,6 +232,7 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         $walker=$plan.walker
         $plan.home=$start[$walker].current
         $plan.focusedWalker=[bool]$FocusedWalker
+        $plan.directUse=[bool]$DirectUse
         if ($FocusedWalker) {
             $stage='foreground selection'
             Write-Host "Select $walker and keep that window focused through the entire walking rescue."
@@ -188,13 +244,20 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         if (!(Test-RescuePair $start $plan)) { throw 'No matching crew and stock readback at the cabin.' }
         Save-RescueCheckpoint $Dir 'parked' $start
         $stage='exit'
-        Send-FieldAction $Dir $walker exit
+        if ($DirectUse) {
+            $null=Wait-FieldFact $Dir 'an E offer to leave the home truck' { param($s)
+                $offer=$s[$walker].offer
+                (Test-RescuePair $s $plan) -and $s[$walker].mode -ceq 'Driving' -and
+                    $offer.kind -ceq 'Exit' -and $offer.truck -eq $plan.home -and $offer.prompt -cmatch '^E +get out$'
+            }
+            Send-FieldAction $Dir $walker use
+        } else { Send-FieldAction $Dir $walker exit }
         $walking=Wait-FieldFact $Dir 'both walkers at the same exit' { param($s)
             $s[$walker].atMs -gt $start[$walker].atMs+1600 -and (Test-RescueWalker $s $plan $false)
         }
         if ($useTool) {
             $stage='portable placement'
-            $portable=Invoke-PortableTrial $Dir $plan $survey -InvalidGround:$InvalidGround
+            $portable=Invoke-PortableTrial $Dir $plan $survey -InvalidGround:$InvalidGround -Rear:($Until -eq 'Anchor')
             if ($Until -eq 'Portable') {
                 return [ordered]@{driver=$Driver; operator=$walker; portable=$portable; tree='UNRUN'; online='UNRUN'}
             }
@@ -216,21 +279,27 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
             (Test-RescueWalker $s $plan $false) -and $pick.truck -eq $plan.truck -and $pick.socket -eq $plan.socket
         }
         $stage='pickup'
-        Send-FieldAction $Dir $walker pickup
+        if ($DirectUse) {
+            $pickup=Invoke-CarryUse -Dir $Dir -Plan $plan -Step Pickup
+        } else { Send-FieldAction $Dir $walker pickup }
         $held=Wait-FieldFact $Dir 'verified matching hook' { param($s)
             (Test-RescueWalker $s $plan $true) -and $s[$walker].rig['rig-pickup']
         }
         Save-RescueCheckpoint $Dir 'carried' $held
         $stage=if ($useTool) { 'portable approach' } else { 'tree approach' }
         if (!$useTool) { $null=Move-RescueWalker $Dir $plan @{x=$plan.approach.x;z=$aisle} .49 $true }
-        $null=Move-RescueWalker $Dir $plan $plan.approach .55 $true -Aim
-        $aim=Wait-FieldFact $Dir 'matching stock target in reach' { param($s)
-            (Test-RescueWalker $s $plan $true) -and (Test-TargetInReach $s[$walker] $plan)
+        # A first-person turn also moves the hand. On the E route let the
+        # aimed verifier demand physical reach twice after facing the tree.
+        $null=Move-RescueWalker $Dir $plan $plan.approach .55 $true -Aim:(!$DirectUse)
+        $aim=Wait-FieldFact $Dir 'matching stock approach' { param($s)
+            (Test-RescueWalker $s $plan $true) -and ($DirectUse -or (Test-TargetInReach $s[$walker] $plan))
         }
         if ($useTool) { $plan.end=$aim[$walker].hook.end }
         Save-RescueCheckpoint $Dir 'target' $aim
         $stage='attachment'
-        Send-FieldAction $Dir $walker clip
+        if ($DirectUse) {
+            $clip=Invoke-CarryUse -Dir $Dir -Plan $plan -Step Clip
+        } else { Send-FieldAction $Dir $walker clip }
         $attached=Wait-FieldFact $Dir 'one matching cable and both physical endpoints' { param($s) Test-RescueClip $s $plan }
         $plan.cable=(Get-RescueCar $attached.Host $plan).cable.id
         if ($useTool) {
@@ -241,12 +310,18 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         Save-RescueCheckpoint $Dir 'attached' $attached
         $summary=[ordered]@{ driver=$Driver; operator=$walker; truck=$plan.truck; cable=$plan.cable; socket=$plan.socket
             tree='PASS'; loadedWinch='UNRUN'; passengerDrive='UNRUN'; online='UNRUN' }
+        if ($DirectUse) { $summary.directUse=[ordered]@{pickup=$pickup;clip=$clip} }
         if ($useTool) {
             $summary.tree='UNRUN'
             $portable.clip='PASS'
             $summary.portable=$portable
         }
         if ($Until -eq 'Clip') { return $summary }
+        if (!$useTool) {
+            $stage='step clear of the front cable'
+            $cleared=Move-ClearOfTreeCable $Dir $plan
+            Save-RescueCheckpoint $Dir 'cleared' $cleared
+        }
         $stage='loaded winch'
         $summary.loadedWinch=Invoke-LoadedWinch $Dir $plan
         if ($FocusedWalker) { $summary.focusedWalker=$walker }

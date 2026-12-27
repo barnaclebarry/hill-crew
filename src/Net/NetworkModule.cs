@@ -119,7 +119,10 @@ public sealed partial class NetworkModule : IModule
     {
         switch (value)
         {
-            case CrewState s: crew.Emit(s); break;
+            case CrewState s:
+                if (s.Player == me) lastPose = null;
+                crew.Emit(s);
+                break;
             case MemberLeft left: crew.Emit(left); break;
             case Decision d: crew.Emit(d); break;
             case DriveWinch w: Motor(w); break;
@@ -149,7 +152,7 @@ public sealed partial class NetworkModule : IModule
         views.Clear();
         latest.Clear();
         nextReading.Clear();
-        nextPose = 0;
+        lastPose = null;
         nextAudit = 0;
         strokes.Clear();
         running.Clear();

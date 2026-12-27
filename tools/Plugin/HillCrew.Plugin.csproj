@@ -10,7 +10,7 @@
     <Deterministic>true</Deterministic>
     <AssemblyName>HillCrew</AssemblyName>
     <RootNamespace>HillCrew</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <DebugType>none</DebugType>
     <PathMap>$(MSBuildThisFileDirectory)../..=/_/</PathMap>

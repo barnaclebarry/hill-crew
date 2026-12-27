@@ -124,6 +124,15 @@ namespace Il2Cpp
     public sealed class StateSelectTool { }
     public class StateTerrainObjectPlacement
     {
+        public bool cursorWithinViewport = true;
+        public int Submitted;
+        public object? SubmittedControl;
+        public void PlaceObjectIfValidPoint(UnityEngine.InputSystem.InputAction.CallbackContext context)
+        {
+            if (!context.performed || context.control == null) throw new InvalidOperationException("stale placement context");
+            SubmittedControl = context.control;
+            ++Submitted;
+        }
         public bool HasCursorHit { get; set; }
         public Vector3 CursorWorldPosition { get; set; } = new(1, 2, 3);
         public uint consumableItemId => 17;

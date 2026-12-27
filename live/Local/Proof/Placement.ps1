@@ -66,10 +66,87 @@ function Test-GroundRefusal($Report,$Plan) {
         $Report.reason -ceq 'HasObstacleClearance')
 }
 
-function Invoke-PortableTrial([string]$Dir,$Plan,$Survey,[switch]$InvalidGround) {
+function Move-RearView([string]$Dir,$Plan,$Survey,$Before) {
+    $role=$Plan.walker
+    $rear=@($Survey[$Plan.driver].sockets | Where-Object { $_.local.z -lt -1 -and [math]::Abs($_.local.x) -lt .5 })
+    if ($rear.Count -ne 1 -or !(Test-RescuePoint $rear[0].position)) { throw 'Missing unique rear socket before placement.' }
+    $from=$rear[0].position
+    $feet=Get-FieldPerson $Before[$role] $Plan.people[$role]
+    if (!(Test-RescuePoint $feet)) { throw 'Missing walking operator before placement.' }
+    # The walking camera looks forward at this cabin. Leave the door aisle
+    # first, then approach the rear from the operator's side. The placement
+    # UI still owns its projection, cursor, validity and submit binding.
+    $route=$Plan.Clone()
+    if ($role -ceq $Plan.driver) {
+        # Move-RescueWalker checks that the other player remains seated.
+        # The pickup plan still points to the operator's own parked truck.
+        $route.driver=if ($role -ceq 'Host') { 'Guest' } else { 'Host' }
+        $peer=@($Before[$route.driver].cars | Where-Object local)
+        if ($peer.Count -ne 1) { throw 'Ambiguous seated driver before placement.' }
+        $route.owner=$peer[0].owner
+        $route.truck=$peer[0].id
+        $route.generation=$peer[0].cable.generation
+    }
+    $side=if ($role -ceq $Plan.driver) { -1 } else { [math]::Sign($Survey[$role].position.x-$from.x) }
+    $z=$from.z-8
+    $null=Move-RescueWalker $Dir $route @{x=$feet.x;z=$z} .55 $false
+    $view=Move-RescueWalker $Dir $route @{x=$from.x+$side*2.75;z=$z} .55 $false
+    Save-RescueCheckpoint $Dir 'rear-view' $view
+}
+
+function Test-RearPreview($Pair,$Plan,$Survey,[switch]$Picker) {
+    $v=$Pair[$Plan.walker]
+    $cursor=$v.tools.cursor
+    $stock=$Survey[$Plan.driver]
+    $source=$Survey[$Plan.walker]
+    if ($v.state -cne 'StatePortableWinchAnchorPositioning' -or !$v.tools.active -or
+        $v.tools.screen -cne 'Anchor' -or $v.tools.item -ne $Plan.item -or !(Test-RescuePoint $cursor) -or
+        $stock.owner -ne $Plan.owner -or $stock.truck -ne $Plan.truck -or $source.truck -ne $Plan.home -or
+        $stock.disabled -or $stock.cable.attached -or $stock.facing.z -lt .9 -or
+        !(Test-RescuePoint $stock.facing) -or !(Test-RescuePoint $source.position)) { return $false }
+    if ($Picker) {
+        $car=Get-RescueCar $v $Plan
+        if (!(Test-PickerEquipment $Pair $Plan $false) -or $car.cable.generation -ne $Plan.generation -or
+            $car.cable.attached -ne $false -or $car.stock.cable.attached -ne $false) { return $false }
+    } elseif (!(Test-PlacementStock $Pair $Plan $false)) { return $false }
+    $rear=@($stock.sockets | Where-Object { $_.local.z -lt -1 -and [math]::Abs($_.local.x) -lt .5 })
+    if ($rear.Count -ne 1 -or !(Test-RescuePoint $rear[0].position)) { return $false }
+    $from=$rear[0].position
+    $f=$stock.facing
+    $x=$cursor.x-$from.x
+    $z=$cursor.z-$from.z
+    $behind=-($x*$f.x+$z*$f.z)
+    $sign=if ($Plan.driver -ceq $Plan.walker) { -1 }
+        else { [math]::Sign(($source.position.x-$from.x)*$f.z-($source.position.z-$from.z)*$f.x) }
+    $across=($x*$f.z-$z*$f.x)*$sign
+    return ($behind -ge 3.75 -and $behind -le 6.25 -and $across -ge .5 -and $across -le 2 -and
+        (Get-RescueDistance $from $cursor) -lt $stock.range)
+}
+
+function Invoke-RearAim([string]$Dir,$Plan,$Survey,[switch]$Picker) {
+    $role=$Plan.walker
+    $aim=if ($Picker -and $Plan.driver -ceq $role) { 'aim-own' } else { 'aim-rear' }
+    Send-FieldAction $Dir $role $aim
+    $sent=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $first=Wait-FieldFact $Dir 'stock cursor behind the selected truck' { param($s)
+        $s[$role].atMs -gt $sent -and (Test-RearPreview $s $Plan $Survey -Picker:$Picker)
+    } -ToolUser $role
+    return Wait-FieldFact $Dir 'stable stock cursor on the operator side of the rear cable' { param($s)
+        $s[$role].atMs -ge $first[$role].atMs+150 -and $s[$role].tick -gt $first[$role].tick -and
+            (Test-RearPreview $s $Plan $Survey -Picker:$Picker) -and
+            (Get-RescueDistance $s[$role].tools.cursor $first[$role].tools.cursor) -le .05
+    } -ToolUser $role
+}
+
+function Invoke-PortableTrial([string]$Dir,$Plan,$Survey,[switch]$InvalidGround,[switch]$Rear) {
+    if ($Rear -and $InvalidGround) { throw 'The refusal trial cannot aim for a valid rear placement.' }
     $walker=$Plan.walker
     $Plan.home=$Survey[$walker].truck
     $Plan.item=$Survey[$walker].inventory.anchorItem
+    if ($Rear) {
+        $walking=Wait-FieldFact $Dir 'ready to approach the rear aisle' { param($s) Test-PlacementStock $s $Plan $false }
+        Move-RearView $Dir $Plan $Survey $walking
+    }
     $summary=[ordered]@{owner=$Plan.people[$walker]; item=$Plan.item;cancel='UNRUN'; place='UNRUN'
         repeat='UNRUN'; replacement='UNRUN'; rejectedTerrain='UNRUN'}
     foreach ($attempt in 'cancel','place','repeat') {
@@ -103,6 +180,10 @@ function Invoke-PortableTrial([string]$Dir,$Plan,$Survey,[switch]$InvalidGround)
                 $v.tools.screen -ceq 'Anchor' -and $v.tools.item -eq $Plan.item -and
                 $v.atMs -gt $tools[$walker].atMs+1200 -and (Test-PlacementStock $s $Plan $false)
         } -ToolUser $walker
+        if ($Rear -and $attempt -eq 'place') {
+            Save-RescueCheckpoint $Dir 'preview-default' $preview
+            $preview=Invoke-RearAim $Dir $Plan $Survey
+        }
         Save-RescueCheckpoint $Dir "preview-$attempt" $preview
         if ($attempt -eq 'cancel') {
             if ($InvalidGround) {

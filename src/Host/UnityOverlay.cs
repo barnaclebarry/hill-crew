@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using HillCrew.V1;
 
 namespace HillCrew.Host;
 
@@ -12,7 +13,10 @@ internal sealed class UnityOverlay
     private readonly Type color = Live.TypeOf("UnityEngine.Color");
     private readonly Type style = Live.TypeOf("UnityEngine.GUIStyle");
     private readonly Type events = Live.TypeOf("UnityEngine.Event");
-    private object text, title;
+    private object text, title, center, highlight, shadow;
+    private object cross, ready, outline;
+    private readonly object[] reticle = new object[5];
+    private float centerX, centerY;
     private int priorFont;
 
     public bool Available => gui != null && rect != null;
@@ -32,34 +36,167 @@ internal sealed class UnityOverlay
         return label;
     }
 
-    public void Draw(IReadOnlyList<string> lines)
+    private object Centered(int font, float r, float g, float b)
     {
-        if (!Available || lines.Count == 0) return;
+        var label = LabelStyle(font,r,g,b);
+        var anchors = Live.TypeOf("UnityEngine.TextAnchor");
+        if (label != null && anchors != null) Live.Set(label,"alignment",Enum.Parse(anchors,"MiddleCenter"));
+        return label;
+    }
+
+    private void Write(object box, string value, object chosen)
+    {
+        if (chosen != null && Live.Invoke(gui,"Label",out _,box,value,chosen)) return;
+        if (!Live.Invoke(gui,"Label",out _,box,value)) throw new MissingMethodException("Unity GUI.Label is unavailable.");
+    }
+
+    private void Tile(float x, float y, float width, string value, bool selected)
+    {
+        float height = priorFont * (value.Contains('\n') ? 3.75f : 2.5f);
+        var box = Area(x - width/2,y - height/2,width,height);
+        Live.Invoke(gui,"Box",out _,box,"");
+        // A second pass darkens only the selected translucent tile over bright sky.
+        if (selected) Live.Invoke(gui,"Box",out _,box,"");
+        Write(box,value,selected ? highlight : center);
+    }
+
+    private void Crosshair(float x, float y, bool active)
+    {
+        if (x != centerX || y != centerY)
+        {
+            centerX = x;
+            centerY = y;
+            float r = priorFont + 2;
+            object At(float dx, float dy) => Area(x-r+dx, y-r+dy, 2*r, 2*r);
+            reticle[0] = At(-1,0);
+            reticle[1] = At(1,0);
+            reticle[2] = At(0,-1);
+            reticle[3] = At(0,1);
+            reticle[4] = At(0,0);
+        }
+        if (outline != null)
+            for (int i=0; i<4; ++i) Write(reticle[i], "+", outline);
+        Write(reticle[4], "+", active ? ready : cross);
+    }
+
+    private void Marker(float x, float y, string mark, bool active)
+    {
+        float s = priorFont * 2;
+        Write(Area(x-s/2+1,y-s/2+1,s,s),mark,shadow);
+        Write(Area(x-s/2,y-s/2,s,s),mark,active ? highlight : center);
+    }
+
+    private void Equipment(GameSession session, float width, float height, float rise)
+    {
+        var picker = session.Picker;
+        float x = width/2, y = height/2;
+        if (picker.Page == PickerPage.Radial)
+        {
+            float length = Math.Min(width * .29f,priorFont * 9f);
+            void Sector(float left, float top, WheelItem item, string name)
+            {
+                bool active = picker.Sector == item;
+                Tile(left,top,length,active ? "> " + name + " <" : name,active);
+            }
+            Sector(x,y-rise,WheelItem.Winch,"WINCH");
+            Sector(x+length,y,WheelItem.Tools,"TOOLS");
+            Sector(x,y+rise,WheelItem.Release,"RELEASE");
+            Sector(x-length,y,WheelItem.Back,"BACK");
+            Tile(x,y,length*.7f,session.Control(LocalButton.Menu),false);
+            return;
+        }
+        if (!session.ShowCrosshair) return;
+        if (!picker.Open)
+        {
+            Crosshair(x,y,session.Offered.HasValue);
+            return;
+        }
+        var camera = Live.Get(Live.TypeOf("UnityEngine.Camera"),"main");
+        int shown = 0;
+        string direction = "";
+        void Mark(int i)
+        {
+            Vec at = picker.Page==PickerPage.Sockets ? picker.Sockets[i].World : picker.Points[i].Target.World;
+            if (!Live.TryPosition(Live.Call(camera,"WorldToScreenPoint",Live.Vector(at)),out var pos)) return;
+            bool current = i==picker.Index;
+            if (pos.Z<=0 || pos.X<10 || pos.Y<10 || pos.X>width-10 || pos.Y>height-10)
+            {
+                if (current) direction = pos.Z<=0 ? "   /   behind" : pos.X<10 ? "   /   left" :
+                    pos.X>width-10 ? "   /   right" : pos.Y<10 ? "   /   below" : "   /   above";
+                return;
+            }
+            Marker(pos.X,height-pos.Y,current ? "[+]" : "o",current);
+            shown++;
+        }
+        for (int i=0;i<Math.Min(picker.Count,64) && shown<20;++i) if (i!=picker.Index) Mark(i);
+        if (picker.Index>=0 && picker.Index<picker.Count) Mark(picker.Index);
+        string identity = picker.Socket is { } socket ? $"{session.TruckLabel(socket.Truck)}   /   Hook {socket.Index}" :
+            picker.Point is { } point ? point.Target.Kind==TargetKind.Tree ? "Tree" : "Ground anchor" :
+            picker.Page==PickerPage.Points ? "No reachable anchor" : "No free winch";
+        string count = picker.Index<0 ? "" : session.PickerDistanceM is float metres ?
+            $"   {metres:0.0} m   {picker.Index+1}/{picker.Count}" : $"     {picker.Index+1} / {picker.Count}";
+        string target = identity + count + direction;
+        float needed = target.Length * (priorFont + 1) * .62f + 2 * priorFont;
+        float available = width - 2 * priorFont;
+        if (needed > available && count.Length > 0)
+            target = identity + "\n" + (count + direction).TrimStart();
+        Tile(x,Math.Max(2*priorFont,height*.14f),Math.Min(available,Math.Max(needed,priorFont*26f)),target,true);
+        Crosshair(x,y,false);
+    }
+
+    public void Draw(IReadOnlyList<string> lines, GameSession session = null)
+    {
+        if (!Available || lines.Count == 0 && session?.ShowCrosshair != true) return;
         var evt = Live.Get(Live.Get(events, "current"), "type");
         // Unity declares Repaint and repaint with the same value. Enum.ToString can choose either.
         if (evt != null && !string.Equals(evt.ToString(), "Repaint", StringComparison.OrdinalIgnoreCase)) return;
         int w = Live.Get(screen, "width") as int? ?? 1280;
         int h = Live.Get(screen, "height") as int? ?? 720;
-        int font = Math.Clamp(h / 64, 13, 24);
-        float row = font * 1.5f, margin = font * 1.5f;
-        float width = Math.Min(w - 2 * margin, Math.Clamp(lines.Max(x => x.Length) * font * .58f + 2 * margin, 340f, 1050f));
-        float height = (lines.Count + 1) * row;
-        float top = Math.Max(margin, h * .82f - height);
-        if (width < 100 || top + height > h) return;
+        if (w < 100 || h < 100) return;
+        int font = Math.Clamp(h / 64, Math.Clamp((h + 12) / 24, 9, 13), 24);
         if (priorFont != font)
         {
             priorFont = font;
             text = LabelStyle(font, .96f, .96f, .92f);
             title = LabelStyle(font, 1f, .78f, .37f);
+            center = Centered(font, .96f, .96f, .92f);
+            highlight = Centered(font+1, 1f, .92f, .56f);
+            shadow = Centered(font+1, .02f, .02f, .02f);
+            cross = Centered(font+4, 1f, 1f, 1f);
+            ready = Centered(font+4, 1f, .92f, .56f);
+            outline = Centered(font+4, .02f, .02f, .02f);
         }
-        Live.Invoke(gui, "Box", out _, Area(margin, top, width, height), "");
-        for (int i = 0; i < lines.Count; ++i)
+        float rise = session?.Picker.Page == PickerPage.Radial ? Math.Min(h * .16f, font * 5.5f) : 0;
+        if (session!=null) Equipment(session,w,h,rise);
+        if (lines.Count == 0) return;
+
+        // Keep a clear band for the reticle or all five wheel tiles, even in a short paired window.
+        float row = font * 1.5f, edge = Math.Min(row, h * .015f), clear = rise + row;
+        int capacity = (int)((h / 2f - clear - 2 * edge) / row);
+        if (capacity <= 0) return;
+        int count = Math.Min(lines.Count, 2 * capacity);
+        int above = count > capacity ? count / 2 : 0;
+        void Panel(int start, int rows, float top)
         {
-            var box = Area(margin * 1.6f, top + (.43f + i) * row, width - 1.2f * margin, row + 2);
-            var chosen = i == 0 ? title : text;
-            if (chosen != null && Live.Invoke(gui, "Label", out _, box, lines[i], chosen)) continue;
-            if (!Live.Invoke(gui, "Label", out _, box, lines[i]))
-                throw new MissingMethodException("Unity GUI.Label is unavailable.");
+            int longest = 0;
+            for (int i = start; i < start + rows; ++i) longest = Math.Max(longest, lines[i].Length);
+            float width = Math.Min(w - 2 * edge, Math.Max(340f, longest * font * .58f + 2 * edge));
+            Live.Invoke(gui, "Box", out _, Area(edge, top, width, rows * row + edge), "");
+            for (int i = 0; i < rows; ++i)
+            {
+                var box = Area(2 * edge, top + edge / 2 - 1 + i * row, width - 2 * edge, row + 2);
+                string line = lines[start+i];
+                if (line.Length * font * .58f > w - 4 * edge)
+                    line = string.Join(" ", line.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+                Write(box, line, start+i == 0 ? title : text);
+            }
         }
+        // On the smallest panes keep the heading and the F9 reference when both panels are full.
+        if (count < lines.Count && session?.Detailed == true)
+            lines = lines.Take(1).Concat(lines.TakeLast(count - 1)).ToArray();
+        if (above > 0) Panel(0, above, edge);
+        float bottomHeight = (count - above) * row + edge;
+        float preferred = Math.Max(h * .62f, h * .82f - bottomHeight);
+        Panel(above, count - above, Math.Clamp(preferred, h / 2f + clear, h - edge - bottomHeight));
     }
 }

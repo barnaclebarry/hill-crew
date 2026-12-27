@@ -63,6 +63,7 @@ public sealed partial class HookModule : IModule
             localBus.Register(this);
         subscriptions.Add(bus.On<Reset>(_ => Clear()));
         subscriptions.Add(bus.On<TruckView>(OnTruck));
+        subscriptions.Add(bus.On<TruckLost>(lost => Retire(lost.Truck)));
         subscriptions.Add(bus.On<MemberLeft>(left =>
         {
             Drop(left.Player, false);
@@ -111,6 +112,7 @@ public sealed partial class HookModule : IModule
 
     private void Retire(Truck truck)
     {
+        if (SelectedSocket?.Truck == truck) CancelSelection();
         players.Clear();
         foreach (var (player, carry) in carriers)
             if (carry.Truck == truck) players.Add(player);
@@ -153,7 +155,7 @@ public sealed partial class HookModule : IModule
             Pickup = HandNow(frame.Me, out var hand) &&
                 HookPoints.Pickup(hand, port!.Sockets(frame.Me), out var s) == HookProblem.None &&
                 Live(s.Truck) ? s : null;
-            native?.Hint(Pickup);
+            if (!aimedHints) native?.Hint(Pickup?.World);
         }
         if (awaiting.HasValue && frame.NowMs >= deadline)
         {
@@ -193,7 +195,7 @@ public sealed partial class HookModule : IModule
             Pickup = null;
             Preview = line;
         }
-        port.Show(line);
+        port.Show(aimedHints && player == bus.Current.Me ? AimedLine(line) : line);
         shown[player] = bus.Current.NowMs;
         return true;
     }
@@ -261,7 +263,7 @@ public sealed partial class HookModule : IModule
                 break;
             case ActionKind.Clip:
                 // The truck's input owner submits the stock attachment. Keep the line until native readback.
-                if (matching && carriers.ContainsKey(r.Sender))
+                if (matching && (i.Ref == ManualSelection || carriers.ContainsKey(r.Sender)))
                 {
                     awaiting = i;
                     deadline = bus.Current.NowMs + AttachmentTimeoutMs;
@@ -276,10 +278,12 @@ public sealed partial class HookModule : IModule
         shown.Remove(player);
         if (carrying) port!.Hide(player);
         if (player != bus.Current.Me) return;
+        CancelSelection();
+        highlighted = null;
         Preview = null;
         Pickup = null;
         native?.Hint(null);
-        Truck truck = carrying ? carry.Truck : awaiting?.Truck ?? default;
+        Truck truck = carrying ? carry.Truck : awaiting?.Kind == ActionKind.TakeHook ? awaiting.Value.Truck : default;
         awaiting = null;
         if (notify && truck.Generation != 0)
             bus.Emit(new Intent(ActionKind.CancelHook, truck));
@@ -297,6 +301,9 @@ public sealed partial class HookModule : IModule
         attached.Clear();
         sequence.Clear();
         held.Clear();
+        CancelSelection();
+        aimedHints = false;
+        highlighted = null;
         Pickup = null;
         Preview = null;
         nextPickup = 0;
@@ -309,6 +316,7 @@ public sealed partial class HookModule : IModule
         foreach (var subscription in subscriptions) subscription.Dispose();
         subscriptions.Clear();
         Clear();
+        portable?.Reset();
         native = null;
         port = null;
         portable = null;

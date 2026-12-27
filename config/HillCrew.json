@@ -16,5 +16,15 @@
     "PayOut": "]",
     "Stop": "\\",
     "Detach": "Ctrl+X"
+  },
+  "Controls": {
+    "Use": "E",
+    "Menu": "Q",
+    "View": "B",
+    "Sprint": "LeftShift",
+    "Jump": "Space",
+    "Reel": "R",
+    "Pay": "T",
+    "Cancel": "X"
   }
 }

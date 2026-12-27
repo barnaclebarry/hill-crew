@@ -6,7 +6,9 @@ function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string
     $stream=$reader=$null
     try {
         $stream=[IO.File]::Open($path,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-        if ($stream.Length -gt 16384) { return }
+        # Controls can include native point candidates. Bound even a supervised survey.
+        if ($stream.Length -gt 131072 -or ($stream.Length -gt 16384 -and
+            (![IO.File]::Exists("$Directory/mode.txt") -or [IO.File]::ReadAllText("$Directory/mode.txt").Trim() -cne 'Controls'))) { return }
         $reader=[IO.StreamReader]::new($stream)
         $row=$reader.ReadToEnd() | ConvertFrom-Json -AsHashtable -Depth 8
         if ($row -isnot [Collections.IDictionary] -or $row.atMs -isnot [long] -or $row.pid -isnot [long] -or
@@ -34,6 +36,14 @@ function Get-FieldPair([string]$Directory,[string]$ToolUser='') {
             $view.trucks -ne 2 -or $view.actors -ne 2 -or !$view.hud) { return }
     }
     return @{Host=$a;Guest=$b}
+}
+
+function Test-FieldRendered($Person) {
+    if ($Person.visible -eq $true) { return $true }
+    # Local hips are hidden by the frustum in the normal hood and eye views.
+    # The engine still has to report an enabled, supported mesh on the right layer.
+    return $Person.Contains('outsideFrame') -and $Person.outsideFrame -is [bool] -and $Person.outsideFrame -and
+        $Person.mesh -and $Person.supported -and $Person.drawnLayer
 }
 
 function Test-FieldRigs($Pair) {
@@ -76,7 +86,7 @@ function Test-FieldSpawn($Pair) {
     if (!(Test-FieldRigs $Pair)) { return $false }
     foreach ($view in $Pair.Host,$Pair.Guest) {
         if ($view.mode -cne 'Driving' -or $view.cars.Count -ne 2 -or
-            $view.people.Where({!$_.visible -or !$_.seated}).Count) { return $false }
+            $view.people.Where({!(Test-FieldRendered $_) -or !$_.seated}).Count) { return $false }
         $a,$b=$view.cars
         if ($a.owner -eq $b.owner -or $a.id -eq $b.id -or $a.speed -gt 0.5 -or $b.speed -gt 0.5) { return $false }
         $dx=$a.x-$b.x; $dz=$a.z-$b.z

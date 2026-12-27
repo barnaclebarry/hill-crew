@@ -52,7 +52,12 @@ public sealed class SeatControls : IDisposable
     public bool Apply(CrewState state)
     {
         if (disposed) return false;
-        if (state.Mode == Mode.Driving) return Restore();
+        if (state.Mode == Mode.Driving)
+        {
+            if (!Restore()) return false;
+            (port as UnitySeatPort)?.EnterDriver(state.Home);
+            return true;
+        }
         if (state.Mode != Mode.Riding && state.Mode != Mode.Walking) return false;
         if (state.Home.Generation == 0 || (state.Mode == Mode.Riding &&
             (state.Current.Generation == 0 || state.Current == state.Home || state.Seat != 1))) return false;
@@ -113,6 +118,7 @@ public sealed class SeatControls : IDisposable
 
     public bool Restore()
     {
+        (port as UnitySeatPort)?.EndViews();
         if (savedCamera == null) return true;
         // Release local state first. A map callback can synchronously trigger another reset.
         var camera = savedCamera;
@@ -148,5 +154,6 @@ public sealed class SeatControls : IDisposable
     {
         disposed = true;
         Restore();
+        (port as UnitySeatPort)?.UnsubscribeView();
     }
 }

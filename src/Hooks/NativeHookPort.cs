@@ -87,7 +87,7 @@ internal sealed class NativeHookPort : IHookPort
                 {
                     var slot = Item(points, i);
                     if (Live.Alive(slot) && Live.TryPosition(Live.Get(slot, "position"), out var world))
-                        sockets.Add(new HookSocket(view.Truck, i + 1, world, range, CanTake: !busy));
+                        sockets.Add(new HookSocket(view.Truck, i + 1, world, range, CanTake: !busy) { CanSelect = !busy });
                 }
             }
             catch (Exception e) { Warn($"Could not read winch sockets ({e.GetType().Name})."); }
@@ -95,10 +95,13 @@ internal sealed class NativeHookPort : IHookPort
         return sockets;
     }
 
-    public IReadOnlyList<HookAnchor> Anchors(int player, HookSocket socket)
+    public IReadOnlyList<HookAnchor> Anchors(int player, HookSocket socket) =>
+        Scan(player, socket, manual: false, force: false);
+
+    internal IReadOnlyList<HookAnchor> Scan(int player, HookSocket socket, bool manual, bool force)
     {
         anchors.Clear();
-        if (!socket.CanTake || handNow(player) is not Hand hand) return anchors;
+        if (!socket.CanSelect || handNow(player) is not Hand hand) return anchors;
         try
         {
             var winch = SystemFor(socket.Truck);
@@ -110,7 +113,7 @@ internal sealed class NativeHookPort : IHookPort
             if (!Live.Alive(slot) || !Live.TryPosition(location, out var from)) return anchors;
 
             long now = bus.Current.NowMs;
-            if (!refreshed.TryGetValue(socket.Truck, out var prev) ||
+            if (force || !refreshed.TryGetValue(socket.Truck, out var prev) ||
                 prev.Socket != socket.Index || now - prev.At >= 100)
             {
                 // Only refresh candidates. Never select a point or write winch input.
@@ -131,8 +134,8 @@ internal sealed class NativeHookPort : IHookPort
 
             foreach (var point in Candidates(winch, location))
             {
-                if (HookPoints.Distance(hand.World, point.World) > HookPoints.HandReach + HookPoints.MatchTolerance) continue;
-                if (Inspect(winch, point, location, hand, Live.StockAnchorId, Warn) is HookAnchor anchor)
+                if (!manual && HookPoints.Distance(hand.World, point.World) > HookPoints.HandReach + HookPoints.MatchTolerance) continue;
+                if (Inspect(winch, point, location, manual ? null : hand, Live.StockAnchorId, Warn) is HookAnchor anchor)
                     anchors.Add(anchor);
             }
         }
@@ -200,8 +203,8 @@ internal sealed class NativeHookPort : IHookPort
         if (rigidbody && (!identity.HasValue || !Live.Alive(Live.Get(collider, "attachedRigidbody"))))
             return null;
         bool valid = Flag(Live.Call(winch, "IsAnchorInRange", candidate, origin)) is true;
-        bool clear = valid && (!hand.HasValue || Live.TryPosition(origin, out var from) &&
-            Clear(from, world, collider, warn) && Clear(hand.Value.World, world, collider, warn));
+        bool clear = valid && Live.TryPosition(origin, out var from) && Clear(from, world, collider, warn) &&
+            (!hand.HasValue || Clear(hand.Value.World, world, collider, warn));
         return new HookAnchor(identity.HasValue ? TargetKind.Portable : TargetKind.Tree,
             world, identity ?? 0, Clear: clear, InNativeRange: valid);
     }
@@ -222,7 +225,7 @@ internal sealed class NativeHookPort : IHookPort
             (Live.Call(struck, "GetInstanceID") is int id && Live.Call(collider, "GetInstanceID") is int expected && id == expected);
     }
 
-    internal void Hint(HookSocket? pickup) => Draw(() => renderer.Hint(pickup));
+    internal void Hint(Vec? world) => Draw(() => renderer.Hint(world));
     public void Show(HookLine line) => Draw(() => renderer.Show(line));
     public void Hide(int player) => Draw(() => renderer.Hide(player));
     private void Draw(Action operation)

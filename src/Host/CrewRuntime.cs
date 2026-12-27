@@ -41,6 +41,7 @@ public sealed partial class CrewMod
             session.Network = bridge;
             if (bridge != null) LoggerInstance.Msg("Optional HillNet channels registered.");
         }
+        StartCamera();
         overlay = new UnityOverlay();
         if (!overlay.Available) LoggerInstance.Warning("HUD unavailable. See the included key guide.");
         session.InputDescription = "Checking game input";
@@ -215,7 +216,7 @@ public sealed partial class CrewMod
     partial void Display()
     {
         if (overlay == null || session == null) return;
-        try { overlay.Draw(session.Lines()); }
+        try { overlay.Draw(session.Lines(),session); }
         catch (Exception e)
         {
             overlay = null;
@@ -233,6 +234,7 @@ public sealed partial class CrewMod
             bridge = null;
             session = null;
             overlay = null;
+            StopCamera();
             if (patched) HarmonyInstance.UnpatchSelf();
             patched = false;
         }

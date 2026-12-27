@@ -22,6 +22,8 @@ namespace HillCrew.Foot
         {
             public object Root;
             public object[] Transforms;
+            public readonly List<object> UpperBody=new();
+            public bool EyeView;
             public readonly Dictionary<uint,object> Swatches=new();
             public void Dispose()
             {
@@ -99,6 +101,7 @@ namespace HillCrew.Foot
                     Require(Live.Set(hit,"enabled",false),"Collider.enabled");
                     Destroy(hit);
                     var render=Live.Component(item,renderer);
+                    if (p.ObstructsEye) model.UpperBody.Add(render);
                     // The chase camera can omit Ignore Raycast. These renderers have
                     // no live colliders, so use the regular world layer for their meshes.
                     Require(Live.Set(item,"layer",0) &&
@@ -113,6 +116,14 @@ namespace HillCrew.Foot
                 model.Dispose();
                 throw;
             }
+        }
+
+        public void SetEyeView(int player,bool active)
+        {
+            if (!models.TryGetValue(player,out var model) || model.EyeView==active) return;
+            foreach (var part in model.UpperBody)
+                Require(Live.Set(part,"enabled",!active),"Renderer.enabled");
+            model.EyeView=active;
         }
 
         public void Draw(HumanRig rig)

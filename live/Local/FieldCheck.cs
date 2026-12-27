@@ -3,7 +3,9 @@ using System.IO;
 using HillCrew.Lab;
 using HillCrew.Host;
 using Il2Cpp;
+using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 
 namespace HillCrew.Local;
 
@@ -12,17 +14,20 @@ namespace HillCrew.Local;
 internal sealed class FieldCheck : IDisposable
 {
     private readonly string command;
-    private readonly bool exercise, rescue;
+    private readonly bool exercise, rescue, controls;
     private readonly Action<string> log;
     private long next, until;
-    private UnityKey ctrl, key;
+    private UnityKey modifier, key;
     private string action;
     private bool held, releasing;
 
     private readonly GroundTrial ground;
+    private RearAim rear;
+    private bool rearRequired, confirmingRear;
 
-    public FieldCheck(string file, Action<string> log, bool exercise, bool rescue, GroundTrial ground)
+    public FieldCheck(string file, Action<string> log, bool exercise, bool rescue, GroundTrial ground, bool controls = false)
     {
+        this.controls = controls;
         this.exercise = exercise;
         this.rescue = rescue;
         this.ground = ground;
@@ -51,6 +56,20 @@ internal sealed class FieldCheck : IDisposable
         var now = Environment.TickCount64;
         try
         {
+            if (rear != null && (!allowed || !rear.Open))
+            {
+                rear.Dispose();
+                rear = null;
+                if (!held && key != null && confirmingRear) { Finish("cancelled preview"); return; }
+            }
+            if (action is "aim-rear" or "aim-own")
+            {
+                if (rear == null) Finish("cancelled preview");
+                else if (rear.Valid) Finish("released");
+                else if (now >= until) Finish("cancelled " + rear.Status);
+                else return;
+                return;
+            }
             if (ground?.Active == true)
             {
                 if (!allowed) throw new InvalidOperationException();
@@ -69,12 +88,15 @@ internal sealed class FieldCheck : IDisposable
                 }
                 if (!held && now >= until)
                 {
-                    if (ctrl != null && !ctrl.Down) { Finish("modifier not ready"); return; }
+                    if (confirmingRear && rear?.Valid != true)
+                    { Finish("cancelled changed anchor"); return; }
+                    if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
                     key.Press();
                     held = true;
                     until = now + (action switch
                     {
-                        "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" => 850,
+                        "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" or "pay" => 850,
+                        "jump" => 1350, "sprint" => 465, "stride" => 395,
                         _ when action.StartsWith("walk-") => 700,
                         _ when action.StartsWith("step-") => 190,
                         _ => 140
@@ -82,7 +104,7 @@ internal sealed class FieldCheck : IDisposable
                 }
                 else if (held && now >= until)
                 {
-                    if (ctrl == null || !key.Down) Finish(key.Down ? "released" : "missed");
+                    if (modifier == null || !key.Down) Finish(key.Down ? "released" : "missed");
                     else { key.Release(); releasing = true; until = now + 80; }
                 }
                 return;
@@ -96,6 +118,16 @@ internal sealed class FieldCheck : IDisposable
             var age = DateTime.UtcNow - stamp;
             if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
             if (!exercise && request is not ("exit" or "return")) { log("check rejected: focus test"); return; }
+            if (request is "aim-rear" or "aim-own" && rescue && ground == null && rear == null &&
+                (controls || (request == "aim-rear" &&
+                    File.ReadAllText(Path.Combine(Path.GetDirectoryName(command), "mode.txt")).Trim() == "Rescue")))
+            {
+                action = request;
+                rearRequired = true;
+                rear = new RearAim(log, request == "aim-own");
+                until = now + 2300;
+                return;
+            }
             if (ground != null && request == "probe-ground")
             {
                 action = request;
@@ -121,6 +153,16 @@ internal sealed class FieldCheck : IDisposable
                 "walk-back" or "step-back" => "sKey",
                 "walk-left" or "step-left" => "aKey",
                 "walk-right" or "step-right" => "dKey",
+                "use" when controls => "eKey",
+                "menu" when controls => "qKey",
+                "tools" when controls => "dKey",
+                "view" when controls => "bKey",
+                "sprint" or "stride" when controls => "wKey",
+                "jump" when controls => "spaceKey",
+                "next" when controls => "tabKey",
+                "drop" when controls => "xKey",
+                "pay" when controls => "tKey",
+                "reel" when controls => "rKey",
                 "exit" => "eKey",
                 "return" => "homeKey",
                 "board" => "jKey",
@@ -140,19 +182,34 @@ internal sealed class FieldCheck : IDisposable
             };
             if (field == null) { log("check rejected: game binding unavailable"); return; }
             action = request;
+            confirmingRear = rearRequired && (request == "confirm-anchor" ||
+                request == "use" && StockExercise.Top<StatePortableWinchAnchorPositioning>() != null);
             var keyboard = UnityKey.Keyboard;
             key = new UnityKey(keyboard, field);
-            if (action is "exit" or "return" or "board" or "pickup" or "cancel" or "clip" or "plant" or "detach")
+            string chord = action switch
             {
-                ctrl = new UnityKey(keyboard, "leftCtrlKey");
-                ctrl.Press();
+                "tools" => "qKey",
+                "sprint" => "leftShiftKey",
+                // Verify is the foreground switch check. Exercise plain E there with
+                // the real focus guard. Cabin and rescue still cover legacy Ctrl+E.
+                "exit" when !exercise => null,
+                "exit" or "return" or "board" or "pickup" or "cancel" or "clip" or "plant" or "detach" => "leftCtrlKey",
+                _ => null
+            };
+            if (chord != null)
+            {
+                modifier = new UnityKey(keyboard, chord);
+                modifier.Press();
             }
             until = now + 100;
             log("check start " + action);
+            if (!exercise) log("focus binding " + action + " " + (chord ?? "plain") + " " + field);
         }
         catch (Exception e)
         {
             ground?.Dispose();
+            rear?.Dispose();
+            rear = null;
             Finish("cancelled " + e.GetBaseException().GetType().Name);
         }
     }
@@ -160,12 +217,115 @@ internal sealed class FieldCheck : IDisposable
     private void Finish(string reason)
     {
         try { key?.Release(); }
-        finally { ctrl?.Release(); }
-        key = ctrl = null;
+        finally { modifier?.Release(); }
+        key = modifier = null;
         held = releasing = false;
+        confirmingRear = false;
         log("check " + action + " " + reason);
+        action = null;
         next = Environment.TickCount64 + 400;
     }
 
-    public void Dispose() { if (key != null) Finish("closed"); }
+    public void Dispose()
+    {
+        rear?.Dispose();
+        rear = null;
+        if (key != null) Finish("closed");
+    }
+
+    // The stock cursor starts at the same side of each player's home truck.
+    // Aim its bound Unity pointer at terrain behind the selected truck. Never
+    // write the cursor hit, candidate, placement state or OS mouse position.
+    private sealed class RearAim : IDisposable
+    {
+        private readonly StatePortableWinchAnchorPositioning screen = StockExercise.Top<StatePortableWinchAnchorPositioning>();
+        private readonly Mouse mouse = Mouse.current;
+        private readonly Vector2 start, aim;
+        private readonly Vector3 point;
+        private readonly uint item;
+
+        internal RearAim(Action<string> note, bool own)
+        {
+            var input = GameInput.PlayerInputActions.m_UI_Point;
+            note($"rear preview present={screen != null} bound action={input?.enabled} pointer={Pointer}");
+            if (screen == null || screen.camera == null || screen.playerCarTransform == null ||
+                screen.consumableItemId == 0 || screen.consumableItemId != FieldSurvey.AnchorItem() ||
+                input == null || !input.enabled || !Pointer) throw new InvalidOperationException();
+            item = screen.consumableItemId;
+            var bindings = input.controls;
+            bool bound = false;
+            for (int i = 0; i < bindings.Count; i++) bound |= Live.Same(bindings[i], mouse.position);
+            if (!bound) throw new InvalidOperationException();
+            start = mouse.position.ReadValue();
+            note("rear preview pointer bound");
+            var runner = OverlandNetworkRunner.Instance.NetworkRunner;
+            VehicleWinchSystem winch = null;
+            foreach (var player in UnityEngine.Object.FindObjectsOfType<FusionPlayer>())
+            {
+                var obj = player?.Object;
+                if (player == null || !player.isActiveAndEnabled || obj == null || !obj.IsValid || obj.HasInputAuthority != own ||
+                    obj.Runner?.Pointer != runner.Pointer || !obj.InputAuthority.IsRealPlayer ||
+                    !runner.IsPlayerValid(obj.InputAuthority)) continue;
+                if (winch != null || Live.VehicleWinch(player.vehicleBase) is not VehicleWinchSystem other)
+                    throw new InvalidOperationException();
+                winch = other;
+            }
+            if (winch == null || winch.WinchIsAttached || winch.carRigidbody == null ||
+                winch.CarWinchPoints == null || winch.CarWinchPoints.Length > 128) throw new InvalidOperationException();
+            var body = winch.carRigidbody;
+            Transform rear = null;
+            foreach (var socket in winch.CarWinchPoints)
+            {
+                if (socket == null) continue;
+                var local = VehicleWinchSystem.ToLocal(body, socket.position);
+                if (local.z >= -1 || MathF.Abs(local.x) >= .5f) continue;
+                if (rear != null) throw new InvalidOperationException();
+                rear = socket;
+            }
+            if (rear == null) throw new InvalidOperationException();
+            var forward = body.transform.forward;
+            var right = body.transform.right;
+            int side = own ? -1 : Math.Sign(Vector3.Dot(screen.playerCarTransform.position - rear.position, right));
+            if (side == 0 || forward.z < .9f) throw new InvalidOperationException();
+            note("rear preview socket found");
+            foreach (float metres in new[] { 5f, 4.25f, 5.75f })
+            {
+                var target = rear.position - metres * forward + side * 1.25f * right;
+                if (!Physics.Raycast(target + Vector3.up * 4, Vector3.down, out var hit, 10,
+                    Layers.TerrainLayerMask, QueryTriggerInteraction.Ignore))
+                {
+                    note($"rear preview {metres} m terrain miss");
+                    continue;
+                }
+                var pixel = screen.camera.WorldToScreenPoint(hit.point);
+                note($"rear preview {metres} m uv={pixel.x/Screen.width:F2},{pixel.y/Screen.height:F2} depth={pixel.z:F2}");
+                if (!(pixel.z > 0 && pixel.x >= 4 && pixel.x < Screen.width - 4 &&
+                    pixel.y >= 4 && pixel.y < Screen.height - 4)) continue;
+                point = hit.point;
+                aim = new Vector2(pixel.x, pixel.y);
+                note($"rear preview aiming {metres} m aft");
+                InputControlExtensions.QueueValueChange<Vector2>(mouse.position, aim, -1d);
+                return;
+            }
+            throw new InvalidOperationException();
+        }
+
+        private bool Pointer => mouse != null && mouse.added && mouse.enabled && Live.Same(mouse, Mouse.current) &&
+            !mouse.leftButton.isPressed && !mouse.rightButton.isPressed;
+        internal bool Open => Live.Same(screen, StockExercise.Top<StatePortableWinchAnchorPositioning>()) &&
+            screen.consumableItemId == item;
+        internal string Status =>
+            !Open ? "screen" :
+            !Pointer || !(Vector2.Distance(mouse.position.ReadValue(), aim) <= 2f) ? "pointer" :
+            !screen.cursorWithinViewport || !screen.HasCursorHit ? "ray" :
+            !(Vector3.Distance(screen.CursorWorldPosition, point) <= .2f) ? "terrain" :
+            !(Vector3.Distance(screen.CursorWorldPosition, screen.candidatePoint) <= .05f) ? "candidate" : null;
+        internal bool Valid => Status == null;
+
+        public void Dispose()
+        {
+            if (Pointer && Vector2.Distance(mouse.position.ReadValue(), aim) <= 2f)
+                InputControlExtensions.QueueValueChange<Vector2>(mouse.position, start, -1d);
+        }
+    }
 }

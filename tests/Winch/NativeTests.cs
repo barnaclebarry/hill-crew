@@ -11,6 +11,15 @@ using UnityEngine;
 namespace UnityEngine
 {
     internal readonly record struct Vector3(float x, float y, float z);
+    internal static class Physics
+    {
+        internal static object? Obstacle;
+        public static bool Linecast(Vector3 from, Vector3 to, out object hit)
+        {
+            hit = new { collider = Obstacle };
+            return Obstacle != null;
+        }
+    }
 }
 
 namespace Il2Cpp
@@ -137,6 +146,7 @@ namespace HillCrew.Tests.Winch
                 "implicit Boolean conversion applies to attached and motor flags");
             CableIdentity();
             ClipReadback();
+            ManualIdentity();
             foreach (int number in new[] { 0, 1 })
             {
                 var numeric = loadedProjection with { IsStalled = new NumericOnly(number) };
@@ -159,6 +169,9 @@ namespace HillCrew.Tests.Winch
             system.InRange = false;
             Check(!port.TryClip(T1,tree), "stock range rejected");
             system.InRange = true;
+            Physics.Obstacle = new object();
+            Check(!port.TryClip(T1,tree), "manual selection checks the socket path without a carrying hand");
+            Physics.Obstacle = null;
             system.MaxRopeLength = 6;
             Check(!port.TryClip(T1,tree),"rope limit rejected");
             system.MaxRopeLength = float.NaN;
@@ -269,6 +282,34 @@ namespace HillCrew.Tests.Winch
                 "a failed detach read retires identity even without a frame sample");
         }
 
+        private static void ManualIdentity()
+        {
+            void Probe(float shift, bool portable, bool expected, bool overlap = false, uint reference = 1)
+            {
+                var rig = new SystemProjection();
+                var at = new Vector3(shift,1,8);
+                var target = portable ? tree with { Kind = TargetKind.Portable, ObjectId = 92 } : tree;
+                rig.WorldAnchorPoints[0] = new Anchor(at, portable)
+                {
+                    Collider = portable ? new { attachedRigidbody = new Body(at) } : new object()
+                };
+                if (overlap) rig.WorldAnchorPoints.Add(new Anchor(new Vector3(.15f,1,8)));
+                var port = new NativeWinchPort(_ => rig, _ => portable ? 92u : null);
+                var request = new Request(1,2,1,new Intent(ActionKind.Clip,T1,Target: target,Ref: reference));
+                Check(Live.Call(port,"TryClip",request) is bool issued && issued == expected &&
+                    rig.Committed == (expected ? 1 : 0),
+                    $"owner point precision for {target.Kind}, shift {shift}, overlap {overlap}, Ref {reference}");
+            }
+            Probe(0,false,true);
+            Probe(.12f,false,false);
+            Probe(.0001f,false,false);
+            Probe(.12f,false,true,reference: 0);
+            Probe(.0008f,true,true);
+            Probe(.0021f,true,false);
+            Probe(0,false,false,overlap: true);
+            Probe(0,true,false,overlap: true);
+        }
+
         private static void ClipReadback()
         {
             static bool Matches(NativeWinchPort port, uint cable) =>
@@ -293,6 +334,7 @@ namespace HillCrew.Tests.Winch
                     "later attachment cannot confirm a previous selection");
             }
             Observe(_ => {}, true, "stock fixed attachment matches rigidbody-local socket");
+            Observe(r => r.WinchAnchorPoint = new(.12f,1,8), true, "compressed readback keeps its independent tolerance");
             Observe(r => r.WinchAttachPointInCar = new(0,1,0), false, "world socket cannot masquerade as car-local");
             Observe(r => r.WinchAnchorPoint = new(0,1,8.3f), false, "wrong stock anchor");
             Observe(r => r.IsStaticAnchor = false, false, "moving stock attachment does not confirm a tree");

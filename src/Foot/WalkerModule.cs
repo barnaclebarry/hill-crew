@@ -7,9 +7,14 @@ namespace HillCrew.Foot
     // Synthetic ground for the shared offline fixture only.
     public sealed class FlatGround : IFootGround
     {
+        private float? height;
+
         public bool TryFloor(Vec near, out Floor floor)
         {
-            floor = new Floor(near.Y, 1);
+            // A synthetic course may be far above sea level. Anchor its plane
+            // once so a jumping actor cannot pull the floor up with their feet.
+            height ??= near.Y;
+            floor = new Floor(height.Value, 1);
             return true;
         }
         public bool CanStand(Vec feet, float radius, float height) => true;
@@ -42,6 +47,9 @@ namespace HillCrew.Foot
         private IFootPort port;
         private ICrew crew;
         private bool ownsPort, suspended;
+        private (float Yaw,bool FirstPerson,bool Steer)? view;
+        private (bool Sprint,bool Jump)? modifiers;
+        private bool blockSprint, blockJump;
         private int? bodyOwner;
         private long pendingUntil;
         private string lastError;
@@ -87,7 +95,29 @@ namespace HillCrew.Foot
             subscriptions.Add(bus.On<Frame>(Tick));
         }
 
-        public void Suspend() => suspended = true;
+        public bool Grounded => bodyOwner.HasValue && motor.Grounded;
+
+        // The local view can arrive after this frame's simulation. Change the
+        // obstructing renderers immediately so a view toggle never flashes a face.
+        public void SetView(float yaw,bool firstPerson,bool steer)
+        {
+            if (!float.IsFinite(yaw)) return;
+            view=(yaw%360,firstPerson,steer);
+            if (bodyOwner is int player && port is UnityFootPort unity)
+            {
+                try { unity.SetEyeView(player,firstPerson); }
+                catch (Exception error) { Report(error); Hide(actors[player]); }
+            }
+        }
+
+        public void SetModifiers(bool sprint,bool jump) => modifiers=(sprint,jump);
+
+        public void Suspend()
+        {
+            suspended=true;
+            blockSprint=blockJump=true;
+            motor.StopInput();
+        }
         public void Resume() => suspended = false;
 
         public bool TryGetHuman(int player, out HumanRig rig)
@@ -124,7 +154,14 @@ namespace HillCrew.Foot
             actor.State=state;
             if (prior.Player == state.Player && prior.Mode == state.Mode && prior.Seat == state.Seat &&
                 prior.Current == state.Current && prior.Home == state.Home) return;
-            if (state.Player == crew.Current.Me) pendingUntil=0;
+            if (state.Player == crew.Current.Me)
+            {
+                pendingUntil=0;
+                if (state.Mode!=Mode.Walking) view=null;
+                // The same recovery must warn again on a new local trip.
+                else lastError=null;
+                blockSprint=blockJump=true;
+            }
             if (state.Player == bodyOwner) ReleaseBody();
             Hide(actor);
             actor.Recovering=false;
@@ -140,7 +177,11 @@ namespace HillCrew.Foot
             var pose=packet.Value;
             if (pose.Player == crew.Current.Me || !actors.TryGetValue(pose.Player,out var actor) ||
                 actor.State.Mode != Mode.Walking) return;
-            if (actor.Remote.Accept(pose,crew.Current.NowMs)) actor.LastPose=crew.Current.NowMs;
+            try
+            {
+                if (actor.Remote.Accept(pose,crew.Current.NowMs,ground)) actor.LastPose=crew.Current.NowMs;
+            }
+            catch (Exception error) { Report(error); }
         }
 
         // E emits seat transforms during Frame. Nested messages dispatch after Frame, so
@@ -231,6 +272,10 @@ namespace HillCrew.Foot
         private void Tick(Frame frame)
         {
             if (bodyOwner.HasValue && bodyOwner != frame.Me) ReleaseBody();
+            // A scripted input provider owns its simulation clock. The lab can
+            // advance several 50 ms samples in a single Unity render frame.
+            if (input==port && port is UnityFootPort unity)
+                frame=frame with { DeltaSeconds=unity.ScaledDelta(frame.DeltaSeconds) };
             foreach (var actor in actors.Values)
             {
                 var state = actor.State;
@@ -252,7 +297,7 @@ namespace HillCrew.Foot
                     try
                     {
                         var pose=Advance(actor,frame);
-                        actor.Rig.Walk(pose,frame.DeltaSeconds);
+                        actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,!motor.Grounded);
                         crew.Emit(new LocalPose(pose));
                         crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + 1.55f }, pose.Yaw));
                     }
@@ -268,14 +313,15 @@ namespace HillCrew.Foot
                 }
                 else
                 {
-                    // B sends even stationary poses every 100 ms. Retire a missing peer
+                    // A stationary walker refreshes every 400 ms. Retire a missing peer
                     // after a generous grace interval. The next valid pose restores it.
                     if (frame.NowMs-actor.LastPose>3000) { Hide(actor); continue; }
                     var pose=actor.Remote.Sample(frame.NowMs);
                     if (!FootMath.Valid(pose.Position)) continue;
                     // The ordered host decision also arrives in a late join snapshot.
                     // A delayed or lost motion sample must never undo pickup or cancel.
-                    actor.Rig.Walk(pose with { Carrying=actor.Hook.HasValue },frame.DeltaSeconds);
+                    actor.Rig.Walk(pose with { Carrying=actor.Hook.HasValue },frame.DeltaSeconds,
+                        actor.Remote.Travel,actor.Remote.Airborne(frame.NowMs));
                 }
                 Show(actor);
             }
@@ -288,6 +334,8 @@ namespace HillCrew.Foot
             {
                 port?.Show(actor.Rig);
                 actor.Visible=true;
+                if (port is UnityFootPort unity)
+                    unity.SetEyeView(actor.State.Player,bodyOwner==actor.State.Player && view?.FirstPerson==true);
                 crew.Emit(new Hand(actor.State.Player,actor.Rig.Hand));
             }
             catch (Exception error)
@@ -318,7 +366,20 @@ namespace HillCrew.Foot
                 port?.SetBody(true,feet);
             }
             var axes=suspended ? default : input?.ReadAxes() ?? default;
-            return motor.Step(frame.DeltaSeconds,axes,actor.Hook.HasValue,ground,port);
+            // Injected IWalkingInput providers own their heading and buttons.
+            // Keyboard and stick input follow the independent view, even in orbit.
+            if (!suspended && input==port)
+            {
+                if (view.HasValue) axes=axes with { CameraYaw=view.Value.Yaw };
+                if (modifiers.HasValue)
+                    axes=axes with { Sprint=modifiers.Value.Sprint || port is UnityFootPort { StickSprint:true },
+                        Jump=modifiers.Value.Jump };
+                blockSprint &= axes.Sprint;
+                blockJump &= axes.Jump;
+                axes=axes with { Sprint=axes.Sprint && !blockSprint, Jump=axes.Jump && !blockJump };
+            }
+            float? facing=view is { } v && (v.FirstPerson || v.Steer) ? v.Yaw : null;
+            return motor.Step(frame.DeltaSeconds,axes,actor.Hook.HasValue,ground,port,facing);
         }
 
         private void Report(Exception error)
@@ -351,6 +412,8 @@ namespace HillCrew.Foot
             actors.Clear();
             trucks.Clear();
             seats.Clear();
+            view=null;
+            modifiers=null;
             pendingUntil=0;
             lastError=null;
         }

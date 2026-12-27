@@ -16,7 +16,7 @@ function Test-FieldActor($Pair,[ValidateSet('Walking','Riding','Driving')][strin
     foreach ($person in $p,$q) {
         if ($person.seated -ne ($Mode -ne 'Walking') -or $person.carrying -ne $Hook) { return $false }
     }
-    if ($Mode -eq 'Walking') { return $p.visible -and $q.visible }
+    if ($Mode -eq 'Walking') { return (Test-FieldRendered $p) -and (Test-FieldRendered $q) }
     if ($Mode -eq 'Driving') { return $Pair.Host.current -ne $Pair.Guest.current }
     if ($Pair.Host.current -ne $Pair.Guest.current) { return $false }
     foreach ($view in $Pair.Host,$Pair.Guest) {
@@ -126,7 +126,7 @@ function Invoke-FieldFocus([string]$Dir) {
         }
         Write-Host "$role controls verified."
     }
-    return @{status='PASS';switchOrder='Guest,Host';pausedPeer=$true;peerRelayReady=$true;input='focused Unity keyboard'}
+    return @{status='PASS';switchOrder='Guest,Host';pausedPeer=$true;peerRelayReady=$true;input='focused Unity keyboard';exitKey='E';returnKey='Ctrl+Home'}
 }
 
 function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Timeout=8,[string]$ToolUser='') {
@@ -140,22 +140,43 @@ function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Ti
     } while ($watch.Elapsed.TotalSeconds -lt $Timeout)
     throw "Live exercise did not confirm $Name."
 }
+function Test-FieldFocusKey([string]$Lines,[string]$Action) {
+    $expected=switch -CaseSensitive ($Action) {
+        'exit' { 'exit plain eKey' }
+        'return' { 'return leftCtrlKey homeKey' }
+        default { return $false }
+    }
+    return $Lines -cmatch "(?m)\bfocus binding $expected\r?$"
+}
 function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
         [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return',
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
-            'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground')][string]$Action) {
+            'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own',
+            'use','menu','tools','view','sprint','stride','jump','next','drop','pay')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
-    $tools=$Action -cin 'choose-anchor','confirm-anchor','cancel-tools','probe-ground'
-    if (($Action -ceq 'probe-ground' -and $mode -cne 'RescueGround') -or
+    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','tools','view','sprint','stride','jump','next','drop','pay') {
+        throw 'Contextual controls require the supervised Controls exercise.'
+    }
+    $tools=$Action -cin 'choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own'
+    if (($Action -ceq 'aim-rear' -and $mode -cnotin 'Rescue','Controls') -or
+        ($Action -ceq 'aim-own' -and $mode -cne 'Controls') -or
+        ($Action -ceq 'probe-ground' -and $mode -cne 'RescueGround') -or
         ($mode -ceq 'RescueGround' -and $Action -cnotin 'exit','plant','choose-anchor','probe-ground','cancel-tools')) {
         throw 'No such control in this exercise.'
     }
-    $snapshot=if ($tools) { Get-FieldPair $Dir $Role } else { Get-FieldPair $Dir }
-    if ($tools -and (!$snapshot -or $mode -cnotin 'Rescue','RescueGround' -or
+    $snapshot=if ($tools -or $Action -ceq 'use') { Get-FieldPair $Dir $Role } else { Get-FieldPair $Dir }
+    if ($Action -cin 'aim-rear','aim-own' -and (!$snapshot -or $snapshot[$Role].state -cne 'StatePortableWinchAnchorPositioning')) {
+        throw 'Aiming requires the stock placement preview.'
+    }
+    if ($Action -ceq 'use' -and $snapshot -and $snapshot[$Role].state -cne 'StateGame') {
+        if ($snapshot[$Role].state -cne 'StatePortableWinchAnchorPositioning') { throw 'Use requires gameplay or a placement preview.' }
+        $tools=$true
+    }
+    if ($tools -and (!$snapshot -or $mode -cnotin 'Rescue','RescueGround','Controls' -or
         $snapshot[$Role].mode -cne 'Walking' -or !$snapshot[$Role].tools.active)) {
         throw 'No active stock tool screen for the walking operator.'
     }
-    $permitted=$mode -cin 'Exercise','Rescue','RescueGround' -or
+    $permitted=$mode -cin 'Exercise','Rescue','RescueGround','Controls' -or
         ($mode -ceq 'FocusedRescue' -and (Test-FieldFocus $snapshot $Role)) -or
         ($mode -ceq 'Verify' -and $Action -cin 'exit','return' -and
         (Test-FieldFocus $snapshot $Role))
@@ -174,7 +195,12 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
             $reader=[IO.StreamReader]::new($stream)
             try { $lines=$reader.ReadToEnd() } finally { $reader.Dispose() }
         } finally { $stream.Dispose() }
-        if ($lines -match "check $Action released") { return }
+        if ($lines -match "check $Action released") {
+            if ($mode -ceq 'Verify' -and !(Test-FieldFocusKey $lines $Action)) {
+                throw "The $Role game did not verify the expected $Action binding."
+            }
+            return
+        }
         if ($lines -match 'check .*missed|check .*cancelled|check rejected') { break }
     }
     throw "The $Role game did not complete and release $Action."
@@ -209,13 +235,16 @@ function Invoke-FieldExercise([string]$Dir) {
     }
     $sw=[Diagnostics.Stopwatch]::StartNew()
     Send-FieldAction $Dir Guest exit
-    # The unpacked orbit camera rotates to look along the exit direction. A
-    # timed key before that turn finishes would walk toward a different door.
-    $walking=Wait-FieldFact $Dir 'visible guest on foot and settled exit camera' { param($s)
-        (Test-FieldActor $s Walking) -and [math]::Abs($s.Guest.yaw - 274) -lt 9
+    # Rotate the direction into the actual camera frame, including the
+    # new eye view and the turning phase after an exit from a moving rig.
+    $walking=Wait-FieldFact $Dir 'guest on foot and settled exit camera' { param($s)
+        (Test-FieldActor $s Walking) -and $s.Guest.atMs -gt $start.Guest.atMs+1200 -and
+            $null -ne $s.Guest.yaw -and [double]::IsFinite($s.Guest.yaw)
     }
     $from=Get-FieldPerson $walking.Guest $walking.Guest.me
-    Send-FieldAction $Dir Guest walk-forward
+    $toward=$walking.Guest.cars | Where-Object owner -eq $walking.Host.me
+    $step=Get-RescueStep $from $toward $walking.Guest.yaw
+    Send-FieldAction $Dir Guest $step
     $walk=Wait-FieldFact $Dir 'replicated walking motion' { param($s)
         (Test-FieldActor $s Walking) -and (Get-FieldDistanceM $from (Get-FieldPerson $s.Host $s.Guest.me)) -gt 1
     }

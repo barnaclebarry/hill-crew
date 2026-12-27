@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../HillCrew.csproj" />
+    <Compile Include="../../live/Local/Panes/PaneBounds.cs" Link="PaneBounds.cs" />
     <None Include="../../config/HillCrew.json" Link="HillCrew.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

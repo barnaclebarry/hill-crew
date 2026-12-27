@@ -15,10 +15,10 @@ function New-Suite([string]$Name,[int]$Count) {
 $lab = @{
     state='PASS'; reason='complete'; build='27598189'; signedIn='UNRUN'; twoPC='UNRUN'
     files=@{'HillCrew.dll'=$hash.ToUpperInvariant()}
-    evidence=@((New-Suite Boot 3),(New-Suite Engine 26))
+    evidence=@((New-Suite Boot 3),(New-Suite Engine 34))
 }
 $result = Get-CrewCandidateResult $revision $build $lab $hash
-if ($result.status -cne 'PASS' -or $result.engine -ne 26 -or $result.boot -ne 3 -or
+if ($result.status -cne 'PASS' -or $result.engine -ne 34 -or $result.boot -ne 3 -or
     $result.signedIn -cne 'UNRUN' -or $result.twoPC -cne 'UNRUN') { throw 'Expected a bounded engine pass.' }
 
 $cases = @(
@@ -32,8 +32,9 @@ $cases = @(
     { $report.reason = 'timeout' }
     { $report.evidence = @($report.evidence[0]) }
     { $report.evidence[1].Suite = 'Boot' }
+    { $report.evidence[1] = New-Suite Engine 26 }
     { $report.evidence[0].Trials[0].Passed = @('only-one') }
-    { $report.evidence[1].Trials[0].Passed = @('duplicate') * 26 }
+    { $report.evidence[1].Trials[0].Passed = @('duplicate') * 34 }
     { $report.evidence[1].Trials[0].Missing = @('engine-complete') }
     { $report.evidence[1].Trials[0].Failed = @('engine-ready') }
     { $report.evidence[0].Trials[0].Events = 2 }
@@ -58,7 +59,7 @@ $shared = @{
     evidence=@()
 }
 foreach ($player in 1,2) {
-    foreach ($fixtureReport in @((New-Suite Boot 3),(New-Suite Engine 26))) {
+    foreach ($fixtureReport in @((New-Suite Boot 3),(New-Suite Engine 34))) {
         $fixtureReport.Player=$player
         $shared.evidence+=$fixtureReport
     }
@@ -76,7 +77,7 @@ $pair.Dropped=101
 $shared.evidence+=$pair
 $result=Get-CrewCandidateResult $revision $build $shared $hash -Duo
 if ($result.players -ne 2 -or $result.duoChecks -ne 120 -or $result.packets -ne 537 -or
-    $result.engine -ne 52 -or $result.duo -cne 'PASS' -or $result.online -cne 'UNRUN') {
+    $result.engine -ne 68 -or $result.duo -cne 'PASS' -or $result.online -cne 'UNRUN') {
     throw 'Invalid two-player summary.'
 }
 $mutations = @(
@@ -109,12 +110,16 @@ foreach ($case in $mutations) {
 }
 $fieldData=@{
     status='PASS'; revision=$revision; plugin=$hash; loopback=$true; area='R1A1_Valley'
-    dynamicBodies=2; crew=$true; input=$true; savesAndMods='unchanged'; cloudCacheChanges=0; screenSettingsRestored=8
+    dynamicBodies=2; crew=$true; input=$true; savesAndMods='unchanged'; cloudCacheChanges=0; screenSettingsRestored=8; screenSettingsVerified=$true
     route=@{ status='PASS'; area='R1A1_Valley'; dynamicBodies=2; directBoarding=$true; passengerCannotDrive=$true
         hookPickupCancel=$true; returnHome=$true; online='UNRUN'; loadedWinch='UNRUN'; walkM=1.5; maxGapM=0.01
         rideM=@{Host=4.8;Guest=4.8};guestDriveM=@{Host=3;Guest=3} }
 }
 Assert-CrewFieldResult $fieldData $revision $hash
+$untouched=$fieldData.Clone()
+$untouched.screenSettingsRestored=0
+Assert-CrewFieldResult $untouched $revision $hash
+Assert-CrewFieldResult ($untouched | ConvertTo-Json -Depth 6 | ConvertFrom-Json) $revision $hash
 $badRuns=@(
     { $field.Remove('route') }
     { $field.status='CONNECTED' }
@@ -125,7 +130,12 @@ $badRuns=@(
     { $field.crew=$false }
     { $field.savesAndMods='changed' }
     { $field.cloudCacheChanges=1 }
-    { $field.screenSettingsRestored=0 }
+    { $field.screenSettingsRestored=-1 }
+    { $field.screenSettingsRestored='1' }
+    { $field.screenSettingsRestored=$true }
+    { $field.screenSettingsRestored=0; $field.Remove('screenSettingsVerified') }
+    { $field.screenSettingsVerified=$false }
+    { $field.screenSettingsVerified='true' }
     { $field.route.area='Other' }
     { $field.route.rideM.Guest=0 }
     { $field.route.guestDriveM.Host=0 }
@@ -219,4 +229,152 @@ foreach ($until in 'Drive','Anchor') {
         if (!$refused) { throw "Unexpected $until acceptance for $case" }
     }
 }
-"PASS $($cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+5) synthetic candidate checks"
+# Reuse the same loaded-pull evidence. An aimed carry also needs two ordered
+# observations of the exact physical hook and tree on the walking client.
+$aimed=$valid | ConvertTo-Json -Depth 7 | ConvertFrom-Json -AsHashtable
+$aimed.rescue.directUse=@{
+    pickup=@{step='Pickup';owner=1;kind='TakeHook';type='None';prompt='E   take P1 hook 1';truck=7;socket=1
+        generation=2; objectId=0; firstTick=71; lastTick=74; aimError=.35
+        picture=('Guest.view.'+('a'*32)+'.png'); trace=('Guest.view.'+('a'*32)+'.ndjson')}
+    clip=@{step='Clip';owner=1;kind='Clip';type='Tree';prompt='E   clip tree';truck=7;socket=1
+        generation=2; objectId=0; firstTick=120; lastTick=128; aimError=.02
+        picture=('Guest.view.'+('b'*32)+'.png'); trace=('Guest.view.'+('b'*32)+'.ndjson')}
+}
+Assert-CrewRescueResult $aimed $revision $hash Host Drive -DirectUse
+$badUses=@(
+    { $r.Remove('directUse') }
+    { $p.kind='Clip' }
+    { $c.type='Portable' }
+    { $c.objectId=873 }
+    { $c.firstTick=$p.lastTick }
+    { $p.lastTick=$p.firstTick }
+    { $p.generation++ }
+    { $p.truck++ }
+    { $c.socket++ }
+    { $p.aimError=[double]::NaN }
+    { $c.aimError=.51 }
+    { $p.aimError=$null }
+    { $p.prompt='Ctrl+G' }
+    { $p.prompt='E   take P1 hook 2' }
+    { $p.prompt='E   take Truck 8 hook 1' }
+    { $p.prompt='E   take P2 hook 1' }
+    { $p.prompt='E   take something hook 1' }
+    { $c.owner=2 }
+    { $c.prompt='E   take P1 hook 1' }
+    { $c.picture=$p.picture; $c.trace=$p.trace }
+    { $c.trace=$p.trace }
+    { $p.picture=$p.picture.Replace('Guest','Host'); $p.trace=$p.trace.Replace('Guest','Host') }
+)
+foreach ($case in $badUses) {
+    $field=$aimed | ConvertTo-Json -Depth 7 | ConvertFrom-Json -AsHashtable
+    $r=$field.rescue; $p=$r.directUse.pickup; $c=$r.directUse.clip
+    . $case
+    $refused=$false
+    try { Assert-CrewRescueResult $field $revision $hash Host Drive -DirectUse } catch { $refused=$true }
+    if (!$refused) { throw "Unexpected aimed carry acceptance for $case" }
+}
+. "$PSScriptRoot/Controls.ps1"
+function New-ControlCapture([string]$Role,[string]$Step,[int]$Truck,[int]$Seat) {
+    $side=2*$Seat-1
+    $ms=if($Step -eq 'Walking'){5250} else {950}
+    return @{step=$Step;role=$Role;scene='Parked';truck=$Truck;generation=2;seat=$Seat
+        mode=if($Seat -eq -1){'Walking'}elseif($Seat){'Riding'}else{'Driving'}
+        durationMs=$ms;firstMs=4567;lastMs=4567+$ms;frames=60;travel=.42;maxYawDrift=.5;aimError=.24
+        ground=$Step -eq 'Ground';picture="$Role.view.$([Guid]::NewGuid().ToString('N')).png"
+        yaw=if ($Step -in 'Ground','Side'){172*$side}else{0}
+        pitch=if ($Step -eq 'Ground'){84}else{0}}
+}
+$controlChecks=0
+foreach ($driver in 'Host','Guest') {
+    $walker=if ($driver -eq 'Host') { 'Guest' } else { 'Host' }
+    foreach ($trial in 'Full','Picker') {
+        $full=$trial -ceq 'Full'
+        $source=$valid | ConvertTo-Json -Depth 9 | ConvertFrom-Json -AsHashtable
+        $load=$source.rescue.loadedWinch
+        $load.pay=$load.payout
+        $load.Remove('payout')
+        $source.Remove('rescue')
+        $source.seconds=110
+        $source.controls=@{status='PASS';driver=$driver;walker=$walker;trial=$trial;home=8;truck=7;online='UNRUN'
+            winch=@{status='PASS';operator=$walker;driver=if($full){$driver}else{$walker}
+                truck=if ($full){7}else{8};kind=if($full){'Tree'}else{'Portable'};objectId=if($full){0}else{32}
+                sequence=17;cable=23;socket=1;cancel='PASS';distanceM=6;handM=5.8;online='UNRUN'
+                placement=if ($full){'UNRUN'}else{'PASS'};loadedWinch=$load}}
+        $wrong=@(
+            { $field.status='OBSERVED' }, { $field.savesAndMods='changed' }, { $field.revision='a'*39 }
+            { $c.trial='Walk' }, { $c.driver=$walker }, { $c.winch.online='PASS' }, { $c.winch.cancel='UNRUN' }
+            { $c.winch.sequence=0 }, { $c.winch.handM=1.5 }, { $c.winch.operator=$driver }
+            { $c.winch.socket=0 }, { $c.winch.driver='Other' }, { $c.winch.truck=99 }
+            { $c.winch.loadedWinch.pay.operation=1 }, { $c.winch.loadedWinch.releaseSamples.Guest=0 }
+            { $c.winch.loadedWinch.reel.peakTension=0 }, { $c.winch.loadedWinch.pay.heldMs='600' }
+            { $c.winch.loadedWinch.controlDriftM=.17 }, { $c.winch.loadedWinch.detached=$false }
+        )
+        if ($full) {
+            $c=$source.controls
+            $c.hood=New-ControlCapture $walker Driver 8 0
+            $c.walk=@{actor=$walker;observer=$driver;status='PASS';motion=@{
+                walkM=.8;sprintM=1.85;jumpHeightM=.86;airborneSamples=9;flightMs=663;heldMs=1320;yawDriftDeg=.3
+                samples=87;peer=@{samples=78;riseM=.77;travelM=2.6}}
+                eye=New-ControlCapture $walker Eye 8 -1
+                follow=New-ControlCapture $walker Follow 8 -1
+                turns=New-ControlCapture $walker Walking 8 -1}
+            foreach ($which in 'board','hook','ride') {
+                $c[$which]=@{driver=if($which -eq 'board'){$walker}else{$driver};walker=$walker;generation=2
+                    prompt="E   $which";aim=New-ControlCapture $walker Aim 8 -1
+                    truck=if($which -eq 'board'){8}else{7};seat=[int]($which -eq 'ride')
+                    mode=if($which -eq 'board'){'Driving'}elseif($which -eq 'hook'){'Walking'}else{'Riding'}
+                    socket=[int]($which -eq 'hook');pickupCancelled=$which -eq 'hook'}
+            }
+            $c.sight=@{scene='Parked';driver=$driver;checks=@()}
+            foreach ($role in $driver,$walker) {
+                foreach ($step in 'Forward','Side','Ground','Return') {
+                    $c.sight.checks+=New-ControlCapture $role $step 7 ([int]($role -ceq $walker))
+                }
+            }
+            $wrong+=@(
+                { $c.walk.motion.samples=2 }, { $c.walk.motion.jumpHeightM=0 }, { $c.walk.turns.maxYawDrift=22 }
+                { $c.walk.follow.picture=$c.walk.eye.picture }, { $c.walk.actor=$driver }
+                { $c.walk.motion.peer.riseM=0 }, { $c.hood.truck=$c.truck }, { $c.hook.aim.aimError=2 }
+                { $c.sight.checks[2].ground=$false }, { $c.sight.checks[6].yaw=-152 }
+                { $c.sight.checks[3].pitch=56 }, { $c.ride.generation=7 }, { $c.ride.mode='Driving' }
+                { $c.hook.pickupCancelled=$false }, { $c.sight.checks[2].role=$walker }
+            )
+        } else {
+            $wrong+=@({ $c.winch.objectId=0 },{ $c.winch.placement='UNRUN' },{ $c.winch.kind='Tree' })
+            if ($walker -ceq 'Guest') {
+                $load.reel += @{keyToHostMs=210;confirmationMs=349;stopSequence=13}
+                $load.reel.transitMs=105
+                $load.pay += @{keyToHostMs=135;confirmationMs=278;stopSequence=16}
+                $load.pay.transitMs=108
+                $wrong+=@(
+                    { $c.winch.loadedWinch.reel.Remove('confirmationMs') }
+                    { $c.winch.loadedWinch.reel.stopSequence=0 }
+                    { $c.winch.loadedWinch.pay.stopSequence=13 }
+                    { $c.winch.loadedWinch.pay.stopSequence=11 }
+                    { $c.winch.loadedWinch.pay.keyToHostMs='135' }
+                    { $c.winch.loadedWinch.pay.keyToHostMs=-1 }
+                    { $c.winch.loadedWinch.pay.confirmationMs=242 }
+                    { $c.winch.loadedWinch.reel.confirmationMs=801 }
+                    { $c.winch.loadedWinch.reel.confirmationMs=700; $c.winch.loadedWinch.reel.keyToHostMs=401 }
+                    { $c.winch.loadedWinch.reel.confirmationMs=700; $c.winch.loadedWinch.reel.transitMs=401 }
+                    { $c.winch.loadedWinch.reel.settleMs=401 }
+                    { $c.winch.loadedWinch.pay.settleTicks=26 }
+                )
+            }
+        }
+        $good=$source | ConvertTo-Json -Depth 10 -Compress
+        $proof=Get-CrewControlProof ($good|ConvertFrom-Json) $revision $hash $driver $trial
+        if ($proof.operator -cne $walker -or ($full -and $proof.frames -ne 15)) { throw 'Control summary mismatch.' }
+        $controlChecks++
+        foreach ($case in $wrong) {
+            $field=$good | ConvertFrom-Json -AsHashtable
+            $c=$field.controls
+            . $case
+            $refused=$false
+            try { $null=Get-CrewControlProof $field $revision $hash $driver $trial } catch { $refused=$true }
+            if (!$refused) { throw "Invalid $driver $trial control evidence accepted for $case" }
+            $controlChecks++
+        }
+    }
+}
+"PASS $($controlChecks+$cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+$badUses.Count+6) synthetic candidate checks"

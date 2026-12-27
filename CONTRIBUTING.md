@@ -39,7 +39,7 @@ Use [one coordinator and up to five workers](docs/TEAM.md) when changes have ind
 | [Two isolated Unity processes](live/Duo/README.md) and a private co-op fixture | `./live/Lab/Run.ps1 -Suite Duo` |
 | Full CI and a fresh two-player Unity trial on a prepared developer PC | `./tools/Test-Candidate.ps1 -RunLab` |
 | Add the signed-in [Emerald Lake cabin route](live/Local/README.md) on a reviewed checkout | `./tools/Test-Candidate.ps1 -RunLab -RunField -Json` |
-| Release check with the cabin, loaded tree and portable-anchor recoveries in both driver roles | `./tools/Test-Candidate.ps1 -RunLab -RunRescue -Json` |
+| Release check with cabin, movement, views, picker and both loaded recovery routes in each role | `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json` |
 | Check window switching and a peer's stock winch while its window is inactive | [Foreground tests](live/Local/Proof/README.md) |
 | Compare the game's stock Tools menu with on-foot placement or rejection | [Reference and paired tests](live/Local/Proof/README.md) |
 
@@ -56,7 +56,9 @@ Every candidate runs offline regression. Use the [live test guide](live/README.m
 - A package carries the same installer as the standalone asset. Increment `installerProtocol` for incompatible package changes and make existing launchers fail with a clear upgrade message. Keep the stable asset names and test the downloaded script using a synthetic `HILLCREW_GAME_DIR`.
 - After a master release becomes Latest, a separate Windows job checks the six public digests against the build, downloads the same public installer as players, compares it with the reviewed launcher, and runs it twice against a temporary game folder. A failed check after publication needs investigation. The immutable release stays published. Ship a fix or revert through another PR.
 
-To reproduce that last check locally, check out the released commit, run `./tools/Invoke-CI.ps1` and then `./tools/Test-Published.ps1 -Tag <latest-tag>`. ZIP timestamps use the UTC commit time so a rebuild in another time zone can compare the same bytes.
+Before merging a topic branch, take the same clean checkout and matching CI outputs, then run `./tools/Test-Prerelease.ps1 -Tag <development-tag>`. This verifies all six public downloads against the local build, checks the player ZIP and exercises the synthetic Windows installer. The ordinary one-click installer always tracks Latest, including when downloaded from a development release.
+
+To reproduce the Latest check locally, check out the released commit, run `./tools/Invoke-CI.ps1` and then `./tools/Test-Published.ps1 -Tag <latest-tag>`. ZIP timestamps use the UTC commit time so a rebuild in another time zone can compare the same bytes.
 
 ## Optional game-specific verification
 

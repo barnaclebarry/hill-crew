@@ -20,6 +20,7 @@ namespace HillCrew.Foot
         private readonly Type character=Live.TypeOf("UnityEngine.CharacterController");
         private readonly Type keyboard=InputType("Keyboard"), gamepad=InputType("Gamepad");
         private readonly Type camera=Live.TypeOf("UnityEngine.Camera");
+        private readonly Type time=Live.TypeOf("UnityEngine.Time");
         private readonly Type hitType=Live.TypeOf("UnityEngine.RaycastHit");
         private readonly Type layers=Live.TypeOf("UnityEngine.LayerMask");
         private readonly Type waterRegistry=Live.TypeOf("Il2Cpp.WaterBodyRegistry");
@@ -151,6 +152,11 @@ namespace HillCrew.Foot
             return Live.Call(physics,"CheckCapsule",bottom,top,radius,floorMask,ignore) is false;
         }
 
+        // Network time keeps running while the simulation is paused. The capsule and
+        // gait must advance on the same scaled clock as the parked truck.
+        internal float ScaledDelta(float fallback) => Live.Get(time,"deltaTime") is float dt ? dt : fallback;
+        internal bool StickSprint { get; private set; }
+
         public WalkAxes ReadAxes()
         {
             var keys=Live.Get(keyboard,"current");
@@ -170,7 +176,9 @@ namespace HillCrew.Foot
             }
             var tr=Live.Get(Live.Get(camera,"main"),"transform");
             float yaw=Live.Position(Live.Get(tr,"eulerAngles")).Y;
-            return new WalkAxes(x,y,yaw,Press(keys,"leftShiftKey") || Press(pad,"leftStickButton"));
+            StickSprint=Press(pad,"leftStickButton");
+            return new WalkAxes(x,y,yaw,
+                Press(keys,"leftShiftKey") || Press(keys,"rightShiftKey") || StickSprint,Press(keys,"spaceKey"));
         }
 
         public void SetBody(bool active,Vec feet)
@@ -210,14 +218,15 @@ namespace HillCrew.Foot
             // The game's collision matrix can ignore layer 2 against Default even
             // though explicit overlap queries see its walls. Check the same standing
             // capsule as the motor, including intermediate points on longer moves.
-            const float spacing = .075f; // at least one check per normal 60 Hz jog step
+            const float spacing = .075f;
             float horizontal = MathF.Sqrt(delta.X*delta.X + delta.Z*delta.Z);
-            if (!FootMath.Valid(delta) || horizontal > 64*spacing)
+            float span=MathF.Max(horizontal,MathF.Abs(delta.Y));
+            if (!FootMath.Valid(delta) || span > 64*spacing)
                 throw new ArgumentOutOfRangeException(nameof(delta));
-            if (horizontal > 0)
+            if (span > 0)
             {
                 Require(Live.TryPosition(Live.Get(transform,"position"),out var start),"controller position");
-                int count = (int)MathF.Ceiling(horizontal/spacing);
+                int count = (int)MathF.Ceiling(span/spacing);
                 Vec Scale(float f) => new(delta.X*f,delta.Y*f,delta.Z*f);
                 for (int i=1; i<=count; i++)
                 {
@@ -235,6 +244,7 @@ namespace HillCrew.Foot
             return feet;
         }
 
+        internal void SetEyeView(int player,bool active) => view.SetEyeView(player,active);
         public void Show(HumanRig human) => view.Draw(human);
         public void Hide(int player) => view.Remove(player);
         public void Dispose()

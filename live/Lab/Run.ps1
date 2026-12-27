@@ -20,6 +20,7 @@ $ErrorActionPreference='Stop'
 if (!$IsWindows) { throw 'Use Docker Desktop with Linux containers on a Windows game development PC.' }
 . (Join-Path $PSScriptRoot '../Native/Transaction.ps1')
 . (Join-Path $PSScriptRoot 'Support.ps1')
+$cpuLimit=Get-LabCpuLimit $env:HILLCREW_LAB_CPUS
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $root=(Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
 $id=[guid]::NewGuid().ToString('N')
@@ -35,8 +36,8 @@ if ($play) {
     if (Test-PracticeExit) { return }
     "STAGE|Checking the private game copy"
 }
-if ($duo -and $Mode -eq 'window' -and !$PSBoundParameters.ContainsKey('TimeoutSeconds')) {
-    $TimeoutSeconds=480  # software rendering two displays is much slower than batch
+if ($Mode -eq 'window' -and !$PSBoundParameters.ContainsKey('TimeoutSeconds')) {
+    $TimeoutSeconds=480  # allow for startup and software rendering on each private display
 }
 $dir=Get-LabRun (Join-Path $root 'artifacts/live') $id
 $fixture=Join-Path $dir 'fixture'
@@ -115,7 +116,7 @@ function New-LabPlayer([int]$Index,[string]$Partner) {
     if ($Partner) { $name+='-guest'; $out=Join-Path $dir 'guest' }
     $role=if ($duo) { $Index } else { 0 }
     $argsList=@('create','--name',$name,"--network=$network",'--label',"hillcrew.run=$id",
-        '--cap-drop=ALL','--security-opt=no-new-privileges','--cpus=6','--memory=9g',
+        '--cap-drop=ALL','--security-opt=no-new-privileges',"--cpus=$cpuLimit",'--memory=9g',
         '--pids-limit=768','--shm-size=512m',
         '--mount',"type=bind,source=$cache,target=/snapshot,readonly",
         '--mount',"type=bind,source=$fixture,target=/fixture,readonly",
@@ -127,7 +128,7 @@ function New-LabPlayer([int]$Index,[string]$Partner) {
     # Register the immutable ID before any operation that might fail.
     $players.Add([pscustomobject]@{Id=$cid; Folder=$out; Terminal=$false; Runtime=$null})
     $details=docker @client inspect $cid | ConvertFrom-Json | Select-Object -First 1
-    Assert-LabContainer $details $id $Partner
+    Assert-LabContainer $details $id $Partner $cpuLimit
     if ($details.Id -cne $cid -or $details.Image -cne $imageId) { throw 'Player or image changed between prepare and launch.' }
     docker @client start $cid | Out-Null
     if ($LASTEXITCODE) { throw 'Container failed to start.' }
@@ -257,6 +258,7 @@ if ($duo) {
 $outcome=Get-LabSummaryOutcome $outcomes $pairStatus
 $state=$outcome.State
 $summary=[ordered]@{
+    cpuLimitPerPlayer=$cpuLimit
     run=$id; state=$state; mode=$Mode; suite=$Suite; players=$players.Count; build='27598189'; elapsedSeconds=[math]::Round($timer.Elapsed.TotalSeconds,2)
     reason=$outcome.Reason; playerExit=$outcome.ExitCode; exitedPlayer=$outcome.ExitedPlayer
     startupSeconds=[math]::Round($startup,2); image=$imageId; files=$digests; evidence=$reports

@@ -5,16 +5,19 @@ Run CI and the isolated lab in parallel. Add -RunField only when authorized to
 also start the signed-in pair with disposable slot 5 on a reviewed Windows PC.
 -RunRescue includes the cabin run and adds the tree and portable recoveries
 with both driving assignments, one disposable session at a time.
+-RunControls includes the cabin run, both E and Q seat assignments, and
+both walkers operating their own winch at an equipped portable anchor.
 .EXAMPLE
 ./tools/Test-Candidate.ps1 -RunLab -Json
 #>
 [CmdletBinding()]
-param([switch]$RunLab,[switch]$SinglePlayer,[switch]$RunField,[switch]$RunRescue,[switch]$Json)
-if ($RunRescue) { $RunField = $true }
+param([switch]$RunLab,[switch]$SinglePlayer,[switch]$RunField,[switch]$RunRescue,[switch]$RunControls,[switch]$Json)
+if ($RunRescue -or $RunControls) { $RunField = $true }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Parallel/Runner.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Candidate.ps1')
+. (Join-Path $PSScriptRoot 'Parallel/Controls.ps1')
 . (Join-Path $root 'live/Lab/Support.ps1')
 
 function Get-CandidateRevision {
@@ -52,6 +55,8 @@ try {
     $key = [IO.File]::ReadAllText($pinPath).Trim()
     if ($key -cnotmatch '\A27598189-[A-F0-9]{64}\z' -or
         ![IO.File]::Exists((Join-Path $labRoot "cache/$key/inventory.json"))) { throw $phase }
+    $phase = 'Missing native Unity or game binding'
+    & "$root/live/Local/Proof/Test-Bindings.ps1" | Out-Null
     $phase = 'Prepared local lab image required'
     $endpoint = if ($env:DOCKER_HOST) { $env:DOCKER_HOST } else {
         docker context inspect --format '{{.Endpoints.docker.Host}}' 2>$null
@@ -129,6 +134,27 @@ try {
         $result | Add-Member -NotePropertyName field -NotePropertyValue 'PASS'
         $result | Add-Member -NotePropertyName fieldSeconds -NotePropertyValue $fieldReport.seconds
     }
+    if ($RunControls) {
+        $outcomes=[ordered]@{}
+        foreach ($trial in 'Full','Picker') {
+            foreach ($driver in 'Host','Guest') {
+                $name="Controls-$trial-$driver"
+                $phase="$name failed on the signed-in pair"
+                if ((Get-CandidateRevision) -cne $revision) { throw $phase }
+                $own=$trial -ceq 'Picker'
+                $log=Join-Path $dir "$name.log"
+                try { & "$root/live/Local/Start.ps1" -Controls -Driver $driver -Trial $trial -Own:$own -Portable:$own *> $log }
+                catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
+                if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
+                $phase="$name incomplete control, camera, motion or winch evidence"
+                $field=$rows[0] | ConvertFrom-Json
+                $outcomes[$name]=Get-CrewControlProof $field $revision $hash $driver $trial
+            }
+        }
+        $result | Add-Member -NotePropertyName controls -NotePropertyValue $outcomes
+        $result.stockCable='PASS'
+    }
     if ($RunRescue) {
         # The signed-in profile is the only serial resource. Reuse the verified
         # copies and check the exact revision and DLL after every orderly exit.
@@ -139,13 +165,14 @@ try {
                 $phase = "$name changed checkout or failed signed-in test"
                 if ((Get-CandidateRevision) -cne $revision) { throw $phase }
                 $log = Join-Path $dir "$name.log"
-                try { & "$root/live/Local/Start.ps1" -Rescue -Driver $driver -Until $until *> $log }
+                $directUse=$RunControls -and $until -ceq 'Drive'
+                try { & "$root/live/Local/Start.ps1" -Rescue -Driver $driver -Until $until -DirectUse:$directUse *> $log }
                 catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
                 $lines = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
                 if ($lines.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
                 $phase = "$name missing or inconsistent recovery evidence"
                 $field = $lines[0] | ConvertFrom-Json
-                Assert-CrewRescueResult $field $revision $hash $driver $until
+                Assert-CrewRescueResult $field $revision $hash $driver $until -DirectUse:$directUse
                 $load = $field.rescue.loadedWinch
                 $matrix[$name] = [ordered]@{ seconds=$field.seconds
                     pullM=[math]::Round($load.reel.fromM-$load.reel.toM,3)
@@ -154,6 +181,10 @@ try {
                     slowestStopMs=[math]::Max($load.reel.driverSettleMs,$load.payout.driverSettleMs)
                     releaseSamples=$load.releaseSamples }
                 if ($until -eq 'Drive') { $matrix[$name].rideM=$field.rescue.passengerDrive.rideM }
+                if ($directUse) {
+                    $e=$field.rescue.directUse
+                    $matrix[$name].maxAimErrorDeg=[math]::Round([math]::Max([double]$e.pickup.aimError,[double]$e.clip.aimError),3)
+                }
             }
         }
         $result | Add-Member -NotePropertyName rescues -NotePropertyValue $matrix
@@ -166,6 +197,7 @@ try {
     else {
         $label=if ($SinglePlayer) { 'Duo UNRUN' } else { "Duo $($result.duoChecks) | $($result.packets) packets" }
         if ($RunField) { $label+=" | Emerald Lake PASS in $($result.fieldSeconds)s" }
+        if ($RunControls) { $label+=' | Controls and sightlines PASS in both roles' }
         if ($RunRescue) { $label+=' | Tree and portable recoveries PASS in both roles' }
         "PASS $($revision.Substring(0,10)) in ${elapsed}s | CI $($result.offline) | same DLL | Boot $($result.boot) Engine $($result.engine) | $label | stock cable $($result.stockCable) | online UNRUN"
     }

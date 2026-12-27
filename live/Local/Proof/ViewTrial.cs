@@ -1,0 +1,266 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using HillCrew.Foot;
+using HillCrew.Host;
+using HillCrew.Seats;
+using HillCrew.V1;
+using Il2Cpp;
+using Il2CppVehiclePhysics;
+using MelonLoader;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using static HillCrew.Local.FieldSurvey;
+
+namespace HillCrew.Local;
+
+// Only FieldMod's supervised Controls exercise can call Tick. The observer reads
+// the rendered main camera after the plugin's final pass. No truck, camera, menu,
+// seat or global mouse API is written here. Queue deltas on this Unity device only.
+internal static class ViewTrial
+{
+    private readonly record struct Reading(
+        int frame, long ms, string mode, int seat, uint truck, uint generation,
+        string selected, string live, bool hood, bool first, float lookYaw, float lookPitch,
+        float worldYaw, float bodyYaw, float yaw, float pitch, float roll, float eyeM,
+        float fov, float near, Point lens, Point anchor, Point ground, bool groundHit,
+        bool clear, bool wall, float speed, float steering, float slope, float dx, float dy,
+        bool w, bool a, bool s, bool d, float aimError);
+
+    private static GameSession Session => Live.Get(Melon<CrewMod>.Instance, "session") as GameSession;
+    private static readonly Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit> sideHits = new(64L);
+    private static object Runtime(GameSession session) => Live.Get(session.Host.Module<SeatModule>(), "runtime");
+
+    internal static object Sample(FusionPlayer local)
+    {
+        if (local?.Object == null || !local.Object.IsValid || !local.Object.HasInputAuthority) return null;
+        var session = Session;
+        if (session?.Host?.Complete != true || Live.Get(session, "self") is not CrewState state ||
+            state.Home.NetworkId != local.Object.Id.Raw) return null;
+        return Read(session, state);
+    }
+
+    private static Reading? Read(GameSession session, CrewState state, Vector3? target = null)
+    {
+        var truck = state.Mode == Mode.Walking ? state.Home : state.Current;
+        var car = session.Host.Bus.FindTruck(truck) as VehicleBase;
+        var camera = Camera.main;
+        var player = car?.CachedFusionPlayer;
+        if (camera == null || player?.Object == null || !player.Object.IsValid || player.Object.Id.Raw != truck.NetworkId ||
+            car.cachedRigidbody == null)
+            return null;
+        var runtime = Runtime(session);
+        var native = Live.Get(Live.Get(runtime, "controller"), "Value") as VehicleCameraController;
+        var mount = Live.Get(runtime, "mount");
+        var walk = Live.Get(runtime, "walk");
+        var look = state.Mode == Mode.Walking ? walk : Live.Get(mount, "Look");
+        var anchor = Live.Get(mount, "Anchor") as VehicleCameraAnchor;
+        var root = car.transform;
+        bool hood = Live.Get(mount, "Hood") is true;
+        if (hood && (anchor == null || anchor.View != VehicleCameraView.Hood || !anchor.transform.IsChildOf(root)))
+            return null;
+        var from = camera.transform.position;
+        var ray = camera.transform.forward;
+        var aim = state.Mode == Mode.Walking ? ray : root.InverseTransformDirection(ray);
+        var origin = anchor == null ? root.position : anchor.transform.position;
+        const int mask = ~(1 << 2);
+        const QueryTriggerInteraction ignore = QueryTriggerInteraction.Ignore;
+        bool ground = Physics.Raycast(from, ray, out var hit, 6, mask, ignore) &&
+            hit.collider != null && !hit.collider.transform.IsChildOf(root) && hit.normal.y > .35f &&
+            (Layers.TerrainLayerMask & (1 << hit.collider.gameObject.layer)) != 0;
+        bool clear = true, wall = false;
+        foreach (var item in Physics.OverlapSphere(from, .075f, mask, ignore))
+            if (item != null && !item.transform.IsChildOf(root)) { clear = false; break; }
+        if (anchor != null)
+        {
+            var side = root.right * (state.Seat == 1 ? 1 : -1);
+            int count = Physics.SphereCastNonAlloc(origin, .18f, side, sideHits, 1.8f, mask, ignore);
+            if (count >= sideHits.Length) return null;
+            for (int i=0;i<count;i++)
+            {
+                var obstacle=sideHits[i];
+                if (obstacle.collider != null && !obstacle.collider.transform.IsChildOf(root) &&
+                    MathF.Abs(obstacle.normal.y) < .55f) { wall = true; break; }
+            }
+        }
+        var eye = Live.Get(runtime, "eye") is Vec p ? new Vector3(p.X, p.Y, p.Z) : from;
+        var motor = Live.Get(session.Host.Module<WalkerModule>(), "motor");
+        var delta = Mouse.current?.delta?.ReadValue() ?? Vector2.zero;
+        var keys = Keyboard.current;
+        const float deg = 180 / MathF.PI;
+        return new Reading(Time.frameCount, Environment.TickCount64, state.Mode.ToString(), state.Seat,
+            truck.NetworkId, truck.Generation, native?.SelectedView.ToString(), native?.LiveView.ToString(),
+            hood, state.Mode == Mode.Walking && Live.Get(walk, "FirstPerson") is true,
+            Live.Get(look, "Yaw") as float? ?? 0, Live.Get(look, "Pitch") as float? ?? 0,
+            camera.transform.eulerAngles.y, Live.Get(motor, "Pose") is HillCrew.V1.Pose pose ? pose.Yaw : 0,
+            MathF.Atan2(aim.x, aim.z) * deg, -MathF.Asin(Math.Clamp(aim.y, -1, 1)) * deg,
+            Mathf.DeltaAngle(0, camera.transform.eulerAngles.z), state.Mode == Mode.Walking ? Vector3.Distance(eye, from) : 0,
+            camera.fieldOfView, camera.nearClipPlane, At(root.InverseTransformPoint(from)),
+            At(root.InverseTransformPoint(origin)), At(ground ? root.InverseTransformPoint(hit.point) : Vector3.zero),
+            ground, clear, wall, car.cachedRigidbody.linearVelocity.magnitude, player.lastConfirmedInput.Steering,
+            Vector3.Angle(Vector3.up, root.up), delta.x, delta.y, keys?.wKey?.isPressed == true,
+            keys?.aKey?.isPressed == true, keys?.sKey?.isPressed == true, keys?.dKey?.isPressed == true,
+            target.HasValue ? Vector3.Angle(ray, target.Value - from) : -1);
+    }
+
+    private sealed class Capture
+    {
+        internal readonly string file, step;
+        private readonly GameSession session;
+        private readonly CrewState state;
+        private readonly Vector3? target;
+        private readonly IDisposable observer;
+        private readonly StringBuilder trace = new();
+        private readonly long started = Environment.TickCount64;
+        private long settled;
+        private int lastFrame = -1, sentFrame = -10;
+        private bool done;
+
+        internal Capture(string file, string step, Vector3? target)
+        {
+            this.file = file;
+            this.step = step;
+            this.target = target;
+            session = Session;
+            if (session?.Host?.Complete != true || session.Paused || Live.Get(session, "self") is not CrewState local ||
+                (local.Mode == Mode.Walking) != (step is "Eye" or "Follow" or "Walking" or "Aim") ||
+                (step == "Driver" && local.Mode != Mode.Driving)) throw new InvalidOperationException("seat");
+            state = local;
+            observer = session.Host.Bus.On<RenderView>(_ => Observe());
+        }
+
+        internal void Update(bool allowed)
+        {
+            if (!allowed || Session != session || session.Host?.Complete != true ||
+                Live.Get(session, "self") is not CrewState s || s.Home != state.Home || s.Seat != state.Seat ||
+                s.Current != state.Current || s.Mode != state.Mode || session.Paused ||
+                Environment.TickCount64 - started > 11000) Finish("interrupted");
+        }
+
+        private bool Aim(Reading value)
+        {
+            if (step is not ("Side" or "Ground" or "Return" or "Aim")) return true;
+            if (step == "Aim" ? !value.first : !value.hood) throw new InvalidOperationException("mode");
+            var mouse = Mouse.current;
+            if (mouse == null || !mouse.enabled || !mouse.added ||
+                mouse.leftButton.isPressed || mouse.rightButton.isPressed) throw new InvalidOperationException("mouse");
+            float yaw, pitch, rate;
+            if (target.HasValue)
+            {
+                var to = target.Value - Camera.main.transform.position;
+                if (to.sqrMagnitude < .0009f) throw new InvalidOperationException("target");
+                yaw = MathF.Atan2(to.x, to.z) * (180 / MathF.PI);
+                pitch = -MathF.Asin(Math.Clamp(to.normalized.y, -1, 1)) * (180 / MathF.PI);
+                if (pitch is < -82 or > 85) throw new InvalidOperationException("pitch");
+                var walk = Live.Get(Runtime(session), "walk");
+                rate = Live.Get(walk?.GetType(), "DegreesPerPixel") as float? ?? 0;
+            }
+            else
+            {
+                yaw = (step switch { "Side" => 172, "Ground" => 134, _ => 0 }) * (state.Seat == 0 ? -1 : 1);
+                pitch = step switch { "Side" => 5, "Ground" => 83, _ => 0 };
+                var look = Live.Get(Live.Get(Runtime(session), "mount"), "Look");
+                rate = Live.Get(look, "sensitivity") as float? ?? 0;
+            }
+            float x = ViewAim.YawDelta(value.lookYaw, yaw, mounted: !target.HasValue);
+            float y = value.lookPitch - pitch;
+            if (MathF.Abs(x) < .25f && MathF.Abs(y) < .25f) return true;
+            if (value.frame - sentFrame >= 2)
+            {
+                if (!float.IsFinite(rate) || rate is < .08f or > .35f)
+                    throw new InvalidOperationException("sensitivity");
+                var motion = Vector2.ClampMagnitude(new Vector2(x / rate, y / rate), 95);
+                InputControlExtensions.QueueValueChange<Vector2>(mouse.delta, motion, -1d);
+                sentFrame = value.frame;
+            }
+            return false;
+        }
+
+        private void Observe()
+        {
+            if (done || lastFrame == Time.frameCount) return;
+            try
+            {
+                if (Session != session || session.Paused) { Finish("paused"); return; }
+                if (Read(session, state, target) is not Reading value) { Finish("unavailable"); return; }
+                lastFrame = value.frame;
+                trace.AppendLine(JsonSerializer.Serialize(value));
+                if (!Aim(value)) { settled = 0; return; }
+                if (settled == 0) settled = value.ms;
+                // Outlast the measured 400 ms native recenter delay. Give the walk
+                // route a full five-second interval of direction changes.
+                if (value.ms - settled < (step switch { "Walking" => 5250, "Forward" => 2000, _ => 900 })) return;
+                ScreenCapture.CaptureScreenshot(file + ".png");
+                Finish(null);
+            }
+            catch (Exception error) { Finish(error.GetBaseException().GetType().Name); }
+        }
+
+        private void Finish(string error)
+        {
+            if (done) return;
+            done = true;
+            observer.Dispose();
+            current = null;
+            File.WriteAllText(file + ".ndjson", trace.ToString());
+            File.WriteAllText(file + ".done", error ?? "captured");
+        }
+    }
+
+    private static Capture current;
+    private static readonly ViewPickerFrames pickerFrames = new();
+    private static CrewHost pickerHost;
+    private static IDisposable pickerObserver;
+
+    private static void WatchPicker(string request, bool allowed)
+    {
+        var session = allowed && !pickerFrames.Complete ? Session : null;
+        var host = session is { Scripted: true, Host.Complete: true } ? session.Host : null;
+        if (host == pickerHost) return;
+        pickerObserver?.Dispose();
+        pickerHost = host;
+        // Observe the page rendered after input handling, never hold a key or wait
+        // for a capture before allowing the next picker action.
+        pickerObserver = host?.Bus.On<RenderView>(_ =>
+        {
+            var picker = session.Picker;
+            if (!picker.Open || current != null || session.Paused || !session.Scripted || session.Host != host ||
+                Live.Get(session, "self") is not CrewState { Mode: Mode.Walking } ||
+                (picker.Page != PickerPage.Radial && (!session.ShowCrosshair || picker.Index < 0))) return;
+            pickerFrames.Observe(request, picker.Page.ToString(), ScreenCapture.CaptureScreenshot);
+        });
+    }
+
+    internal static void Tick(string request, bool allowed)
+    {
+        WatchPicker(request, allowed);
+        if (current != null) { current.Update(allowed); return; }
+        if (!File.Exists(request)) return;
+        var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(request);
+        var command = File.ReadAllText(request).Trim().Split(' ');
+        File.Delete(request);
+        if (command.Length < 2 || !Guid.TryParseExact(command[1], "N", out var id)) return;
+        string file = request + "." + id.ToString("N");
+        if (!allowed || age.TotalSeconds is < 0 or > 3 ||
+            command.Length != (command[0] == "Aim" ? 5 : 2) ||
+            command[0] is not ("Driver" or "Eye" or "Follow" or "Walking" or "Forward" or "Side" or "Ground" or "Return" or "Aim"))
+        {
+            File.WriteAllText(file + ".done", "rejected");
+            return;
+        }
+        static float Number(string text)
+        {
+            float v = float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+            return MathF.Abs(v) <= 1000000 ? v : throw new ArgumentOutOfRangeException();
+        }
+        try
+        {
+            Vector3? target = command.Length == 5 ?
+                new Vector3(Number(command[2]), Number(command[3]), Number(command[4])) : null;
+            current = new Capture(file, command[0], target);
+        }
+        catch (Exception e) { File.WriteAllText(file + ".done", e.GetBaseException().GetType().Name); }
+    }
+}

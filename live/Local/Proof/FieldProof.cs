@@ -20,7 +20,9 @@ namespace HillCrew.Local;
 /// <summary>Passive main-thread sample. Observe the game even when Hill Crew is not connected yet.</summary>
 internal sealed class FieldProof : IDisposable
 {
-    private readonly bool host;
+    private readonly bool host, controls;
+    private bool scripted;
+    internal string Motion { get; private set; }
     private readonly string run;
     private readonly StockTrace trace;
     private readonly Rigging rigging = new();
@@ -42,9 +44,10 @@ internal sealed class FieldProof : IDisposable
     private bool played;
     public bool ReturnedToMenu { get; private set; }
 
-    internal FieldProof(string run, bool host, Action<string> log, Func<bool> foreground, Func<bool> companion, StockTrace trace)
+    internal FieldProof(string run, bool host, Action<string> log, Func<bool> foreground, Func<bool> companion, StockTrace trace, bool controls = false)
     {
         this.trace = trace;
+        this.controls = controls;
         this.run = run;
         this.foreground = foreground;
         this.host = host;
@@ -83,6 +86,7 @@ internal sealed class FieldProof : IDisposable
         public float z { get; init; }
         public bool mesh { get; set; }
         public bool visible { get; set; }
+        public bool outsideFrame { get; set; }
         public bool drawnLayer { get; set; }
         public bool supported { get; set; }
     }
@@ -123,8 +127,13 @@ internal sealed class FieldProof : IDisposable
         public int trucks { get; set; }
         public int actors { get; set; }
         public bool hud { get; set; }
+        public bool expiredWinchNotice { get; set; }
         public float yaw { get; set; }
         public object hook { get; set; }
+        public object offer { get; set; }
+        public object motion { get; set; }
+        public object picker { get; set; }
+        public object view { get; set; }
         public object rig { get; set; }
         public object tools { get; set; }
         public object inventory { get; set; }
@@ -167,6 +176,8 @@ internal sealed class FieldProof : IDisposable
 
     public string Sample(bool focused, bool verify)
     {
+        scripted = verify;
+        Motion = null;
         var s = new Snapshot { run = run, host = host, focus = focused };
         try { Observe(s); }
         catch (Exception e)
@@ -187,6 +198,8 @@ internal sealed class FieldProof : IDisposable
         ReturnedToMenu = played && s.state == nameof(StateMainMenu);
         InField = s.inField;
         Both = s.both;
+        if (controls)
+            Motion = JsonSerializer.Serialize(new {s.run,s.pid,s.me,s.atMs,s.tick,s.state,s.mode,s.crew,s.both,s.paused,s.motion,s.people});
         if (trace != null && s.crew)
         {
             trace.Record("field", s);
@@ -322,6 +335,7 @@ internal sealed class FieldProof : IDisposable
         if (mod == null || !mod.Registered || Session?.GetValue(mod) is not GameSession active
             || active.Solo || !Live.Same(active.Runner, runner)) return;
         active.SetLocalWindows(foreground, companion);
+        active.Scripted = scripted;
         s.samples = active.Samples;
         s.motor = active.MotorBound;
         s.inputMap = Asset(active.InputMap?.Invoke());
@@ -360,7 +374,32 @@ internal sealed class FieldProof : IDisposable
         s.crew = s.both && network?.HasHost == true && Paired?.Invoke(network, new object[] { other.owner }) is true;
         s.hud = Live.Get(Live.Get(mod, "overlay"), "priorFont") is int font && font > 0;
         if (!s.both || crew.Module<WalkerModule>() is not WalkerModule walkers) return;
-        if (trace != null && s.crew) ObserveRig(s, active, crew);
+        if (trace != null && s.crew)
+        {
+            ObserveRig(s, active, crew);
+            // A late reconciliation after key-up must not tell the operator
+            // their successful winch command expired. Store no HUD text.
+            if (Live.Get(active, "notice") is string hint && hint.StartsWith("Winch command expired", StringComparison.Ordinal))
+                foreach (var line in active.Lines())
+                    if (line == hint) { s.expiredWinchNotice = true; break; }
+        }
+        if (controls && s.crew)
+        {
+            var player = players.Find(p => p?.Object != null && p.Object.IsValid && p.Object.HasInputAuthority &&
+                p.Object.Id.Raw == state.Home.NetworkId);
+            s.view = ViewTrial.Sample(player);
+            s.picker = PickerTrial.Sample(player, active);
+            if (active.Offered is Intent shown)
+                s.offer = new
+                {
+                    kind = shown.Kind.ToString(), truck = shown.Truck.NetworkId, generation = shown.Truck.Generation,
+                    seat = shown.Seat, socket = shown.Target.Socket, type = shown.Target.Kind.ToString(),
+                    objectId = shown.Target.ObjectId, x = shown.Target.World.X, y = shown.Target.World.Y,
+                    z = shown.Target.World.Z, prompt = active.UsePrompt
+                };
+            if (state.Mode == Mode.Walking)
+                s.motion = MotionTrial.Sample(player, active);
+        }
         s.trucks = (Live.Get(active, "game") as GameWorld)?.Count ?? 0;
         s.actors = (Live.Get(walkers, "actors") as System.Collections.IDictionary)?.Count ?? 0;
         var camera = Camera.main;
@@ -379,6 +418,14 @@ internal sealed class FieldProof : IDisposable
             if (render == null || !render.enabled) continue;
             person.mesh = true;
             person.visible = render.isVisible;
+            if (camera != null)
+            {
+                // Hood and eye views can legitimately put our own hips and
+                // the other truck behind the near plane. Check the actual view.
+                var uv = camera.WorldToViewportPoint(piece.position);
+                person.outsideFrame = float.IsFinite(uv.x) && float.IsFinite(uv.y) && float.IsFinite(uv.z) &&
+                    (uv.z < camera.nearClipPlane || uv.x < 0 || uv.x > 1 || uv.y < 0 || uv.y > 1);
+            }
             person.drawnLayer = camera != null && (camera.cullingMask & (1 << piece.gameObject.layer)) != 0;
             var shade = render.sharedMaterial?.shader;
             person.supported = shade != null && shade.isSupported;

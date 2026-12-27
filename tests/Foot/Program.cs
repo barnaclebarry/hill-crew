@@ -149,9 +149,14 @@ namespace HillCrew.Foot.Tests
             GroundTests();
             ExitTests();
             WalkTests();
+            JumpTests();
+            InputTests();
             RigTests();
+            AnimationTests();
             PlayerTests();
+            RecoveryWarningTests();
             RemoteTests();
+            ReplayTests();
             AdapterTests();
             Console.WriteLine($"PASS {count} offline Foot assertions");
         }

@@ -128,7 +128,7 @@ public sealed class RiggingEngine : IEngineCase
         var a = new HookSocket(new Truck(1,1),1,start,15);
         var b = a with { Index = 2, World = new Vec(3,3,4) };
         Require(HookPoints.Pickup(new Hand(1, close), new[] { b,a }, out socket) == HookProblem.None && socket == a);
-        Require(Live.Invoke(port, "Hint", out _, socket));
+        Require(Live.Invoke(port, "Hint", out _, socket.World));
         material = Live.Get(renderer, "material");
         Require(Exists(material) && Exists(Live.Get(material, "shader")));
         tracked.Add(material);

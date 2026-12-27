@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../HillCrew.csproj" />
+    <Compile Include="../../live/Engine/KeyboardEngine.cs;../../live/Solo/UnityKey.cs" />
   </ItemGroup>
 </Project>

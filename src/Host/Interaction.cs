@@ -1,0 +1,341 @@
+using System;
+using System.Collections.Generic;
+using HillCrew.Hooks;
+using HillCrew.Seats;
+using HillCrew.V1;
+
+namespace HillCrew.Host;
+
+public sealed partial class GameSession
+{
+    private readonly List<Intent> offers=new();
+    private readonly Dictionary<Truck,int> drivers=new();
+    public string TruckLabel(Truck truck) =>
+        drivers.TryGetValue(truck,out int id) ? $"P{id}" : $"Truck {truck.NetworkId}";
+    private readonly ContextInput buttons;
+    private Vec? feet;
+    private bool placementPress,hovering, nextHeld, previousHeld, mouseHeld, radialKeyHeld;
+    private bool holdingReel,holdingPay;
+    private long afterUse, nextOffer;
+    private Intent? displayed;
+    private bool offeredCarry;
+    private Target? offeredAnchor;
+    private LocalView? view;
+    public Intent? Offered => displayed;
+    public PickerMenu Picker {get;}=new();
+    internal float? PickerDistanceM
+    {
+        get
+        {
+            if(Picker.Point is not Intent point || self is not CrewState actor || actor.Mode!=Mode.Walking) return null;
+            float metres=InteractionTarget.Distance(feet??actor.Position,point.Target.World);
+            return float.IsFinite(metres) ? metres : null;
+        }
+    }
+    public bool Scripted { get; set; }
+    public bool FirstPerson => self?.Mode==Mode.Walking && view?.FirstPerson==true;
+    public string Control(LocalButton b) => buttons.Bound(b) ? settings.Controls[b.ToString()] : "(rebind "+b+")";
+    public bool ShowCrosshair => !paused && !DisposedOrAway() && self?.Mode==Mode.Walking &&
+        !hooks.PortableUiActive && Picker.Page!=PickerPage.Radial;
+    private bool DisposedOrAway() => disposed || host==null || !self.HasValue;
+
+    public void RenderCamera()
+    {
+        if(!DisposedOrAway()) host.Bus.Emit(new RenderView());
+    }
+
+    private void ConnectContext(CrewBus bus)
+    {
+        bus.On<TruckView>(v=>drivers[v.Truck]=v.Driver);
+        bus.On<TruckLost>(e=>drivers.Remove(e.Truck));
+        bus.On<LocalPose>(p=>{if (p.Value.Player==world.Me) feet=p.Value.Position;});
+        bus.On<LocalView>(v=>
+        {
+            view=v;
+            walker?.SetView(v.Yaw,v.FirstPerson,v.Steer);
+        });
+        bus.On<CrewState>(e=>
+        {
+            if(e.Player!=world.Me || self is CrewState old && old.Mode==e.Mode &&
+               old.Current==e.Current && old.Seat==e.Seat) return;
+            ClearInteraction();
+        });
+    }
+
+    private void ClearInteraction()
+    {
+        CloseMenu();
+        EndLevers();
+        offers.Clear();
+        placementPress=false;
+        displayed=null;
+        feet=null;
+        view=null;
+        nextOffer=0;
+        afterUse=0;
+        buttons.Reset();
+        hovering=nextHeld=previousHeld=mouseHeld=radialKeyHeld=false;
+    }
+
+    private void EndLevers()
+    {
+        SetLever(ActionKind.ReelIn,ref holdingReel,false);
+        SetLever(ActionKind.PayOut,ref holdingPay,false);
+    }
+
+    private void SetLever(ActionKind action,ref bool current,bool down)
+    {
+        if(current==down) return;
+        current=down;
+        Dispatch(new Input(action,down));
+    }
+
+    private void Pulse(ActionKind action)
+    {
+        Dispatch(new Input(action,true));
+        Dispatch(new Input(action,false));
+    }
+
+    private bool CanSee(Intent candidate)
+    {
+        if(!feet.HasValue) return true;
+        var from=feet.Value with {Y=feet.Value.Y+1.45f};
+        return InteractionTarget.Clear(from,candidate,host.Bus.FindTruck(candidate.Truck));
+    }
+
+    private Intent? LookForUse(CrewState actor, bool force)
+    {
+        if(actor.Mode!=Mode.Walking) return new Intent(ActionKind.Exit,actor.Current,actor.Seat);
+        if(hooks.Awaiting || Picker.Open) return null;
+        Target? anchor=hooks.Preview is {CanClip:true} line ? line.Target : null;
+        if(force || last>=nextOffer || offeredCarry!=hooks.Carrying || offeredAnchor!=anchor)
+        {
+            offeredCarry=hooks.Carrying;
+            offeredAnchor=anchor;
+            offers.Clear();
+            nextOffer=last+65;
+            if(!hooks.Carrying) seats.CollectDoors(offers);
+            hooks.CollectUses(offers);
+        }
+        if(offers.Count==0) return null;
+        var ok=InteractionTarget.Look(out var position,out var forward);
+        return InteractionTarget.Pick(offers,position,forward,feet??actor.Position,ok,CanSee);
+    }
+
+    private void Use(CrewState actor)
+    {
+        if(last<afterUse) return;
+        var previous=displayed;
+        var current=LookForUse(actor,true);
+        displayed=current;
+        if(!current.HasValue || !previous.HasValue ||
+            !InteractionTarget.Same(previous.Value,current.Value))
+        {
+            Inform(current.HasValue ? "Target changed. Check the prompt." : "Look at a nearby door, hook or winch point.");
+            return;
+        }
+        var choice=previous.Value;
+        if(choice.Kind==ActionKind.Exit)
+        {
+            // The walking module also checks parking speed and the door surface.
+            Pulse(ActionKind.Exit);
+        }
+        else if(choice.Kind==ActionKind.Board ? !seats.UseDoor(choice) : !hooks.Use(choice))
+        {
+            Inform("That target is no longer available.");
+            displayed=null;
+            nextOffer=0;
+            return;
+        }
+        displayed=null;
+        afterUse=last+180;
+        nextOffer=0;
+    }
+
+    private void ReleaseLine()
+    {
+        if(hooks.Carrying || hooks.Awaiting) Pulse(ActionKind.CancelHook);
+        else if(cables.TryGetValue(winch.SelectedTruck,out var w) && w.Attached) Pulse(ActionKind.Detach);
+        else Inform("No hook or attached line selected.");
+    }
+
+    // The equipment UI belongs to the mod only while walking. Do not alter
+    // the driver's native Q, Space, V or gear-shift actions.
+    private void BeforeFrame(bool hasPlayer)
+    {
+        bool tools=hooks.PortableUiActive;
+        bool background=!Scripted && InputMap?.Invoke()=="No focus";
+        bool focus=hasPlayer && !paused;
+        bool walking=self?.Mode==Mode.Walking;
+        bool preview=tools && walking && hasPlayer && !background &&
+            hooks.PortablePreview?.Screen==PortableScreen.Anchor;
+        buttons.Sample(focus || preview,key);
+        placementPress=preview && buttons.Press(LocalButton.Use);
+        if(!focus || !walking)
+        {
+            if(Picker.Open || hovering) CloseMenu();
+            EndLevers();
+            hovering=false;
+        }
+        else if(buttons.Press(LocalButton.Menu))
+        {
+            if(Picker.Open) CloseMenu();
+            else
+            {
+                EndLevers();
+                router.Suspend();
+                walker.Suspend();
+                hovering=true;
+                displayed=null;
+                radialKeyHeld=key("wKey") || key("dKey") || key("aKey") || key("sKey");
+                mouseHeld=Live.Get(Live.Get(Mouse,"leftButton"),"isPressed") is true;
+                Picker.Begin();
+            }
+        }
+        if(hovering && !Picker.Open) CloseMenu();
+        walker.SetModifiers(focus && !Picker.Open && buttons.Down(LocalButton.Sprint),
+            focus && !Picker.Open && buttons.Down(LocalButton.Jump));
+        host.Bus.Emit(new ViewInput(focus && Picker.Page!=PickerPage.Radial,tools || paused && !background,
+            focus && !Picker.Open && buttons.Press(LocalButton.View)) {
+                AllowCursor=!Scripted, Picking=Picker.Page is PickerPage.Sockets or PickerPage.Points
+            });
+    }
+
+    private void CloseMenu()
+    {
+        Picker.Close(hooks);
+        if(hovering && !paused) walker?.Resume();
+        hovering=false;
+        nextOffer=0;
+        displayed=null;
+        buttons.Reset();
+    }
+
+    private static bool Edge(bool current,ref bool prior)
+    {
+        bool edge=current && !prior;
+        prior=current;
+        return edge;
+    }
+
+    private static object Mouse => Live.Get(Live.TypeOf("UnityEngine.InputSystem.Mouse") ??
+        Live.TypeOf("Il2CppUnityEngine.InputSystem.Mouse"),"current");
+
+    private static float Axis(object control,string direction) =>
+        Live.Get(Live.Call(control,"ReadValue"),direction) as float? ?? 0;
+
+    private void OpenWinch()
+    {
+        Picker.BeginSockets(hooks);
+        Picker.Refresh(hooks,last,feet??default,default,false);
+        if(hooks.Carrying && Picker.Count==1 && Picker.ConfirmSocket(hooks)) return;
+        if(Picker.Count==0)
+        {
+            Inform("No free hook in range. Park the truck first.");
+            CloseMenu();
+        }
+    }
+
+    private void MenuFrame()
+    {
+        var mouse=Mouse;
+        bool click=Edge(Live.Get(Live.Get(mouse,"leftButton"),"isPressed") is true,ref mouseHeld);
+        bool confirm=buttons.Press(LocalButton.Use) || click;
+        if(buttons.Press(LocalButton.Cancel)) {CloseMenu();return;}
+        if(Picker.Page==PickerPage.Radial)
+        {
+            bool keyHeld=key("wKey") || key("dKey") || key("aKey") || key("sKey");
+            var delta=Live.Get(mouse,"delta");
+            WheelItem? sector=key("rightArrowKey") ? WheelItem.Tools :
+                key("leftArrowKey") ? WheelItem.Back : key("downArrowKey") ? WheelItem.Release :
+                key("upArrowKey") ? WheelItem.Winch : null;
+            if(!radialKeyHeld && keyHeld)
+                sector=key("dKey") ? WheelItem.Tools : key("sKey") ? WheelItem.Release :
+                       key("aKey") ? WheelItem.Back : WheelItem.Winch;
+            radialKeyHeld=keyHeld;
+            Picker.Aim(Axis(delta,"x"),Axis(delta,"y"),sector);
+            if(!buttons.Release(LocalButton.Menu) && !confirm) return;
+            var selected=Picker.Sector;
+            if(selected==WheelItem.Winch) {OpenWinch();return;}
+            CloseMenu();
+            if(selected==WheelItem.Tools) Pulse(ActionKind.Plant);
+            if(selected==WheelItem.Release) ReleaseLine();
+            return;
+        }
+        // Confirm the precise item that was painted before this key edge.
+        // Each API checks the current actor, socket and native target again.
+        if(confirm && Picker.Index>=0)
+        {
+            if(Picker.Page==PickerPage.Sockets)
+            {
+                if(Picker.ConfirmSocket(hooks)) return;
+                Inform("The selected socket is no longer free.");
+            }
+            else if(!Picker.ConfirmPoint(hooks))
+                Inform("The point moved or is no longer reachable.");
+            CloseMenu();
+            return;
+        }
+        bool look=InteractionTarget.Look(out var from,out var direction);
+        if(!Picker.Refresh(hooks,last,look ? from : feet??default,direction,look))
+        {
+            Inform("Selection changed. Open the winch menu again.");
+            CloseMenu(); return;
+        }
+        var wheel=Axis(Live.Get(mouse,"scroll"),"y");
+        var next=Edge(key("rightArrowKey") || key("dKey") || key("tabKey"),ref nextHeld);
+        var prev=Edge(key("leftArrowKey") || key("aKey"),ref previousHeld);
+        if(next || wheel<0) Picker.Cycle(1);
+        else if(prev || wheel>0) Picker.Cycle(-1);
+    }
+
+    private void ConfirmPlacement()
+    {
+        if(!hooks.ConfirmPlacement())
+            Inform("Use the stock confirm control on a clear placement.");
+    }
+
+    private void AfterFrame(bool connected)
+    {
+        if(placementPress && connected && hooks.PortableUiActive &&
+            hooks.PortablePreview?.Screen==PortableScreen.Anchor) ConfirmPlacement();
+        placementPress=false;
+        if(!connected || paused || hooks.PortableUiActive || self is not CrewState actor)
+        {
+            displayed=null;
+            router.Suspend();
+            return;
+        }
+        if(Picker.Open)
+        {
+            MenuFrame();
+            return;
+        }
+        if(actor.Mode==Mode.Walking)
+        {
+            SetLever(ActionKind.ReelIn,ref holdingReel,buttons.Down(LocalButton.Reel));
+            SetLever(ActionKind.PayOut,ref holdingPay,buttons.Down(LocalButton.Pay));
+            if(buttons.Press(LocalButton.Cancel)) { ReleaseLine(); return; }
+        }
+        if(buttons.Press(LocalButton.Use)) Use(actor);
+        else displayed=buttons.Bound(LocalButton.Use) ? LookForUse(actor,false) : null;
+        router.Sample(true,key);
+    }
+
+    public string UsePrompt
+    {
+        get
+        {
+            if(displayed is not Intent choice || !buttons.Bound(LocalButton.Use)) return "";
+            string action=choice.Kind switch
+            {
+                ActionKind.Exit => seats.CanExit==false ? "" : "get out",
+                ActionKind.Board => choice.Seat==0 ? "drive" : $"ride with {TruckLabel(choice.Truck)}",
+                ActionKind.TakeHook => $"take {TruckLabel(choice.Truck)} hook {choice.Target.Socket}",
+                ActionKind.Clip => choice.Target.Kind==TargetKind.Tree ? "clip tree" : "clip ground anchor",
+                _ => ""
+            };
+            return action.Length==0 ? "" : $"{Control(LocalButton.Use)}   {action}";
+        }
+    }
+}
