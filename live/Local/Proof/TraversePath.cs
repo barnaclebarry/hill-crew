@@ -46,7 +46,7 @@ internal sealed class TraversePath
     private (int X,int Z) CellAt(Vec at) =>
         ((int)MathF.Round((at.X-origin.X)/Grid),(int)MathF.Round((at.Z-origin.Z)/Grid));
     private long began,improved;
-    private int cursor,tested;
+    private int cursor,tested,lastCorner;
     public bool Active { get; private set; }
     public bool Ready => cursor<route.Count;
     public float Aim { get; private set; }
@@ -88,7 +88,7 @@ internal sealed class TraversePath
         route.Clear();
         frontier.Clear();
         visited.Clear();
-        cursor=tested=0;
+        cursor=tested=lastCorner=0;
         began=now;
         Open=0;
         farthest=new Node(default,p,null,-1,0);
@@ -243,12 +243,23 @@ internal sealed class TraversePath
                 if (!Retreat(p,trail,now)) { retry=now+300; return; }
             }
         }
-        while (Ready && Range(p,route[cursor])<1.15f)
+        // A 1.15 m arrival can cut the corner on the 2.5 m grid. Approach
+        // its centre once before treating the next passage as obstructed.
+        if (spacing<Grid && !retreating && cursor>lastCorner && now-improved>650 &&
+            Range(p,route[cursor-1]) is >.55f and <1.7f)
+        {
+            lastCorner=cursor;
+            cursor--;
+            improved=now;
+            bestGap=float.PositiveInfinity;
+        }
+        while (Ready && Range(p,route[cursor])<(cursor+1==lastCorner ? .55f : 1.15f))
         {
             // A route around a ridge can run inward for over 100 m. Count
             // actual arrivals on a route that leads farther out. Keep the
             // visited cells across replans so loops cannot refresh the clock.
-            if (!retreating && Range(origin,route[^1])>firstRange+.4f) arrivals.Add(CellAt(route[cursor]));
+            if (!retreating && cursor+1!=lastCorner && Range(origin,route[^1])>firstRange+.4f)
+                arrivals.Add(CellAt(route[cursor]));
             cursor++;
             bestGap=float.PositiveInfinity;
             improved=now;

@@ -20,10 +20,39 @@ public static partial class Program
         Test(WalkCorridor("dogleg",0,350),"inward traverse around a ridge before gaining distance");
         Test(WalkCorridor("fork",0,1000),"recognize a terminal spur before passing the last junction");
         Test(WalkCorridor("retreat",0,1000),"back out of a narrow tip onto a side route and return");
+        TightCorners();
         var stationary=new TraversePath();
         var plane=new Surface();
         for(int ms=0;ms<=22000;ms+=50) stationary.Tick(plane,default,new Vec(0,0,6),0,250,ms);
         Test(stationary.Plans>1 && stationary.Arrivals==0,"replanning without walking earns no progress");
+    }
+
+    // A 90-degree turn on the last 60 m can be accepted a metre early.
+    // Hold at the inside wall, recenter, then force a replan to a second turn.
+    private static void TightCorners()
+    {
+        var path=new TraversePath();
+        var floor=new Surface { Clear=q =>
+            (MathF.Abs(q.X)<.85f && q.Z is >947 and <961) ||
+            (MathF.Abs(q.Z-957.5f)<.9f && q.X is >-.5f and <6) || (MathF.Abs(q.X-5)<.85f && q.Z>957) ||
+            (MathF.Abs(q.Z-955)<.9f && q.X is >-6 and <.5f) || (MathF.Abs(q.X+5)<.85f && q.Z>954) };
+        for(int pass=0;pass<2;pass++)
+        {
+            float z=960-2.5f*pass;
+            void Tick(int ms,float step) => path.Tick(floor,default,new Vec(0,0,z-step),0,1000,3500*pass+ms);
+            for(int t=0;t<500 && !path.Ready;t+=5) Tick(t,0);
+            Tick(600,1.5f);
+            Tick(1200,1.5f);
+            Test(MathF.Abs(path.Bearing) is >95 and <125,"initial aim cuts the corner");
+            Tick(1300,1.5f);
+            Test(MathF.Abs(path.Bearing)>179,"retry the previous corner after a stall");
+            Tick(1500,2.5f);
+            Test(MathF.Abs(path.Bearing)==90 && path.Arrivals==pass+1,"retry earns no new progress");
+            Tick(3300,2.5f);
+            Test(path.Detours==pass+1 && !path.Ready,"continued obstruction triggers replan");
+        }
+        for(int ms=6900;ms<27000;ms+=50) path.Tick(floor,default,new Vec(0,0,955),0,1000,ms);
+        Test(path.Arrivals==2,"stationary corner retries cannot refresh the 19 s watchdog");
     }
 
     private static bool WalkCorridor(string scene,float yaw,int goal)
