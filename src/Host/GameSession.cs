@@ -159,8 +159,9 @@ public sealed partial class GameSession : IDisposable
         walker.PrepareEquipment = (rig, pose) =>
         {
             bool eye = pose.Player == world.Me && FirstPerson;
-            var glove = equipment.Prepare(pose, eye, eye ? view?.Pitch ?? 0 : 0, paused);
-            rig.SetCarryDisplay(glove.CarryDisplay);
+            float pitch = eye ? view?.Pitch ?? 0 : 0;
+            var glove = equipment.Prepare(pose, eye, pitch, paused);
+            rig.SetCarryDisplay(glove.CarryDisplay,pitch);
             rig.SetEquipment(glove.Raised, new RigContact(glove.Center,glove.Rotation), glove.ThumbPad,glove.IndexPad);
         };
         walker.SetFooting = static (rig,left,right,climb) => rig.SetFooting(left,right,climb);

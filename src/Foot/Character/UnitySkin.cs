@@ -129,6 +129,10 @@ internal sealed class UnitySkin : IDisposable
     {
         var color=Unity("Color");
         atlas=Activator.CreateInstance(Unity("Texture2D"),Width,Width,EnumValue("TextureFormat","RGBA32"),false);
+        // On the null graphics device the fallback material may not hold
+        // a texture reference during scene unload. Model.Dispose owns it.
+        var lifetime=EnumValue("HideFlags","DontUnloadUnusedAsset");
+        if(lifetime!=null) Live.Set(atlas,"hideFlags",lifetime);
         Require(Live.Set(atlas,"filterMode",EnumValue("FilterMode","Point")),"point-filtered character palette");
         for(int i=0;i<palette.Length;i++)
         {

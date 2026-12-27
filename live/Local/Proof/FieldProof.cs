@@ -132,6 +132,7 @@ internal sealed class FieldProof : IDisposable
         public object hook { get; set; }
         public object offer { get; set; }
         public object motion { get; set; }
+        public object traversal { get; set; }
         public object picker { get; set; }
         public object rings { get; set; }
         public object view { get; set; }
@@ -405,7 +406,10 @@ internal sealed class FieldProof : IDisposable
                     z = shown.Target.World.Z, prompt = active.UsePrompt
                 };
             if (state.Mode == Mode.Walking)
+            {
                 s.motion = MotionTrial.Sample(player, active);
+                s.traversal = TraverseTrial.Sample(player, active);
+            }
         }
         s.trucks = (Live.Get(active, "game") as GameWorld)?.Count ?? 0;
         s.actors = (Live.Get(walkers, "actors") as System.Collections.IDictionary)?.Count ?? 0;

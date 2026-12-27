@@ -12,8 +12,15 @@ namespace HillCrew.Hooks;
 internal sealed class HookRenderer
 {
     private readonly ICrew? bus;
+    private readonly Equipment? equipment;
     internal HookRenderer() { }
-    internal HookRenderer(ICrew bus) => this.bus = bus;
+    internal HookRenderer(ICrew bus)
+    {
+        this.bus = bus;
+        // Resolve while the bus is alive. Late teardown can retire a rope
+        // after its host has already discarded the service registry.
+        equipment = (bus as IServiceProvider)?.GetService(typeof(Equipment)) as Equipment;
+    }
 
     private sealed record Stroke(object Owner, object Renderer);
     private sealed class Rope
@@ -40,7 +47,7 @@ internal sealed class HookRenderer
     private void Init()
     {
         if (Live.Alive(material)) return;
-        if ((bus as IServiceProvider)?.GetService(typeof(Equipment)) != null && GearAssets.Supported)
+        if (equipment != null && GearAssets.Supported)
         {
             try
             {
@@ -128,7 +135,6 @@ internal sealed class HookRenderer
     {
         if (!ropes.TryGetValue(hint.Hand.Player, out var rope)) ropes[hint.Hand.Player] = rope = new Rope();
         Span<Vec> path = stackalloc Vec[CableDrape.Count];
-        var equipment = (bus as IServiceProvider)?.GetService(typeof(Equipment)) as Equipment;
         if (equipment != null)
         {
             var eye = hint.Hand.World;
@@ -157,8 +163,7 @@ internal sealed class HookRenderer
 
     internal void Hide(int player)
     {
-        if ((bus as IServiceProvider)?.GetService(typeof(Equipment)) is Equipment equipment)
-            equipment.ReleaseHook(player);
+        equipment?.ReleaseHook(player);
         if (!ropes.Remove(player, out var rope)) return;
         Remove(ref rope.Line);
     }

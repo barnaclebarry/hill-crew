@@ -15,9 +15,9 @@ public sealed class RiggingEngine : IEngineCase
 {
     private static readonly (string Id, string Detail)[] checks =
     {
-        ("engine-rig-pickup", "Nearest socket selected and yellow 13-point pickup ring verified"),
-        ("engine-rig-carry", "Green cable vertices, sag, tree marker and shared material verified"),
-        ("engine-rig-retarget", "Hand moved and portable preview reused both renderers at new positions"),
+        ("engine-rig-pickup", "Nearest socket selected and three 64px UI ring textures uploaded"),
+        ("engine-rig-carry", "One carried cable, sag, world vertices and shared material verified"),
+        ("engine-rig-retarget", "Moving hand and portable preview reused the same cable renderer"),
         ("engine-rig-blocked", "Obstruction removed target and kept orange hand line beside second rope"),
         ("engine-rig-hide", "First rope destroyed independently while second remained active"),
         ("engine-rig-cleanup", "All owned Unity objects, renderers and material destroyed after clear")
@@ -28,7 +28,7 @@ public sealed class RiggingEngine : IEngineCase
     private CrewBus? bus;
     private IHookPort port = null!;
     private object renderer = null!, hand = null!, material = null!;
-    private object hint = null!, rope = null!, marker = null!, other = null!;
+    private object rope = null!, other = null!;
     private HookSocket socket;
     private int stage, nextFrame;
     private bool warned, cleared, disposed;
@@ -96,16 +96,6 @@ public sealed class RiggingEngine : IEngineCase
         }
     }
 
-    private static void Ring(object line, Vec center)
-    {
-        for (int i = 0; i <= 12; ++i)
-        {
-            float t = i * MathF.PI / 6;
-            Require(At(Live.Call(line, "GetPosition", i),
-                new Vec(center.X + .13f * MathF.Cos(t), center.Y + .045f, center.Z + .13f * MathF.Sin(t))));
-        }
-    }
-
     private static void Path(object line, HookLine preview)
     {
         Span<Vec> vertices = stackalloc Vec[13];
@@ -129,12 +119,23 @@ public sealed class RiggingEngine : IEngineCase
         var b = a with { Index = 2, World = new Vec(3,3,4) };
         Require(HookPoints.Pickup(new Hand(1, close), new[] { b,a }, out socket) == HookProblem.None && socket == a);
         Require(Live.Invoke(port, "Hint", out _, socket.World));
-        material = Live.Get(renderer, "material");
-        Require(Exists(material) && Exists(Live.Get(material, "shader")));
-        tracked.Add(material);
-        hint = Inspect(Live.Get(renderer, "pickup"), .026f);
-        Color(hint, 1,.78f,.22f);
-        Ring(hint, start);
+        // The game HUD paints circles. There is no disposable world-space
+        // pickup rope. Exercise the actual Unity upload outside an OnGUI call.
+        Require(Ropes.Count == 0);
+        using var drawer = (IDisposable)Activator.CreateInstance(Live.TypeOf("HillCrew.Host.WinchRings"),true)!;
+        var style = Live.TypeOf("HillCrew.Host.RingStyle");
+        foreach (var state in new[] { "Guide","Ready","Aimed" })
+        {
+            var icon = Live.Call(drawer,"Create",Enum.Parse(style,state));
+            Require(Exists(icon));
+            tracked.Add(icon);
+            try
+            {
+                Require(Live.Get(icon,"width") is 64 && Live.Get(icon,"height") is 64 &&
+                    Live.Get(icon,"isReadable") is false);
+            }
+            finally { Live.Call(Live.TypeOf("UnityEngine.Object"),"Destroy",icon); }
+        }
     }
 
     private void Draw(bool portable)
@@ -145,16 +146,18 @@ public sealed class RiggingEngine : IEngineCase
         var preview = HookPoints.Preview(new Hand(1,end), socket, new[] { target });
         Require(preview.CanClip && preview.Target == target.At(socket.Index));
         port.Show(preview);
-        Require(Ropes.Count == 1);
+        Require(Ropes.Count == 1 && Stroke(1,"Marker") == null);
+        if (!portable)
+        {
+            material = Live.Get(renderer, "material");
+            Require(Exists(material) && Exists(Live.Get(material,"shader")));
+            tracked.Add(material);
+        }
         var line = Inspect(Stroke(1,"Line"), .022f);
-        var ring = Inspect(Stroke(1,"Marker"), .026f);
-        if (portable) Require(Live.Same(rope,line) && Live.Same(marker,ring) && Destroyed(hint));
+        if (portable) Require(Live.Same(rope,line));
         rope = line;
-        marker = ring;
         Color(line, .25f,1,.51f);
-        Color(ring, .25f,1,.51f);
         Path(line, preview);
-        Ring(ring, target.World);
     }
 
     private void Obstruct()
@@ -191,7 +194,7 @@ public sealed class RiggingEngine : IEngineCase
                 case 2: Draw(true); break;
                 case 3: Obstruct(); port.Hide(1); break;
                 case 4:
-                    Require(Destroyed(marker) && Destroyed(rope) && Ropes.Count == 1 &&
+                    Require(Destroyed(rope) && Ropes.Count == 1 &&
                         Exists(other) && Live.Same(other,Live.Get(Stroke(2,"Line"),"Renderer")));
                     Clear();
                     break;

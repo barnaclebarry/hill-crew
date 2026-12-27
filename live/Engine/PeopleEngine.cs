@@ -216,9 +216,10 @@ public sealed class PeopleEngine : IEngineCase
         if (player != Actor || (sitting ? seatedRoot == null : walkRoot == null)) KeepRoot(root);
         var parts = (object[])Live.Get(model,"Bones");
         var skins = (object[])Live.Get(model,"Skins");
-        fault = "Missing 55-bone character, material or four skinned layers";
-        Check(Live.Get(root,"activeInHierarchy") is true && parts.Length == 55 &&
-            skins.Length == 4 && Live.Alive(Live.Get(model,"Atlas")));
+        fault = $"Missing active player {player}, bones {parts?.Length}, layers {skins?.Length}";
+        Check(Live.Get(root,"activeInHierarchy") is true && parts.Length == 55 && skins.Length == 4);
+        fault = $"Missing palette for player {player}";
+        Check(Live.Alive(Live.Get(model,"Atlas")));
         int total = 0;
         for (int i = 0; i < skins.Length; ++i)
         {
