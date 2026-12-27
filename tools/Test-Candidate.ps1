@@ -152,6 +152,48 @@ try {
         $result | Add-Member -NotePropertyName field -NotePropertyValue 'PASS'
         $result | Add-Member -NotePropertyName fieldSeconds -NotePropertyValue $fieldReport.seconds
     }
+    # Run the most terrain-sensitive trial as soon as the clean cabin, CI
+    # and lab have passed. An approach failure should surface in minutes.
+    if ($RunRecovery) {
+        $measures=[ordered]@{}
+        $routes=@('Climb','TowE','TowQ','Traverse')
+        if ($DistanceM -ne 65) { $routes+='Cutoff' }
+        foreach ($route in $routes) {
+            foreach ($driver in 'Host','Guest') {
+                if (($route -eq 'Climb' -and $driver -ne 'Host') -or
+                    ($route -eq 'Cutoff' -and $driver -ne 'Guest')) { continue }
+                $motor=$route -eq 'Cutoff' -or ($route -eq 'Traverse' -and $driver -eq 'Guest' -and $DistanceM -eq 65)
+                $targetM=if ($route -in 'Cutoff','Climb') { 65 } else { $DistanceM }
+                $name="$route-$driver"
+                $phase="$name changed checkout or failed the signed-in check"
+                $log=Join-Path $dir "$name.log"
+                if ((Get-CandidateRevision) -cne $revision) { throw $phase }
+                $argsForRun=if ($route -in 'Traverse','Climb','Cutoff') {
+                    @{Traverse=$true; DistanceM=$targetM; MotorRange=$motor
+                          Climb=$route -eq 'Climb'; HookClimb=$route -eq 'Climb'}
+                }
+                    else { @{Tow=$true; Hand=$route -eq 'TowE'} }
+                $phase="Cannot restore matched evidence for $name"
+                if (!(Restore-CrewRoute $continuation $name $dir)) {
+                    $phase="$name failed on the signed-in pair"
+                    try { & "$root/live/Local/Start.ps1" -Driver $driver @argsForRun *> $log }
+                    catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                }
+                $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
+                if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
+                $phase="$name incomplete recovery evidence"
+                $field=$rows[0] | ConvertFrom-Json
+                $measures[$name]=if ($route -eq 'Climb') {
+                    Get-CrewClimbProof $field $revision $hash $driver $targetM
+                } elseif ($route -in 'Traverse','Cutoff') {
+                    Get-CrewTraversalProof $field $revision $hash $driver $targetM -MotorRange:$motor
+                } else { Get-CrewTowProof $field $revision $hash $driver ($route -eq 'TowE') }
+                Save-CrewRoute $continuation $name $dir
+            }
+        }
+        $result | Add-Member -NotePropertyName recovery -NotePropertyValue $measures
+        $result.stockCable='PASS'
+    }
     if ($RunControls) {
         $outcomes=[ordered]@{}
         foreach ($trial in 'Full','Picker') {
@@ -227,46 +269,6 @@ try {
             throw 'Missing a physical E clip to a native stump.'
         }
         $result | Add-Member -NotePropertyName rescues -NotePropertyValue $matrix
-        $result.stockCable='PASS'
-    }
-    if ($RunRecovery) {
-        $measures=[ordered]@{}
-        $routes=@('TowQ','TowE','Traverse','Climb')
-        if ($DistanceM -ne 65) { $routes+='Cutoff' }
-        foreach ($route in $routes) {
-            foreach ($driver in 'Host','Guest') {
-                if (($route -eq 'Climb' -and $driver -ne 'Host') -or
-                    ($route -eq 'Cutoff' -and $driver -ne 'Guest')) { continue }
-                $motor=$route -eq 'Cutoff' -or ($route -eq 'Traverse' -and $driver -eq 'Guest' -and $DistanceM -eq 65)
-                $targetM=if ($route -in 'Cutoff','Climb') { 65 } else { $DistanceM }
-                $name="$route-$driver"
-                $phase="$name changed checkout or failed the signed-in check"
-                $log=Join-Path $dir "$name.log"
-                if ((Get-CandidateRevision) -cne $revision) { throw $phase }
-                $argsForRun=if ($route -in 'Traverse','Climb','Cutoff') {
-                    @{Traverse=$true; DistanceM=$targetM; MotorRange=$motor
-                          Climb=$route -eq 'Climb'; HookClimb=$route -eq 'Climb'}
-                }
-                    else { @{Tow=$true; Hand=$route -eq 'TowE'} }
-                $phase="Cannot restore matched evidence for $name"
-                if (!(Restore-CrewRoute $continuation $name $dir)) {
-                    $phase="$name failed on the signed-in pair"
-                    try { & "$root/live/Local/Start.ps1" -Driver $driver @argsForRun *> $log }
-                    catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
-                }
-                $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
-                if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
-                $phase="$name incomplete recovery evidence"
-                $field=$rows[0] | ConvertFrom-Json
-                $measures[$name]=if ($route -eq 'Climb') {
-                    Get-CrewClimbProof $field $revision $hash $driver $targetM
-                } elseif ($route -in 'Traverse','Cutoff') {
-                    Get-CrewTraversalProof $field $revision $hash $driver $targetM -MotorRange:$motor
-                } else { Get-CrewTowProof $field $revision $hash $driver ($route -eq 'TowE') }
-                Save-CrewRoute $continuation $name $dir
-            }
-        }
-        $result | Add-Member -NotePropertyName recovery -NotePropertyValue $measures
         $result.stockCable='PASS'
     }
     if ($ResumeFrom) {
