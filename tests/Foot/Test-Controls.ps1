@@ -392,6 +392,104 @@ function Test-ControlRefusals {
     }
 }
 
+# Build 27598189, Controls Full with Host driving, 27 Dec 2026. The movement
+# checkpoint passed before a later seated camera check stopped the route.
+# Keep only the input window, decimated to preserve edges, apex and landing.
+# Columns are guest input, wall ms, Unity ms, forward mm, height mm, then
+# host wall ms and observed forward/height mm. Wall times share the guest's origin.
+# Positions are relative to each actor's first sample. The approach ends
+# 243 mm below the start. Measure the jump from that floor on each side.
+function Test-CabinMotionWindow {
+    $window=@(
+        @('rest',   545, 542,     0,     0, 539,   0,   0),
+        @('walk',   596, 592, 107.5,   7.6, 589,   0,   0),
+        @('walk',   794, 792, 537.5,  37.8, 773, 168,   7),
+        @('walk',   828, 826, 609.2,  40.7, 823, 251,   4),
+        @('walk',   925, 926, 824.2,  47.8, 923, 466,   3),
+        @('rest',   977, 976, 897.4,  50.2, 973, 549,  17),
+        @('rest',  1177,1177, 897.4,  50.2,1173, 897,  45),
+        @('shift', 1377,1377, 897.4,  50.2,1373, 897,  50),
+        @('shift', 1479,1477, 897.4,  50.2,1473, 897,  50),
+        @('sprint',1527,1527,1167.4,  59.1,1523, 897,  50),
+        @('sprint',1565,1560,1347.4,  65.0,1574, 897,  50),
+        @('sprint',1760,1760,2428.0, -68.0,1758,1539,  30),
+        @('sprint',1796,1794,2608.0,-103.5,1808,1823,   8),
+        @('sprint',1954,1944,3418.1,-243.1,1959,2522,-124),
+        @('shift', 2017,2015,3418.1,-243.1,2008,2822,-158),
+        @('rest',  2068,2065,3418.1,-243.1,2058,3181,-217),
+        @('rest',  2248,2248,3418.1,-243.1,2259,3418,-255),
+        @('rest',  2455,2448,3418.1,-243.1,2459,3418,-243),
+        @('rest',  2551,2548,3418.1,-243.1,2559,3418,-243),
+        @('jump',  2598,2598,3418.1, -66.5,2608,3418,-243),
+        @('jump',  2699,2699,3418.1, 343.9,2708,3418,-125),
+        @('jump',  2802,2799,3418.1, 573.8,2810,3418, 143),
+        @('jump',  2899,2899,3418.1, 623.5,2910,3418, 473),
+        @('jump',  2999,2999,3418.1, 493.1,3010,3418, 594),
+        @('jump',  3051,3049,3418.1, 360.4,3060,3418, 614),
+        @('jump',  3149,3149,3418.1, -41.6,3143,3418, 512),
+        @('jump',  3202,3199,3418.1,-243.1,3193,3418, 373),
+        @('jump',  3304,3303,3418.1,-243.1,3294,3418,  39),
+        @('jump',  3439,3437,3418.1,-243.1,3427,3418,-243),
+        @('jump',  3636,3637,3418.1,-243.1,3610,3418,-243),
+        @('jump',  3819,3820,3418.1,-243.1,3812,3418,-243),
+        @('jump',  3920,3920,3418.1,-243.1,3912,3418,-243),
+        @('rest',  3971,3971,3418.1,-243.1,3962,3418,-243),
+        @('rest',  4155,4154,3418.1,-243.1,4146,3418,-243)
+    )
+    # Hardware identities, poses and the role reversal are synthetic.
+    foreach ($driver in 'Host','Guest') {
+        Initialize-ControlFixture $driver
+        $sim.mode='Walking'
+        $walker=$sim.walker
+        $start=Get-FieldPair $fixture
+        $local=@(); $remote=@()
+        foreach ($sample in $window) {
+            $key,$ms,$scaled,$z,$y,$peerMs,$peerZ,$peerY=$sample
+            $a=New-ControlFrame $walker
+            $b=New-ControlFrame $driver
+            $a.atMs+=$ms; $b.atMs+=$peerMs
+            $a.tick+=[int]($ms/20); $b.tick+=[int]($peerMs/20)
+            $m=$a.motion
+            $m.time=$scaled/1000; $m.frame=[int](60*$m.time)
+            $m.bodyYaw=$m.viewYaw=$m.cameraYaw=$m.handError=$m.poseError=0
+            $m.speed=if ($key -eq 'walk') { 2.15 } elseif ($key -eq 'sprint') { 5.4 } else { 0 }
+            $m.input=@{x=0; z=[int]($m.speed -gt 0); sprint=$key -in 'shift','sprint'; jump=$key -eq 'jump'}
+            $m.z+=$z/1000; $m.y+=$y/1000
+            $m.airborne=$ms -ge 2598 -and $ms -lt 3202
+            $m.grounded=!$m.airborne
+            $hip=Get-FieldPerson $a $a.me
+            $hip.z=$m.z; $hip.y=$m.y+.925
+            $hip=Get-FieldPerson $b $a.me
+            $hip.z+=$peerZ/1000; $hip.y+=$peerY/1000
+            $local+=$a; $remote+=$b
+        }
+        $motion=Measure-CrewMotionTrial -Rows $local
+        $peer=Measure-PeerMotion $start $walker $local $remote
+        Assert-Controls ($motion.walkM -eq .717 -and $motion.sprintM -eq 2.251 -and
+            $motion.flightMs -eq 601 -and $motion.heldMs -eq 1373 -and $motion.jumpHeightM -eq .867 -and
+            $peer.travelM -eq 3.418 -and $peer.riseM -eq .857) "$driver cabin motion window"
+
+        # Preserve the entire approach and the held key, removing one arc at a time.
+        $who=$start[$walker].me
+        $ground=(Get-FieldPerson $remote[-1] $who).y
+        foreach ($row in $remote) {
+            if ($row.atMs -ge $start[$driver].atMs+2598) { (Get-FieldPerson $row $who).y=$ground }
+        }
+        $reason=$null
+        try { $null=Measure-PeerMotion $start $walker $local $remote } catch { $reason=$_.Exception.Message }
+        Assert-Controls ($reason -like 'The other player did not replicate*') "$driver rejects a grounded peer"
+        foreach ($row in $local) {
+            if ($row.motion.airborne) {
+                $row.motion.y=$local[-1].motion.y
+                (Get-FieldPerson $row $who).y=$row.motion.y+.925
+            }
+        }
+        $reason=$null
+        try { $null=Measure-CrewMotionTrial -Rows $local } catch { $reason=$_.Exception.Message }
+        Assert-Controls ($reason -like 'Missing complete jump*') "$driver rejects airborne flags without lift"
+    }
+}
+
 function Test-PeerRefusals {
     Initialize-ControlFixture Host
     $sim.mode='Walking'
@@ -455,6 +553,7 @@ try {
     Test-ControlRefusals
     Test-PeerRefusals
     Test-ControlCadence
+    Test-CabinMotionWindow
     "PASS $count synthetic supervised Controls checks."
 } finally {
     $path=Get-Item -LiteralPath $root
