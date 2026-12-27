@@ -13,12 +13,16 @@ The default traversal combines one 65 m walk with the remote cutoff test.
 Other distances get a separate 65 m cutoff trip. A single additional session
 compares an ascent with a driven truck on the same bank, then requires
 a second ascent carrying the stalled truck's hook and a release at the crest.
+-ResumeFrom accepts a previous 32-digit candidate ID. It repeats CI, Duo
+and the cabin, then verifies any saved passes against the current build,
+options and raw logs. Without this switch every route starts fresh.
 .EXAMPLE
 ./tools/Test-Candidate.ps1 -RunLab -Json
 #>
 [CmdletBinding()]
 param([switch]$RunLab,[switch]$SinglePlayer,[switch]$RunField,[switch]$RunRescue,[switch]$RunControls,
-      [switch]$RunRecovery,[ValidateSet(50,65,250,1000)][int]$DistanceM=65,[switch]$Json)
+      [switch]$RunRecovery,[ValidateSet(50,65,250,1000)][int]$DistanceM=65,
+      [ValidatePattern('\A[a-f0-9]{32}\z')][string]$ResumeFrom,[switch]$Json)
 if ($RunRescue -or $RunControls -or $RunRecovery) { $RunField = $true }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -26,6 +30,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Parallel/Candidate.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Controls.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Recovery.ps1')
+. (Join-Path $PSScriptRoot 'Parallel/Continuation.ps1')
 . (Join-Path $root 'live/Lab/Support.ps1')
 
 function Get-CandidateRevision {
@@ -73,6 +78,10 @@ try {
     $image = docker --host $endpoint image inspect hillcrew-lab:wine10-v1 --format '{{.Id}}' 2>$null
     if ($LASTEXITCODE -or $image -cnotmatch '\Asha256:[a-f0-9]{64}\z') { throw $phase }
 
+    $phase='Resume requires a local candidate ID and at least one route group'
+    if ($ResumeFrom -and !($RunControls -or $RunRecovery -or $RunRescue)) { throw $phase }
+    $scope="$revision|$image|$key|$RunControls|$RunRecovery|$RunRescue|$DistanceM"
+    $continuation=New-CrewContinuation $root $ResumeFrom $scope
     $logs = 'artifacts/candidates/' + [guid]::NewGuid().ToString('N')
     $dir = Join-Path $root $logs
     $started = [DateTime]::UtcNow
@@ -138,6 +147,7 @@ try {
     if ($RunField) {
         $phase='Signed-in field evidence or plugin mismatch'
         Assert-CrewFieldResult $fieldReport $revision $hash
+        $continuation.key+="|$hash"
         $result.signedIn='PASS'
         $result | Add-Member -NotePropertyName field -NotePropertyValue 'PASS'
         $result | Add-Member -NotePropertyName fieldSeconds -NotePropertyValue $fieldReport.seconds
@@ -152,8 +162,12 @@ try {
                 $own=$trial -ceq 'Picker'
                 $log=Join-Path $dir "$name.log"
                 $standing=$RunRecovery -and !$own -and $driver -eq 'Host'
-                try { & "$root/live/Local/Start.ps1" -Controls -Driver $driver -Trial $trial -Own:$own -Portable:$own -Standing:$standing *> $log }
-                catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                $phase="Cannot restore matched evidence for $name"
+                if (!(Restore-CrewRoute $continuation $name $dir)) {
+                    $phase="$name failed on the signed-in pair"
+                    try { & "$root/live/Local/Start.ps1" -Controls -Driver $driver -Trial $trial -Own:$own -Portable:$own -Standing:$standing *> $log }
+                    catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                }
                 $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
                 if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
                 $phase="$name incomplete control, camera, motion or winch evidence"
@@ -161,6 +175,7 @@ try {
                 $outcomes[$name]=Get-CrewControlProof $field $revision $hash $driver $trial
                 if ($standing -and $field.controls.winch.point -cne 'Standing') { throw 'No independent standing tree.' }
                 $outcomes[$name].point=$field.controls.winch.point
+                Save-CrewRoute $continuation $name $dir
             }
         }
         $result | Add-Member -NotePropertyName controls -NotePropertyValue $outcomes
@@ -178,8 +193,12 @@ try {
                 $log = Join-Path $dir "$name.log"
                 $directUse=$RunControls -and $until -ceq 'Drive'
                 $upright=$directUse -and $RunRecovery -and $driver -eq 'Host'
-                try { & "$root/live/Local/Start.ps1" -Rescue -Driver $driver -Until $until -DirectUse:$directUse -Standing:$upright *> $log }
-                catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                $phase="Cannot restore matched evidence for $name"
+                if (!(Restore-CrewRoute $continuation $name $dir)) {
+                    $phase="$name failed on the signed-in pair"
+                    try { & "$root/live/Local/Start.ps1" -Rescue -Driver $driver -Until $until -DirectUse:$directUse -Standing:$upright *> $log }
+                    catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                }
                 $lines = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
                 if ($lines.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
                 $phase = "$name missing or inconsistent recovery evidence"
@@ -200,6 +219,7 @@ try {
                     if ($upright -ne ($e.clip.point -ceq 'Standing')) { throw 'The operator clipped a different terrain target.' }
                     $matrix[$name].maxAimErrorDeg=[math]::Round([math]::Max([double]$e.pickup.aimError,[double]$e.clip.aimError),3)
                 }
+                Save-CrewRoute $continuation $name $dir
             }
         }
         if ($RunControls -and $RunRecovery -and
@@ -228,8 +248,12 @@ try {
                           Climb=$route -eq 'Climb'; HookClimb=$route -eq 'Climb'}
                 }
                     else { @{Tow=$true; Hand=$route -eq 'TowE'} }
-                try { & "$root/live/Local/Start.ps1" -Driver $driver @argsForRun *> $log }
-                catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                $phase="Cannot restore matched evidence for $name"
+                if (!(Restore-CrewRoute $continuation $name $dir)) {
+                    $phase="$name failed on the signed-in pair"
+                    try { & "$root/live/Local/Start.ps1" -Driver $driver @argsForRun *> $log }
+                    catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                }
                 $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
                 if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
                 $phase="$name incomplete recovery evidence"
@@ -239,10 +263,16 @@ try {
                 } elseif ($route -in 'Traverse','Cutoff') {
                     Get-CrewTraversalProof $field $revision $hash $driver $targetM -MotorRange:$motor
                 } else { Get-CrewTowProof $field $revision $hash $driver ($route -eq 'TowE') }
+                Save-CrewRoute $continuation $name $dir
             }
         }
         $result | Add-Member -NotePropertyName recovery -NotePropertyValue $measures
         $result.stockCable='PASS'
+    }
+    if ($ResumeFrom) {
+        $result | Add-Member -NotePropertyName continuedFrom -NotePropertyValue $ResumeFrom
+        $result | Add-Member -NotePropertyName revalidated -NotePropertyValue $continuation.restored.ToArray()
+        if (!$Json) { "Revalidated $($continuation.restored.Count) previous route(s) from $ResumeFrom" }
     }
     $elapsed = [math]::Round($timer.Elapsed.TotalSeconds,1)
     $result | Add-Member -NotePropertyName elapsedSeconds -NotePropertyValue $elapsed
