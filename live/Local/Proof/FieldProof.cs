@@ -408,11 +408,11 @@ internal sealed class FieldProof : IDisposable
                     x = shown.Target.World.X, y = shown.Target.World.Y,
                     z = shown.Target.World.Z, prompt = active.UsePrompt
                 };
+            s.traversal = TraverseTrial.Sample(player, active);
             if (state.Mode == Mode.Walking)
             {
                 s.motion = MotionTrial.Sample(player, active);
                 s.hands = HandsTrial.Sample(active, state.Player);
-                s.traversal = TraverseTrial.Sample(player, active);
             }
         }
         s.trucks = (Live.Get(active, "game") as GameWorld)?.Count ?? 0;
