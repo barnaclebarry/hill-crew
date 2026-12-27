@@ -1,33 +1,104 @@
 # Hill Crew 0.4.0 alpha verification
 
-The Windows x64 target is *over the hill* Steam build `27598189`, MelonLoader 0.7.3, the Windows build 2 of JoofOTHFramework 1.2.0 and protocol 6. Both players must update. See the [controls](../QUICKSTART.md), [test recipes](PLAYTEST.md) and [one-PC setup](../live/Local/README.md). Use the player DLL SHA-256 in `BUILD.json` to identify the binary. The packaging workflow reports its own offline verification separately from fresh Unity and signed-in runs.
+The Windows x64 target is *over the hill* Steam build `27598189`, MelonLoader 0.7.3, JoofOTHFramework 1.2.0 for Windows (build 2) and protocol 6. Both players need to update. See the [controls](../QUICKSTART.md), [test recipes](PLAYTEST.md) and [one-PC setup](../live/Local/README.md).
 
-## Stock observation before integration
+## How to match a build
 
-The signed-in solo survey at `4a7b511e4c9540cf39c8b3477ae0419ae9ae6123` ran for 82 seconds on Emerald Lake with Hill Crew gameplay disabled. The probe reported DLL `10a9142f6052ca5a4171e285feddcd8a97253cc2fcc6a2a880b7149246dc8b9d`. The native starter truck changed from Orbit to Hood and back. Its hood anchor sat 1.45 m up and 0.75 m forward, with 60° yaw, 30° up and 15° down. The recorded inputs mapped V to reset, F to feedback, Q to radial navigation, Space to the parking brake and Left Shift to upshift. The portable placement completed through stock Tools. Saves and mods were unchanged, cloud cache changes were zero and the display settings were restored. This is a reference for the original game.
+The player DLL that passed the live tests has SHA-256 `c03d430457146c67571ef6d260f6ed147003e3c6a55dfb97d8da081369db4ff2`. Compare that value to `pluginSHA256` in the release's `BUILD.json`. GitHub builds from a clean checkout without a Steam profile, so its own `liveGame` field says `UNRUN`. The signed-in observations below come from this development PC. The public ZIP also includes documentation and commit metadata, which change its archive checksum.
 
-## Isolated Unity course
+## Original controls and placement
 
-On 2026-12-27 UTC the combined checkout `52fbc69532b0fa1fdfa07703b7a2c129e3b485c0` passed in 137.8 seconds with DLL `df2ed7930762cd833ba31d9def6e1fe5f2b6935bf9d3515d006faddc5ce5db82`. The run included 4,401 managed assertions, 6 bootstrap observations, 68 Engine observations and 120 Duo observations. The isolated course ran 980 steps across two actual Unity processes, exchanging 477 packets with 100 deliberate drops.
+With Hill Crew gameplay disabled, an 82-second solo survey at `4a7b511e4c9540cf39c8b3477ae0419ae9ae6123` recorded the starter truck switching from Orbit to Hood and back. The stock hood anchor was 1.45 m up and 0.75 m forward. It allowed 60° yaw, 30° up and 15° down. The game mapped V to reset, F to feedback, Q to radial navigation, Space to the parking brake and Left Shift to upshift. B toggles the view and T pays out the winch on foot, leaving V and F available to the game.
 
-| Course fixture | Measured in each player |
+A second 81-second solo survey on `72c7d9ce683c1f6c280b508c37b3531342f91c18` observed both stock Q actions. The driving map stayed enabled underneath `RadialMenuNavigation`, then `UIWithCameraZoomOrbitAndMouse`. The [Runtime fixture](../tests/Runtime/CrewControls.cs) replays that exact order while E and B are held and requires fresh presses after the menu closes. The truck moved 0.236 m toward a tree under native tension. Cancelling a placement cost nothing. Confirming a valid point spent one charge and created one object. A second placement was unavailable.
+
+A [stock refusal and an on-foot replay](../live/Local/Proof/README.md) on the same revision ran for 63 and 84 seconds. At two obstructed locations, the game's `HasObstacleClearance` check failed for 11 and 12 preview frames. In each run the stock Submit action rechecked that run's cursor hit, left the preview open for cancellation, spent no charge and created no object. This comparison used the native Submit binding. The valid Q placement tests below used E. The only player change after the refusal runs was the help text for seated winching and dropping a loose hook.
+
+## Fast checks and isolated Unity tests
+
+The release candidate ran 4,552 offline assertions, 24 extended linked trips and 23 fixture scripts. The Windows installer suite passed 113 checks, including a saved 0.3.0 configuration and preservation of other mods. The same revision's [development release](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/dev-0.4.0-36.1) matched all six staged files and passed the installer suite after anonymous download.
+
+The two-player Unity course took 107.41 seconds. It logged 6 bootstrap observations, 68 engine observations and 120 paired observations over 980 steps. The simulated link sent 329 packets with 67 deliberate drops. An additional software-rendered pass on a virtual display completed all 3 startup and 34 engine observations in 178.51 seconds, including 120.033 seconds to the last engine observation.
+
+| Fixture | Observed in both isolated players |
 |---|---|
-| Movement | 2.16 m sprint in 400 ms, one 0.870 m held jump and 0.326 m under the low beam. Both landed. |
-| Eye view | Local head and jacket hidden, glove and remote rig enabled, full body restored in follow. |
-| Camera obstruction | The wall shortened the arm to 0.745 m. It reached 1.653 m on the first clear step and 4.250 m after 30 steps. |
-| Independent occupied views | 77 steps on a 13° pitch, 8° bank and 7° turn. Side samples at opposite 1.378 m offsets. Reported drift 0 mm. Barrier limited travel to 0.795 m. |
+| Movement | 2.16 m of backward sprint in 400 ms, one 0.870 m jump while held and a 0.326 m jump under a low beam. Both landed. |
+| Eye view | The local head and jacket were hidden. The glove and remote player stayed visible. The local body returned in follow view. |
+| Camera obstruction | A wall shortened the camera arm to 0.745 m. It reached 1.653 m on the first clear step and 4.250 m after 30 steps. |
+| Independent occupied views | The 77-step course included a 13° pitch, 8° bank and 7° turn. Opposite views reached 1.378 m sideways, with 0 mm of measured drift. A barrier limited travel to 0.795 m. |
 
-This course uses synthetic geometry, simulated network conditions and Unity's own input, camera and physics components. It has no Steam profile, cabin terrain or stock cable under real vehicle load. The earlier 0.2.2 recording remains historical. The current Engine gate requires 34 observations per player.
+The course uses synthetic geometry in Unity with simulated network conditions. Terrain, inventory, the live stock winch and real truck loads are checked separately below. The older 0.2.2 recording remains a historical fixture.
 
-## Signed-in 0.4.0 status
+## Two windows on Emerald Lake
 
-The new gameplay route still needs a signed-in pass. The five-session results below belong to 0.3.0. A release check uses a backed-up disposable slot, one combined cabin run, four Controls sessions and four loaded recoveries. The foreground switch and two focused-walker checks are separate. Repeat the command from a clean, reviewed candidate on the prepared desktop.
+On 2026-12-27 UTC the [combined candidate](../tools/Test-Candidate.ps1) passed on `2b5a5bce086a430d5f4f2cd7e81c5bf1452df550` in 1166 seconds. CI, the isolated Unity course and the first cabin run ran in parallel. The nine signed-in sessions shared one Steam account, so each pair closed before the next launched. Each used two instances of the actual game, stock starter trucks, a disposable slot backed up before launch and Fusion Host and Client over local loopback.
+
+The cabin run took 103 seconds, including a 17-second exercise. Both players measured a 1.50 m walk, a 5.61 m ride and 3.20 m of independent guest driving. The largest measured disagreement was 0.001 m. Boarding required no driver prompt. Holding W as a passenger for 1.55 seconds did not move either truck. This trial did not separately test passenger steering. The walking operator could pick up and drop a hook, then return home.
+
+### Movement and sightlines
+
+| Walking player | Walk / sprint | Travel on both peers | Jump height on actor / peer | Time airborne |
+|---|---:|---:|---:|---:|
+| Guest | 2.15 / 5.40 m/s | 3.381 m | 0.871 / 0.850 m | 622 ms |
+| Host | 2.15 / 5.40 m/s | 3.418 m | 0.870 / 0.871 m | 601 ms |
+
+Each player held Space, jumped once and landed before releasing the key. Remote height comes from the replicated body position, which can be outside the observer’s camera. Both trials matched the [short movement replay](../tests/Foot/Test-Controls.ps1). Across ten exits and six drive, hook and passenger interactions, the prompts identified the intended seat or socket. Both players returned to their original truck.
+
+Review covered 32 camera traces with 2,885 samples and the matching private captures. First person hid the local head. B restored the body and a 4.25 m follow view. Both 5.25-second walking sequences recorded 0° of heading drift. On the parked trucks, the driver looked 172° left and the passenger looked 172° right. Both looked down 83° with the camera aimed 134° toward the occupied side. The downward rays hit terrain 1.32–1.35 m from the center line. The other camera stayed forward. All four returned to center.
+
+Branches and grass can obscure the view. A tree marker can project over a nearer truck because cable clearance starts at the selected socket. Only the isolated course tested the camera on a moving truck on a slope.
+
+### Winches, tools and rides
+
+The first two sessions used Q to attach a friend’s truck to a tree. The portable Q sessions placed an anchor through Tools and used the walker's own truck. The next two recoveries used E for exit, pickup and clipping, then R, T and X. Their passenger ride continued with the older boarding, exit and recovery shortcuts. The final two used the older shortcuts (Ctrl+P, native Submit, Ctrl+G, Ctrl+C, `[` and `]`, Ctrl+X) to place the walker’s portable anchor and operate a rear hook carried from a friend’s truck. They validate physical carrying and the stock attachment. The Q and E routes above test the new bindings. All eight routes checked actual stock cable length, tension, vehicle movement toward the attachment, neutral input after release and sustained detachment on both clients. The game handled cable tension and vehicle motion.
+
+The times include game startup and exit. Pulled and paid-out distances are changes in cable length. Toward point measures the change in truck distance to the attachment under load. Driver settle measures the time from local command retirement to a still cable.
+
+| Route | Operator | Truck owner | Time | Pulled | Paid out | Toward point | Slowest driver settle |
+|---|---|---|---:|---:|---:|---:|---:|
+| Q to tree | Guest | Host | 154 s | 0.596 m | 0.616 m | 0.245 m | 197 ms |
+| Q to tree | Host | Guest | 149 s | 0.629 m | 0.574 m | 0.284 m | 218 ms |
+| Q to portable | Guest | Guest | 116 s | 0.476 m | 0.490 m | 0.455 m | 215 ms |
+| Q to portable | Host | Host | 120 s | 0.525 m | 0.616 m | 0.489 m | 150 ms |
+| E to tree | Guest | Host | 128 s | 0.618 m | 0.574 m | 0.246 m | 201 ms |
+| E to tree | Host | Guest | 144 s | 0.733 m | 0.560 m | 0.275 m | 168 ms |
+| Carry to portable | Guest | Host | 119 s | 0.509 m | 0.588 m | 0.465 m | 167 ms |
+| Carry to portable | Host | Guest | 121 s | 0.541 m | 0.588 m | 0.521 m | 184 ms |
+
+The four Q routes matched the intended native endpoints within 0.6 mm. Their points were 2.89–9.50 m from the operator’s hand, beyond physical reach. On both portable Q routes the game charged nothing on cancel, spent one charge on valid confirmation and registered the same anchor in both clients. The depleted item could not be used a second time. Two late cleanup requests after accepted stops produced no motor restart or expiry warning.
+
+Before the E tree pulls the guest stepped 0.86 m away from the line and the host was already clear in the reverse case. The distance from each operator’s recorded position to the cable segment in the horizontal plane stayed above 0.97 m during the pull and payout. No driver throttle was required. The host’s stock winch briefly reported a stall before resuming under load. After release the operator boarded the recovered vehicle. The truck traveled 5.39 m with the host driving and 7.64 m with the guest driving. The passenger traveled 5.37 m forward on the first ride and 7.60 m in reverse on the second. Both players returned to their own trucks. The two logs agreed on ownership and travel. During the ride, only the guest's log showed vehicle input axes, so this trial does not establish matching per-frame input readback. The [held-input regression](../tests/Runtime/CrewControls.cs) also simulates forced recovery with the movement keys held through a menu and a focus change. A forced return under those conditions was not part of this signed-in route.
+
+That clearance measurement applies only to the two E tree pulls. In one rear-hook test the walker's position came within 0.106 m of the straight line between the socket and portable mount in the horizontal plane. The test measures the winch response and does not ensure clearance for the operator. Step aside before applying tension.
+
+All nine sessions closed the game processes and verified the original saves, other mods, configuration, Steam cloud cache and screen settings. The fixtures use Unity input and native menu actions. They do not measure how camera motion feels to a human player.
+
+## Foreground input and cable stops
+
+Three additional signed-in runs used the same player DLL and checkout. The 100-second switch test brought the Guest window and then the Host window to the foreground. Each accepted plain E to exit and Ctrl+Home to return through Unity's keyboard while local input on its peer stayed paused. Both inactive drivers could continue to relay cable commands.
+
+| Focused operator | Background driver | Run | Pulled | Paid out | Truck motion toward tree | Longest driver settle |
+|---|---|---:|---:|---:|---:|---:|
+| Host | Guest | 108 s | 0.690 m | 0.588 m | 0.259 m | 185 ms |
+| Guest | Host | 104 s | 0.597 m | 0.602 m | 0.236 m | 200 ms |
+
+In these two recoveries, driver logs matched 36 host-authorized movement pulses and four neutral pulses. The last positive pulse in flight arrived no later than 24 ms after key release. Neither motor restarted. The game reported a still cable within 269 ms of key release in all four strokes. Driver settle time measures from local retirement to a still cable. All 218 focus and relay observations matched the expected roles. This comparison measures accepted commands on this PC and cannot establish packet loss before the host or performance over the internet.
+
+An earlier live pull on `33ab2c6` took 971 ms to deliver a stop to the other truck. The fix keeps the driver's motor pulse, removes redundant broadcasts for accepted renewals and refreshes identical stationary poses every 400 ms. Moving, turning and changing the carried hook retain the 100 ms update interval. The 400 ms motor timeout is unchanged. The same direct-use route on `9b1c3b9` measured 204 ms for stop delivery and 192 ms for local settling. In the final candidate the same Host-to-Guest pull delivered the stop in 134 ms and settled locally in 168 ms. Frame rates varied across runs. [Stroke](../tests/Net/StrokeTests.cs) and [pose](../tests/Net/PoseTests.cs) fixtures check the message counts and timing without requiring the game.
+
+## Reproduce the release checks
+
+From a prepared development PC with the game closed, a backed-up disposable slot and exclusive use of the desktop, run the following command.
 
 ```powershell
 ./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json
 ```
 
-Inspect progress with `./tools/Parallel/Read-Field.ps1 -Controls -Json`. A saved report alone cannot verify a fresh run. Two separate PCs, online invites, controller input, all vehicle models and long-distance streaming require additional playtests.
+Use `./tools/Parallel/Read-Field.ps1 -Controls -Json` for a compact progress report. The [focus, switching and stock comparisons](../live/Local/Proof/README.md) run separately. The [parallel workflow](../docs/TEAM.md) describes how to test a change before the full run. Raw traces, game files and screenshots stay on the test PC.
+
+## Coverage limits
+
+This is an alpha for friends. The local pair ran on a single PC with a single Steam sign-in. Separate-PC invitations, WAN latency, physical keyboard and mouse input, controllers, long-distance terrain streaming and vehicle models beyond the cabin trucks need playtesting. The installer checks preserve existing Wheel Tuning files and custom settings. These live runs did not load Wheel Tuning. Replacement of a previously placed anchor with a second charge remains unverified.
 
 ---
 

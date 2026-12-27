@@ -1,6 +1,6 @@
 # Hill Crew 0.4.0 alpha
 
-**Install the same release on both PCs.** Version 0.4.0 uses protocol 6. Older builds cannot join this crew. Start a private session in the game and invite your friend as usual. Wait for **Host** on one Hill Crew panel and **Guest** on the other. Then press **F9** in each truck to compare the build numbers and input counters.
+**Install the same release on both PCs.** Version 0.4.0 uses protocol 6. Older builds cannot join this crew. Start a private session in the game and invite your friend as usual. Press **F9** in each truck to show the Hill Crew panel. If you changed the Help key, use that key instead. Wait for **Host** on one panel and **Guest** on the other. Check that both show version **0.4.0** and that the input counters advance. For an exact build match, compare the ten-character IDs printed by the installers.
 
 The player installer supports the normal Steam game on Windows x64. The [two-window developer launcher](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) has its own setup. Use a disposable save for testing. A copied folder can still share your Steam profile and cloud saves.
 
@@ -17,11 +17,11 @@ $env:HILLCREW_GAME_DIR = 'D:\Games\over the hill test'
 & .\Install-HillCrew.cmd
 ```
 
-The script downloads the latest published master package and verifies it against the GitHub release digest and package checksums. It adds missing [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) and [JoofOTHFramework 1.2.0 for Windows, Hill Crew build 2](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/joof-1.2.0-hc2). A partial or conflicting loader stops the installation. Repair the loader manually or select a clean test copy. The script never starts the game.
+The script downloads the latest published master package and verifies it against the GitHub release digest and package checksums. It adds missing [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) and [JoofOTHFramework 1.2.0 for Windows, Hill Crew build 2](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/joof-1.2.0-hc2). If the installer finds a compatible MelonLoader DLL and `version.dll`, it keeps that setup without checking for additional loaders. Otherwise, it stops if it detects files from a partial or different loader. Repair the loader manually or select a clean test copy. The script never starts the game.
 
 Windows build 2 preserves the full 16-byte label on Fusion messages so the game can recognize co-op traffic. It includes the MIT license and omits the optional Proton shutdown timer. The installer recognizes the previous Hill Crew framework and notice by their exact checksums and backs them up before replacement. It keeps other compatible framework builds, custom settings and unrelated mods. If you supply your own library, check both players have the message fix. The two Windows builds both report version 1.2.0. The bundled `UserLibs/JoofOTHFramework.NOTICE.txt` identifies the build.
 
-Start the copy you installed to, through Steam for a normal installation, and allow the loader to complete its first-run setup. If a dependency prompt appears, check the [loader requirements](https://github.com/LavaGang/MelonLoader/tree/v0.7.3#requirements). Compare the build number printed by the installer on both PCs. Keep the same framework version on each.
+Start the copy you installed to, through Steam for a normal installation, and allow the loader to complete its first-run setup. If a dependency prompt appears, check the [loader requirements](https://github.com/LavaGang/MelonLoader/tree/v0.7.3#requirements). Keep the same framework version on each PC.
 
 ## Manual setup for a specific ZIP
 
