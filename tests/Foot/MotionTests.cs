@@ -265,6 +265,25 @@ namespace HillCrew.Foot.Tests
 
         private static void TrailTests()
         {
+            // The field capture stopped on a 27 degree face while a ray just
+            // 15 cm uphill met a 48.4 degree bank 13 cm higher.
+            var lower=new Floor(0,.8908f);
+            var join=new Surface { FloorAt=p=>p.Z<=.06f ? new Floor(p.Z*.51f,.8908f) :
+                new Floor(.0306f+(p.Z-.06f)*1.11f,.6633f) };
+            Test(Trail.Shoulder(join,default,lower,0,1,out var upper) &&
+                MathF.Abs(upper.Height-.13f)<.002f && !ExitSolver.Walkable(upper),
+                "start the bank contact at the lower hemisphere");
+            Test(!Trail.Shoulder(join,default,lower,0,-1,out _) &&
+                Trail.Neighbour(join,default,lower,out _),"stationary support does not require an active key");
+            var continuous=join.FloorAt;
+            foreach (string invalid in new[]{"Rise","Steep","Water","Hole"})
+            {
+                join.FloorAt=p=>p.Z<.07f ? lower : invalid switch {
+                    "Rise"=>new Floor(.31f,.66f), "Steep"=>new Floor(.13f,.52f),
+                    "Water"=>new Floor(.13f,.66f,.60f), _=>MathF.Abs(p.X)>.14f ? null : continuous(p)
+                };
+                Test(!Trail.Shoulder(join,default,lower,0,1,out _),$"reject seam at {invalid}");
+            }
             foreach(int fps in new[]{30,60,120})
             {
                 foreach(float degrees in new[]{35,42,45,50,52,55,65,90})

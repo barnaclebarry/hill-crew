@@ -29,6 +29,7 @@ namespace HillCrew.Foot
         private int waterMask, floorMask;
         private object body, transform, controller;
         private bool inputWarning, scrambling;
+        private float contactUp=1;
 
 #if HILLCREW_MELON
         internal static bool InGame => true;
@@ -156,7 +157,16 @@ namespace HillCrew.Foot
             // the ground under the body is an independently supported bank.
             if (overlap is not true || !TryFloor(feet,out var floor) || ExitSolver.Walkable(floor) ||
                 !Trail.Standable(this,feet,floor) || MathF.Abs(feet.Y-floor.Height)>.24f) return false;
-            bottom=Live.Vector(feet with {Y=feet.Y+radius/floor.NormalY+.012f});
+            return BankClearance(feet,radius,height,floor.NormalY);
+        }
+
+        internal bool BankClearance(Vec feet,float radius,float height,float up)
+        {
+            // The sphere stays full size, with the same top and mask. Only
+            // the tangent height changes, bounded by the verified slope.
+            if (!Masks() || up<.6156f || up>.744f) return false;
+            var bottom=Live.Vector(feet with {Y=feet.Y+radius/up+.012f});
+            var top=Live.Vector(feet with {Y=feet.Y+height-radius});
             return Live.Call(physics,"CheckCapsule",bottom,top,radius,floorMask,ignore) is false;
         }
 
@@ -193,6 +203,7 @@ namespace HillCrew.Foot
         {
             var prior=body;
             scrambling=false;
+            contactUp=1;
             body=transform=controller=null;
             Destroy(prior);
             if (!active) return;
@@ -222,8 +233,9 @@ namespace HillCrew.Foot
             }
         }
 
-        internal void SetBank(bool enabled)
+        internal void SetBank(bool enabled,float normal=1)
         {
+            contactUp=enabled ? normal : 1;
             if (scrambling==enabled) return;
             Require(Live.Alive(controller) && Live.Set(controller,"slopeLimit",
                 enabled ? Trail.MaxSlope : ExitSolver.SlopeLimitDegrees),"controller slope");
@@ -250,6 +262,7 @@ namespace HillCrew.Foot
                     var d=Scale((float)i/count);
                     var sample=new Vec(start.X+d.X,start.Y+d.Y,start.Z+d.Z);
                     if (CanStand(sample,ExitSolver.Radius,ExitSolver.Height)) continue;
+                    if (scrambling && BankClearance(sample,ExitSolver.Radius,ExitSolver.Height,contactUp)) continue;
                     if (i==1) return start;
                     delta=Scale((float)(i-1)/count);
                     break;

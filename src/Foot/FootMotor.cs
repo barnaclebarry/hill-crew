@@ -222,15 +222,29 @@ namespace HillCrew.Foot
                 return false;
             }
             next = next with { Y=feet.Y+dy };
-            if (!world.CanStand(next,ExitSolver.Radius,ExitSolver.Height)) return false;
+            var support=floor;
+            bool clear=world.CanStand(next,ExitSolver.Radius,ExitSolver.Height);
+            if (port is UnityFootPort unity)
+            {
+                bool bank=land && !ExitSolver.Walkable(floor);
+                if (land && !jumping && !bank && (!clear || floor.NormalY<.97f))
+                {
+                    float sign=dy<0 ? -1 : 1;
+                    bank=Trail.Shoulder(world,next,floor,x*sign,z*sign,out support) ||
+                        (!clear && Trail.Neighbour(world,next,floor,out support));
+                }
+                if (!clear && bank)
+                    clear=unity.BankClearance(next,ExitSolver.Radius,ExitSolver.Height,support.NormalY);
+                if (clear) unity.SetBank(bank,support.NormalY);
+            }
+            if (!clear) return false;
             if (port != null)
             {
-                if (port is UnityFootPort unity) unity.SetBank(land && !ExitSolver.Walkable(floor));
                 var result = port.MoveBody(new Vec(x,dy,z));
                 if (!FootMath.Valid(result) || FootMath.DistanceSquared(result,next) > .36f)
                     throw new InvalidOperationException("Controller moved outside walking bounds.");
                 if (dy>0 && result.Y<next.Y-.005f) vertical=0;
-                if (land && MathF.Abs(result.Y-next.Y)>SupportSlack(floor)) land=false;
+                if (land && MathF.Abs(result.Y-next.Y)>SupportSlack(support)) land=false;
                 next=result;
             }
             Grounded=land;

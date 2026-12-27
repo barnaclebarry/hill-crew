@@ -60,4 +60,23 @@ internal static class Trail
 
     internal static bool Standable(IFootGround ground, Vec at, Floor f) =>
         ExitSolver.Walkable(f) || (Supports(f) && Bank(ground,at,f));
+
+    // The lower hemisphere touches a bank before its centre crosses the
+    // seam. A nearby normal is usable only on the same continuous support.
+    internal static bool Shoulder(IFootGround ground,Vec feet,Floor under,float x,float z,out Floor contact)
+    {
+        const float span=.15f;
+        contact=under;
+        float length=MathF.Sqrt(x*x+z*z);
+        if (!ExitSolver.Walkable(under) || length<.00001f) return false;
+        var p=feet with { X=feet.X+x*span/length,Z=feet.Z+z*span/length };
+        if (!ground.TryFloor(p,out var high) || ExitSolver.Walkable(high) || !Supports(high) ||
+            high.Height-under.Height is <.025f or >.21f || !Bank(ground,p,high)) return false;
+        contact=high;
+        return true;
+    }
+
+    internal static bool Neighbour(IFootGround ground,Vec at,Floor under,out Floor contact) =>
+        Shoulder(ground,at,under,1,0,out contact) || Shoulder(ground,at,under,-1,0,out contact) ||
+        Shoulder(ground,at,under,0,1,out contact) || Shoulder(ground,at,under,0,-1,out contact);
 }
