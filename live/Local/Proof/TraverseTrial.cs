@@ -369,6 +369,7 @@ internal static class TraverseTrial
         private readonly int owner;
         private readonly uint truckId;
         private readonly Vec home;
+        private readonly float launchHeading;
         private readonly List<Vec> trail=new();
         private readonly long[] avoid=new long[8];
         private readonly long began=Environment.TickCount64;
@@ -391,6 +392,7 @@ internal static class TraverseTrial
             truckId=truck.CachedFusionPlayer.Object.Id.Raw;
             var p=truck.transform.position;
             home=new Vec(p.x,p.y,p.z);
+            launchHeading=truck.transform.eulerAngles.y*MathF.PI/180;
             last=check=start.Position;
             trail.Add(last);
             checkedAt=progressAt=began;
@@ -596,26 +598,31 @@ internal static class TraverseTrial
         private float Outward(Vec p,float yaw,float range,long now,IFootGround ground)
         {
             float radial=range<6 ? yaw*MathF.PI/180 : MathF.Atan2(p.X-home.X,p.Z-home.Z);
+            // Two field runs met the same broad obstruction 235 m straight
+            // from the cabin. Take the long branch before descending into
+            // that basin. Distance is still measured from the parked body.
+            float course=Goal>=250 && best>=150 ? launchHeading+MathF.PI/4 : radial;
             if (flank!=0)
             {
                 float lateral=flank*((p.X-flankFrom.X)*MathF.Cos(flankYaw)-(p.Z-flankFrom.Z)*MathF.Sin(flankYaw));
-                if (lateral>22 || range>flankRange+5 || now-flankStart>8500) flank=0;
+                float retreat=(flankFrom.X-p.X)*MathF.Sin(flankYaw)+(flankFrom.Z-p.Z)*MathF.Cos(flankYaw);
+                if (lateral>35 || range>flankRange+7 || now-flankStart>15500) flank=0;
                 else
                 {
-                    float angle=lateral<2.8f && now-flankStart<1800 ? 130 : lateral<13 ? 90 : 46;
+                    float angle=retreat<6 && now-flankStart<2300 ? 162 : lateral<23 ? 90 : 46;
                     return flankYaw+flank*angle*MathF.PI/180;
                 }
             }
-            if (now-progressAt<1450) return radial;
-            float x=MathF.Cos(radial),z=-MathF.Sin(radial);
+            if (now-progressAt<1450) return course;
+            float x=MathF.Cos(course),z=-MathF.Sin(course);
             float right=Probe(ground,p,x,z,out _),left=Probe(ground,p,-x,-z,out _);
             flank=right==left ? (Detours%2==0 ? 1 : -1) : right>left ? 1 : -1;
             flankStart=now;
-            flankYaw=radial;
+            flankYaw=course;
             flankRange=range;
             flankFrom=p;
             Detours++;
-            return flankYaw+flank*130*MathF.PI/180;
+            return flankYaw+flank*162*MathF.PI/180;
         }
 
         private void Remember(Vec p)
@@ -680,7 +687,7 @@ internal static class TraverseTrial
                 }
             float progress=Stage=="Out" ? range : Goal+1-range;
             if (progress>best+.4f) { best=progress; progressAt=now; }
-            if (now-progressAt>19000 || now-began>720000)
+            if (now-progressAt>(Stage=="Out" && flank!=0 ? 35000 : 19000) || now-began>720000)
             { Abort("NoProgress:"+LastBlock+":"+LastWait); return; }
             if (now-checkedAt>850)
             {
@@ -707,6 +714,12 @@ internal static class TraverseTrial
                     if (free<.4f) continue;
                     float reach=Stage=="Home" ? MathF.Min(probes[^1],Distance(trail[^1],p)) : probes[^1];
                     merit-=2.65f*MathF.Max(0,1-free/reach);
+                    if (Stage=="Out" && flank!=0 && now-flankStart>2300)
+                    {
+                        var ahead=p with { X=p.X+MathF.Sin(angle)*free,Z=p.Z+MathF.Cos(angle)*free };
+                        for(int j=trail.Count-3;j>=Math.Max(0,trail.Count-12);j--)
+                            if (Distance(ahead,trail[j])<1.3f) { merit-=2; break; }
+                    }
                     if (merit<=score) continue;
                     score=merit;
                     choice=i;

@@ -83,6 +83,7 @@ foreach ($driver in 'Host','Guest') {
     $done=New-TraversalPair $driver 132 2 'Done' 5
     Add-TraverseSample $score $done
     if ($score.phase -cne 'Done' -or $score.report.stationary -cne 'PASS' -or
+        $score.report.farPeer -cne 'Visible' -or $score.report.farGapM -ne 0 -or $score.report.farFloorGapM -ne .04 -or
         $score.report.homewardM -lt 60 -or $score.report.reachedM -lt 65 -or
         $score.report.motorBoundary -cne 'UNRUN' -or $score.report.truckClimb -cne 'UNRUN' -or
         ($score.report.milestones -join ',') -cne '50,59,61') { throw 'Incomplete synthetic return.' }

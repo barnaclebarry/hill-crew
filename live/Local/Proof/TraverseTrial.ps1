@@ -16,6 +16,7 @@ function New-TraverseScore($Pair,[ValidateSet('Host','Guest')][string]$Driver,[i
             status='UNRUN'; driver=$Driver; walker=$walker; targetM=$DistanceM
             furthestM=0.0; reachedM=0.0; homewardM=0.0; maxPeerGapM=0.0; peerVisible=$false
             checks=0; turns=0; detours=0; waits=0; lastWait=''; lastBlock=''; rejected=0
+            farPeer='UNRUN'; farGapM=$null; farFloorGapM=$null
             uphillM=0.0; maxSlope=0.0; mantle='UNRUN'; scramble='UNRUN'; truckClimb='UNRUN'
             stationary='UNRUN'; driveAwayM=0; motorBoundary='UNRUN'; milestones=@()
             returnReason='None'; seconds=0
@@ -98,7 +99,13 @@ function Add-TraverseSample($Score,$Pair) {
             # hip settles. Require convergence before starting the dwell.
             if ((Test-TraverseRest $t) -and $gap -le .10 -and $distance -ge $r.targetM -and
                 (Get-FieldDistanceM $remote $Score.home) -ge $r.targetM-.35) {
-                if (!$Score.pause) { $Score.pause=$Pair }
+                if (!$Score.pause) {
+                    $Score.pause=$Pair
+                    $r.farGapM=[math]::Round($gap,3)
+                    $r.farFloorGapM=[math]::Round($t.gap,3)
+                    $r.farPeer=if ($remote.visible -eq $true) { 'Visible' }
+                        elseif ($remote.outsideFrame -eq $true) { 'OutsideFrame' } else { 'NotVisible' }
+                }
                 $r.reachedM=$distance
             }
             if ($Score.pause -and (Get-RescueDistance $Score.pause[$r.walker].traversal $t) -gt .18) {
