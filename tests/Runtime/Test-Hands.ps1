@@ -204,3 +204,60 @@ $orphan=Copy-HandsRow $rows[0]
 $orphan.hands.loose=$false; $orphan.hands.knots=0; $orphan.hands.lineDrawn=$false
 Test-HandsRefusal @($orphan) 'cancelled hook displayed without rope'
 'PASS corroborated Exit and stop edges, 10 malformed transitions rejected'
+
+# A radial can close before the stock Tools screen pauses input. Only the
+# empty hand at the corroborated boundary lies outside gameplay.
+$menu = foreach ($i in 0..2) {
+    $v=Copy-HandsRow $rows[6]
+    $v.current=2; $v.atMs=@(1000,1091,1185)[$i]; $v.paused=$i -eq 2
+    $v.inputMap=if ($v.paused) { 'UIWithCameraZoomOrbitAndMouse' } else { 'UIWithCameraZoomAndOrbit' }
+    if ($i) { $v.state='StateSelectTool' }
+    $v.tools=@{active=$i -gt 0; screen=$null}
+    if ($v.paused) { $v.tools.screen='Tools' }
+    $v.picker=@{stage=@('Radial','Closed','Closed')[$i]; carrying=$false}
+    $v.hands.frame=35+4*$i; $v.hands.ms=$v.atMs; $v.hands.lamp='Off'
+    $v.hands.truck=$v.hands.generation=$v.hands.length=0
+    $v.motion=@{frame=$v.hands.frame;owner=5;truck=2;carrying=$false}
+    $v.view=@{frame=$v.hands.frame;truck=2;generation=1}
+    $v
+}
+$plant=@(
+    New-HandsEvent 1076 PerformToolsMenuAction $null
+    New-HandsEvent 1091 key @{key='Plant';Held=$true}
+    New-HandsEvent 1091 key @{key='Plant';Held=$false}
+)
+foreach ($i in 0..2) { $plant[$i].truck=2; $plant[$i].tick=60; $plant[$i].sequence=20+$i }
+@(
+    New-HandsEvent 1000 field $menu[0]
+    $plant
+    New-HandsEvent 1091 field $menu[1]
+    New-HandsEvent 1185 field $menu[2]
+) | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 9 } | Set-Content "$trace/Host.rescue.ndjson"
+$observed=@(Read-HandsTrial -Dir $trace -Role Host)
+$proof=Measure-HandsTrial -Rows $observed
+if ($proof.toolsTransitions -ne 1 -or $proof.samples -ne 1 -or $proof.neutral -or $proof.stowed) {
+    throw 'Tools transition counted as gameplay.'
+}
+Test-HandsRefusal @($observed[0],$observed[1]) 'missing pause'
+Test-HandsRefusal @($observed[1],$observed[2]) 'missing radial'
+$cases=@(
+    { $p.picker.stage='Closed' }, { $p.run='other' }, { $p.tools.active=$true },
+    { $p.atMs=834 }, { $p.hands.frame=$x.hands.frame }, { $x.hands.ms=999 },
+    { $x.state='StateInventory' }, { $x.tools.active=$false }, { $x.tools.screen='Tools' },
+    { $x.hands.tool='Remote' }, { $x.hands.operating=$true }, { $x.hands.inMm=2 },
+    { $x.motion.frame=40 }, { $x.hook.carrying=$true }, { $x.hands.travelErrorMm=.5 },
+    { $n.tools.screen='Inventory' }, { $n.paused=$false }, { $n.inputMap=$p.inputMap },
+    { $n.pid=77 }, { $n.hands.owner=8 }, { $n.view.generation=2 }, { $n.view.frame=2 },
+    { $n.hands.loose=$true }, { $n.motion.carrying=$true }, { $n.hands.ms=990 },
+    { $e[0].action='other' }, { $e[0].atMs=1050 }, { $e[1].atMs=1092 },
+    { $e[1].owner=7 }, { $e[1].pid=99 }, { $e[1].data.key='Exit' },
+    { $e[2].data.Held=$true }, { $e[2].sequence=20 }, { $e[2].tick=63 },
+    { $e[2].truck=8 }, { $x.handEvents=@($e[0],$e[1]) }, { $x.handEvents+=@($e[2]) }
+)
+foreach ($change in $cases) {
+    $p,$x,$n=foreach ($obs in $observed) { Copy-HandsRow $obs }
+    $e=$x.handEvents
+    & $change
+    Test-HandsRefusal @($p,$x,$n) $change
+}
+"PASS stock Tools opening and $($cases.Count+2) invalid transitions"

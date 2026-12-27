@@ -18,12 +18,12 @@ function Read-HandsTrial {
     $rows = [Collections.Generic.List[object]]::new()
     $before = $null
     foreach ($line in (Get-Content -LiteralPath $path -ReadCount 0)) {
-        if ($line -cnotmatch '"action":"(field|key|decision|control)"') { continue }
+        if ($line -cnotmatch '"action":"(field|key|decision|control|PerformToolsMenuAction)"') { continue }
         if ($line -match '^\{[^{}]*"atMs":(\d+)' -and [long]$Matches[1] -lt $FromMs) { continue }
         $entry = $line | ConvertFrom-Json -AsHashtable -Depth 15
         $v = $entry.data
         if ($entry.action -cne 'field') {
-            if ($entry.action -cin 'key','decision','control') { $events.Add($entry) }
+            if ($entry.action -cin 'key','decision','control','PerformToolsMenuAction') { $events.Add($entry) }
             continue
         }
         if ($v.atMs -gt $ToMs) { break }
@@ -38,11 +38,11 @@ function Read-HandsTrial {
         $rows.Add($v)
         if ($v.atMs -eq $ToMs) { break }
     }
-    # Keep every walking row. Only attach nearby key, decision and grant records
-    # to the two kinds of transition which can straddle a render pass.
+    # Keep every walking row, with nearby input and stock events where a
+    # state change can straddle a render pass.
     foreach ($v in $rows) {
         $h=$v.hands
-        if (!$h -or ($h.phase -ceq 'Held' -and $h.button -ceq 'Neutral' -and $h.releaseMm -lt 3.9)) {
+        if (!$h -or $v.state -ceq 'StateSelectTool' -or ($h.phase -ceq 'Held' -and $h.button -ceq 'Neutral' -and $h.releaseMm -lt 3.9)) {
             $v['handEvents']=@($events.Where({ $_.run -ceq $v.run -and $_.pid -eq $v.pid -and
                 $_.owner -eq $v.me -and $_.atMs -ge $v.atMs-450 -and $_.atMs -le $v.atMs+200 }))
         }
@@ -89,6 +89,44 @@ function Measure-HandsTrial {
             $next.mode -ceq 'Walking' -and $next.crew -and $next.both -and !$next.paused -and
             $next.motion.frame -eq $next.hands.frame -and $next.hands.tool -ceq 'None' -and !$next.hands.loose
     }
+    function Test-ToolsOpening($prev,$row,$next) {
+        # Plant can open the stock menu one render before the pause and
+        # action-map change. Prove that exact boundary, never an idle gap.
+        if (!$prev -or !$next -or $row.state -cne 'StateSelectTool' -or
+            $prev.state -cne 'StateGame' -or $prev.paused -or $prev.picker.stage -cne 'Radial' -or $prev.tools.active -or
+            $row.picker.stage -cne 'Closed' -or !$row.tools.active -or $row.tools.screen -or
+            $next.state -cne 'StateSelectTool' -or !$next.paused -or $next.picker.stage -cne 'Closed' -or
+            !$next.tools.active -or $next.tools.screen -cne 'Tools' -or
+            $prev.inputMap -cne 'UIWithCameraZoomAndOrbit' -or $row.inputMap -cne $prev.inputMap -or
+            $next.inputMap -cne 'UIWithCameraZoomOrbitAndMouse' -or $row.current -le 0 -or $row.view.generation -le 0 -or
+            $prev.atMs -ge $row.atMs -or $next.atMs -le $row.atMs -or $next.atMs-$prev.atMs -gt 350 -or
+            $next.hands.frame -le $row.hands.frame -or $next.hands.ms -lt $row.hands.ms) { return $false }
+        foreach ($v in $prev,$row,$next) {
+            $h=$v.hands
+            if ($v.run -cne $row.run -or $v.pid -ne $row.pid -or $v.me -ne $row.me -or
+                !$v.crew -or !$v.both -or $v.mode -cne 'Walking' -or $v.current -ne $row.current -or
+                $v.motion.truck -ne $row.current -or $v.view.truck -ne $row.current -or $v.view.generation -ne $row.view.generation -or
+                $h.owner -ne $v.me -or $v.motion.owner -ne $v.me -or $v.motion.frame -ne $h.frame -or
+                $v.view.frame -ne $h.frame -or $v.motion.carrying -or $v.hook.carrying -or $v.picker.carrying -or
+                $h.tool -cne 'None' -or $h.phase -cne 'Idle' -or $h.button -cne 'Neutral' -or
+                $h.motor -cne 'Neutral' -or $h.lamp -cne 'Off' -or $h.operating -or $h.keys -or $h.drawn -or
+                $h.visible -or $h.attached -or $h.loose -or $h.lineDrawn -or $h.cable -or $h.raised -or
+                $h.knots -or $h.truck -or $h.generation -or $h.length -or $h.stalled -or $h.slipping -or
+                $h.inMm -or $h.outMm -or $h.releaseMm -or $h.latchMm) { return $false }
+        }
+        $events=@($row.handEvents.Where({ $_.atMs -gt $prev.atMs -and $_.atMs -le $row.atMs }))
+        if ($events.Count -ne 3 -or $events[0].action -cne 'PerformToolsMenuAction' -or
+            $events[0].atMs -lt $row.atMs-40) { return $false }
+        for ($j=0; $j -lt 3; ++$j) {
+            $e=$events[$j]
+            if ($e.run -cne $row.run -or $e.pid -ne $row.pid -or $e.owner -ne $row.me -or
+                $e.truck -ne $row.current -or $e.tick -ne $events[0].tick) { return $false }
+            if ($j -and ($e.sequence -le $events[$j-1].sequence -or $e.atMs -lt $events[$j-1].atMs -or
+                $e.action -cne 'key' -or $e.data.key -cne 'Plant' -or
+                $e.data.Held -isnot [bool] -or $e.data.Held -ne ($j -eq 1))) { return $false }
+        }
+        return $true
+    }
     function Test-ButtonLift($prev,$row,$next,$direction) {
         # Input can neutralize the grant within one frame of the previous
         # fully pressed mesh. Check that exact grant and the next render.
@@ -113,7 +151,7 @@ function Measure-HandsTrial {
     $count = $hook = $draw = $neutral = $pull = $pay = $trigger = $gone = $inMotor = $outMotor = $stalled = 0
     $worstRig = $worstButton = $worstLine = $maxSag = 0.0
     $initial = $prior = $null
-    $seatEdges = $keyEdges = $squeezes = 0
+    $seatEdges = $keyEdges = $squeezes = $toolsEdges = 0
     for ($i=0; $i -lt $Rows.Count; ++$i) {
         $row=$Rows[$i]
         $next=if ($i+1 -lt $Rows.Count) { $Rows[$i+1] }
@@ -126,12 +164,11 @@ function Measure-HandsTrial {
         }
         if (!$initial) { $initial = $row }
         if (!$initial.run -or $initial.run -cne $row.run -or $initial.pid -ne $row.pid -or $initial.me -ne $row.me -or
-            $row.me -ne $h.owner -or $row.me -le 0 -or $row.pid -le 0 -or $row.state -cne 'StateGame' -or
+            $row.me -ne $h.owner -or $row.me -le 0 -or $row.pid -le 0 -or
             $h.frame -le 0 -or $h.ms -lt 0 -or ($prior -and ($h.frame -le $prior.hands.frame -or
             $h.ms -lt $prior.hands.ms -or $row.atMs -le $prior.atMs))) { throw 'Mixed, stale or unordered equipment samples.' }
         $prev = $prior
         $prior = $row
-        ++$count
         foreach ($key in 'glove','drawn','visible','eye','onScreen','keys','loose','lineDrawn','attached','operating','stalled','slipping') {
             if ($h.$key -isnot [bool]) { throw "Malformed equipment field $key at $($h.frame)." }
         }
@@ -147,6 +184,15 @@ function Measure-HandsTrial {
         if ($h.loose -ne ($h.tool -ceq 'Hook') -or $h.lineDrawn -ne $h.loose) {
             throw "Orphaned hook or loose line at $($h.frame)."
         }
+        if ($row.state -cne 'StateGame') {
+            if (!$i -or !(Test-ToolsOpening $Rows[$i-1] $row $next)) {
+                throw "Unexpected walking state $($row.state) at $($h.frame)."
+            }
+            # This idle change of menu is neither gameplay nor a stow.
+            ++$toolsEdges
+            continue
+        }
+        ++$count
         if ($h.tool -ceq 'None') {
             if ($trigger -and !$h.attached -and !$h.loose -and !$h.operating) { ++$gone }
             continue
@@ -241,10 +287,12 @@ function Measure-HandsTrial {
         (!$RequireIn -and !$RequireOut -and !$inMotor -and !$outMotor))) {
         throw 'No simultaneous button contact and matching native cable motion.'
     }
-    [pscustomobject]@{
+    $result=[pscustomobject]@{
         seatTransitions=$seatEdges; buttonLifts=$keyEdges; squeezes=$squeezes
         samples=$count; hook=$hook; drawing=$draw; neutral=$neutral; pressedIn=$pull; pressedOut=$pay; release=$trigger
         stowed=$gone; reeling=$inMotor; payingOut=$outMotor; stalled=$stalled; peakSagM=[Math]::Round($maxSag,3)
         maxRigMm=$worstRig; maxContactMm=$worstButton; maxPinMm=$worstLine
     }
+    if ($toolsEdges) { $result | Add-Member -NotePropertyName toolsTransitions -NotePropertyValue $toolsEdges }
+    $result
 }
