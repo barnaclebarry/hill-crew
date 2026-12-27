@@ -63,6 +63,10 @@ internal sealed partial class UnitySeatPort
         return null;
     }
 
+    private static bool OwnsHood(Mount seat, object? anchor) =>
+        Live.Alive(anchor) && Live.Get(anchor, "View")?.ToString() == "Hood" &&
+        Live.Call(ReadTransform(anchor), "IsChildOf", ReadTransform(seat.Car)) is true;
+
     private static object? HoodAnchor(Mount seat, Controller? local)
     {
         // The native dictionary belongs to the driver's own vehicle. Never bind a
@@ -73,7 +77,9 @@ internal sealed partial class UnitySeatPort
             if (Live.Call(list, "ContainsKey", local.Hood) is true)
             {
                 var anchor = Live.Call(list, "get_Item", local.Hood);
-                if (Live.Alive(anchor)) return anchor;
+                // TrySelect would use this very entry. Wait for the controller
+                // to rebind instead of selecting a stale mount on another car.
+                return OwnsHood(seat, anchor) ? anchor : null;
             }
         }
         var type = Live.TypeOf("Il2Cpp.VehicleCameraAnchor");
@@ -82,8 +88,7 @@ internal sealed partial class UnitySeatPort
         foreach (var child in Live.Elements(children, 32))
         {
             var anchor = Live.Project(child, type);
-            if (Live.Alive(anchor) && Live.Get(anchor, "View")?.ToString() == "Hood" &&
-                Live.Call(ReadTransform(anchor), "IsChildOf", ReadTransform(seat.Car)) is true) return anchor;
+            if (OwnsHood(seat, anchor)) return anchor;
         }
         return null;
     }
@@ -107,6 +112,14 @@ internal sealed partial class UnitySeatPort
             bus.Report("Seats", "Local exterior camera unavailable");
     }
 
+    private bool BindHood(Mount seat)
+    {
+        seat.Anchor = HoodAnchor(seat, controller);
+        if (!Live.Alive(seat.Anchor)) return false;
+        seat.Look.Configure(seat.Car, seat.Anchor!, controller?.Value, seat.Passenger);
+        return true;
+    }
+
     private void Initialize(Mount seat)
     {
         if (bus.Current.NowMs < seat.NextProbe) return;
@@ -114,18 +127,15 @@ internal sealed partial class UnitySeatPort
         controller ??= FindController(seat.Passenger ? vehicle! : seat.Car);
         bool starting = bus.Current.NowMs - seat.Entered < 3000;
         if (controller == null && starting) return;
-        var anchor = HoodAnchor(seat, controller);
-        if (!Live.Alive(anchor) && starting) return;
+        bool anchored = BindHood(seat);
+        if (!anchored && starting) return;
         seat.Initialized = true;
-        seat.Anchor = anchor;
-        if (Live.Alive(anchor))
-            seat.Look.Configure(seat.Car, anchor!, controller?.Value, seat.Passenger);
         if (seat.Passenger)
         {
             SelectExterior();
-            seat.Hood = Live.Alive(anchor);
+            seat.Hood = anchored;
         }
-        else seat.Hood = Live.Alive(anchor) && controller?.Select(controller.Hood) == true;
+        else seat.Hood = anchored && controller?.Select(controller.Hood) == true;
         if (!seat.Hood)
         {
             SelectExterior();
@@ -133,8 +143,8 @@ internal sealed partial class UnitySeatPort
         }
     }
 
-    private bool HoodLive(Mount seat) => seat.Hood && Live.Alive(seat.Anchor) &&
-        SameObject(seat.Car, bus.FindTruck(seat.Truck)) &&
+    private bool HoodLive(Mount seat) => seat.Hood && SameObject(seat.Car, bus.FindTruck(seat.Truck)) &&
+        OwnsHood(seat, seat.Anchor) &&
         (controller == null ? seat.Passenger : controller.Local &&
             Equals(Live.Get(controller.Value, "LiveView"), seat.Passenger ? controller.Orbit : controller.Hood));
 
@@ -157,10 +167,13 @@ internal sealed partial class UnitySeatPort
             if (seat.Hood != selected) seat.Look.Reset();
             seat.Hood = selected;
         }
-        if (!paused && input.Focused && input.Toggle && Live.Alive(seat.Anchor))
+        if (!paused && input.Focused && input.Toggle)
         {
-            if (seat.Passenger || (controller != null &&
-                controller.Select(seat.Hood ? controller.Orbit : controller.Hood)))
+            // Mounts can change during exterior view. Rebind only on an explicit
+            // return to Hood and always allow leaving a removed mount.
+            controller ??= FindController(seat.Passenger ? vehicle! : seat.Car);
+            if ((seat.Hood || BindHood(seat)) && (seat.Passenger || (controller != null &&
+                controller.Select(seat.Hood ? controller.Orbit : controller.Hood))))
             {
                 seat.Hood = !seat.Hood;
                 seat.Look.Reset();

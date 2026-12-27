@@ -3,6 +3,20 @@
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/../../../live/Local/Proof/ViewTrial.ps1"
+Add-Type -LiteralPath "$PSScriptRoot/../../../live/Local/Proof/ViewAim.cs"
+foreach ($side in -1,1) {
+    # The measured 60-degree inward stop prevents taking a shortcut through
+    # the opposite side. A walking camera has no such stop at the yaw seam.
+    $yaw=-60.0
+    for ($i=0;$i -lt 15;$i++) {
+        $delta=$side*[HillCrew.Local.ViewAim]::YawDelta($side*$yaw,$side*172,$true)
+        $yaw=[math]::Clamp(($yaw+[math]::Clamp([double]$delta,-19.0,19.0)),-60.0,177.0)
+    }
+    if ([math]::Abs($yaw-172) -gt .01) { throw "Stuck at the inward stop on side $side." }
+    if ([HillCrew.Local.ViewAim]::YawDelta(179*$side,-179*$side,$false) -ne 2*$side) {
+        throw 'First-person aim took the long way around.'
+    }
+}
 $dir=Join-Path $PSScriptRoot "../../../artifacts/view-fixtures/$([guid]::NewGuid().ToString('N'))"
 [void][IO.Directory]::CreateDirectory($dir)
 $trace=Join-Path $dir 'synthetic.ndjson'
@@ -19,7 +33,7 @@ function New-ViewRows([string]$Step,[int]$Seat) {
         $x=if ($Step -eq 'Walking') { [math]::Sin($frame/5) } else { $offset }
         [pscustomobject]@{
             frame=$frame;ms=100*$frame;mode=$mode;seat=$Seat;truck=9;generation=10
-            selected=$native;live=$native;hood=!$walk;first=$walk -and $Step -ne 'Follow'
+            selected=$native;live=$native;hood=!$walk;first=$walk -and $Step -notin 'Follow','Walking'
             lookYaw=$yaw;lookPitch=$pitch;worldYaw=$yaw;bodyYaw=0;yaw=$yaw;pitch=$pitch;roll=0
             eyeM=$(if ($Step -eq 'Follow'){4.25}else{0});fov=68;near=.045
             lens=@{x=$x;y=1.45;z=.75};anchor=@{x=0;y=1.45;z=.75};ground=@{x=$x;y=0;z=.71}
@@ -37,10 +51,21 @@ function Test-ViewCase($Rows,[string]$Step,[string]$Case,[bool]$Pass,[string]$Sc
 foreach ($step in 'Eye','Follow','Walking','Aim') {
     $rows=New-ViewRows $step -1
     Test-ViewCase $rows $step 'walk' $true
+    foreach ($r in $rows) { $r.lookPitch=$r.pitch=28; $r.worldYaw=355; $r.lookYaw=$r.yaw=-5 }
+    Test-ViewCase $rows $step 'pitched camera across the yaw boundary' $true
+    $rows[-1].pitch=-28
+    Test-ViewCase $rows $step 'inverted rendered pitch' $false
+    $rows[-1].pitch=28
+    $rows[-1].yaw=45
+    Test-ViewCase $rows $step 'camera ray disagrees with heading' $false
+    $rows[-1].yaw=-5
     $rows[-1].lookYaw=$rows[-1].worldYaw=12
     $rows[-1].aimError=6
     Test-ViewCase $rows $step 'late yaw kick or missed target' $false
 }
+$rows=New-ViewRows Walking -1
+foreach ($r in $rows) { $r.first=$true; $r.eyeM=0 }
+Test-ViewCase $rows Walking 'first-person recording substituted for follow movement' $false
 Test-ViewCase (New-ViewRows Driver 0) Driver 'native driver' $true
 foreach ($seat in 0,1) {
     foreach ($step in 'Side','Ground','Forward','Return') {

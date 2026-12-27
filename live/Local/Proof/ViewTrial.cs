@@ -58,6 +58,9 @@ internal static class ViewTrial
         var look = state.Mode == Mode.Walking ? walk : Live.Get(mount, "Look");
         var anchor = Live.Get(mount, "Anchor") as VehicleCameraAnchor;
         var root = car.transform;
+        bool hood = Live.Get(mount, "Hood") is true;
+        if (hood && (anchor == null || anchor.View != VehicleCameraView.Hood || !anchor.transform.IsChildOf(root)))
+            return null;
         var from = camera.transform.position;
         var ray = camera.transform.forward;
         var aim = state.Mode == Mode.Walking ? ray : root.InverseTransformDirection(ray);
@@ -89,7 +92,7 @@ internal static class ViewTrial
         const float deg = 180 / MathF.PI;
         return new Reading(Time.frameCount, Environment.TickCount64, state.Mode.ToString(), state.Seat,
             truck.NetworkId, truck.Generation, native?.SelectedView.ToString(), native?.LiveView.ToString(),
-            Live.Get(mount, "Hood") is true, state.Mode == Mode.Walking && Live.Get(walk, "FirstPerson") is true,
+            hood, state.Mode == Mode.Walking && Live.Get(walk, "FirstPerson") is true,
             Live.Get(look, "Yaw") as float? ?? 0, Live.Get(look, "Pitch") as float? ?? 0,
             camera.transform.eulerAngles.y, Live.Get(motor, "Pose") is HillCrew.V1.Pose pose ? pose.Yaw : 0,
             MathF.Atan2(aim.x, aim.z) * deg, -MathF.Asin(Math.Clamp(aim.y, -1, 1)) * deg,
@@ -161,7 +164,7 @@ internal static class ViewTrial
                 var look = Live.Get(Live.Get(Runtime(session), "mount"), "Look");
                 rate = Live.Get(look, "sensitivity") as float? ?? 0;
             }
-            float x = Mathf.DeltaAngle(value.lookYaw, yaw);
+            float x = ViewAim.YawDelta(value.lookYaw, yaw, mounted: !target.HasValue);
             float y = value.lookPitch - pitch;
             if (MathF.Abs(x) < .25f && MathF.Abs(y) < .25f) return true;
             if (value.frame - sentFrame >= 2)

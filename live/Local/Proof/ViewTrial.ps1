@@ -51,9 +51,9 @@ function Test-ViewTrace {
         $ms=$r.ms
         if ($walking) {
             if ($r.mode -cne 'Walking' -or $r.seat -ne -1 -or
-                ($Step -in 'Eye','Aim' -and !$r.first) -or ($Step -eq 'Follow' -and $r.first) -or
-                $r.first -ne $first.first -or [math]::Abs($r.roll) -gt 1 -or
-                (Get-ViewDelta $r.lookYaw $r.worldYaw) -gt 1 -or [math]::Abs($r.fov-68) -gt 1 -or
+                $r.first -ne ($Step -in 'Eye','Aim') -or [math]::Abs($r.roll) -gt 1 -or
+                (Get-ViewDelta $r.lookYaw $r.worldYaw) -gt 1 -or (Get-ViewDelta $r.lookYaw $r.yaw) -gt 1 -or
+                [math]::Abs($r.lookPitch-$r.pitch) -gt 1 -or [math]::Abs($r.fov-68) -gt 1 -or
                 ($r.first -and $r.eyeM -gt .04) -or
                 ($Step -ne 'Aim' -and ([math]::Abs($r.dx)+[math]::Abs($r.dy)) -gt .1) -or
                 ($Step -eq 'Aim' -and $r.ms -ge ($last.ms-450) -and ($r.aimError -gt .5 -or $r.aimError -lt 0))) {

@@ -52,7 +52,7 @@ namespace Il2Cpp
     public enum VehicleCameraView { Orbit, Hood, Rear }
     public sealed class VehicleCameraAnchor : UnityEngine.Object
     {
-        public VehicleCameraView View => VehicleCameraView.Hood;
+        public VehicleCameraView View { get; set; } = VehicleCameraView.Hood;
         public float MaxLookYaw => 60;
         public float MaxLookPitchUp => 30;
         public float MaxLookPitchDown => 15;
@@ -124,6 +124,17 @@ internal static partial class Spec
             }
             return camera.transform.position;
         }
+        local.anchors[VehicleCameraView.Hood] = other.Hood!;
+        bus.Emit(scripted);
+        Check(local.Selections == 0 && local.SelectedView == VehicleCameraView.Orbit,
+            "A stale driver dictionary cannot select a different truck's hood");
+        local.anchors[VehicleCameraView.Hood] = car.Hood!;
+        car.Hood!.View = VehicleCameraView.Rear;
+        bus.Advance(bus.Current with { NowMs = 300 });
+        bus.Emit(scripted);
+        Check(local.Selections == 0, "A rear mount under the correct truck cannot impersonate its hood");
+        car.Hood.View = VehicleCameraView.Hood;
+        bus.Advance(bus.Current with { NowMs = 600 });
         Move();
         Check(local.Selections == 1 && local.LiveView == VehicleCameraView.Hood && foreign.Selections == 0 &&
             Cursor.visible && Cursor.lockState == CursorLockMode.Confined, "Native local Hood once, no scripted grab");
@@ -135,9 +146,28 @@ internal static partial class Spec
         var ray = V.Transform(V.UnitZ, new Q(q.x, q.y, q.z, q.w));
         Check(ray.Y < -.99f && down.x < -1.3f, "Steep aim reaches driver-side ground beyond the stock pitch limit");
         Check(Move() == down && local.Selections == 1, "Hold inspection beyond native recenter delay");
+        car.Hood.transform.Parent = other.transform;
+        camera.transform.position = new(5, 7, 9);
+        bus.Emit(new RenderView());
+        Check(camera.transform.position == new Vector3(5, 7, 9), "Skip a driver anchor moved between input and render");
+        car.Hood.transform.Parent = car.transform;
+        bus.Emit(Play);
+        Application.isFocused = false;
+        mouse.delta.Value = new(400, -120, 0);
+        bus.Emit(Play with { Toggle = true });
+        bus.Emit(new RenderView());
+        Check(Cursor.visible && camera.transform.position == down && local.Selections == 1,
+            "A blurred driver keeps the inspection without consuming mouse or B");
+        Application.isFocused = true;
+        bus.Emit(Play);
+        bus.Emit(new RenderView());
+        Check(!Cursor.visible && camera.transform.position == down, "Refocus ignores the stale delta");
+        mouse.delta.Value = default;
         local.LiveView = VehicleCameraView.Orbit;
+        bus.Emit(Play with { Ui = true, Toggle = true });
         camera.transform.position = new Vector3(5, 7, 9);
-        Check(Move(999) == new Vector3(5, 7, 9), "Temporary orbit has presentation priority");
+        Check(Move(999) == new Vector3(5, 7, 9) && Cursor.visible && local.Selections == 1,
+            "Temporary orbit has presentation priority without changing the selected mode");
         local.LiveView = VehicleCameraView.Hood;
         Check(Move(999) == down, "Ignore stale delta on the first hood frame");
         var forward = Move(865, 425);
@@ -145,6 +175,11 @@ internal static partial class Spec
         bus.Emit(scripted with { Toggle = true });
         Move();
         Check(local.Selections == 2 && local.LiveView == VehicleCameraView.Orbit, "One exterior toggle");
+        local.anchors[VehicleCameraView.Hood] = other.Hood!;
+        bus.Emit(scripted with { Toggle = true });
+        Check(local.Selections == 2 && local.LiveView == VehicleCameraView.Orbit,
+            "B must recheck the driver's native entry after a mount swap");
+        local.anchors[VehicleCameraView.Hood] = car.Hood;
         bus.Emit(scripted with { Toggle = true });
         Check(local.Selections == 3 && local.LiveView == VehicleCameraView.Hood, "Return to native Hood");
         local.TrySelect(VehicleCameraView.Orbit);
@@ -162,6 +197,14 @@ internal static partial class Spec
         bus.Emit(new RenderView());
         Check(camera.transform.position == right && camera.fieldOfView == 65,
             "Background passenger retains the last independent view with no toggle");
+        other.Hood.transform.Parent = car.transform;
+        camera.transform.position = new(5, 4, 3);
+        bus.Emit(scripted);
+        bus.Emit(new RenderView());
+        Check(camera.transform.position == new Vector3(5, 4, 3) && camera.fieldOfView == 52 &&
+            camera.nearClipPlane == .3f, "Reparented passenger anchor cannot keep the borrowed lens");
+        other.Hood.transform.Parent = other.transform;
+        Check(Move(999) == right, "Passenger reuses a verified anchor without applying the stale delta");
         var barrier = new Collider(new Transform());
         Physics.Obstacles = new[] { new RaycastHit(1.1f, barrier), new RaycastHit(.015f, new(other.Hood.transform)),
             new RaycastHit(.52f, barrier) };
@@ -176,6 +219,13 @@ internal static partial class Spec
         camera.transform.position = new(5, 4, 3);
         Check(Move() == new Vector3(5, 4, 3) && camera.fieldOfView == 52 && camera.nearClipPlane == .3f,
             "Passenger exterior releases the borrowed hood lens");
+        UnityEngine.Object.Destroy(other.Hood);
+        other.Hood = new VehicleCameraAnchor();
+        other.Hood.transform.Parent = other.transform;
+        other.Hood.transform.position = new(12, 4.6f, 24.8f);
+        bus.Emit(scripted with { Toggle = true });
+        Check(Move() == other.Hood.transform.position && foreign.Selections == 0,
+            "B reacquires the occupied truck's replacement hood without selecting on the remote controller");
         Physics.Obstacles = Array.Empty<RaycastHit>();
         bus.Emit(Drive);
         Move();
