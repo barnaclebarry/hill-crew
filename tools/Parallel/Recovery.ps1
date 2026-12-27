@@ -44,14 +44,16 @@ function Get-CrewClimbProof($Field,$Revision,$FixtureHash,[ValidateSet('Host','G
     Assert-CrewPair $Field $Revision $FixtureHash
     $r=$Field.traverse
     $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
-    foreach ($k in 'slopeDeg','riseM','truckTravelM','stuckSeconds','rejectedRiseM') {
+    foreach ($k in 'slopeDeg','riseM','truckTravelM','stuckSeconds','rejectedRiseM','axleOffsetM','axleAlongM','truckYawAlignment') {
         if (!(Test-CrewMeasure $r.$k)) { throw "Invalid climbing sample $k." }
     }
     if ($r.status -cne 'PASS' -or $r.driver -cne $Driver -or $r.walker -cne $walker -or
         $r.targetM -ne $RadiusM -or $r.trial -cne 'Climb' -or $r.kind -cnotin 'Bank','Ledge' -or
         $r.accepted -cne 'PASS' -or $r.rejected -cne 'PASS' -or $r.rejectedRiseM -lt 1.1 -or
         $r.riseM -lt .30 -or $r.returned -cne 'PASS' -or $r.truckClimb -cne 'BLOCKED' -or
-        $r.truckTravelM -lt 3 -or $r.stuckSeconds -lt 2) {
+        $r.truckTravelM -lt 3 -or $r.stuckSeconds -lt 2 -or
+        $r.axleOffsetM -gt 1.35 -or $r.truckYawAlignment -lt .74 -or $r.truckYawAlignment -gt 1 -or
+        !(Test-CrewMeasure $r.truckPitchDeg -Signed) -or [Math]::Abs([double]$r.truckPitchDeg) -gt 90) {
         throw 'Missing matched ascent and descent, high obstacle refusal or in-game truck stall.'
     }
     $hook=$r.hookClimb
