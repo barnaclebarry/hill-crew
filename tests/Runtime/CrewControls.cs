@@ -204,5 +204,46 @@ internal static partial class Program
         Assert(Sample(Local).Throttle==.4f,"a new W press after release drives normally");
         K.wKey.isPressed=false;
         Frame();
+        ObstructedReturn(menu: true);
+        ObstructedReturn(menu: false);
+    }
+
+    private static void ObstructedReturn(bool menu)
+    {
+        const string warning = "Walking surface lost. Returning home.";
+        bool Held() => Sample(Local) is { Steering: 0, Throttle: 0, Buttons.Mask: 2 };
+        bool Guidance() => GUI.Text.Contains("Release WASD to resume driving");
+        var pause = menu ? "menu" : "focus loss";
+        int logs = Mod.LoggerInstance.Lines.Count;
+        Plain(K.eKey);
+        K.wKey.isPressed = K.dKey.isPressed = true;
+        Frame();
+        // A blocked capsule must stay on foot until the 500 ms recovery threshold.
+        Physics.Obstacle = true;
+        for (int i = 0; i < 24; i++) Frame();
+        Assert(GameInput.CurrentMap == GameInput.Map.UIWithCameraZoomAndOrbit && Held(),
+            $"blocked walker remains parked at 480 ms before {pause}");
+        Frame();
+        Physics.Obstacle = false;
+        Assert(GameInput.CurrentMap == GameInput.Map.Driving && Held() && Guidance() &&
+            Local.vehicleBase.vehicleInput.handbrakeState == VehicleInput.Brake.AutoHandbrake &&
+            GUI.Text.Contains(warning) && Mod.LoggerInstance.Lines.Skip(logs).Count(s => s.Contains(warning)) == 1,
+            $"automatic return warns once and keeps held W+D neutral before {pause}");
+
+        // Unreadable keys during a pause cannot count as a deliberate release.
+        if (menu) GameInput.Covered = true;
+        else Application.isFocused = false;
+        K.wKey.isPressed = K.dKey.isPressed = false;
+        Frame();
+        Assert(Session.Paused && Held(), $"no driving while keys appear released during {pause}");
+        GameInput.Covered = false;
+        Application.isFocused = true;
+        K.wKey.isPressed = K.dKey.isPressed = true;
+        Frame();
+        Assert(!Session.Paused && Held() && Guidance(), $"held W+D stays neutral after {pause}");
+        K.wKey.isPressed = K.dKey.isPressed = false;
+        Frame();
+        Assert(!Guidance() && Sample(Local) is { Steering: .73f, Throttle: .4f, Buttons.Mask: 2 },
+            $"active release restores normal driving after {pause}");
     }
 }
