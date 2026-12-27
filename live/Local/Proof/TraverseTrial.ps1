@@ -283,8 +283,14 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0) {
     }
 }
 
-function Add-ClimbCommand([string]$Path,[ValidateSet('left','right','ahead','coast','rollLeft','rollRight','stop')][string]$Command) {
-    [IO.File]::AppendAllText($Path,$Command+[Environment]::NewLine)
+function Add-ClimbCommand([string]$Path,[ValidateSet('start','left','right','ahead','coast','rollLeft','rollRight','stop')][string]$Command) {
+    $codes=@{start='0';left='L';right='R';ahead='W';coast='0';rollLeft='A';rollRight='D';stop='X'}
+    $mode=if ($Command -eq 'start') { [IO.FileMode]::CreateNew } else { [IO.FileMode]::Open }
+    $file=[IO.FileStream]::new($Path,$mode,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+    try {
+        $file.Position=$file.Length
+        $file.WriteByte([byte][char]$codes[$Command])
+    } finally { $file.Dispose() }
 }
 
 function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
@@ -295,6 +301,7 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $since=$last=$rate=0
     $previous=$null
+    Add-ClimbCommand $path start
     try {
         while ($timer.Elapsed.TotalSeconds -lt 52) {
             if ([IO.File]::Exists("$Dir/stop")) { throw 'Climb comparison interrupted.' }

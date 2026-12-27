@@ -139,9 +139,13 @@ Write-Output 'PASS replicated driver throttle, steering lead and coast steering.
 
 # Mirror Unity's long-lived reader while the supervisor refreshes the drive
 # transcript. Replacing this file caused intermittent access-denied errors.
-$journal=[IO.Path]::GetTempFileName()
+$journal=Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 $reader=$null
 try {
+    Add-ClimbCommand $journal start
+    $rejected=$false
+    try { Add-ClimbCommand $journal start } catch { $rejected=$true }
+    if (!$rejected) { throw 'Accepted an existing drive transcript.' }
     $reader=[IO.FileStream]::new($journal,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
     foreach ($i in 1..25) {
         foreach ($direction in 'left','ahead','rollRight','coast','rollLeft','right') {
@@ -149,8 +153,8 @@ try {
         }
     }
     Add-ClimbCommand $journal stop
-    $rows=[IO.File]::ReadAllLines($journal)
-    if ($rows.Length -ne 151 -or $rows[-1] -cne 'stop') { throw 'Dropped a truck control command.' }
+    $rows=[IO.File]::ReadAllText($journal)
+    if ($rows -cne ('0'+('LWD0AR'*25)+'X')) { throw 'Dropped a truck control command.' }
 } finally {
     if ($reader) { $reader.Dispose() }
     [IO.File]::Delete($journal)

@@ -369,7 +369,8 @@ internal static class TraverseTrial
     {
         private static UnityKey[] keys;
         private static object keyboard;
-        private static int held;
+        private static int held,request;
+        private static long consumed;
         private static long started;
         private static bool finished;
 
@@ -403,21 +404,24 @@ internal static class TraverseTrial
                     keys=new[]{new UnityKey(keyboard,"wKey"),new UnityKey(keyboard,"aKey"),new UnityKey(keyboard,"dKey")};
                 }
                 if (!Live.Same(keyboard,UnityKey.Keyboard) || Environment.TickCount64-started>58000) { Stop(); return; }
-                // Read only complete lines. Appending while the Unity device
+                // Every request is one byte. Appending while the Unity device
                 // polls avoids a Windows replace race with open file handles.
+                // Validate every new request, including skipped frames.
                 using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
-                if (stream.Length>32768) { Stop(); return; }
-                if (stream.Length>80) stream.Seek(-80,SeekOrigin.End);
-                using var reader=new StreamReader(stream);
-                string tail=reader.ReadToEnd();
-                int end=tail.LastIndexOf('\n');
-                if (end<1) return;
-                int start=tail.LastIndexOf('\n',end-1)+1;
-                int target=tail[start..end].Trim() switch
+                long length=stream.Length;
+                if (length>2048 || length<consumed) { Stop(); return; }
+                stream.Position=consumed;
+                while (consumed<length)
                 {
-                    "left"=>3,"right"=>5,"ahead"=>1,"coast"=>0,"rollLeft"=>2,"rollRight"=>4,_=>-1
-                };
-                if (target<0) { Stop(); return; }
+                    int command=stream.ReadByte();
+                    if (consumed++==0 && command!='0') { Stop(); return; }
+                    request=command switch
+                    {
+                        'L'=>3,'R'=>5,'W'=>1,'0'=>0,'A'=>2,'D'=>4,_=>-1
+                    };
+                    if (request<0) { Stop(); return; }
+                }
+                int target=request;
                 for (int i=0;i<keys.Length;i++)
                     if (keys[i].Down!=((held&(1<<i))!=0)) { Stop(); return; }
                 for (int i=0;i<keys.Length;i++)
