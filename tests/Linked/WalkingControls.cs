@@ -59,7 +59,7 @@ public static partial class Client
             case "homeClips": return Truck(3-driver).vehicleBase.winch.Clips.ToString();
             case "distanceLabel":
                 if (menu.Point is not Intent current || Live.Get(Session, "feet") is not Vec feet) return "none";
-                string name = current.Target.Kind == TargetKind.Tree ? "Tree" : "Ground anchor";
+                string name = current.Target.Kind == TargetKind.World ? "Anchor" : "Ground anchor";
                 float distance = InteractionTarget.Distance(feet, current.Target.World);
                 return GUI.Text.LastOrDefault(x => x.StartsWith(name+" ", StringComparison.Ordinal))
                     ?.Contains($"{distance:0.0} m") == true ? "ok" : "missing";
@@ -100,10 +100,10 @@ internal static partial class Program
 {
     // Separate sessions keep the legacy route and seeded stress stream intact.
     // Inspect the actual wire data and redeliver clip envelopes to both sides.
-    private static void WalkingControls(int driver, bool manual, bool lateTree = false)
+    private static void WalkingControls(int driver, bool manual, bool lateScenery = false)
     {
         int walker = 3-driver, frame = 0, before = count;
-        string route = lateTree ? "Q tree replacement" : manual ? "Q picker" : "E carry";
+        string route = lateScenery ? "Q fixed anchor replacement" : manual ? "Q picker" : "E carry";
         string selected = (100+driver).ToString(), home = (100+walker).ToString();
         var queue = new Queue<Msg>();
         var requests = new List<Request>();
@@ -183,8 +183,8 @@ internal static partial class Program
 
         if (manual)
         {
-            one.Key("longRangeFixture", lateTree);
-            two.Key("longRangeFixture", lateTree);
+            one.Key("longRangeFixture", lateScenery);
+            two.Key("longRangeFixture", lateScenery);
         }
         Advance(18);
         Tap("e");
@@ -197,36 +197,36 @@ internal static partial class Program
                 requests.Count == 0 && !decisions.Any(d => d.Request.Intent.Kind == ActionKind.Clip),
                 "Q cancel leaves no wire action or cable");
             Open();
-            if (lateTree)
+            if (lateScenery)
             {
-                // Replace the walker's pinned tree during the next native scan,
+                // Replace the walker's pinned fixed anchor during the next native scan,
                 // once on the E press and once on the timed picker refresh.
                 foreach (bool confirm in new[] { true, false })
                 {
                     Tap("tab");
-                    helper.Key("replaceTree", true);
+                    helper.Key("replaceScenery", true);
                     if (confirm) Tap("e");
                     else Advance(12);
                     Check(helper.Read("page") == "Closed" && helper.Read("rider") == "walk" &&
                         helper.Read("pending") == "idle" && requests.Count == 0 && owner.Read("clip") == "0" &&
                         !decisions.Any(d => d.Request.Intent.Kind == ActionKind.Clip),
-                        "a nearby tree cannot inherit a selection on " + (confirm ? "E" : "refresh"));
-                    helper.Key("replaceTree", false);
+                        "a nearby fixed anchor cannot inherit a selection on " + (confirm ? "E" : "refresh"));
+                    helper.Key("replaceScenery", false);
                     Open();
                 }
-                // Exchange the only tree on the owner after dispatch but
+                // Exchange the only fixed anchor on the owner after dispatch but
                 // before transport delivery. The new collider is 12 cm away.
                 helper.Key("eKey", true);
                 Advance(1);
-                owner.Key("replaceTree", true);
+                owner.Key("replaceScenery", true);
                 helper.Key("eKey", false);
                 Advance();
                 var approved = decisions.Single(d => d.Request.Intent.Kind == ActionKind.Clip);
                 Check(approved.Accepted && approved.Request.Intent.Ref == 1 &&
                     approved.Request.Intent.Target.World == new Vec(1.1f,.95f,10.35f) &&
                     owner.Read("clip") == "0" && attached.Count == 0 && helper.Read("pending") == "waiting",
-                    "a replacement within readback tolerance cannot take a dispatched tree's place");
-                owner.Key("replaceTree", false);
+                    "a replacement within readback tolerance cannot take a dispatched fixed anchor's place");
+                owner.Key("replaceScenery", false);
                 Advance(180);
                 Check(owner.Read("clip") == "0" && attached.Count == 0 && helper.Read("pending") == "idle" &&
                     owner.Read("cable") == "none" && helper.Read("cable") == "none",
@@ -256,15 +256,15 @@ internal static partial class Program
         helper.Key("eKey", false);
         Advance();
         var clips = decisions.Where(d => d.Request.Intent.Kind == ActionKind.Clip).ToArray();
-        Check(clips.Length == (lateTree ? 2 : 1) && clips.All(c => c.Accepted && c.Request.Sender == walker &&
+        Check(clips.Length == (lateScenery ? 2 : 1) && clips.All(c => c.Accepted && c.Request.Sender == walker &&
             c.Request.Sequence > 0) && requests.Count == (walker == 1 ? 0 : clips.Length) &&
-            (!lateTree || clips[0].Request.Sequence < clips[1].Request.Sequence),
+            (!lateScenery || clips[0].Request.Sequence < clips[1].Request.Sequence),
             "one decision per fresh press after duplicate delivery and held E");
         var intent = clips[^1].Request.Intent;
-        var kind = driver == 1 || lateTree ? TargetKind.Tree : TargetKind.Portable;
+        var kind = driver == 1 || lateScenery ? TargetKind.World : TargetKind.Portable;
         var world = manual ? new Vec(1.1f,.95f,10.35f) : new Vec(1.7f,1.05f,3.3f);
         Check(intent.Truck.NetworkId == 100+driver && intent.Truck.Generation > 0 &&
-            intent == new Intent(ActionKind.Clip, intent.Truck, Target: new Target(1,kind,world,kind == TargetKind.Tree ? 0u : 202u),
+            intent == new Intent(ActionKind.Clip, intent.Truck, Target: new Target(1,kind,world,kind == TargetKind.World ? 0u : 202u),
                 Ref: manual ? 1u : 0u) && requests.All(r => r.Sender == walker && r.Intent == intent) &&
             decisions.Count(d => d.Request.Intent.Kind == ActionKind.TakeHook) == (manual ? 0 : 1),
             "wire preserves the selection type, socket, registered identity and world point");

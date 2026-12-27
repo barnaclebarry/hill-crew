@@ -461,7 +461,9 @@ internal sealed class FieldProof : IDisposable
                 var i = r.Intent;
                 trace.Record("decision", new { r.Sender, r.Sequence, d.Accepted, action = i.Kind.ToString(),
                     truck = i.Truck.NetworkId, generation = i.Truck.Generation, i.Cable, i.Ref,
-                    socket = i.Target.Socket, kind = i.Target.Kind.ToString(), i.Target.ObjectId, end = Where(i.Target.World) });
+                    socket = i.Target.Socket, kind = i.Target.Kind.ToString(), i.Target.ObjectId, end = Where(i.Target.World),
+                    destination = i.Target.Destination.NetworkId, destinationGeneration = i.Target.Destination.Generation,
+                    destinationSocket = i.Target.DestinationSocket, destinationLocal = Where(i.Target.DestinationLocal) });
             }));
             records.Add(observed.On<Control>(c => trace.Record("control", c)));
             records.Add(observed.On<DriveWinch>(pulse => trace.Record("pulse", pulse)));

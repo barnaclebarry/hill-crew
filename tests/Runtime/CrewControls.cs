@@ -170,8 +170,8 @@ internal static partial class Program
             !Session.Offered.HasValue,
             "tapping Q offers the actual mounted socket and hides the physical prompt");
         Plain(K.eKey);
-        Assert(picker.Page==PickerPage.Points && picker.Point?.Target.Kind==TargetKind.Tree &&
-            hooks.SelectedSocket?.Index==1,"E selects the displayed truck and lists its stock endpoints");
+        Assert(picker.Page==PickerPage.Points && picker.Point?.Target.Kind==TargetKind.World &&
+            hooks.SelectedSocket?.Index==1,"E selects the displayed truck and lists the stock collider endpoint");
         Plain(K.tabKey);
         Assert(picker.Point.HasValue && winch.Clips==0,"cycling the endpoint cannot activate it");
         Application.isFocused=false;

@@ -49,7 +49,7 @@ internal static partial class Program
                 {
                     WalkingControls(driver, true);
                     WalkingControls(driver, false);
-                    WalkingControls(driver, true, lateTree: true);
+                    WalkingControls(driver, true, lateScenery: true);
                 }
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
@@ -130,7 +130,7 @@ internal static partial class Program
         Tap(p, "g"); Advance(8);
         Check(p.Read("rider") == "hook" && d.Read("rider") == "hook" && p.Read("preview") == "no", "carry pose is shared");
         p.Key("wKey", true); Advance(52); p.Key("wKey", false); Advance(8);
-        string marker = driver == 1 ? "clip tree" : "clip ground anchor";
+        string marker = driver == 1 ? "clip anchor" : "clip ground anchor";
         Check(p.Read("preview") == "clip" && p.Read("hud").Contains(marker), "mapped walking input reaches " + marker);
         if (driver == 2)
         {

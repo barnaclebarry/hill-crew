@@ -21,7 +21,7 @@ internal sealed class NativeHookPort : IHookPort
     internal bool IsStump(Vec point) => stumps.Contains(point);
     private readonly Dictionary<Truck, (int Socket, long At)> refreshed = new();
     private readonly HashSet<string> warnings = new();
-    private readonly HookRenderer renderer = new();
+    private readonly HookRenderer renderer;
 
     public static bool Available => Live.TypeOf("Il2Cpp.VehicleWinchSystem") != null &&
         Live.TypeOf("UnityEngine.Vector3") != null && Live.TypeOf("UnityEngine.Physics") != null;
@@ -29,6 +29,7 @@ internal sealed class NativeHookPort : IHookPort
     internal NativeHookPort(ICrew bus, IEnumerable<TruckView> trucks, Func<int, Hand?> handNow)
     {
         this.bus = bus;
+        renderer = new HookRenderer(bus);
         this.trucks = trucks;
         this.handNow = handNow;
     }

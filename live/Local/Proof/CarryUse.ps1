@@ -14,7 +14,7 @@ function Test-CarryOffer($Pair,$Plan,[bool]$Holding) {
     if ($Holding) {
         # The tree's coordinates are its identity. The reach check alone allows
         # a nearby point within the stock cable readback tolerance.
-        return ($o.kind -ceq 'Clip' -and $o.type -ceq 'Tree' -and $o.prompt -cmatch '^E +clip tree$' -and
+        return ($o.kind -ceq 'Clip' -and $o.type -ceq 'Tree' -and $o.prompt -cmatch '^E +clip (tree|stump)$' -and
             (Test-TargetInReach $v $Plan) -and (Get-RescueDistance $o $Plan.end) -eq 0 -and
             (Get-RescueDistance $o $v.hook.end) -eq 0)
     }

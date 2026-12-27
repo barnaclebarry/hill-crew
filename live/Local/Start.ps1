@@ -176,7 +176,12 @@ try {
                 area=$observation.area; stock=$observation}
         } else {
             Write-FieldProgress 'Launching Host and Guest' 37
-            foreach ($side in 'Host','Guest') { $launched[$side]=Start-FieldGame $base $run $side }
+            # The two native game processes share an analytics database. Avoid
+            # simultaneous startup writes (observed SQLITE lock and native exit).
+            $launched.Host=Start-FieldGame $base $run Host
+            Start-Sleep -Milliseconds 1850
+            if ($launched.Host.HasExited) { throw 'Host exited before starting the guest.' }
+            $launched.Guest=Start-FieldGame $base $run Guest
             $initial=Get-RunningField $run $launched
         }
         if ($initial) {

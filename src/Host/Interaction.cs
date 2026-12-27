@@ -101,6 +101,8 @@ public sealed partial class GameSession
     {
         if(!feet.HasValue) return true;
         var from=feet.Value with {Y=feet.Value.Y+1.45f};
+        if (candidate.Kind==ActionKind.TakeHook || candidate.Target.Kind==TargetKind.Vehicle)
+            return RingClear(from,candidate);
         return InteractionTarget.Clear(from,candidate,host.Bus.FindTruck(candidate.Truck));
     }
 
@@ -328,7 +330,7 @@ public sealed partial class GameSession
         TargetKind.Vehicle => $"{TruckLabel(target.Destination)}   /   Hook {target.DestinationSocket}",
         TargetKind.Portable => "Ground anchor",
         TargetKind.World => "Anchor",
-        TargetKind.Tree => "Tree",
+        TargetKind.Tree => hooks?.IsStump(target)==true ? "Stump" : "Tree",
         _ => "Point"
     };
 

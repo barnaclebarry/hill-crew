@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using HillCrew.Hooks;
 using HillCrew.V1;
 
 namespace HillCrew.Host;
@@ -10,7 +9,6 @@ namespace HillCrew.Host;
 public sealed partial class GameSession
 {
     private readonly List<Intent> ringScan = new(16);
-    private readonly List<HookSocket> ringSockets = new(12);
     private readonly List<RingCue> worldRings = new(16);
     private long refreshRings;
     private bool showingDestinations;
@@ -50,22 +48,6 @@ public sealed partial class GameSession
             truck.Generation!=0 ? host.Bus.FindTruck(truck) : null);
     }
 
-    private void CollectRingPoints()
-    {
-        if (hooks.Carrying)
-        {
-            foreach (var current in offers)
-                if (current.Kind==ActionKind.Clip) ringScan.Add(current);
-        }
-        else
-        {
-            ringSockets.Clear();
-            hooks.CollectSockets(ringSockets);
-            foreach (var slot in ringSockets)
-                ringScan.Add(new Intent(ActionKind.TakeHook,slot.Truck,Target:slot.Pickup));
-        }
-    }
-
     private void UpdateRings()
     {
         if (!ShowCrosshair || Picker.Open || hooks.Awaiting || !feet.HasValue)
@@ -81,7 +63,7 @@ public sealed partial class GameSession
         var origin=feet.Value;
         var eye=origin with {Y=origin.Y+1.5f};
         if (InteractionTarget.Look(out var camera,out _)) eye=camera;
-        CollectRingPoints();
+        hooks.CollectMarkers(ringScan);
         // Bound physics queries separately from the number of native anchors.
         // A newly aimed usable endpoint is always drawn last by the overlay.
         int tested=0;
