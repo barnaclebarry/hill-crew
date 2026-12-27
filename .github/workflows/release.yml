@@ -119,9 +119,9 @@ jobs:
             echo
             echo 'Use the same build on both PCs. Press **E** to get out, board, take a hook or clip it. **B** switches between hood and exterior or first and third person. On foot use **WASD**, **Left Shift** to sprint and **Space** to jump.'
             echo
-            echo 'Look for circles near a truck. Take a hook with **E**, walk the rope to a marked tree, stump, anchor or another vehicle, and press **E** at the clip prompt. On foot you can scramble up steep banks and use forward plus **Space** at a low ledge. Distance alone never puts you back in a seat.'
-          echo
-          echo 'Tap **Q** on foot to choose a winch and an attachment point. Hold **Q**, tap **D** and release **Q** for Tools. Watch the remote as you hold **R** to reel or **T** to pay out. Release to stop. Beyond 60 m the motor stops. Come back into range and press again. **X** cancels, drops or detaches. **F9** shows your bindings and version.'
+            echo 'Look for circles near a truck. Take a hook with **E**, walk the rope to a marked tree, stump, anchor or another vehicle, and press **E** once at the clip prompt. Look for the remote and cable length. At the other truck, **E take** offers its own hook. On foot you can scramble up steep banks and use forward plus **Space** at a low ledge. Distance alone never puts you back in a seat.'
+            echo
+            echo 'Tap **Q** on foot to choose a winch and an attachment point. Hold **Q**, tap **D** and release **Q** for Tools. Watch the remote as you hold **R** to reel or **T** to pay out. Release to stop. Beyond 60 m the motor stops. Come back into range and press again. **X** cancels, drops or detaches. **F9** shows your bindings and version.'
             echo
             echo "Experimental. Hosted checks cover simulations, recorded trips and synthetic installations. See the [verification notes]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/sprint/VERIFICATION.md) for the separate Unity and Steam runs. Check the tested DLL digest and driver roles there. Separate-PC Steam play is still unverified."
             echo

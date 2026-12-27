@@ -27,7 +27,7 @@ The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hi
 | **E** | Stop with a clear door and step out in first person. Aim at your friend's right door to ride or your own left door to drive. Press once at the prompt. Each truck has one passenger seat. |
 | **WASD**, **Left Shift**, **Space** | Walk with **WASD**, hold **Left Shift** to sprint or tap **Space** to jump. On a continuous steep bank, keep walking to scramble up. |
 | **W + Space** | Face a low ledge, hold forward and tap jump. You need room overhead and a clear landing. Press **S** during the lift to back down. Carrying a hook reduces your reach. |
-| **B** | Switch between first person and follow on foot. Left-drag to orbit, right-drag to turn and scroll to zoom in follow view. In either seat, toggle hood and exterior. Look down or along your side independently. |
+| **B** | Switch between first person and follow on foot. Left-drag to orbit, right-drag to turn and scroll to zoom in follow view. In either seat, toggle hood and exterior. In hood view, move the mouse toward your door (left for the driver, right for the passenger), then look down. Tall grass can hide the ground. |
 | **Ctrl+Home** | Return to your original truck. Walking away alone won't recall you. Release movement keys before driving. |
 | **F9** | Toggle details, current controls, version and input count. |
 
@@ -35,17 +35,18 @@ The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hi
 
 1. **Park both trucks.** Approach either truck with empty hands. Free hook points appear as circles. A **broken white circle** guides you closer. A **solid white circle** is within reach. The **larger gold circle with a dot** is your target. If icons can't draw, look for `o` and `[+]`.
 2. **Aim and press E** at the pickup prompt. Get your hand within **1.5 m** for pickup or clipping. The loose rope follows your glove. You can walk with it, but you can't sprint. It won't pull the truck yet. The display shows how much cable is left and the circles switch to possible destinations.
-3. **Walk to the other end.** Look for a circle on a winchable tree or stump, a placed ground anchor, a fixed scenery anchor or a free socket on another truck. Aim and press **E** at the clip prompt. If the path is blocked or the target moves, reposition and aim again. Walking beyond the cable length drops the hook. Return to the truck and pick it up again.
-4. **Check the driver number, length and tension.** The remote favors your last attached truck, then the nearest truck with a cable in range. Step clear of the truck and line. If branches hide your hand, walk out from under them before winching. Hold **R** to reel in or **T** to pay out. Watch the gloved hand press the remote and check the cable length for movement. Release both keys to stop before reversing or handing over.
-5. **Press X** with the menu closed to drop a loose hook or detach the selected cable. Releasing the motor keys leaves the line attached.
+3. **Walk to the other end.** Look for a circle on a winchable tree or stump, a placed ground anchor, a fixed scenery anchor or a free socket on another truck. Aim and press **E** once at the clip prompt. If the path is blocked or the target moves, reposition and aim again. Walking beyond the cable length drops the hook. Return to the truck and pick it up again.
+4. **Check the connection.** The remote replaces the hook. Look for the winch truck’s **P** number, cable length and tension. A slack line can read **0%**. At another truck you may also see **E take** for that truck’s own hook. You don’t need to press E again.
+5. **Step clear of the truck and line.** The remote favors your last attached truck, then the nearest truck with a cable in range. If branches hide your hand, walk out from under them before winching. Hold **R** to reel in or **T** to pay out. Watch the gloved hand press the remote and check the cable length for movement. Release both keys to stop before reversing or handing over.
+6. **Press X** with the menu closed to drop a loose hook or detach the selected cable. Releasing the motor keys leaves the line attached.
 
-**Taking turns.** Keep the cable attached and check the same driver number on both screens. Release both motor keys. When the **is winching** message clears, the next player can press **R** or **T** on foot. The driver of the truck with the winch can use `[` or `]` from the seat.
+**Taking turns.** Keep the cable attached and check the same driver number on both screens. Release both motor keys. The waiting player sees **P… is winching** while someone else runs the motor. When that message clears, the next player can press **R** or **T** on foot. The driver of the truck with the winch can use `[` or `]` from the seat.
 
 The remote works within **60 m of the truck with the winch**. The truck’s cable length limits where you can attach. You can keep exploring on foot beyond remote range.
 
 ### Choose points from a distance
 
-Tap **Q** on foot. Aim, scroll or use **A**, **D** or **Tab** to cycle. A gold dot marks a choice in view. If it’s offscreen, use the direction beside its name to turn toward it. Press **E** or left-click to confirm the truck socket, then the destination. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
+Tap **Q** on foot. Aim, scroll or use **A**, **D** or **Tab** to cycle. The top label names the current choice. A gold dot marks it in view. White circles show alternatives, even beyond hand reach. Press **E** or left-click to confirm the selected truck socket, then the destination. You can confirm an offscreen choice by its label or turn to see it first. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
 
 ### Place a portable anchor
 

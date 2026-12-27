@@ -398,7 +398,7 @@ function Install-HillCrew {
         if ([version]$build.version -ge [version]'0.4.0') {
             Write-Host 'Default controls include E to get out or use, B for the camera and Q on foot for winch and tools.'
             if ([version]$build.version -ge [version]'0.5.0') {
-                Write-Host 'Walk up to a winch point, aim at its circle and press E. Use R to pull, T to pay out and X to disconnect.'
+                Write-Host 'Press E at a truck circle to take a hook, then E at a marked target to clip. Check the cable length. R pulls, T pays out, X detaches.'
             }
         }
         Write-Host 'For your regular installation, launch through Steam. For a test copy, keep using the same target folder on updates.'
