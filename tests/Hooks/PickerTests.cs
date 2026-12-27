@@ -14,6 +14,8 @@ internal static partial class Program
     // than hand reach. Only the owner of the selected truck may use its mount.
     private static void Picker()
     {
+        PickerCarry();
+        PickerChanges();
         foreach (int walker in new[] { 1, 2 })
         foreach (int driver in new[] { 1, 2 })
         {
@@ -93,5 +95,133 @@ internal static partial class Program
             Check(cable.Attached && cable.Cable != 0 && !hooks.Awaiting,
                 "live owner cable retires the pending manual request");
         }
+    }
+
+    private sealed class PickerPort : IHookPort
+    {
+        public readonly List<HookSocket> Slots = new() { S1, S1 with { Truck = T2, World = NearSocket.World } };
+        public readonly List<HookAnchor> Points = new() { A1 };
+        public IReadOnlyList<HookSocket> Sockets(int player) => Slots;
+        public IReadOnlyList<HookAnchor> Anchors(int player, HookSocket socket) => Points;
+        public void Show(HookLine line) { }
+        public void Hide(int player) { }
+    }
+
+    private static CrewBus PickerBus(HookModule hooks, PickerPort port, List<Intent> sent)
+    {
+        var bus = new CrewBus(new Frame(1,2,false,0,.016f));
+        bus.Register<IHookPort>(port);
+        hooks.Bind(bus);
+        bus.On<Intent>(sent.Add);
+        bus.Track(T1,port);
+        bus.Track(T2,port);
+        bus.Emit(new TruckView(T1,1,default,0));
+        bus.Emit(new TruckView(T2,2,default,0));
+        bus.Emit(new CrewState(2,Mode.Walking,T2,T2,-1,default));
+        bus.Emit(NearSocket);
+        return bus;
+    }
+
+    private static void PickerCarry()
+    {
+        var port = new PickerPort();
+        var sent = new List<Intent>();
+        using var hooks = new HookModule();
+        using var bus = PickerBus(hooks, port, sent);
+        var uses = new List<Intent>();
+        hooks.CollectUses(uses);
+        var take = uses.Single(i => i.Truck == T1);
+        port.Slots.RemoveAt(0);
+        Check(!hooks.Use(take) && sent.Count == 0, "lost E socket cannot fall through to the closer truck");
+        port.Slots.Add(S1);
+        Check(hooks.Use(take) && sent.SequenceEqual(new[] { take }) && !hooks.Use(take),
+            "E can choose a farther aimed truck exactly once");
+        bus.Emit(new Decision(new Request(1,2,1,take),true,""));
+        port.Slots[1] = S1 with { CanTake = false };
+        port.Slots.Add(S1 with { Index = 2 });
+        var slots = new List<HookSocket>();
+        hooks.CollectSockets(slots);
+        uses.Clear();
+        hooks.CollectUses(uses);
+        Check(uses.Count == 0 && hooks.Carrying && slots.Count == 1 && slots[0].Truck == T1 &&
+            slots[0].Index == 1 && hooks.SelectSocket(slots[0]),
+            "a reserved pickup still offers exactly the held socket on Q, physical E keeps hand reach");
+        hooks.CollectTargets(uses);
+        var q = uses.Single();
+        hooks.CancelSelection();
+        Check(hooks.Carrying && sent.Count == 1 && !hooks.Use(q), "cancel Q keeps the physical carry");
+        bus.Emit(NearTree);
+        port.Points.Add(A1 with { World = NearTree.World });
+        uses.Clear();
+        hooks.CollectUses(uses);
+        var clip = uses.Single(i => i.Target == A1.At(1));
+        port.Points.RemoveAt(0);
+        Check(uses.Count == 2 && !hooks.Use(clip) && sent.Count == 1,
+            "E does not substitute the closest tree for a vanished aimed tree");
+        port.Points.Add(A1);
+        Check(hooks.Use(clip) && sent[1].Ref == 0 && sent[1] == clip,
+            "E requests the farther aimed point only while the hand can reach");
+        bus.Emit(new Decision(new Request(1,2,2,clip),false,"lost point"));
+        bus.Emit(NearSocket);
+        Check(hooks.SelectSocket(slots[0]), "return to the same carried socket after refusal");
+        uses.Clear();
+        hooks.CollectTargets(uses);
+        Check(hooks.SelectTarget(q) && sent[2] == q && q.Ref == 1 && hooks.Carrying,
+            "manual ranged selection uses the same line and waits for a cable");
+    }
+
+    private static void PickerChanges()
+    {
+        var port = new PickerPort();
+        var sent = new List<Intent>();
+        using var hooks = new HookModule();
+        using var bus = PickerBus(hooks, port, sent);
+        var choices = new List<Intent>();
+        var portable = A1 with { Kind = TargetKind.Portable, ObjectId = 91 };
+        var target = new Intent(ActionKind.Clip, T1, Target: portable.At(1), Ref: 1);
+        void Open()
+        {
+            port.Points.Clear();
+            port.Points.Add(portable);
+            choices.Clear();
+            Check(hooks.SelectSocket(S1), "choose a free truck");
+            hooks.CollectTargets(choices);
+            Check(choices.SequenceEqual(new[] { target }), "show the registered point");
+        }
+        foreach (var changed in new[]
+        {
+            portable with { ObjectId = 0 }, portable with { ObjectId = 92 }, portable with { World = new(8.04f,1,1) },
+            portable with { Clear = false }, portable with { InNativeRange = false }, portable with { World = new(float.NaN,1,1) },
+            portable with { World = new(11,1,1) }, A1
+        })
+        {
+            Open();
+            port.Points[0] = changed;
+            Check(!hooks.SelectTarget(target) && !hooks.Awaiting && sent.Count == 0,
+                "unknown, replaced, moved, obstructed or out-of-range point");
+        }
+        Open();
+        port.Points.Add(A1);
+        Check(!hooks.SelectTarget(target), "a second endpoint makes the readback ambiguous");
+        Open();
+        port.Points.Clear();
+        Check(!hooks.SelectTarget(target), "the target was deleted after display");
+        Open();
+        port.Slots[0] = S1 with { CanSelect = false };
+        Check(!hooks.SelectTarget(target), "driver opened stock selection");
+        port.Slots[0] = S1;
+        Open();
+        Check(!hooks.SelectTarget(target with { Truck = T2 }), "cannot substitute the same slot on the home truck");
+        Open();
+        port.Points[0] = portable with { World = new(8.0008f,1,1) };
+        Check(hooks.SelectTarget(target) && sent.Count == 1 && sent[0] == target, "submillimetre projection drift retains the original request");
+        bus.Emit(new Decision(new Request(1,2,1,target),false,"busy"));
+        Open();
+        bus.Forget(T1);
+        Check(hooks.SelectedSocket == null && !hooks.SelectTarget(target), "truck loss retires the open picker");
+        bus.Track(T1,port);
+        Open();
+        bus.Emit(new TruckView(T1 with { Generation = 2 },1,default,0));
+        Check(!hooks.SelectTarget(target) && !hooks.SelectSocket(S1), "truck generation changed");
     }
 }

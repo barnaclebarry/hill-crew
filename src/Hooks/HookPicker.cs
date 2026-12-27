@@ -14,7 +14,15 @@ public sealed partial class HookModule
     public bool Awaiting => awaiting.HasValue;
     public HookSocket? SelectedSocket { get; private set; }
 
-    public void CancelSelection() => SelectedSocket = null;
+    private readonly List<Intent> pickerTargets = new();
+    private long scanAfter;
+
+    public void CancelSelection()
+    {
+        SelectedSocket = null;
+        pickerTargets.Clear();
+        scanAfter = 0;
+    }
 
     private bool Ready(out Hand hand)
     {
@@ -38,7 +46,10 @@ public sealed partial class HookModule
 
     private bool Eligible(Hand actor, HookSocket socket, bool manual)
     {
-        if (!socket.CanTake || !HookPoints.Usable(socket) || !AvailableTo(actor, socket.Truck, socket.Index))
+        // A carry may reserve its own pickup slot. The native adapter also
+        // knows if the driver has since entered a stock selection screen.
+        if (!HookPoints.Usable(socket) || (!socket.CanTake && !Carrying) ||
+            !socket.CanSelect || !AvailableTo(actor, socket.Truck, socket.Index))
             return false;
         if (manual) return true;
         float distance = HookPoints.Distance(actor.World, socket.World);
@@ -110,7 +121,7 @@ public sealed partial class HookModule
 
     private bool CurrentSocket(Hand actor, HookSocket shown, out HookSocket socket) =>
         FindSocket(actor, shown.Truck, shown.Index, true, out socket) &&
-        shown.CanTake && HookPoints.Usable(shown) &&
+        (shown.CanTake || Carrying) && shown.CanSelect && HookPoints.Usable(shown) &&
         HookPoints.Distance(shown.World, socket.World) <= HookPoints.MatchTolerance;
 
     public bool SelectSocket(HookSocket shown)
@@ -129,16 +140,33 @@ public sealed partial class HookModule
             CancelSelection();
             return;
         }
-        AddPoints(choices, actor, socket, manual: true);
+        // Refresh a full scan at most ten times a second while the picker is
+        // visible. ConfirmPoint always resolves afresh, even in this interval.
+        if (bus.Current.NowMs >= scanAfter)
+        {
+            pickerTargets.Clear();
+            AddPoints(pickerTargets, actor, socket, manual: true);
+            scanAfter = bus.Current.NowMs + 100;
+        }
+        choices.AddRange(pickerTargets);
     }
 
     public bool SelectTarget(Intent shown)
     {
         var selected = SelectedSocket;
+        bool offered = false;
+        foreach (var option in pickerTargets)
+            if (option.Truck == shown.Truck && SamePoint(option.Target, shown.Target)) { offered = true; break; }
         CancelSelection();
-        return selected.HasValue && Ready(out var actor) && CurrentSocket(actor, selected.Value, out var socket) &&
+        return offered && selected.HasValue && Ready(out var actor) && CurrentSocket(actor, selected.Value, out var socket) &&
             ConfirmPoint(actor, socket, shown, manual: true);
     }
+
+    // Trees have no other identity. Registered anchors can jitter by a
+    // millimetre when Fusion projects their hook from a body-local point.
+    private static bool SamePoint(Target actual, Target shown) => actual == shown ||
+        shown.Kind == TargetKind.Portable && actual.Kind == shown.Kind && actual.ObjectId == shown.ObjectId &&
+        actual.Socket == shown.Socket && HookPoints.Distance(actual.World, shown.World) <= .002f;
 
     private bool ConfirmPoint(Hand actor, HookSocket socket, Intent shown, bool manual)
     {
@@ -146,7 +174,7 @@ public sealed partial class HookModule
             return false;
         var points = Points(actor.Player, socket, manual, force: true);
         if (HookPoints.ResolvePoint(manual ? null : actor, socket, shown.Target, points, out int i) != HookProblem.None ||
-            points[i].At(socket.Index) != shown.Target) return false;
+            !SamePoint(points[i].At(socket.Index), shown.Target)) return false;
         Ask(shown);
         return true;
     }

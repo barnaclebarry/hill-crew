@@ -9,6 +9,7 @@ namespace HillCrew.Hooks;
 public readonly record struct HookSocket(Truck Truck, int Index, Vec World, float MaxRange,
     bool Available = true, bool CanTake = true)
 {
+    public bool CanSelect { get; init; } = true;
     public Target Pickup => new(Index, TargetKind.None, World);
 }
 

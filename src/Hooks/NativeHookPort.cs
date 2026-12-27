@@ -87,7 +87,7 @@ internal sealed class NativeHookPort : IHookPort
                 {
                     var slot = Item(points, i);
                     if (Live.Alive(slot) && Live.TryPosition(Live.Get(slot, "position"), out var world))
-                        sockets.Add(new HookSocket(view.Truck, i + 1, world, range, CanTake: !busy));
+                        sockets.Add(new HookSocket(view.Truck, i + 1, world, range, CanTake: !busy) { CanSelect = !busy });
                 }
             }
             catch (Exception e) { Warn($"Could not read winch sockets ({e.GetType().Name})."); }
@@ -101,7 +101,7 @@ internal sealed class NativeHookPort : IHookPort
     internal IReadOnlyList<HookAnchor> Scan(int player, HookSocket socket, bool manual, bool force)
     {
         anchors.Clear();
-        if (!socket.CanTake || handNow(player) is not Hand hand) return anchors;
+        if (!socket.CanSelect || handNow(player) is not Hand hand) return anchors;
         try
         {
             var winch = SystemFor(socket.Truck);
