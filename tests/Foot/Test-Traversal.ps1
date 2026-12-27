@@ -139,3 +139,18 @@ if ($attempt.report.lastBlock -cne 'Wall' -or $attempt.report.waits -ne 0 -or $a
     throw 'Obstacle was mistaken for a missing ground or a complete walk.'
 }
 Write-Output 'PASS grounded obstruction at 235 m fails a 250 m goal.'
+
+# Sanitized bearing and height from the cabin's first 46.4 degree bank. The
+# aiming frame is the second truck, never the walker's camera.
+$incline=@{start=@{x=-32.93;y=1.83;z=21.89}; top=@{x=-35.28;y=4.36;z=23.45}
+    axis=@{x=-.8327;y=0;z=.5537}}
+$truck=@{x=0;y=0;z=0; speed=.07; throttle=1; stock=@{facing=@{x=-.02;y=0;z=.9998}}}
+$aim=Get-ClimbDriveSample $incline $truck
+if ($aim.command -cne 'left' -or $aim.stopped) { throw 'The actual bank is left of the parked truck.' }
+$truck.x=-31.26
+$truck.z=20.78
+$truck.y=1.1
+$truck.stock.facing=$incline.axis
+$aim=Get-ClimbDriveSample $incline $truck
+if ($aim.command -cne 'ahead' -or !$aim.stopped -or $aim.side -gt .05) { throw 'Lost the measured ascent line.' }
+Write-Output 'PASS steering toward the measured 46.4 degree cabin bank and a synthetic stop on its axis.'

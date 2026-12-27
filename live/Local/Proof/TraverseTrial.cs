@@ -113,7 +113,7 @@ internal static class TraverseTrial
             goal=run.Goal, stage=run.Stage, issue=run.Issue, rejected=run.Rejected,
             turns=run.Turns, detours=run.Detours, uphillM=run.Uphill, maxSlope=run.MaxSlope,
             waits=run.Waits, lastBlock=run.LastBlock, lastWait=run.LastWait,
-            course=run.Site?.Read(), braced=run.Braced, elevation=run.ClimbMetres
+            course=run.Site?.Read(), braced=run.Braced, elevation=run.ClimbMetres, obstruction=run.Obstruction
         };
     }
 
@@ -127,16 +127,19 @@ internal static class TraverseTrial
         private readonly int radius;
         private int sweep=-125;
         private float best=float.NegativeInfinity;
-        public Vec Start,Top,Axis,Wall;
+        public Vec Approach,Start,Top,Axis,Wall;
         public float Angle,Rise,WallRise;
         public int Rays,Banks,Steps,Blocked;
+        private int issues,offset,available;
+        private readonly List<object> alternatives=new();
         public bool Edge,Found,Ready;
         private static FieldSurvey.Point Point(Vec p) => new(p.X,p.Y,p.Z);
         public object Read() => new
         {
             ready=Ready, found=Found, rays=Rays, banks=Banks, ledges=Steps,
             kind=Edge ? "Ledge" : "Bank", slope=Angle, rise=Rise, start=Point(Start), top=Point(Top),
-            axis=Point(Axis), blocked=Blocked, wall=Point(Wall), wallRise=WallRise
+            axis=Point(Axis), blocked=Blocked, wall=Point(Wall), wallRise=WallRise, approach=Point(Approach),
+            clipped=issues, turn=offset, available, alternatives
         };
 
         public Course(int range,GameSession session,WalkerModule walker,VehicleBase own)
@@ -238,14 +241,41 @@ internal static class TraverseTrial
                     Banks++;
                 }
                 if (!Clear(start)) continue;
+                // The first field attempt met a seam before the selected
+                // 46-degree bank. Inspect the approach and every intermediate
+                // footprint, not only the bottom and the crest. Take a run-up
+                // on the same bearing as the truck and prefer straight lines.
+                float toe=d-.58f;
+                float entry=edge ? toe : Math.Max(3,toe-2.6f);
+                float exitTo=edge ? toe : (top.X-origin.X)*axis.X+(top.Z-origin.Z)*axis.Z;
+                if (!Probe(entry,out var approach,out _) || !Clear(approach)) continue;
+                int clipped=0,tooSteep=0;
+                float steep=0,h=approach.Y;
+                for (float r=entry;r<exitTo;r+=.125f)
+                {
+                    if (!Probe(r,out var sample,out float up) || up<.6156f ||
+                        MathF.Abs(sample.Y-h)>.30f || !ground.TryFloor(sample,out var contact) ||
+                        MathF.Abs(contact.Height-sample.Y)>.12f || contact.WaterDepth>ExitSolver.MaxWaterDepth)
+                        tooSteep++;
+                    else if (!ground.CanStand(sample,ExitSolver.Radius,ExitSolver.Height)) clipped++;
+                    else if (up<.742f) steep+=.125f;
+                    h=sample.Y;
+                }
+                if (alternatives.Count<32)
+                    alternatives.Add(new { degree, metres=d, tooSteep, clipped, steep, edge });
+                if (tooSteep!=0 || (!edge && steep<.125f)) continue;
+                if (clipped==0) available++;
                 float rise=top.Y-start.Y;
                 float slope=edge ? 90 : MathF.Acos(normal)*180/MathF.PI;
                 float score=(edge ? 3 : 0)+MathF.Min(2,rise)*3+(slope-42)*.06f-
-                    MathF.Abs(degree)*.055f-d*.028f;
+                    MathF.Abs(degree)*.15f-d*.028f-24*clipped+MathF.Min(1,steep);
                 if (score>best)
                 {
                     best=score;
                     Found=true;
+                    Approach=approach;
+                    issues=clipped;
+                    offset=degree;
                     Start=start;
                     Top=top;
                     Axis=axis;
@@ -420,7 +450,25 @@ internal static class TraverseTrial
         public Course Site;
         public float ClimbMetres;
         public bool Braced;
-        private long phaseAt;
+        public object Obstruction;
+        private long phaseAt,sideUntil;
+        private int side;
+
+        private void Inspect(Vec p,IFootGround ground,float heading)
+        {
+            var readings=new List<object>();
+            for (int i=-2;i<=4;i++)
+            {
+                float d=i*.15f;
+                var at=new Vec(p.X+MathF.Sin(heading)*d,p.Y+.56f,p.Z+MathF.Cos(heading)*d);
+                if (!ground.TryFloor(at,out var floor)) { readings.Add(new {d,missing=true}); continue; }
+                var feet=at with { Y=floor.Height };
+                readings.Add(new { d, rise=floor.Height-p.Y, up=floor.NormalY, water=floor.WaterDepth,
+                    clear=ground.CanStand(feet,ExitSolver.Radius,ExitSolver.Height),
+                    above=ground.CanStand(feet with { Y=feet.Y+.12f },ExitSolver.Radius,ExitSolver.Height) });
+            }
+            Obstruction=new {stage=Stage,heading,at=FieldSurvey.At(new Vector3(p.X,p.Y,p.Z)),readings};
+        }
         public void BeginSurvey(int radius,GameSession session,WalkerModule walker,VehicleBase truck)
         {
             Site=new Course(radius,session,walker,truck);
@@ -436,11 +484,25 @@ internal static class TraverseTrial
                 if (!Site.Found) { Abort("NoSupportedClimb"); return true; }
                 Stage="Approach";
                 phaseAt=next=now;
+                checkedAt=now;
+                check=p;
+            }
+            if (Stage is "Approach" or "Climb" && now-checkedAt>650)
+            {
+                if (Distance(check,p)<.25f)
+                {
+                    if (heading>=0) avoid[heading]=now+1900;
+                    side=side==Left ? Right : Left;
+                    sideUntil=now+260;
+                    Inspect(p,ground,MathF.Atan2(Site.Axis.X,Site.Axis.Z));
+                }
+                checkedAt=now;
+                check=p;
             }
             if (Stage=="Approach")
             {
-                if (Distance(trail[^1],p)>1.45f) trail.Add(p);
-                float remaining=Distance(Site.Start,p);
+                Remember(p);
+                float remaining=Distance(Site.Approach,p);
                 if (now-phaseAt>15000+Site.Rise*1500+trail.Count*950 || now-began>105000)
                 { Abort("ApproachBlocked"); return true; }
                 if (remaining<.17f)
@@ -452,11 +514,11 @@ internal static class TraverseTrial
                 {
                     float merit=float.NegativeInfinity;
                     int chosen=-1;
-                    float aim=MathF.Atan2(Site.Start.X-p.X,Site.Start.Z-p.Z);
+                    float aim=MathF.Atan2(Site.Approach.X-p.X,Site.Approach.Z-p.Z);
                     for(int i=0;i<8;i++)
                     {
                         float angle=(yaw+45*i)*MathF.PI/180;
-                        float score=MathF.Cos(angle-aim);
+                        float score=MathF.Cos(angle-aim)-(avoid[i]>now ? 1.4f : 0);
                         if (score<=merit) continue;
                         if (remaining>1.05f)
                         {
@@ -479,6 +541,9 @@ internal static class TraverseTrial
                 if (!aimed) { if (now-phaseAt>15000) Abort("NoAim"); return true; }
                 Stage="Climb";
                 phaseAt=now;
+                checkedAt=now;
+                check=p;
+                sideUntil=0;
             }
             float along=(p.X-Site.Start.X)*Site.Axis.X+(p.Z-Site.Start.Z)*Site.Axis.Z;
             if (Stage=="Climb")
@@ -499,7 +564,7 @@ internal static class TraverseTrial
                     if (Ledge.TryLanding(ground,p,new Vec(MathF.Sin(a),0,MathF.Cos(a)),false,out _))
                         jumped=now;
                 }
-                Apply(Forward | (now-jumped<110 ? Jump : 0));
+                Apply(Forward | (now-jumped<110 ? Jump : 0) | (now<sideUntil ? side : 0));
                 return true;
             }
             if (Stage=="Crest")
@@ -511,7 +576,7 @@ internal static class TraverseTrial
             if (Stage=="Descend")
             {
                 if (now-phaseAt>11500) { Abort("Descent"); return true; }
-                if (along>-.25f || !walker.Grounded || p.Y>Site.Start.Y+.25f)
+                if (along>-.25f-Distance(Site.Start,Site.Approach) || !walker.Grounded || p.Y>Site.Approach.Y+.25f)
                 { Apply(Back); return true; }
                 if (!Apply(0)) return true;
                 Stage="Home";
