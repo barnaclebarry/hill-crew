@@ -511,10 +511,11 @@ namespace HillCrew.Foot.Tests
             Test(world.Visible[2].Seated,"ride after exit");
             bus.Emit(walking);
             bus.Tick();
+            int beforeLoss=bus.Count<Intent>();
             world.Fault=true;
             bus.Tick();
             bus.Tick();
-            Test(!world.Active && bus.Count<Intent>()==2 && bus.Last<Intent>().Kind==ActionKind.ReturnHome,
+            Test(!world.Active && bus.Count<Intent>()==beforeLoss+1 && bus.Last<Intent>().Kind==ActionKind.ReturnHome,
                 "controller loss cleans and requests home once");
             world.Fault=false;
             bus.Emit(Riding);
