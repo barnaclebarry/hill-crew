@@ -128,9 +128,9 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
         $label="(?:P$([int]$take.owner)|Truck $([int]$take.truck))"
         if ($take.owner -ne $clip.owner -or $take.step -cne 'Pickup' -or $take.kind -cne 'TakeHook' -or $take.type -cne 'None' -or
             $take.prompt -cnotmatch "^E +take $label hook $([int]$r.socket)$" -or $clip.step -cne 'Clip' -or
-            $clip.kind -cne 'Clip' -or $clip.type -cne 'Tree' -or $clip.prompt -cnotmatch '^E +clip tree$' -or
+            $clip.kind -cne 'Clip' -or $clip.type -cne 'Tree' -or $clip.prompt -cnotmatch '^E +clip (tree|stump)$' -or
             $take.picture -ceq $clip.picture -or $take.generation -ne $clip.generation -or $take.lastTick -ge $clip.firstTick) {
-            throw 'Missing ordered E pickup and tree clip.'
+            throw 'Missing ordered E pickup and tree or stump clip.'
         }
     }
     $load = $r.loadedWinch

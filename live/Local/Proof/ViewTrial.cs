@@ -226,6 +226,7 @@ internal static class ViewTrial
                 socket = p.Target.Socket, type = p.Target.Kind.ToString(), objectId = p.Target.ObjectId,
                 destination = p.Target.Destination.NetworkId, destinationGeneration = p.Target.Destination.Generation,
                 destinationSocket = p.Target.DestinationSocket, x = s.X, y = s.Y, depth = s.Z,
+                world = new { x = p.Target.World.X, y = p.Target.World.Y, z = p.Target.World.Z },
                 style = Live.Get(entry, "Style")?.ToString(), textured = Live.Get(entry, "Textured") is true
             });
         }

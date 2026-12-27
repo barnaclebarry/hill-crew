@@ -222,6 +222,7 @@ public sealed class PeopleEngine : IEngineCase
         int total = 0;
         for (int i = 0; i < skins.Length; ++i)
         {
+            fault = $"Skin {i} missing mesh, inactive or missing shader";
             var renderer = skins[i];
             var go = Live.Get(renderer,"gameObject");
             var mesh = Live.Get(renderer,"sharedMesh");
@@ -240,15 +241,22 @@ public sealed class PeopleEngine : IEngineCase
                 (!Live.Alive(hit) || Live.Get(hit,"enabled") is false));
             total += (int)Live.Get(mesh,"vertexCount");
         }
+        fault = $"Vertex count {total}";
         Check(total is >= 5000 and <= 65535);
+        fault = "Displayed grip out of pose";
         Near(Position(parts[^1]),rig.CarryDisplay.World);
+        fault = "Rendered pelvis out of pose";
         Near(Position(parts[0]),rig.Pelvis.World);
+        fault = "Wrist L out of pose";
         Near(Position(parts[20]),rig.LeftWrist.World);
+        fault = "Wrist R out of pose";
         Near(Position(parts[23]),rig.RightWrist.World);
         if (sitting) Near(Position(parts[0]),seat.Value.World);
         else if (player == Actor)
         {
-            Check(MathF.Abs(Position(parts[0]).Y-pose.Value.Position.Y-.925f) < .075f);
+            float height=Position(parts[0]).Y-pose.Value.Position.Y;
+            fault = $"Pelvis height {Millimetres(height)} mm";
+            Check(MathF.Abs(height-.925f) < .075f);
             fault = "Rendered pelvis heading disagrees with body yaw";
             Check(Live.TryPosition(Live.Get(parts[0],"eulerAngles"),out var rotation) &&
                 MathF.Abs(MathF.IEEERemainder(rotation.Y-pose.Value.Yaw,360)) < .2f);

@@ -11,6 +11,15 @@ function Test-CarryOffer($Pair,$Plan,[bool]$Holding) {
         $o.socket -ne $Plan.socket -or $o.seat -ne 0 -or $o.objectId -ne 0 -or !(Test-RescuePoint $o)) {
         return $false
     }
+    # An E action must be backed by exactly one painted, textured target.
+    # Compare the same physical location even when static objects have no ID.
+    $aimed=@($v.rings | Where-Object style -CEQ 'Aimed')
+    if ($aimed.Count -ne 1) { return $false }
+    $ring=$aimed[0]
+    if ($ring.textured -ne $true -or $ring.depth -le 0 -or $ring.truck -ne $o.truck -or
+        $ring.generation -ne $o.generation -or $ring.socket -ne $o.socket -or $ring.kind -cne $o.kind -or
+        $ring.type -cne $o.type -or $ring.objectId -ne $o.objectId -or !(Test-RescuePoint $ring.world) -or
+        (Get-RescueDistance $o $ring.world) -gt $(if ($Holding) {0} else {.04})) { return $false }
     if ($Holding) {
         # The tree's coordinates are its identity. The reach check alone allows
         # a nearby point within the stock cable readback tolerance.
@@ -69,5 +78,5 @@ function Invoke-CarryUse([string]$Dir,$Plan,[ValidateSet('Pickup','Clip')][strin
     Send-FieldAction $Dir $walker use
     return [ordered]@{step=$Step; owner=$Plan.owner; truck=$o.truck; generation=$o.generation; socket=$o.socket; kind=$o.kind
         type=$o.type; objectId=$o.objectId; aimError=$aim.aimError; prompt=$o.prompt; trace=$aim.trace
-        picture=$aim.picture; firstTick=$first.tick; lastTick=$view.tick}
+        picture=$aim.picture; firstTick=$first.tick; lastTick=$view.tick; textured=$true}
 }

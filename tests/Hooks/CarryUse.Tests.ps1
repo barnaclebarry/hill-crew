@@ -52,11 +52,26 @@ function Test-CarryAction($Driver,$Stage,$Fault) {
         $v.offer=$want.Clone()+@{truck=$route.truck;generation=7;socket=2;seat=0;objectId=0
             kind=if ($carrying) { 'Clip' } else { 'TakeHook' }; type=if ($carrying) { 'Tree' } else { 'None' }
             prompt=if ($carrying) { 'E   clip tree' } else { "E   take P$($route.owner) hook 2" }}
+        # Reduced from the cabin approach. A ground point and a socket may
+        # project to the same pixel. Only the solid focus ring can back E.
+        $v.rings=@(
+            @{style='Guide';depth=5.5;textured=$true}
+            @{style='Aimed';textured=$true;depth=1.1;truck=$v.offer.truck;generation=7;socket=2
+                objectId=0;kind=$v.offer.kind;type=$v.offer.type;world=$want.Clone()}
+        )
+        if ($Fault -eq 'stump') { $v.offer.prompt='E   clip stump' }
         if ($sim.reads -eq 1) { $v.offer=$null }
         if ($sim.reads -eq 1 -and $Fault -eq 'unheld') { $v.hook.carrying=$false }
         if ($sim.reads -eq 2 -and $Fault -eq 'first') { $v.offer.truck=$route.home }
         if ($sim.reads -eq 3) {
             switch ($Fault) {
+                'ring-offscreen' { $v.rings[1].depth=-.1 }
+                'ring-fallback'  { $v.rings[1].textured=$false }
+                'ring-double'    { $v.rings+=@($v.rings[1]) }
+                'ring-wrong'     { $v.rings[1].socket=3 }
+                'ring-missing'   { $v.rings=@() }
+                'ring-world'     { $v.rings[1].world.z+=.08 }
+                'ring-not-ready' { $v.rings[1].style='Guide' }
                 'stale'      { $rows[$Driver].tick-- }
                 'timestamp'  { $v.atMs-=1000 }
                 'run'        { $rows[$Driver].run='other' }
@@ -86,7 +101,7 @@ function Test-CarryAction($Driver,$Stage,$Fault) {
     try { $report=Invoke-CarryUse -Dir test -Plan $route -Step $Stage }
     catch { $failure=$_ }
     $case="$Driver $Stage $Fault"
-    if ($Fault -in 'ok','motion','fallback','release') {
+    if ($Fault -in 'ok','stump','motion','fallback','release') {
         if ($sim.aims -ne 1 -or $sim.reads -ne 3 -or ($sim.keys -join ',') -cne "test-$rider-use") {
             throw "Incorrect test input for $case ($failure)."
         }
@@ -97,7 +112,7 @@ function Test-CarryAction($Driver,$Stage,$Fault) {
         if ($failure) { throw $failure }
         $kind=if ($carrying) { 'Clip' } else { 'TakeHook' }
         if ($report.step -cne $Stage -or $report.kind -cne $kind -or $report.truck -ne $route.truck -or
-            $report.generation -ne 7 -or $report.socket -ne 2 -or $report.aimError -ne .16 -or
+            !$report.textured -or $report.generation -ne 7 -or $report.socket -ne 2 -or $report.aimError -ne .16 -or
             $report.firstTick -ne 26 -or $report.lastTick -ne 27 -or !$report.prompt -or !$report.picture) {
             throw "Incomplete report for $case."
         }
@@ -108,8 +123,9 @@ $checked=0
 foreach ($driver in 'Host','Guest') {
     foreach ($step in 'Pickup','Clip') {
         $cases=@('ok','release','stale','timestamp','aim','run','truck','generation','socket','type',
-            'object','door','prompt','gone','picker','reach','first','camera')
-        $cases+=if ($step -eq 'Pickup') { 'motion','duplicate','fallback' } else { 'nearby','preview','lost','unheld' }
+            'object','door','prompt','gone','picker','reach','first','camera',
+            'ring-offscreen','ring-fallback','ring-double','ring-missing','ring-wrong','ring-world','ring-not-ready')
+        $cases+=if ($step -eq 'Pickup') { 'motion','duplicate','fallback' } else { 'nearby','preview','lost','unheld','stump' }
         foreach ($case in $cases) { Test-CarryAction $driver $step $case; $checked++ }
     }
 }
