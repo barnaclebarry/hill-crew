@@ -80,6 +80,10 @@ $invalid=[ordered]@{
     fakePose={ $rows[41].motion.poseError=.5 }
     noSprint={ $rows[30].motion.z=$rows[29].motion.z }
     wrongDirection={ $rows[18].motion.x=$rows[17].motion.x+.1075 }
+    idleDisplacement={ $rows[37].motion.x+=.15 }
+    modifierDrift={ $rows[37].motion.input.sprint=$true; $rows[37].motion.speed=1 }
+    shortPhysicalHold={ for ($k=0;$k -lt $rows.Count;$k++) { $rows[$k].atMs=5000+34*$k } }
+    shortPhysicalRelease={ foreach ($k in 64..70) { $rows[$k].atMs=$rows[63].atMs+15*($k-63) } }
     takeoffDrift={ $rows[42].motion.x+=.1 }
     noRise={ foreach ($r in $rows) { $r.motion.y=8 } }
     heldBriefly={ foreach ($j in 54..62) { $rows[$j].motion.input.jump=$false } }

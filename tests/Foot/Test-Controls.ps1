@@ -96,6 +96,134 @@ function New-ControlTracks($Pair) {
     return @{$sim.walker=$local;$sim.driver=$remote}
 }
 
+# Reproduce FieldCheck's wall-clock deadlines and the 44 ms FieldMod poll on
+# two independently paced update loops. Key changes queue for the next update.
+function New-PolledControlTracks($Pair,[int]$Hz,[int]$PeerHz,[double]$Scale,[bool]$BeforeMotor) {
+    $owner=$Pair[$sim.walker]
+    $driver=$Pair[$sim.driver]
+    $parked=New-ControlBody $driver.me $true
+    $holds=395,465,1350
+    $command=$frame=$until=0
+    $request=320
+    $state='poll'
+    $held=$shift=$previousJump=$false
+    $stop=8000
+    $time=40.0
+    $elapsed=$height=$velocity=0.0
+    $x=12.0; $z=100.0
+    $previous=@{x=$x;z=$z;lift=0.0;speed=0.0}
+    $yaw=37.0
+    $rad=$yaw*[math]::PI/180
+    $local=@(); $remote=@(); $packets=@()
+    $capture=74; $transmit=22
+    while ($elapsed -lt $stop) {
+        $frame++
+        $ms=(1000.0/$Hz)*(1+.05*[math]::Sin($frame*2.3))
+        $elapsed+=$ms
+        $now=[long]$elapsed
+        if ($now -ge $stop) { break }
+        $dt=$Scale*$ms/1000
+        $time+=$dt
+        $forward=$held -and $command -lt 2
+        $jump=$held -and $command -eq 2
+        $speed=if (!$forward) { 0 } elseif ($shift) { 5.4 } else { 2.15 }
+        if ($jump -and !$previousJump) { $velocity=5.6 }
+        $previousJump=$jump
+        # The motor integrates several substeps per render update. Unity
+        # positions are singles, while timeAsDouble is a scaled simulation clock.
+        $n=[math]::Ceiling(60*$dt)
+        $h=$dt/$n
+        for ($i=0;$i -lt $n;$i++) {
+            $x=[single]($x+$speed*$h*[math]::Sin($rad))
+            $z=[single]($z+$speed*$h*[math]::Cos($rad))
+            $height=[math]::Max(0.0,($height+$h*($velocity-9*$h)))
+            $velocity=if ($height -eq 0) { 0.0 } else { $velocity-18*$h }
+        }
+        if ($now -ge $transmit) {
+            $packets+=@{at=$now+28; x=$x; y=8.925+$height; z=$z}
+            $transmit=$now+100
+        }
+        $pose=@{x=$x;z=$z;lift=$height;speed=$speed}
+        if ($now -ge $capture) {
+            $capture=$now+44
+            # Both mods observe OnUpdate. The physical device can already
+            # have changed when the previous completed pose is sampled.
+            $shown=if ($BeforeMotor) { $previous } else { $pose }
+            $hip=New-ControlBody $owner.me $false $shown.z $shown.lift
+            $hip.x=$shown.x
+            if ($shown.speed) { $hip.y-=.018 }
+            $local+=@{run=$owner.run;pid=$owner.pid;me=$owner.me;tick=$owner.tick+[int]($now/20)
+                atMs=$owner.atMs+$now+[int](2*[math]::Cos($frame));state='StateGame';mode='Walking'
+                both=$true;crew=$true;paused=$false
+                people=@($hip,$parked)
+                motion=@{frame=300+$frame;time=$time;owner=$owner.me;truck=$owner.motion.truck;x=$shown.x;z=$shown.z
+                    y=[single](8+$shown.lift);speed=$shown.speed;grounded=$shown.lift -eq 0;airborne=$shown.lift -gt 0;carrying=$false
+                    bodyYaw=$yaw;viewYaw=$yaw;cameraYaw=$yaw+.08*[math]::Sin($frame);firstPerson=$true
+                    upperHidden=$true;upperVisible=$false;gloveEnabled=$true;handError=.001;poseError=.001
+                    input=@{x=0;z=[int]$forward;sprint=$shift;jump=$jump}}}
+        }
+        $previous=$pose
+        if ($now -lt $until) { continue }
+        switch ($state) {
+            'poll' {
+                $until=$now+150
+                if ($now -ge $request) { $shift=$command -eq 1; $until=$now+100; $state='ready' }
+            }
+            'ready' { $held=$true; $until=$now+$holds[$command]; $state='down' }
+            'down' {
+                $held=$false
+                if ($shift) { $until=$now+80; $state='modifier' } else { $state='finished' }
+            }
+            'modifier' { $shift=$false; $state='finished' }
+        }
+        if ($state -eq 'finished') {
+            $command++
+            $request+=120*[math]::Ceiling(($now-$request)/120.0)
+            $until=$now+400
+            $state='poll'
+            if ($command -eq 3) { $stop=$request+480; $until=$stop }
+        }
+    }
+    # 100 ms pose send and presentation intervals. Observe on the peer's
+    # own frame and wall clock, without assuming a matching sample index.
+    $pos=New-ControlBody $owner.me $false
+    $from=$to=$pos
+    $capture=31; $received=$index=0
+    for ($ms=12.0;$ms -lt $stop;$ms+=1000.0/$PeerHz) {
+        $now=[long]$ms
+        $t=[math]::Min(1.0,(($now-$received)/100.0))
+        $pos=New-ControlBody $owner.me $false
+        foreach ($axis in 'x','y','z') { $pos[$axis]=$from[$axis]+$t*($to[$axis]-$from[$axis]) }
+        if ($index -lt $packets.Count -and $now -ge $packets[$index].at) {
+            $from=$pos; $to=$packets[$index]; $received=$now; $index++
+        }
+        if ($now -lt $capture) { continue }
+        $capture=$now+44
+        $remote+=@{run=$driver.run;pid=$driver.pid;me=$driver.me;tick=$driver.tick+[int]($now/20)
+            atMs=$driver.atMs+$now;state='StateGame';mode='Driving';both=$true;crew=$true;paused=$false
+            people=@($parked,$pos);motion=$null}
+    }
+    # Exercise the same type conversion as the compact field NDJSON reader.
+    return (@{local=$local;remote=$remote} | ConvertTo-Json -Compress -Depth 8 | ConvertFrom-Json -AsHashtable)
+}
+
+function Test-ControlCadence {
+    Initialize-ControlFixture
+    $sim.mode='Walking'
+    $sim.time=1787100000000L
+    $start=Get-FieldPair $fixture
+    foreach ($case in @(@(15,20,1,$false),@(20,15,1,$false),@(30,60,1,$false),@(60,15,1,$false),
+        @(120,20,1,$false),@(15,20,.6,$false),@(60,30,1.2,$false),
+        @(15,20,1,$true),@(20,15,1,$true),@(60,20,1,$true))) {
+        $data=New-PolledControlTracks $start $case[0] $case[1] $case[2] $case[3]
+        $motion=Measure-CrewMotionTrial -Rows $data.local
+        $peer=Measure-PeerMotion $start Guest $data.local $data.remote
+        Assert-Controls ($motion.heldMs -ge 1250 -and $motion.heldMs -le 1500 -and
+            $motion.flightMs -ge 480 -and $motion.flightMs -le 730 -and $motion.jumpHeightM -ge .8 -and
+            $motion.sprintM -gt $motion.walkM -and $peer.riseM -gt .6 -and $peer.travelM -gt 1.5) "field cadence $case"
+    }
+}
+
 function Save-RescueCheckpoint($Dir,$Stage,$Pair) {
     $sim.saved+=$Stage
     if ($Stage -eq 'controls-error') { $sim.error=$Pair }
@@ -326,6 +454,7 @@ try {
     Test-ControlReports
     Test-ControlRefusals
     Test-PeerRefusals
+    Test-ControlCadence
     "PASS $count synthetic supervised Controls checks."
 } finally {
     $path=Get-Item -LiteralPath $root

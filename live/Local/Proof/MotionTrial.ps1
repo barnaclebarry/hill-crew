@@ -26,6 +26,8 @@ function Measure-CrewMotionTrial {
     $rise=0
     $fall=0
     $edge=$launch=$landing=$release=$null
+    $idle=$start.motion
+    $heldMs=0
     for ($i=0;$i -lt $Rows.Count;$i++) {
         $r=$Rows[$i]
         $m=$r.motion
@@ -78,6 +80,13 @@ function Measure-CrewMotionTrial {
         if ($dist -gt 6.0*$dt+.05 -or [Math]::Abs($m.y-$p.y) -gt 6.2*$dt+.06) {
             throw "Implausible capsule displacement at sample $i."
         }
+        # Shift is pressed and released on separate updates from W. A
+        # modifier alone must leave the walker at rest across the idle gap.
+        if (!$keys.x -and !$keys.z -and !$keys.jump -and $m.grounded) {
+            if (!$idle) { $idle=$m }
+            elseif ($m.speed -gt .1 -or [Math]::Abs($m.x-$idle.x) -gt .06 -or
+                [Math]::Abs($m.z-$idle.z) -gt .06) { throw "Uncommanded movement at sample $i." }
+        } else { $idle=$null }
         # Score only intervals for which the physical direction and Shift state
         # are stable at both ends. A reported speed alone never proves travel.
         if (($keys.x -or $keys.z) -and $keys.x -eq $p.input.x -and $keys.z -eq $p.input.z -and
@@ -100,6 +109,7 @@ function Measure-CrewMotionTrial {
                 throw "Jump needs one fresh press after walking, sprinting and stopping at sample $i."
             }
             $edge=$m
+            $pressedAt=$r.atMs
             $floor=$p
         }
         if ($edge) {
@@ -108,8 +118,12 @@ function Measure-CrewMotionTrial {
                 throw "Standing jump drift at sample $i."
             }
             if (!$keys.jump -and $p.input.jump) {
-                if (!$landing -or $m.time-$edge.time -lt .9) { throw "Space released before settled landing at sample $i." }
+                # FieldCheck holds a physical key on a wall-clock deadline.
+                # Flight, displacement and velocity use Unity's scaled time.
+                $heldMs=$r.atMs-$pressedAt
+                if (!$landing -or $heldMs -lt 900) { throw "Space released before settled landing at sample $i." }
                 $release=$m
+                $releasedAt=$r.atMs
             }
         }
         if (!$m.grounded) {
@@ -127,7 +141,8 @@ function Measure-CrewMotionTrial {
         }
         $prev=$r
     }
-    if (!$landing -or !$release -or $m.time-$release.time -lt .14 -or $r.tick -le $start.tick -or
+    if (!$landing -or !$release -or $r.atMs-$releasedAt -lt 140 -or $m.time-$release.time -lt .14 -or
+        $r.tick -le $start.tick -or
         $air -lt 5 -or $rise -lt 2 -or $fall -lt 2 -or $peak -lt .7 -or $peak -gt 1.02 -or
         $landing.time-$launch.time -lt .44 -or $landing.time-$launch.time -gt .82) {
         throw 'Missing complete jump, descent, stable landing or key release.'
@@ -141,6 +156,6 @@ function Measure-CrewMotionTrial {
         samples=$Rows.Count; walkM=[Math]::Round($walk,3); sprintM=[Math]::Round($sprint,3)
         directions=@($directions.Keys | Sort-Object); yawDriftDeg=[Math]::Round($yaw,3)
         jumpHeightM=[Math]::Round($peak,3); flightMs=[Math]::Round(($landing.time-$launch.time)*1000)
-        heldMs=[Math]::Round(($release.time-$edge.time)*1000); airborneSamples=$air
+        heldMs=$heldMs; airborneSamples=$air
     }
 }
