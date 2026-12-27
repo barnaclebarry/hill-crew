@@ -1,0 +1,196 @@
+using System;
+using System.Collections.Generic;
+using HillCrew.Foot;
+using HillCrew.V1;
+
+namespace HillCrew.Local;
+
+// Guidance for the supervised long walk. Only reads the shipping ground port.
+// Every proposed heading is still checked by Route.Probe before the key event.
+internal sealed class TraversePath
+{
+    private const float Grid=5;
+    private static readonly int[] X={0,1,1,1,0,-1,-1,-1};
+    private static readonly int[] Z={1,1,0,-1,-1,-1,0,1};
+    private readonly record struct Cell(int X,int Z);
+    private sealed class Node
+    {
+        public readonly Cell Cell;
+        public readonly Vec Foot;
+        public readonly Node Parent;
+        public readonly int Direction;
+        public readonly float Cost;
+        public Node(Cell cell,Vec foot,Node parent,int direction,float cost)
+        {
+            Cell=cell;
+            Foot=foot;
+            Parent=parent;
+            Direction=direction;
+            Cost=cost;
+        }
+    }
+    private readonly record struct Edge(Node From,Cell Cell,int Direction,float Length);
+    private readonly PriorityQueue<Edge,float> frontier=new();
+    private readonly HashSet<Cell> visited=new();
+    private readonly List<Vec> route=new();
+    private readonly List<Vec> blocked=new();
+    private Vec start,origin;
+    private float sin,cos,firstRange,target,bestGap;
+    private Node farthest;
+    private long began,improved;
+    private int cursor,tested;
+    public bool Active { get; private set; }
+    public bool Ready => cursor<route.Count;
+    public float Aim { get; private set; }
+    public float Bearing { get; private set; }
+    public float Open { get; private set; }
+    public int Detours { get; private set; }
+    public int Plans { get; private set; }
+    public int Edges { get; private set; }
+    public int Samples { get; private set; }
+    private static float Range(Vec a,Vec b) =>
+        MathF.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z));
+
+    // The grid rotates with the actual WASD vectors. Adjacent centres differ
+    // by one of the eight directions a keyboard can produce.
+    private Vec At(Cell c) => new(start.X+Grid*(cos*c.X+sin*c.Z),start.Y,
+        start.Z+Grid*(cos*c.Z-sin*c.X));
+
+    private void Begin(Vec home,Vec p,float yaw,int goal,long now)
+    {
+        Active=true;
+        Plans++;
+        origin=home;
+        start=p;
+        firstRange=Range(home,p);
+        target=MathF.Min(goal+2,firstRange+150);
+        float angle=yaw*MathF.PI/180;
+        sin=MathF.Sin(angle);
+        cos=MathF.Cos(angle);
+        route.Clear();
+        frontier.Clear();
+        visited.Clear();
+        cursor=tested=0;
+        began=now;
+        Open=0;
+        farthest=new Node(default,p,null,-1,0);
+        visited.Add(default);
+        Expand(farthest);
+    }
+
+    private void Expand(Node parent)
+    {
+        for (int i=0;i<8;i++)
+        {
+            var c=new Cell(parent.Cell.X+X[i],parent.Cell.Z+Z[i]);
+            if (visited.Contains(c)) continue;
+            var q=At(c);
+            float length=(i&1)==0 ? Grid : Grid*1.414214f;
+            float gain=Range(origin,q)-firstRange;
+            float turn=parent.Direction<0 || parent.Direction==i ? 0 : .65f;
+            // The first forward and NE tracks both end at the lake. Prefer
+            // the west side of the cabin initially, but search all directions.
+            float seed=firstRange<24 ? -Grid*(c.X+.45f*c.Z) : 0;
+            float priority=parent.Cost+length+turn-1.85f*gain-1.35f*seed;
+            frontier.Enqueue(new Edge(parent,c,i,length),priority);
+        }
+    }
+
+    // TryFloor is the real raycast and water query, with a vertical search
+    // window of +.48/-1.46 m. Centre it on the previous floor. Probe each
+    // link in both slope directions so the measured trail can be retraced.
+    private bool Cross(IFootGround ground,Edge edge,out Node reached)
+    {
+        reached=null;
+        var a=edge.From.Foot;
+        var dest=At(edge.Cell);
+        int count=(int)MathF.Ceiling(edge.Length/.78f);
+        float step=edge.Length/count,cost=edge.Length;
+        float y=a.Y;
+        for(int i=1;i<=count;i++)
+        {
+            float t=(float)i/count;
+            var q=new Vec(a.X+t*(dest.X-a.X),y+.49f,a.Z+t*(dest.Z-a.Z));
+            foreach(var wall in blocked)
+                if(Range(wall,q)<2.35f && Range(wall,q)<Range(wall,a)) return false;
+            Samples++;
+            if (!ground.TryFloor(q,out var f) || !ExitSolver.Walkable(f) ||
+                f.WaterDepth>.04f || MathF.Abs(f.Height-y)>step*.72f) return false;
+            q=q with { Y=f.Height };
+            if (!ground.CanStand(q,ExitSolver.Radius,ExitSolver.Height)) return false;
+            cost+=MathF.Abs(f.Height-y)*.85f+(1-f.NormalY)*step;
+            y=f.Height;
+        }
+        reached=new Node(edge.Cell,dest with { Y=y },edge.From,edge.Direction,edge.From.Cost+cost);
+        return true;
+    }
+
+    private void Publish(Node last,long now)
+    {
+        for(var n=last;n.Parent!=null;n=n.Parent) route.Add(n.Foot);
+        route.Reverse();
+        frontier.Clear();
+        improved=now;
+        bestGap=float.PositiveInfinity;
+        Open=Range(start,last.Foot);
+    }
+
+    // Lazy edge validation keeps a straight run cheap. On a cliff the next
+    // cheapest untried branch can start well behind the obstruction.
+    private void Search(IFootGround ground,long now)
+    {
+        long until=Environment.TickCount64+3;
+        int budget=8;
+        while (frontier.Count>0 && tested<1300 && now-began<4500)
+        {
+            var edge=frontier.Dequeue();
+            if (visited.Contains(edge.Cell)) continue;
+            tested++;
+            Edges++;
+            if (Cross(ground,edge,out var next))
+            {
+                visited.Add(next.Cell);
+                float range=Range(origin,next.Foot);
+                if (range>Range(origin,farthest.Foot)) farthest=next;
+                if (range>=target) { Publish(next,now); return; }
+                Expand(next);
+            }
+            if (frontier.Count>0 && (--budget==0 || Environment.TickCount64>=until)) return;
+        }
+        // Streaming can limit the observed frontier. Walk the proven portion
+        // and cast again from there. Never mark the distance test successful.
+        if (farthest.Parent!=null) Publish(farthest,now);
+        else frontier.Clear();
+    }
+
+    public void Tick(IFootGround ground,Vec home,Vec p,float yaw,int goal,long now)
+    {
+        if (!Ready)
+        {
+            if (frontier.Count==0) Begin(home,p,yaw,goal,now);
+            Search(ground,now);
+            if (!Ready) return;
+        }
+        while (Ready && Range(p,route[cursor])<1.15f)
+        {
+            cursor++;
+            bestGap=float.PositiveInfinity;
+            improved=now;
+        }
+        if (!Ready) return;
+        var q=route[cursor];
+        float gap=Range(p,q);
+        Aim=MathF.Atan2(q.X-p.X,q.Z-p.Z);
+        Bearing=Aim*180/MathF.PI-yaw;
+        if(gap+.22f<bestGap) { bestGap=gap; improved=now; }
+        if (now-improved<1750) return;
+
+        // A narrow collision between samples, a moving vehicle or a loaded
+        // tile can invalidate a link. Keep the evidence and try a new branch.
+        float ahead=MathF.Min(gap,1.65f);
+        blocked.Add(new Vec(p.X+ahead*MathF.Sin(Aim),p.Y,p.Z+ahead*MathF.Cos(Aim)));
+        if (blocked.Count>24) blocked.RemoveAt(0);
+        Detours++;
+        Begin(home,p,yaw,goal,now);
+    }
+}
