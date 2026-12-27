@@ -55,7 +55,7 @@ namespace JoofOTHFramework
     }
 }
 
-public static class Client
+public static partial class Client
 {
     private static readonly CrewMod Mod = new();
     private static readonly Keyboard Keys = Keyboard.current;
@@ -104,6 +104,8 @@ public static class Client
 
     public static void Key(string name, bool value)
     {
+        if (name == "longRangeFixture") { SetRangeFixture(); return; }
+        if (name == "lookAtHook") { AimAtSocket(value); return; }
         if (name == "channel") { JoofOTHFramework.HillNet.Online = value; return; }
         if (name is "blur" or "blurLoading")
         {
@@ -183,7 +185,7 @@ public static class Client
             "iterators" => SplitPlayerList.Created > 0 && SplitPlayerList.Created == SplitPlayerList.Released ? "ok" : "leak",
             "clean" => GameObject.All.All(o => o.Dead) && GameInput.CurrentMap == GameInput.Map.Driving &&
                 JoofOTHFramework.HillNet.Channels == 2 && Mod.HarmonyInstance.Removed == 1 ? "yes" : "no",
-            _ => throw new ArgumentException(property)
+            _ => InspectControls(property)
         };
     }
     private static string CheckFrameworkRestart()
