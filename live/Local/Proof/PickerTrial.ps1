@@ -323,6 +323,9 @@ function Invoke-PickerStroke([string]$Dir,$Plan,$Before,$Target) {
         $prior=$after
     }
     if ($result.reel.operation -eq $result.pay.operation) { throw 'R and T reused one operation.' }
+    if ($driver -eq 'Guest' -and $walker -eq 'Guest' -and $result.pay.stopSequence -le $result.reel.stopSequence) {
+        throw 'T did not retire after R.'
+    }
     # Exercise the same unmodified X key that a walking player uses.
     Send-FieldAction $Dir $walker drop
     $clear=Wait-FieldFact $Dir 'Q cable release' { param($s) Test-PickerDetached $s $Plan }

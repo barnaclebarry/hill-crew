@@ -93,10 +93,10 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
     $sample=($fixture | Where-Object { $_.data.step -eq 'attached control' })[0].data.cable
     $sim=@{ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();stage='Closed';screen='None';issued=0
         attached=$false;spent=0;correct=$false;step='';keys=@();length=8;z=0;checkpoints=@()}
-    function Write-PickerFixture($Side,$Action,$Data) {
+    function Write-PickerFixture($Side,$Action,$Data,[int]$Offset=0) {
         $who=$people[$Side]
-        $row=[ordered]@{run='synthetic';pid=200+$who;tick=[long]($sim.ms/20);owner=$who;truck=10+$who
-            atMs=$sim.ms;action=$Action;data=$Data}
+        $row=[ordered]@{run='synthetic';pid=200+$who;tick=[long](($sim.ms+$Offset)/20);owner=$who;truck=10+$who
+            atMs=$sim.ms+$Offset;action=$Action;data=$Data}
         [IO.File]::AppendAllText("$folder/$Side.rescue.ndjson",($row | ConvertTo-Json -Depth 12 -Compress)+[Environment]::NewLine)
     }
     function Save-RescueCheckpoint($Dir,$Stage,$Pair) { $sim.checkpoints+=$Stage }
@@ -136,7 +136,7 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
                     Write-PickerFixture $Vehicle AttachToAnchorPoint $native
                 } else { throw 'No synthetic preview.' }
             }
-            reel { }
+            reel { $sim.before=$sim.pair }
             pay { }
             drop { $sim.attached=$false }
             default { throw "Unexpected synthetic action $Action." }
@@ -193,12 +193,40 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
             $sim.pair=@{Host=New-RouteView Host $grant;Guest=New-RouteView Guest $grant}
             if (!$sim.issued) { continue }
             foreach ($part in 'Host','Guest') {
-                if ($n -eq 3 -and $sim.step -in 'reel','pay') {
+                if ($Operator -eq 'Guest' -and $Vehicle -eq 'Guest' -and $sim.step -in 'reel','pay') {
+                    # The guest retires its own motor locally at key-up, then
+                    # sees the host's retirement and accepted Stop. Relative
+                    # times reproduce the first observed portable stroke.
+                    $in=$sim.step -eq 'reel'
+                    $button=if ($in) { 'ReelIn' } else { 'PayOut' }
+                    $op=if ($in) { 31 } else { 32 }
+                    $sequence=if ($in) { 9 } else { 11 }
+                    $ctrl=@{Truck=@{NetworkId=$vehicleId;Generation=1};Cable=1;Grant=0;Operator=0}
+                    $reply=@{action='Stop';Accepted=$true;Sender=$people.Guest;Sequence=$sequence+1;Ref=$op
+                        Cable=1;truck=$vehicleId;generation=1}
+                    if ($n -eq 1) {
+                        if ($part -eq 'Guest') { Write-PickerFixture Guest key @{key=$button;Held=$true} -40 }
+                        $ctrl.Grant=$op; $ctrl.Operator=$people.Guest
+                        $reply.action=$button; $reply.Sequence=$sequence; $reply.Ref=0
+                        Write-PickerFixture $part control $ctrl
+                        Write-PickerFixture $part decision $reply
+                    } elseif ($n -eq 3 -and $part -eq 'Host') {
+                        Write-PickerFixture Host control $ctrl
+                        Write-PickerFixture Host decision $reply
+                    } elseif ($n -eq 3) {
+                        Write-PickerFixture Guest key @{key=$button;Held=$false} -210
+                        Write-PickerFixture Guest control $ctrl -208
+                    } elseif ($n -eq 4 -and $part -eq 'Guest') {
+                        Write-PickerFixture Guest control $ctrl -195
+                        Write-PickerFixture Guest decision $reply -161
+                    }
+                } elseif ($n -eq 3 -and $sim.step -in 'reel','pay') {
                     Write-PickerFixture $part control @{Truck=@{NetworkId=$vehicleId;Generation=1};Cable=1;Grant=0;Operator=0}
                 }
                 Write-PickerFixture $part field $sim.pair[$part]
             }
         }
+        if ($sim.step -eq 'reel') { $sim.after=$sim.pair }
         $sim.step=''
         if (!(& $Accept $sim.pair)) { throw "Synthetic state did not match $Name." }
         return $sim.pair
@@ -215,7 +243,7 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
     $first=@{}
     $first[$Vehicle]=@{atMs=0;cars=$sim.pair[$Vehicle].cars}
     $trace=@(Read-PickerActions $folder $routePlan $Vehicle $first $sim.pair)
-    $record=$trace | Where-Object action -CEQ 'decision'
+    $record=$trace | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'Clip' }
     foreach ($mutation in @(
         { $changed+=$record }, { $record.data.Ref=0 }, { $record.data.Accepted=$false },
         { $record.data.ObjectId=49 }, { $record.data.Sender=77 }, { $record.data.socket=1 },
@@ -229,6 +257,38 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
         try { $null=Assert-PickerActions $changed $routePlan $Vehicle } catch { $rejected=$true }
         $record.data=$saved
         Assert-Picker $rejected "reject different or duplicate call $mutation"
+    }
+    if ($Operator -eq 'Guest' -and $Vehicle -eq 'Guest') {
+        Assert-Picker ($report.loadedWinch.pay.stopSequence -gt $report.loadedWinch.reel.stopSequence) 'ordered R and T receipts'
+        foreach ($stroke in $report.loadedWinch.reel,$report.loadedWinch.pay) {
+            Assert-Picker ($stroke.driverSettleMs -eq 208 -and $stroke.keyToHostMs -eq 210 -and
+                $stroke.transitMs -eq 105 -and $stroke.confirmationMs -eq 349) 'first retirement remains the release clock'
+        }
+        $rows=@{}
+        foreach ($part in 'Host','Guest') {
+            $rows[$part]=@(Read-LoadInterval $folder $routePlan $part $sim.before $sim.after)
+        }
+        $replayed=Measure-LoadedStroke $rows.Host $routePlan Pulling 0 $rows.Guest
+        Assert-Picker ($replayed.stopSequence -eq 10 -and $replayed.activeSamples -eq 2) 'same operation on both peers'
+        $snapshot=$rows | ConvertTo-Json -Depth 16 -Compress
+        foreach ($case in @(
+            { $g[1].data.Grant++ }, { $h[0].data.Operator++ }, { $g[4].data.Cable++ },
+            { $g[5].data.Truck.Generation++ }, { $g[5].data.Grant=31 }, { $g[3].data.Held=$true },
+            { $g[0].data.key='PayOut' }, { $g[2].data.action='PayOut' }, { $h[1].data.action='PayOut' },
+            { $g[2].data.Sequence-- }, { $h[2].data.Operator=1 }, { $h[3].data.Sender++ },
+            { $g[6].data.Ref++ }, { $g[6].data.Sequence++ }, { $g[6].data.Accepted=$false },
+            { $g[6].atMs+=452 }, { $g[5].atMs+=300 }, { $g[3].atMs-=200 },
+            { $r.Guest[-1].motor=$g[0..5] }, { $r.Guest[-1].motor=$g[0,1,2,3,4,6] },
+            { $r.Guest[-1].motor+=$g[5] }, { $r.Guest[2].operation.id++ },
+            { $r.Guest[4].stock.pull=$true }, { $r.Guest[3].stock.pull=$true }
+        )) {
+            $r=$snapshot | ConvertFrom-Json -AsHashtable -Depth 16
+            $g=$r.Guest[-1].motor; $h=$r.Host[-1].motor
+            & $case
+            $rejected=$false
+            try { $null=Measure-LoadedStroke $r.Host $routePlan Pulling 0 $r.Guest } catch { $rejected=$true }
+            Assert-Picker $rejected "reject inconsistent Guest retirement $case"
+        }
     }
     if ($Place) {
         Assert-Picker (Test-PickerEquipment $sim.pair $routePlan $true) 'spent item and registered anchor'

@@ -86,23 +86,37 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[swit
     $fresh=$null
     $control=$null
     $retired=$null
+    $ownGuest=$Plan.walker -ceq 'Guest' -and $Plan.driver -ceq 'Guest'
+    if ($ownGuest) { $motor=[Collections.Generic.List[object]]::new() }
     $path="$Dir/$Role.rescue.ndjson"
     if ((Get-Item -LiteralPath $path).Length -gt 64MB) { throw 'Unexpectedly long field trace.' }
     # The game is still writing to this stream. Use a shared reader and stop
     # at the last fully flushed sample referenced by the atomic snapshot.
     foreach ($line in (Get-Content -LiteralPath $path -ReadCount 0)) {
-        if (!$line.Contains('"action":"field"') -and !$line.Contains('"action":"control"')) { continue }
+        if (!$line.Contains('"action":"field"') -and !$line.Contains('"action":"control"') -and
+            (!$ownGuest -or (!$line.Contains('"action":"key"') -and !$line.Contains('"action":"decision"')))) { continue }
         # Only prefilter an outer timestamp. A nested field can have its own
         # timestamp and object member order is not guaranteed.
         if ($line -match '^\{[^{}]*"atMs":(\d+)' -and [long]$Matches[1] -lt $first) { continue }
         $entry=$line | ConvertFrom-Json -AsHashtable -Depth 11
         if ($entry.atMs -lt $first) { continue }
         $s=$entry.data
+        if ($ownGuest -and $entry.action -cin 'control','key','decision') {
+            if ($entry.pid -ne $Plan.pids[$Role] -or $entry.run -cne $Plan.run -or $entry.owner -ne $Plan.people[$Role]) {
+                throw "Wrong $Role motor event source."
+            }
+            $motor.Add($entry)
+            if ($entry.action -cne 'control') { continue }
+        }
         if ($entry.action -ceq 'control') {
             if ($s.Truck.NetworkId -eq $Plan.truck -and $s.Truck.Generation -eq $Plan.generation -and
                 $s.Cable -eq $Plan.cable -and $entry.pid -eq $Plan.pids[$Role] -and $entry.run -ceq $Plan.run) {
                 $control=$entry
-                if ($s.Grant -eq 0 -and $s.Operator -eq 0) { $retired=$entry }
+                # A Guest operating its own motor stops locally before the host
+                # echoes the retirement. Never restart the local release clock.
+                if ($s.Grant -eq 0 -and $s.Operator -eq 0 -and !($ownGuest -and $Role -eq 'Guest' -and $retired)) {
+                    $retired=$entry
+                }
             }
             continue
         }
@@ -139,6 +153,7 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[swit
         $car.tick=$s.tick
         $car.stopMs=$retired.atMs
         $car.stopTick=$retired.tick
+        if ($ownGuest -and $s.atMs -eq $last) { $car.motor=$motor.ToArray() }
         $car
         if ($s.atMs -eq $last) { return }
     }
@@ -190,6 +205,79 @@ function Measure-Release($Rows,[string]$Direction,[long]$TransitMs=0) {
     return $hold
 }
 
+# NetworkModule.LocalIntent retires the guest's own stroke at key-up.
+# Both peers must then record the host's matching Stop for that exact grant.
+function Measure-GuestStop($HostRows,$GuestRows,$Plan,[string]$Direction) {
+    $expected=if ($Direction -ceq 'Pulling') { 'ReelIn' } else { 'PayOut' }
+    $who=$Plan.people.Guest
+    $grant=0
+    $startSequence=$stopSequence=0
+    foreach ($side in 'Host','Guest') {
+        $guest=$side -eq 'Guest'
+        $rows=if ($guest) { $GuestRows } else { $HostRows }
+        $events=$rows[-1].motor
+        $control=@($events | Where-Object action -ceq 'control')
+        $keys=@($events | Where-Object action -ceq 'key')
+        $decisions=@($events | Where-Object { $_.action -ceq 'decision' -and
+            ($_.data.Accepted -or $_.data.action -cin 'ReelIn','PayOut','Stop') })
+        if ($control.Count -ne 2+[int]$guest -or $decisions.Count -lt 2 -or
+            $control[0].data.Grant -le 0 -or $control[0].data.Operator -ne $who -or
+            ($grant -and $control[0].data.Grant -ne $grant) -or $keys.Count -ne 2*[int]$guest) {
+            throw "Missing or conflicting $side stroke."
+        }
+        $grant=$control[0].data.Grant
+        foreach ($event in $control) {
+            $c=$event.data
+            if ($c.Truck.NetworkId -ne $Plan.truck -or $c.Truck.Generation -ne $Plan.generation -or
+                $c.Cable -ne $Plan.cable -or ($event -ne $control[0] -and ($c.Grant -ne 0 -or $c.Operator -ne 0))) {
+                throw "Changed $side control identity."
+            }
+        }
+        $sequence=0
+        for ($i=0; $i -lt $decisions.Count; $i++) {
+            $d=$decisions[$i].data
+            $action=if ($i -eq $decisions.Count-1) { 'Stop' } else { $expected }
+            if ($d.Accepted -isnot [bool] -or !$d.Accepted -or $d.action -cne $action -or $d.Sender -ne $who -or
+                $d.truck -ne $Plan.truck -or $d.generation -ne $Plan.generation -or $d.Cable -ne $Plan.cable -or
+                $d.Sequence -le $sequence -or $d.Ref -ne $(if ($i) { $grant } else { 0 })) {
+                throw "Wrong $side winch decision."
+            }
+            $sequence=$d.Sequence
+        }
+        $active=@($rows | Where-Object { $_.operation.id })
+        if (!$active.Count -or $control[0].atMs -gt $active[0].atMs -or
+            $decisions[-1].atMs -lt $control[-1].atMs -or $decisions[-1].atMs -gt $rows[-1].atMs -or
+            ($guest -and ($startSequence -ne $decisions[0].data.Sequence -or $stopSequence -ne $sequence))) {
+            throw "Unconfirmed $side stop."
+        }
+        foreach ($row in $active) {
+            if ($row.operation.id -ne $grant -or $row.stopMs -or $row.stock.cable.motion -cnotin 'Still',$Direction -or
+                ($row.stock.pull -and $expected -cne 'ReelIn') -or ($row.stock.extend -and $expected -cne 'PayOut')) {
+                throw "Conflicting $side winch operation."
+            }
+        }
+        if (!$guest) {
+            $startSequence=$decisions[0].data.Sequence
+            $stopSequence=$sequence
+            $server=$control[1].atMs
+            $accepted=$decisions[-1].atMs
+            continue
+        }
+        $up=$keys[1].atMs
+        $local=$control[1].atMs
+        $echo=$control[2].atMs
+        $confirmed=$decisions[-1].atMs
+        if ($keys[0].data.key -cne $expected -or $keys[1].data.key -cne $expected -or
+            $keys[0].data.Held -isnot [bool] -or $keys[1].data.Held -isnot [bool] -or
+            !$keys[0].data.Held -or $keys[1].data.Held -or
+            $keys[0].atMs -gt $control[0].atMs -or $control[0].atMs -ge $up -or
+            $up -gt $local -or $local -gt $server -or $server-$up -gt 400 -or
+            $server -gt $echo -or $echo-$server -gt 400 -or $accepted -gt $confirmed -or
+            $confirmed-$up -gt 800) { throw 'Missing or late confirmation of guest release.' }
+    }
+    return @{keyUp=$up;keyToHostMs=$server-$up;transitMs=$echo-$server;confirmationMs=$confirmed-$up;stopSequence=$stopSequence}
+}
+
 function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift,$DriverRows=$null) {
     if ($Rows.Count -lt 5) { throw 'Too few observed cable samples.' }
     $start=$Rows[0]
@@ -203,7 +291,12 @@ function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift,$Dri
     $resumeBelow=$null
     $operation=0
     $transit=0
-    if ($DriverRows) {
+    $guestStop=$null
+    if ($Plan.walker -ceq 'Guest' -and $Plan.driver -ceq 'Guest') {
+        $guestStop=Measure-GuestStop $Rows $DriverRows $Plan $Direction
+        $driverHold=Measure-Release $DriverRows $Direction
+        if ($driverHold.atMs-$guestStop.keyUp -gt 400) { throw 'Guest motor continued after key release.' }
+    } elseif ($DriverRows) {
         # When the client drives, the host operator and the driver receive
         # neutral on different ticks. Bound receiver response from its own
         # retirement and allow only the observed transit on the host.
@@ -251,10 +344,14 @@ function Measure-LoadedStroke($Rows,$Plan,[string]$Direction,[double]$Drift,$Dri
         $start.stock.cable.motion -cne 'Still' -or $finish.stock.cable.motion -cne 'Still' -or
         ($inward -and ($lengthChange -lt .02 -or $distance -lt [math]::Max(.1,$Drift+.05))) -or
         (!$inward -and $lengthChange -gt -.02)) { throw "Missing $Direction motion, load, release or displacement." }
-    return [ordered]@{direction=$Direction; operation=$operation; activeSamples=$loaded; peakTension=$peak; stalledSamples=$stalled
+    $result=[ordered]@{direction=$Direction; operation=$operation; activeSamples=$loaded; peakTension=$peak; stalledSamples=$stalled
         transitMs=$transit; driverSettleMs=if ($DriverRows) { $driverHold.atMs-$driverHold.stopMs } else { $hold.atMs-$hold.stopMs }
         settleMs=$hold.atMs-$hold.stopMs; settleTicks=$hold.tick-$hold.stopTick; heldMs=$finish.atMs-$hold.atMs
         fromM=$start.stock.cable.length; toM=$finish.stock.cable.length; towardAnchorM=[math]::Round($distance,4)}
+    if ($guestStop) {
+        foreach ($key in 'keyToHostMs','transitMs','confirmationMs','stopSequence') { $result[$key]=$guestStop[$key] }
+    }
+    return $result
 }
 
 function Invoke-LoadedWinch([string]$Dir,$Plan) {
