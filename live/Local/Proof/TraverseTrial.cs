@@ -146,6 +146,9 @@ internal static class TraverseTrial
         private readonly List<Vector3> trees=new();
         private float truckOffset,truckLength;
         private float[] truckGuide;
+        private readonly List<(int Index,Vec Point,int Side,float Range)> sockets=new();
+        private IEnumerator<int> hookSurvey;
+        private int sourceSocket;
         private readonly List<object> alternatives=new();
         public bool Edge,Found,Ready;
         private static FieldSurvey.Point Point(Vec p) => new(p.X,p.Y,p.Z);
@@ -154,10 +157,11 @@ internal static class TraverseTrial
             ready=Ready, found=Found, rays=Rays, banks=Banks, ledges=Steps,
             kind=Edge ? "Ledge" : "Bank", slope=Angle, rise=Rise, start=Point(Start), top=Point(Top),
             axis=Point(Axis), blocked=Blocked, wall=Point(Wall), wallRise=WallRise, approach=Point(Approach),
-            clipped=issues, turn=offset, available, truckOffset, truckLength, truckGuide, alternatives
+            clipped=issues, turn=offset, available, truckOffset, truckLength, truckGuide, alternatives,
+            sideSockets=sockets.Count, sourceSocket
         };
 
-        public Course(int range,GameSession session,WalkerModule walker,VehicleBase own)
+        public Course(int range,GameSession session,WalkerModule walker,VehicleBase own,bool byHook=false)
         {
             // Use the second truck as the survey origin for the comparison.
             if (Live.Get(walker,"trucks") is not Dictionary<Truck,TruckView> trucks)
@@ -169,6 +173,25 @@ internal static class TraverseTrial
                 origin=new Vec(at.x,at.y,at.z);
                 yaw=other.transform.eulerAngles.y;
                 radius=Math.Min(range,160);
+                if (byHook)
+                {
+                    // Use current game transforms after the comparison. A
+                    // stopped truck may have rolled or pitched on the bank.
+                    var winch=Live.VehicleWinch(other) as VehicleWinchSystem;
+                    if (winch==null || winch.carRigidbody==null || winch.WinchIsAttached ||
+                        winch.WinchPointsDisabled || winch.CarWinchPoints==null) return;
+                    var points=winch.CarWinchPoints;
+                    for (int i=0;i<points.Length && i<128;i++)
+                    {
+                        if (points[i]==null) continue;
+                        var world=points[i].position;
+                        var local=VehicleWinchSystem.ToLocal(winch.carRigidbody,world);
+                        if (MathF.Abs(local.x)<.3f || MathF.Abs(local.x)<MathF.Abs(local.z)) continue;
+                        sockets.Add((i+1,new Vec(world.x,world.y,world.z),Math.Sign(local.x),
+                            MathF.Min(10,winch.MaxWinchRange)));
+                    }
+                    return;
+                }
                 var map=TerrainTreeManager.Instance;
                 if (map!=null)
                 {
@@ -184,9 +207,11 @@ internal static class TraverseTrial
         // The source is now parked at the failed truck approach. Find a
         // supported line beside it, beginning within reach of a side socket.
         // The first course is immutable evidence of the empty-handed attempt.
-        public void BesideTruck(IFootGround ground,Course prior)
+        public void BesideTruck(IFootGround ground,Course prior) =>
+            hookSurvey=HookLines(ground,prior).GetEnumerator();
+
+        private IEnumerable<int> HookLines(IFootGround ground,Course prior)
         {
-            Ready=true;
             float facing=yaw*MathF.PI/180;
             float sx=MathF.Cos(facing),sz=-MathF.Sin(facing);
             bool Contact(float x,float z,out Vec feet,out float up)
@@ -203,45 +228,66 @@ internal static class TraverseTrial
                 up=f.NormalY;
                 return true;
             }
-            foreach (int side in new[]{-1,1})
+            // Try both sides on each pass before changing the stance.
+            foreach (var (outside,ahead) in new[]{(.98f,0f),(.92f,-.40f),(.92f,.40f),(1.16f,0f),(.78f,0f)})
             {
-                float x=origin.X+side*sx*1.86f,z=origin.Z+side*sz*1.86f;
-                if (!Contact(x,z,out var pickup,out float level) || level<.75f ||
-                    !Contact(x+sz*3.6f,z-sx*3.6f,out var aisle,out _)) continue;
-                foreach (float turn in new[]{0,-12,12,-23,23})
+                foreach (var socket in sockets)
                 {
-                    float a=MathF.Atan2(prior.Axis.X,prior.Axis.Z)+turn*MathF.PI/180;
-                    var axis=new Vec(MathF.Sin(a),0,MathF.Cos(a));
-                    var last=pickup;
-                    float steep=0,angle=0;
-                    for(float d=.14f;d<7.5f;d+=.14f)
+                    yield return 0;
+                    float x=socket.Point.X+socket.Side*sx*outside-sz*ahead;
+                    float z=socket.Point.Z+socket.Side*sz*outside+sx*ahead;
+                    if (!Contact(x,z,out var pickup,out float level) || level<.75f) continue;
+                    Vec aisle=default;
+                    bool open=true;
+                    for (int i=1;i<=8;i++)
                     {
-                        if (!Contact(x+d*axis.X,z+d*axis.Z,out var at,out float up) ||
-                            MathF.Abs(at.Y-last.Y)>.27f) break;
-                        if (up<.742f && at.Y>last.Y)
+                        if (!Contact(x+sz*.45f*i,z-sx*.45f*i,out aisle,out _)) { open=false; break; }
+                    }
+                    if (!open) continue;
+                    available++;
+                    foreach (float turn in new[]{0,-12,12,-23,23,-36,36,-52,52,-70,70})
+                    {
+                        yield return 0;
+                        float a=MathF.Atan2(prior.Axis.X,prior.Axis.Z)+turn*MathF.PI/180;
+                        var axis=new Vec(MathF.Sin(a),0,MathF.Cos(a));
+                        var last=pickup;
+                        float steep=0,angle=0;
+                        for(float d=.14f;d<7.5f;d+=.14f)
                         {
-                            steep+=.14f;
-                            angle=MathF.Max(angle,MathF.Acos(up)*180/MathF.PI);
+                            if (!Contact(x+d*axis.X,z+d*axis.Z,out var at,out float up) ||
+                                MathF.Abs(at.Y-last.Y)>.27f) break;
+                            // Screen against source range. The actual glove
+                            // distance is independently checked at every sample.
+                            float dx=at.X-socket.Point.X,dz=at.Z-socket.Point.Z,dy=at.Y-socket.Point.Y;
+                            if (dx*dx+dy*dy+dz*dz>socket.Range*socket.Range) break;
+                            if (up<.742f && at.Y>last.Y)
+                            {
+                                steep+=.14f;
+                                angle=MathF.Max(angle,MathF.Acos(up)*180/MathF.PI);
+                            }
+                            last=at;
+                            float rise=at.Y-pickup.Y;
+                            if (up<.75f || steep<.28f || rise<.45f) continue;
+                            Banks++;
+                            float score=steep+rise-d*.22f-MathF.Abs(turn)*.02f;
+                            if (score>best)
+                            {
+                                best=score;
+                                sourceSocket=socket.Index;
+                                offset=(int)turn;
+                                Aisle=aisle;
+                                Start=Approach=pickup;
+                                Top=at;
+                                Axis=axis;
+                                Angle=angle;
+                                Rise=rise;
+                                Found=true;
+                            }
+                            break;
                         }
-                        last=at;
-                        float rise=at.Y-pickup.Y;
-                        if (up<.75f || steep<.28f || rise<.45f) continue;
-                        Banks++;
-                        float score=steep+rise-d*.22f-MathF.Abs(turn)*.02f;
-                        if (score>best)
-                        {
-                            best=score;
-                            Aisle=aisle;
-                            Start=Approach=pickup;
-                            Top=at;
-                            Axis=axis;
-                            Angle=angle;
-                            Rise=rise;
-                            Found=true;
-                        }
-                        break;
                     }
                 }
+                if (Found) yield break;
             }
         }
 
@@ -349,6 +395,19 @@ internal static class TraverseTrial
             // Limit work per game update. Walkable points beyond terrain that
             // already stops the truck would be a false comparison.
             long began=Environment.TickCount64;
+            if (hookSurvey!=null)
+            {
+                do
+                {
+                    if (hookSurvey.MoveNext()) continue;
+                    hookSurvey.Dispose();
+                    hookSurvey=null;
+                    Ready=true;
+                    return;
+                }
+                while (Environment.TickCount64-began<4);
+                return;
+            }
             do
             {
                 Slice(ground,sweep++);
@@ -699,11 +758,9 @@ internal static class TraverseTrial
         public void BeginHook(GameSession session,WalkerModule walker,VehicleBase truck,IFootGround ground,Course prior)
         {
             Hook=true;
-            Site=new Course(Goal,session,walker,truck);
+            Site=new Course(Goal,session,walker,truck,true);
             Site.BesideTruck(ground,prior);
-            if (!Site.Found) { Abort("NoDryLineBesideTruck"); return; }
-            phaseAt=Environment.TickCount64;
-            Stage="Approach";
+            Stage="Survey";
         }
 
         private bool Climb(Vec p,float yaw,IFootGround ground,WalkerModule walker,bool aimed,long now)
@@ -712,7 +769,7 @@ internal static class TraverseTrial
             {
                 Site.Scan(ground);
                 if (!Site.Ready) return true;
-                if (!Site.Found) { Abort("NoSupportedClimb"); return true; }
+                if (!Site.Found) { Abort(Hook ? "NoDryLineBesideTruck" : "NoSupportedClimb"); return true; }
                 Stage="Approach";
                 phaseAt=next=now;
                 checkedAt=now;

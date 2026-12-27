@@ -402,6 +402,17 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
     }
 }
 
+function Get-ClimbPickup($View,$Driver,$Feet) {
+    $slots=@($View.picker.sockets | Where-Object {
+        $_.owner -eq $Driver.me -and $_.truck -eq $Driver.current -and
+        $_.index -eq $Feet.course.sourceSocket -and $_.generation -gt 0 -and
+        $_.range -gt 0 -and (Test-RescuePoint $_.position) -and
+        (Get-FieldDistanceM $_.position $Feet) -le 1.4
+    })
+    if ($slots.Count -ne 1) { throw 'No unique reachable source at the surveyed bank.' }
+    return $slots[0]
+}
+
 function Get-ClimbHookLength($View,$Plan) {
     $h=$View.hook
     $slots=@($View.picker.sockets | Where-Object {
@@ -448,14 +459,11 @@ function Invoke-ClimbHook([string]$Dir,$Report,$Proof) {
         $previous=$v.atMs
         [IO.File]::AppendAllText("$Dir/climb-hook.ndjson",($t|ConvertTo-Json -Compress -Depth 6)+[Environment]::NewLine)
         if ($t.issue) { throw "Hook climb interrupted, $($t.issue)." }
+        if ($t.stage -ceq 'Survey' -and !$t.course.ready) { continue }
         if (!(Test-RescuePoint $t) -or $t.owner -ne $v.me -or $t.truck -ne $Proof.home -or
             $t.poseError -gt .12 -or !$t.course.found) { throw 'Hook climb missing a supported approach.' }
         if ($t.stage -ceq 'Align' -and !$plan) {
-            $socket=$v.picker.sockets | Where-Object {
-                $_.owner -eq $pair[$driver].me -and $_.truck -eq $pair[$driver].current -and
-                $_.range -gt 0 -and (Get-FieldDistanceM $_.position $t) -le 1.4
-            } | Sort-Object { Get-FieldDistanceM $_.position $t } | Select-Object -First 1
-            if (!$socket) { throw 'No reachable source at the surveyed bank.' }
+            $socket=Get-ClimbPickup $v $pair[$driver] $t
             $plan=@{
                 run=$v.run; people=@{Host=$pair.Host.me;Guest=$pair.Guest.me}
                 pids=@{Host=$pair.Host.pid;Guest=$pair.Guest.pid}; driver=$driver; walker=$walker

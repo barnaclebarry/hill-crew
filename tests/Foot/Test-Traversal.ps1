@@ -177,6 +177,21 @@ try {
 Write-Output 'PASS 151 drive appends with the Unity reader open.'
 
 $socket=@{truck=12; generation=4; owner=2; index=3; range=10; position=@{x=0;y=1;z=0}}
+$driverView=@{me=2;current=12}
+$feet=@{x=.98;y=0;z=.1;course=@{sourceSocket=3}}
+$closer=$socket.Clone()
+$closer.index=4
+$closer.position=@{x=.9;y=.5;z=0}
+$canSee=@{picker=@{sockets=@($closer,$socket)}}
+if ((Get-ClimbPickup $canSee $driverView $feet).index -ne 3) { throw 'Changed side before E pickup.' }
+foreach ($invalid in @(@($closer),@($socket,$socket),@($socket.Clone()))) {
+    if ($invalid.Count -eq 1 -and $invalid[0].index -eq 3) { $invalid[0].generation=0 }
+    $canSee.picker.sockets=$invalid
+    try { $null=Get-ClimbPickup $canSee $driverView $feet }
+    catch { if ($_.Exception.Message -match 'unique reachable source') { continue }; throw }
+    throw 'Accepted an invalid source at the bank.'
+}
+Write-Output 'PASS exact surveyed source selection and three invalid side socket cases.'
 $plan=@{truck=12; generation=4; owner=2; socket=3; range=10; origin=@{x=0;y=1;z=0}}
 $hook=@{truck=12; generation=4; socket=3; carrying=$true; hand=@{x=6;y=1;z=8}}
 $view=@{hook=$hook; picker=@{carrying=$true; sockets=@($socket)}}
