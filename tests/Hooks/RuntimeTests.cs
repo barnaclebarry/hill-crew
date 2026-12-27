@@ -96,6 +96,20 @@ internal static partial class Program
         Press(ActionKind.Clip);
         Check(outgoing.Count == 2 && outgoing[1].Target == A1.At(2) with { Kind = TargetKind.World }, "hitting the selected stock scenery collider allowed");
         bus.Emit(new Decision(new Request(1, 2, 2, outgoing[1]), true, ""));
+        // The native vehicle can render its cable before the message for the
+        // operator arrives. A busy preview alone is not an attachment.
+        winch.ManualPointSelectionState = "SelectingWorldWinchPoint";
+        bus.Emit(NearTree);
+        Check(Ropes() == 1, "a busy menu alone leaves the hook in the hand");
+        winch.ManualPointSelectionState = "None";
+        winch.WinchIsAttached = true;
+        module.Highlight(outgoing[1]); // Retained preview from before the native change.
+        Check(Ropes() == 0, "a stale highlight cannot redraw a loose rope over the native cable");
+        bus.Emit(NearTree);
+        Check(Ropes() == 0, "hide loose line on stock attachment before the bus catches up");
+        winch.WinchIsAttached = false;
+        bus.Emit(NearTree);
+        Check(Ropes() == 1 && outgoing.Count == 2, "a reverted stock prediction restores the carry without a second clip");
         winch.WinchIsAttached = true;
         bus.Emit(NearTree);
         Check(outgoing.Count == 2 && module.Preview != null, "busy socket cannot cancel a pending confirmation");

@@ -65,6 +65,9 @@ internal sealed class NativeHookPort : IHookPort
         return Live.Call(value.GetType(), "op_Implicit", value) as bool?;
     }
 
+    private static bool? Attached(object winch) =>
+        Flag(Live.Get(winch, "WinchIsAttached") ?? Live.Call(winch, "WinchIsAttached"));
+
     // Never rebuild the driver's active stock menu or interrupt its selection.
     internal static bool SelectionIdle(object winch)
     {
@@ -83,8 +86,7 @@ internal sealed class NativeHookPort : IHookPort
             {
                 var winch = SystemFor(view.Truck);
                 if (winch == null) continue;
-                var readback = Live.Get(winch, "WinchIsAttached") ?? Live.Call(winch, "WinchIsAttached");
-                if (Flag(readback) is not bool busy) { Warn("Cannot confirm a free winch."); continue; }
+                if (Attached(winch) is not bool busy) { Warn("Cannot confirm a free winch."); continue; }
                 busy |= !SelectionIdle(winch);
                 float range = Live.FreeWinchRange(winch!);
                 if (range <= 0) { Warn("Missing stock winch range. Pickup disabled for this vehicle."); continue; }
@@ -322,7 +324,15 @@ internal sealed class NativeHookPort : IHookPort
     }
 
     internal void Hint(Vec? world) => Draw(() => renderer.Hint(world));
-    public void Show(HookLine line) => Draw(() => renderer.Show(line));
+    public void Show(HookLine line) => Draw(() =>
+    {
+        // A remote driver's stock cable can appear before the crew readback.
+        // Check even retained aim previews at draw time. Only the presentation
+        // changes here so a reverted prediction can restore the loose end.
+        var winch = SystemFor(line.Socket.Truck);
+        if (winch == null || Attached(winch) is true) renderer.Hide(line.Hand.Player);
+        else renderer.Show(line);
+    });
     public void Hide(int player) => Draw(() => renderer.Hide(player));
     private void Draw(Action operation)
     {
