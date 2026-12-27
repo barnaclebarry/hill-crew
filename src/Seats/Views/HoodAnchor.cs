@@ -11,7 +11,8 @@ internal sealed partial class HoodLook
     private readonly Type? physics = Live.TypeOf("UnityEngine.Physics");
     private readonly Type? rotation = Live.TypeOf("UnityEngine.Quaternion");
     private readonly Type? query = Live.TypeOf("UnityEngine.QueryTriggerInteraction");
-    private object? ignore;
+    private object? ignore, contacts;
+    private const int MaxContacts = 64;
     private Vector3 hood;
 
     private static Vector3 Vector(object? v)
@@ -62,6 +63,21 @@ internal sealed partial class HoodLook
         Configure(passenger, width, door, offset, Limit(anchor, "MaxLookYaw", 60), Limit(anchor, "MaxLookPitchUp", 30),
             Limit(anchor, "MaxLookPitchDown", 15), Limit(controller, "mousePixelsForFullLook", 300));
         if (query != null) ignore = Enum.Parse(query, "Ignore");
+        // 27598189 exposes SphereCastAll as a throwing interop stub. Its
+        // seven-argument NonAlloc overload is a native binding. The result
+        // buffer is a managed array in tests and an Il2CppStructArray in game.
+        if (physics == null || contacts != null) return;
+        foreach (var method in physics.GetMethods())
+        {
+            if (method.Name != "SphereCastNonAlloc" || !method.IsStatic || method.ReturnType != typeof(int)) continue;
+            var parameters = method.GetParameters();
+            if (parameters.Length != 7 || parameters[0].ParameterType != Live.TypeOf("UnityEngine.Vector3") ||
+                parameters[6].ParameterType != query) continue;
+            var array = parameters[3].ParameterType;
+            contacts = array.IsArray ? Array.CreateInstance(array.GetElementType()!, MaxContacts) :
+                array.GetConstructor(new[] {typeof(long)})?.Invoke(new object[] {(long)MaxContacts});
+            if (contacts != null) break;
+        }
     }
 
     private Vector3 Unobstructed(object root, Vector3 from, Vector3 delta)
@@ -69,13 +85,16 @@ internal sealed partial class HoodLook
         float length = delta.Length();
         if (length < .001f || physics == null || ignore == null) return from;
         var direction = delta / length;
-        var hits = Live.Call(physics, "SphereCastAll", Native(from), .18f, Native(direction), length, ~(1 << 2), ignore);
-        if (hits == null) return from;
-        // SphereCastAll is unsorted. Ignore only bodywork belonging to the exact
-        // occupied truck. Neighboring vehicles, terrain, trees and walls still stop us.
-        foreach (var hit in Live.Elements(hits, 256))
+        if (contacts == null || Live.Call(physics, "SphereCastNonAlloc", Native(from), .18f,
+            Native(direction), contacts, length, ~(1 << 2), ignore) is not int count ||
+            count < 0 || count >= MaxContacts) return from;
+        // Unsorted hits, truncated buffers and missing colliders must not move
+        // the eye through a wall. Ignore only the occupied truck's own body.
+        for (int i=0;i<count;i++)
         {
+            var hit = contacts is Array array ? array.GetValue(i) : Live.Call(contacts, "get_Item", i);
             var transform = Live.Get(Live.Get(hit, "collider"), "transform");
+            if (!Live.Alive(transform)) return from;
             if (Live.Same(transform, root) || Live.Call(transform, "IsChildOf", root) is true) continue;
             float distance = Live.Get(hit, "distance") as float? ?? 0;
             if (!float.IsFinite(distance)) return from;

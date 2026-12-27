@@ -30,6 +30,7 @@ internal static class ViewTrial
         bool w, bool a, bool s, bool d, float aimError);
 
     private static GameSession Session => Live.Get(Melon<CrewMod>.Instance, "session") as GameSession;
+    private static readonly Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit> sideHits = new(64L);
     private static object Runtime(GameSession session) => Live.Get(session.Host.Module<SeatModule>(), "runtime");
 
     internal static object Sample(FusionPlayer local)
@@ -72,9 +73,14 @@ internal static class ViewTrial
         if (anchor != null)
         {
             var side = root.right * (state.Seat == 1 ? 1 : -1);
-            foreach (var obstacle in Physics.SphereCastAll(origin, .18f, side, 1.8f, mask, ignore))
+            int count = Physics.SphereCastNonAlloc(origin, .18f, side, sideHits, 1.8f, mask, ignore);
+            if (count >= sideHits.Length) return null;
+            for (int i=0;i<count;i++)
+            {
+                var obstacle=sideHits[i];
                 if (obstacle.collider != null && !obstacle.collider.transform.IsChildOf(root) &&
                     MathF.Abs(obstacle.normal.y) < .55f) { wall = true; break; }
+            }
         }
         var eye = Live.Get(runtime, "eye") is Vec p ? new Vector3(p.X, p.Y, p.Z) : from;
         var motor = Live.Get(session.Host.Module<WalkerModule>(), "motor");

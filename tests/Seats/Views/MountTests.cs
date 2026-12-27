@@ -20,7 +20,14 @@ namespace UnityEngine
     {
         public static RaycastHit[] Obstacles = Array.Empty<RaycastHit>();
         public static RaycastHit[] SphereCastAll(Vector3 from, float radius, Vector3 direction,
-            float distance, int mask, QueryTriggerInteraction mode) => Obstacles;
+            float distance, int mask, QueryTriggerInteraction mode) => throw new NotSupportedException("Stripped");
+        public static int SphereCastNonAlloc(Vector3 from, float radius, Vector3 direction,
+            RaycastHit[] buffer, float distance, int mask, QueryTriggerInteraction mode)
+        {
+            int count=Math.Min(buffer.Length,Obstacles.Length);
+            Array.Copy(Obstacles,buffer,count);
+            return count;
+        }
     }
 }
 
@@ -160,6 +167,11 @@ internal static partial class Spec
             new RaycastHit(.52f, barrier) };
         var blocked = Move();
         Check(blocked.x > 12 && blocked.x < 12.5f, "Nearest exterior obstruction limits a passenger lean");
+        Physics.Obstacles=new RaycastHit[64];
+        Array.Fill(Physics.Obstacles,new RaycastHit(.015f,new(other.Hood.transform)));
+        Check(MathF.Abs(Move().x-12)<.001f,"A saturated probe cannot clear a passenger view");
+        Physics.Obstacles=Array.Empty<RaycastHit>();
+        Check(Move()==right,"Old contacts cannot hold the view after the wall is gone");
         bus.Emit(scripted with { Toggle = true });
         camera.transform.position = new(5, 4, 3);
         Check(Move() == new Vector3(5, 4, 3) && camera.fieldOfView == 52 && camera.nearClipPlane == .3f,
