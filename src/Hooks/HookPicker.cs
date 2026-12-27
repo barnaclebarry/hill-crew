@@ -96,14 +96,14 @@ public sealed partial class HookModule
     private IReadOnlyList<HookAnchor> Points(int player, HookSocket socket, bool manual, bool force) =>
         native != null ? native.Scan(player, socket, manual, force) : port!.Anchors(player, socket);
 
-    private void AddPoints(List<Intent> choices, Hand actor, HookSocket socket, bool manual)
+    private void AddPoints(List<Intent> choices, Hand actor, HookSocket socket, bool manual, bool marker = false)
     {
         var points = Points(actor.Player, socket, manual, force: false);
         foreach (var point in points)
         {
             var target = point.At(socket.Index);
             if (HookPoints.ResolvePoint(manual ? null : actor, socket, target, points, out _) == HookProblem.None)
-                choices.Add(new Intent(ActionKind.Clip, socket.Truck, Target: target, Ref: manual ? ManualSelection : 0));
+                choices.Add(new Intent(ActionKind.Clip, socket.Truck, Target: target, Ref: manual && !marker ? ManualSelection : 0));
         }
     }
 
@@ -123,13 +123,32 @@ public sealed partial class HookModule
                 choices.Add(new Intent(ActionKind.TakeHook, socket.Truck, Target: socket.Pickup));
     }
 
+    // Marker discovery is intentionally broader than E reach. An out-of-reach
+    // circle can be selected in Q or approached on foot. Use rechecks the hand.
+    public void CollectMarkers(List<Intent> choices)
+    {
+        if (!Ready(out var actor) || SelectedSocket.HasValue) return;
+        if (carriers.TryGetValue(actor.Player, out var carry))
+        {
+            if (FindSocket(actor, carry.Truck, carry.Socket, true, out var socket))
+                AddPoints(choices, actor, socket, manual: true, marker: true);
+            return;
+        }
+        foreach (var socket in port!.Sockets(actor.Player))
+            if (Eligible(actor, socket, manual: true) &&
+                HookPoints.Distance(actor.World, trucks[socket.Truck.NetworkId].Position) <= 6f)
+                choices.Add(new Intent(ActionKind.TakeHook, socket.Truck, Target: socket.Pickup));
+    }
+
+    public bool IsStump(Target target) => target.Kind == TargetKind.Tree && native?.IsStump(target.World) == true;
+
     public bool Use(Intent shown)
     {
         if (!Ready(out var actor) || SelectedSocket.HasValue || shown.Ref != 0 ||
             !FindSocket(actor, shown.Truck, shown.Target.Socket, false, out var socket)) return false;
         if (Carrying) return ConfirmPoint(actor, socket, shown, manual: false);
         if (shown != new Intent(ActionKind.TakeHook, socket.Truck, Target: shown.Target) ||
-            shown.Target.Kind != TargetKind.None || shown.Target.ObjectId != 0 ||
+            shown.Target != new Target(socket.Index, TargetKind.None, shown.Target.World) ||
             !(HookPoints.Distance(socket.World, shown.Target.World) <= HookPoints.MatchTolerance)) return false;
         Ask(shown);
         return true;
@@ -171,7 +190,12 @@ public sealed partial class HookModule
             AddPoints(pickerTargets, actor, socket, manual: true);
             scanAfter = bus.Current.NowMs + 100;
         }
-        choices.AddRange(pickerTargets);
+        foreach (var option in pickerTargets)
+        {
+            if (native == null || option.Target.Kind != TargetKind.Vehicle) choices.Add(option);
+            else if (native.Project(option.Target, out var world))
+                choices.Add(option with { Target = option.Target with { World = world } });
+        }
     }
 
     public bool SelectTarget(Intent shown)
@@ -187,9 +211,10 @@ public sealed partial class HookModule
 
     // Trees have no other identity. Registered anchors can jitter by a
     // millimetre when Fusion projects their hook from a body-local point.
-    internal static bool SamePoint(Target actual, Target shown) => actual == shown ||
+    public static bool SamePoint(Target actual, Target shown) => actual == shown ||
+        HookPoints.SameVehicle(actual, shown) ||
         shown.Kind == TargetKind.Portable && actual.Kind == shown.Kind && actual.ObjectId == shown.ObjectId &&
-        actual.Socket == shown.Socket && HookPoints.Distance(actual.World, shown.World) <= .002f;
+        actual.Socket == shown.Socket && HookPoints.Distance(actual.World, shown.World) <= HookPoints.LocalTolerance;
 
     private bool ConfirmPoint(Hand actor, HookSocket socket, Intent shown, bool manual)
     {
@@ -198,7 +223,7 @@ public sealed partial class HookModule
         var points = Points(actor.Player, socket, manual, force: true);
         if (HookPoints.ResolvePoint(manual ? null : actor, socket, shown.Target, points, out int i) != HookProblem.None ||
             !SamePoint(points[i].At(socket.Index), shown.Target)) return false;
-        Ask(shown);
+        Ask(shown.Target.Kind == TargetKind.Vehicle ? shown with { Target = points[i].At(socket.Index) } : shown);
         return true;
     }
 }

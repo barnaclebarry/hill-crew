@@ -16,6 +16,9 @@ internal sealed class NativeHookPort : IHookPort
     private readonly Func<int, Hand?> handNow;
     private readonly List<HookSocket> sockets = new();
     private readonly List<HookAnchor> anchors = new();
+    private readonly HashSet<Vec> stumps = new();
+    private (Truck Truck, int Socket, long At) stumpSample;
+    internal bool IsStump(Vec point) => stumps.Contains(point);
     private readonly Dictionary<Truck, (int Socket, long At)> refreshed = new();
     private readonly HashSet<string> warnings = new();
     private readonly HookRenderer renderer = new();
@@ -48,6 +51,7 @@ internal sealed class NativeHookPort : IHookPort
         ? list[index] : Live.Call(source, "get_Item", index) ?? Live.Call(source, "get_Item", (long)index);
 
     private object? SystemFor(Truck truck) => Live.VehicleWinch(bus.FindTruck(truck));
+    internal bool Project(Target target, out Vec world) => VehicleTarget.TryProject(SystemFor, target, out world);
 
     // Fusion's projected flags may expose a Value property or an implicit conversion.
     internal static bool? Flag(object? value)
@@ -132,10 +136,21 @@ internal sealed class NativeHookPort : IHookPort
                 refreshed[socket.Truck] = (socket.Index, now);
             }
 
+            if (player == bus.Current.Me && (stumpSample.Truck != socket.Truck ||
+                stumpSample.Socket != socket.Index || now - stumpSample.At >= 500))
+            {
+                stumps.Clear();
+                foreach (var stump in Terrain(winch, location, "Stump")) stumps.Add(stump.World);
+                stumpSample = (socket.Truck, socket.Index, now);
+            }
+
             foreach (var point in Candidates(winch, location))
             {
                 if (!manual && HookPoints.Distance(hand.World, point.World) > HookPoints.HandReach + HookPoints.MatchTolerance) continue;
-                if (Inspect(winch, point, location, manual ? null : hand, Live.StockAnchorId, Warn) is HookAnchor anchor)
+                var collider = Live.Get(point.Native, "Collider");
+                var vehicle = collider != null && Flag(Live.Get(point.Native, "IsRigidbody")) is true
+                    ? VehicleTarget.Inspect(collider, point.World, socket.Truck, SystemFor, trucks) : null;
+                if (InspectCandidate(winch, point, location, manual ? null : hand, vehicle, Live.StockAnchorId, Warn) is HookAnchor anchor)
                     anchors.Add(anchor);
             }
         }
@@ -162,13 +177,19 @@ internal sealed class NativeHookPort : IHookPort
                 yield return new(item, world, false);
         }
 
+        foreach (var point in Terrain(winch, origin, "Winchable")) yield return point;
+    }
+
+    private static IEnumerable<Point> Terrain(object winch, object origin, string property)
+    {
+        object source = Live.Get(winch, "WorldAnchorPoints");
         // On Emerald Lake the stock menu cache can be empty. Terrain trees are
         // colliderless AnchorPoints returned by the game's Winchable query. Use
         // a separate native list, leaving the driver's selection cache intact.
         var trees = Live.Get(Live.TypeOf("Il2Cpp.TerrainTreeManager"), "Instance");
         var filter = Live.TypeOf("Il2Cpp.TerrainTreeManagerConfig+TreeProperties");
         if (!Live.Alive(trees) || source == null || filter == null || !filter.IsEnum ||
-            !Enum.TryParse(filter, "Winchable", out var winchable) ||
+            !Enum.TryParse(filter, property, out var winchable) ||
             Live.Get(winch, "MaxWinchRange") is not float radius || !float.IsFinite(radius) || radius <= 0 ||
             Live.Get(winch, "verticalTolerance") is not float vertical || !float.IsFinite(vertical)) yield break;
         // Stock manual selection passes an unbounded dot product and zero
@@ -176,7 +197,7 @@ internal sealed class NativeHookPort : IHookPort
         object?[] args = { Activator.CreateInstance(source.GetType()), origin, radius, vertical,
             winchable, float.NegativeInfinity, Live.Vector(default) };
         if (!Live.Invoke(trees, "GetCloseTrees", out _, args)) yield break;
-        count = Size(args[0], 4096);
+        int count = Size(args[0], 4096);
         for (int i = 0; i < count; i++)
         {
             var item = Item(args[0], i);
@@ -189,24 +210,31 @@ internal sealed class NativeHookPort : IHookPort
     // The driver's commit runs the same stock eligibility and hand checks as the
     // preview, on a freshly resolved candidate. A packet never supplies a collider.
     internal static HookAnchor? Inspect(object winch, Point point, object origin, Hand? hand,
-        Func<object, uint?>? portableIdentity, Action<string>? warn = null)
+        Func<object, uint?>? portableIdentity, Action<string>? warn = null) =>
+        InspectCandidate(winch, point, origin, hand, null, portableIdentity, warn);
+
+    internal static HookAnchor? InspectCandidate(object winch, Point point, object origin, Hand? hand,
+        HookAnchor? vehicle, Func<object, uint?>? portableIdentity, Action<string>? warn = null)
     {
         var (candidate, world, terrainTree) = point;
         if (Flag(Live.Get(candidate, "IsRigidbody")) is not bool rigidbody) return null;
         var collider = Live.Get(candidate, "Collider");
         if (!terrainTree && !Live.Alive(collider)) return null;
-        uint? identity = terrainTree ? null : portableIdentity?.Invoke(candidate);
+        if (!rigidbody && (vehicle.HasValue || Live.Alive(Live.Get(collider, "attachedRigidbody")))) return null;
+        uint? identity = terrainTree || vehicle.HasValue ? null : portableIdentity?.Invoke(candidate);
         if (identity == 0) return null;
         // The game marks a placed portable as a rigidbody even when its base
         // is stationary. Only a live body whose collider belongs to the exact
         // registered anchor may pass. Loose bodies cannot become trees.
-        if (rigidbody && (!identity.HasValue || !Live.Alive(Live.Get(collider, "attachedRigidbody"))))
+        if (rigidbody && ((!identity.HasValue && !vehicle.HasValue) ||
+            !Live.Alive(Live.Get(collider, "attachedRigidbody"))))
             return null;
         bool valid = Flag(Live.Call(winch, "IsAnchorInRange", candidate, origin)) is true;
         bool clear = valid && Live.TryPosition(origin, out var from) && Clear(from, world, collider, warn) &&
             (!hand.HasValue || Clear(hand.Value.World, world, collider, warn));
-        return new HookAnchor(identity.HasValue ? TargetKind.Portable : TargetKind.Tree,
-            world, identity ?? 0, Clear: clear, InNativeRange: valid);
+        if (vehicle is HookAnchor socket) return socket with { Clear = clear, InNativeRange = valid };
+        var kind = identity.HasValue ? TargetKind.Portable : terrainTree ? TargetKind.Tree : TargetKind.World;
+        return new HookAnchor(kind, world, identity ?? 0, Clear: clear, InNativeRange: valid);
     }
 
     private static bool Clear(Vec from, Vec target, object? collider, Action<string>? warn)
@@ -241,5 +269,7 @@ internal sealed class NativeHookPort : IHookPort
         refreshed.Clear();
         sockets.Clear();
         anchors.Clear();
+        stumps.Clear();
+        stumpSample = default;
     }
 }

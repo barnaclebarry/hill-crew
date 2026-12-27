@@ -121,7 +121,7 @@ internal static class TowTrial
             string flag = Path.Combine(Path.GetDirectoryName(command), "tow.txt");
             if (!File.Exists(flag)) return;
             string mode = File.ReadAllText(flag).Trim();
-            active = mode is "Baseline" or "Walker";
+            active = mode is "Baseline" or "Walker" or "Hand";
             baseline = mode == "Baseline";
             path = command;
         }

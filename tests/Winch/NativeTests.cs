@@ -153,54 +153,54 @@ namespace HillCrew.Tests.Winch
                 Check(!new NativeWinchPort(_ => numeric).TryRead(T1, out _),
                     "numeric field alone cannot establish a motor flag");
             }
-            Check(!port.TryClip(T1,tree with { Socket = 0 }) && !port.TryClip(T1,tree with { Socket = 3 }),
+            Check(!port.TryClip(T1,scenery with { Socket = 0 }) && !port.TryClip(T1,scenery with { Socket = 3 }),
                 "invalid sockets");
-            Check(!port.TryClip(T1,tree with { World = new Vec(float.NaN,0,0) }), "invalid coordinates");
-            Check(!port.TryClip(T1,tree with { World = new Vec(0,1,9) }), "no tree substitution");
+            Check(!port.TryClip(T1,scenery with { World = new Vec(float.NaN,0,0) }), "invalid coordinates");
+            Check(!port.TryClip(T1,scenery with { World = new Vec(0,1,9) }), "no scenery substitution");
             system.WorldAnchorPoints.Add(new(new(0,1,8.15f)));
-            Check(!port.TryClip(T1,tree),"ambiguous trees");
+            Check(!port.TryClip(T1,scenery),"ambiguous trees");
             system.WorldAnchorPoints.RemoveAt(1);
             system.WorldAnchorPoints[0] = new(new(0,1,8),true);
-            Check(!port.TryClip(T1,tree), "dynamic body refused");
+            Check(!port.TryClip(T1,scenery), "dynamic body refused");
             system.WorldAnchorPoints[0] = new(new(0,1,8));
             system.WorldAnchorPoints[0].Collider = null;
-            Check(!port.TryClip(T1,tree), "despawned tree collider");
+            Check(!port.TryClip(T1,scenery), "despawned scenery collider");
             system.WorldAnchorPoints[0].Collider = new();
             system.InRange = false;
-            Check(!port.TryClip(T1,tree), "stock range rejected");
+            Check(!port.TryClip(T1,scenery), "stock range rejected");
             system.InRange = true;
             Physics.Obstacle = new object();
-            Check(!port.TryClip(T1,tree), "manual selection checks the socket path without a carrying hand");
+            Check(!port.TryClip(T1,scenery), "manual selection checks the socket path without a carrying hand");
             Physics.Obstacle = null;
             system.MaxRopeLength = 6;
-            Check(!port.TryClip(T1,tree),"rope limit rejected");
+            Check(!port.TryClip(T1,scenery),"rope limit rejected");
             system.MaxRopeLength = float.NaN;
-            Check(!port.TryClip(T1,tree),"invalid rope limit cannot fall through to vehicle range");
+            Check(!port.TryClip(T1,scenery),"invalid rope limit cannot fall through to vehicle range");
             system.MaxRopeLength = 0;
             system.MaxWinchRange = 0;
-            Check(!port.TryClip(T1,tree),"zero range without other limits");
+            Check(!port.TryClip(T1,scenery),"zero range without other limits");
             system.MaxWinchRange = 30;
             Check(Live.FreeWinchRange(system) == 30, "unspooled rope uses configured stock range");
             system.MaxRopeLength = 20;
-            var ground = tree with { Kind = TargetKind.Portable, ObjectId = 15 };
+            var ground = scenery with { Kind = TargetKind.Portable, ObjectId = 15 };
             Check(!port.TryClip(T1,ground), "unknown portable identity");
             var other = new NativeWinchPort(_ => system, _ => 16);
-            Check(!other.TryClip(T1,ground) && !other.TryClip(T1,tree), "portable cannot impersonate tree or another anchor");
+            Check(!other.TryClip(T1,ground) && !other.TryClip(T1,scenery), "portable cannot impersonate scenery or another anchor");
             system.carRigidbody = null;
-            Check(!port.TryClip(T1,tree), "missing body cannot produce a local socket");
+            Check(!port.TryClip(T1,scenery), "missing body cannot produce a local socket");
             system.carRigidbody = new Body(new(float.NaN,0,0));
-            Check(!port.TryClip(T1,tree), "invalid local socket cannot reach the game");
+            Check(!port.TryClip(T1,scenery), "invalid local socket cannot reach the game");
             system.carRigidbody = new Body(new(0,0,0));
             Check(system.Committed == 0, "rejections issued no stock attach");
             system.MaxRopeLength = 0;
-            Check(port.TryClip(T1,tree) && system.Refreshes > 0 && system.Committed == 1, "stock attach with unit fallback and zero new entries");
-            Check(!port.TryClip(T1,tree) && system.Committed == 1, "repeat while stock attachment is outstanding");
+            Check(port.TryClip(T1,scenery) && system.Refreshes > 0 && system.Committed == 1, "stock attach with unit fallback and zero new entries");
+            Check(!port.TryClip(T1,scenery) && system.Committed == 1, "repeat while stock attachment is outstanding");
             system.MaxRopeLength = 20;
             Check(port.TryRead(T1,out var stillFree) && stillFree == free, "no invented confirmation");
             system.WinchIsAttached = true;
             Check(port.TryRead(T1,out var loaded) && loaded.Cable != 0 && loaded.Attached && loaded.Slipping &&
                 !loaded.Stalled && loaded.LengthM == 10 && loaded.NormalizedTension == .3f, "native readback including flags");
-            Check(!port.TryClip(T1,tree), "no double clip");
+            Check(!port.TryClip(T1,scenery), "no double clip");
             system.RopeLength = 9;
             Check(port.TryRead(T1,out var moving) && moving == loaded with { LengthM = 9 }, "motion retains identity");
             system.WinchAnchorPoint = new(0,1,10);
@@ -288,7 +288,7 @@ namespace HillCrew.Tests.Winch
             {
                 var rig = new SystemProjection();
                 var at = new Vector3(shift,1,8);
-                var target = portable ? tree with { Kind = TargetKind.Portable, ObjectId = 92 } : tree;
+                var target = portable ? scenery with { Kind = TargetKind.Portable, ObjectId = 92 } : scenery;
                 rig.WorldAnchorPoints[0] = new Anchor(at, portable)
                 {
                     Collider = portable ? new { attachedRigidbody = new Body(at) } : new object()
@@ -310,6 +310,10 @@ namespace HillCrew.Tests.Winch
             Probe(0,true,false,overlap: true);
         }
 
+        // The projection in this file models a fixed collider. Terrain trees
+        // come from the colliderless stock manager in tests/Hooks.
+        private static Target scenery => tree with { Kind = TargetKind.World };
+
         private static void ClipReadback()
         {
             static bool Matches(NativeWinchPort port, uint cable) =>
@@ -319,7 +323,7 @@ namespace HillCrew.Tests.Winch
             {
                 var rig = new SystemProjection { carRigidbody = new Body(new(8,0,-3)) };
                 var port = new NativeWinchPort(_ => rig);
-                Check(port.TryClip(T1,tree) && !Matches(port,1), "selection alone cannot confirm a clip");
+                Check(port.TryClip(T1,scenery) && !Matches(port,1), "selection alone cannot confirm a clip");
                 rig.WinchAttachPointInCar = new(-8,1,3);
                 rig.WinchIsAttached = true;
                 change(rig);
@@ -337,7 +341,7 @@ namespace HillCrew.Tests.Winch
             Observe(r => r.WinchAnchorPoint = new(.12f,1,8), true, "compressed readback keeps its independent tolerance");
             Observe(r => r.WinchAttachPointInCar = new(0,1,0), false, "world socket cannot masquerade as car-local");
             Observe(r => r.WinchAnchorPoint = new(0,1,8.3f), false, "wrong stock anchor");
-            Observe(r => r.IsStaticAnchor = false, false, "moving stock attachment does not confirm a tree");
+            Observe(r => r.IsStaticAnchor = false, false, "moving stock attachment does not confirm a scenery");
             Observe(r => r.MountId++, false, "changed stock component before attachment");
             PortableReadback();
         }
