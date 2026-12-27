@@ -17,12 +17,18 @@ public static partial class Program
             bool pass=WalkCorridor(scene,yaw,scene is "plain" or "stream" ? 1000 : 250);
             Test(pass,$"dry walking corridor {scene} at yaw {yaw}");
         }
+        Test(WalkCorridor("dogleg",0,350),"inward traverse around a ridge before gaining distance");
+        var stationary=new TraversePath();
+        var plane=new Surface();
+        for(int ms=0;ms<=22000;ms+=50) stationary.Tick(plane,default,new Vec(0,0,6),0,250,ms);
+        Test(stationary.Plans>1 && stationary.Arrivals==0,"replanning without walking earns no progress");
     }
 
     private static bool WalkCorridor(string scene,float yaw,int goal)
     {
         var path=new TraversePath();
-        var p=new Vec(-1.3f,0,6);
+        // A 120 m inward leg at 5.4 m/s outlasts the 19 s radial watchdog.
+        var p=scene=="dogleg" ? new Vec(120,0,200) : new Vec(-1.3f,0,6);
         var trail=new List<Vec> { p };
         bool changed=false,outward=true;
         int heading=-1,turnAt=0,progressAt=0;
@@ -43,6 +49,8 @@ public static partial class Program
                 "cliff" => !(q.X< -90 && q.Z is > -32 and < 132 || q.Z>231 && q.X> -42 || q.Z>130 && q.X>20),
                 "changed" when changed => !(q.X is < -45 and > -50 && q.Z is < 90 and > -22),
                 "closed" => MathF.Abs(q.X)<=16 && MathF.Abs(q.Z)<=16,
+                "dogleg" => (q.X is > -39 and < 124 && MathF.Abs(q.Z-200)<4) ||
+                    (MathF.Abs(q.X+35)<4 && q.Z>=196),
                 _ => true
             }
         };
@@ -72,7 +80,9 @@ public static partial class Program
             if (outward)
             {
                 if (Gap(trail[^1],p)>=1.4f) trail.Add(p);
+                int before=path.Arrivals;
                 path.Tick(ground,default,p,yaw,goal,ms);
+                if (path.Arrivals>before) progressAt=ms;
                 if (!path.Ready) continue;
             }
             else while (trail.Count>1 && Gap(trail[^1],p)<1.10f)

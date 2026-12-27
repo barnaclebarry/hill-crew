@@ -34,6 +34,8 @@ internal sealed class TraversePath
     private readonly HashSet<Cell> visited=new();
     private readonly List<Vec> route=new();
     private readonly List<Vec> blocked=new();
+    private readonly HashSet<(int X,int Z)> arrivals=new();
+    public int Arrivals => arrivals.Count;
     private Vec start,origin;
     private float sin,cos,firstRange,target,bestGap;
     private Node farthest;
@@ -173,6 +175,14 @@ internal sealed class TraversePath
         }
         while (Ready && Range(p,route[cursor])<1.15f)
         {
+            // A route around a ridge can run inward for over 100 m. Count
+            // actual arrivals on a route that leads farther out. Keep the
+            // visited cells across replans so loops cannot refresh the clock.
+            if (Range(origin,route[^1])>firstRange+.4f)
+            {
+                var at=route[cursor];
+                arrivals.Add(((int)MathF.Round((at.X-origin.X)/Grid),(int)MathF.Round((at.Z-origin.Z)/Grid)));
+            }
             cursor++;
             bestGap=float.PositiveInfinity;
             improved=now;

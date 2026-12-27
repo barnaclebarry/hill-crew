@@ -123,7 +123,7 @@ internal static class TraverseTrial
             turns=run.Turns, detours=run.Detours, uphillM=run.Uphill, maxSlope=run.MaxSlope,
             waits=run.Waits, lastBlock=run.LastBlock, lastWait=run.LastWait,
             bearing=run.Bearing, openM=run.Open, hookPass=run.Hook, carrying=pose.Carrying,
-            plans=run.Guide.Plans, edges=run.Guide.Edges, probes=run.Guide.Samples,
+            plans=run.Guide.Plans, edges=run.Guide.Edges, probes=run.Guide.Samples, arrivals=run.Guide.Arrivals,
             course=run.Site?.Read(), braced=run.Braced, elevation=run.ClimbMetres, obstruction=run.Obstruction
         };
     }
@@ -916,7 +916,9 @@ internal static class TraverseTrial
                 Remember(p);
                 if (Goal>=250 && (range>=6 || Guide.Active))
                 {
+                    int before=Guide.Arrivals;
                     Guide.Tick(ground,home,p,yaw,Goal,now);
+                    if (Guide.Arrivals>before) progressAt=now;
                     Bearing=Guide.Bearing;
                     Open=Guide.Open;
                     Detours=Guide.Detours;
