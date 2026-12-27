@@ -4,7 +4,8 @@
 Summarize saved field logs from one candidate. This never runs a test.
 .PARAMETER Controls
 Include the two Full and two Picker sessions before their first log appears.
-Any one of those logs also enables all four rows automatically.
+Any one of those logs enables all four rows and requires aimed E pickup
+and clip evidence on both Drive routes. The flag alone preserves legacy results.
 .EXAMPLE
 ./tools/Parallel/Read-Field.ps1
 .EXAMPLE
@@ -154,7 +155,7 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
                 }
             } else {
                 $until,$driver = $Name.Split('-')
-                $direct=$data.rescue.Contains('directUse')
+                $direct = ($hasControlLogs -and $until -ceq 'Drive') -or $data.rescue.Contains('directUse')
                 Assert-CrewRescueResult $data $Summary.revision $Summary.pluginSHA256 $driver $until -DirectUse:$direct
                 if ($direct) { $row.aimedCarry=$true }
                 $load = $data.rescue.loadedWinch
@@ -177,9 +178,10 @@ try {
     else { $summary.reason = 'no-candidate' }
 } catch { $summary.reason = 'invalid-candidate' }
 $names = 'Field','Drive-Host','Drive-Guest','Anchor-Host','Anchor-Guest'
-if ($Controls -or ($directory -and ($controlNames | Where-Object {
+$hasControlLogs = $directory -and ($controlNames | Where-Object {
     [IO.File]::Exists((Join-Path $directory.FullName "$_.log"))
-}))) {
+})
+if ($Controls -or $hasControlLogs) {
     . (Join-Path $PSScriptRoot 'Controls.ps1')
     $names += $controlNames
 }

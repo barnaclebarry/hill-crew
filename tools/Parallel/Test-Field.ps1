@@ -30,7 +30,7 @@ $field = $pair + @{route=@{
     hookPickupCancel=$true; returnHome=$true; online='UNRUN'; loadedWinch='UNRUN'; walkM=1.5; maxGapM=.01
     rideM=@{Host=4.8;Guest=4.8}; guestDriveM=@{Host=3;Guest=3}
 }}
-function New-CrewRecovery([string]$Driver,[string]$Kind) {
+function New-CrewRecovery([string]$Driver,[string]$Kind,[switch]$DirectUse) {
     $stroke = @{activeSamples=8;heldMs=600;transitMs=0;driverSettleMs=140;settleMs=140;settleTicks=7}
     $r = @{
         driver=$Driver; operator=if ($Driver -eq 'Host') {'Guest'} else {'Host'}
@@ -45,6 +45,18 @@ function New-CrewRecovery([string]$Driver,[string]$Kind) {
     if ($Kind -eq 'Anchor') {
         $r.tree = $r.passengerDrive = 'UNRUN'
         $r.portable = @{owner=3;item=17;anchor=80;place='PASS';clip='PASS';cancel='PASS';repeat='unavailable'}
+    } elseif ($DirectUse) {
+        $owner = if ($Driver -eq 'Host') { 1 } else { 2 }
+        $label = if ($Driver -eq 'Host') { "P$owner" } else { "Truck $($r.truck)" }
+        $hook = @{truck=$r.truck; socket=$r.socket; owner=$owner; generation=2; objectId=0; aimError=.2}
+        $pickup = "$($r.operator).view." + ('a' * 32)
+        $clip = "$($r.operator).view." + ('b' * 32)
+        $r.directUse = @{
+            pickup=$hook + @{step='Pickup'; kind='TakeHook'; type='None'; prompt="E   take $label hook $($r.socket)"
+                firstTick=71; lastTick=74; picture="$pickup.png"; trace="$pickup.ndjson"}
+            clip=$hook + @{step='Clip'; kind='Clip'; type='Tree'; prompt='E   clip tree'
+                firstTick=120; lastTick=128; picture="$clip.png"; trace="$clip.ndjson"}
+        }
     }
     return $pair + @{rescue=$r}
 }
@@ -107,7 +119,9 @@ function Write-CrewFieldFixture($Name,$Report) {
 }
 function Read-CrewFixture {
     $json = & $reader -Candidate $id -Json
-    if ($json -match '\bPASS\b|PRIVATE|[/\\]|\bCI\b|\.png|\.ndjson') { throw 'Digest leaked raw evidence or test credit.' }
+    if ($json -match '\bPASS\b|PRIVATE|[/\\]|\bCI\b|\.png|\.ndjson|directUse|prompt|E +(?:take|clip) ') {
+        throw 'Digest leaked raw evidence or test credit.'
+    }
     $json | ConvertFrom-Json -AsHashtable
 }
 $checks = 0
@@ -147,18 +161,47 @@ Assert-CrewDigest ($text -match 'Drive-Host\s+RECORDED\s+reel ') 'optional durat
 Assert-CrewDigest ((Read-CrewFixture).routes.Count -eq 5) 'unrelated log preserves five rows'
 $requested = & $reader -Id $id -Controls -Json | ConvertFrom-Json -AsHashtable
 Assert-CrewDigest ($requested.routes.Count -eq 9 -and
+    @($requested.routes.Values | Where-Object status -eq 'RECORDED').Count -eq 5 -and
     @($requested.routes.Values | Where-Object status -eq 'MISSING').Count -eq 4) 'requested controls before start'
 $names = 'Controls-Full-Host','Controls-Full-Guest','Controls-Picker-Host','Controls-Picker-Guest'
+'Checking the Picker controls route with Guest driving' | Set-Content -LiteralPath "$dir/Controls-Picker-Guest.log"
+$requested = & $reader -Id $id -Controls -Json | ConvertFrom-Json -AsHashtable
+Assert-CrewDigest ($requested.routes.'Drive-Host'.status -eq 'UNVERIFIED' -and
+    $requested.routes.'Drive-Guest'.status -eq 'UNVERIFIED' -and
+    $requested.routes.'Controls-Picker-Guest'.status -eq 'PENDING') 'a single Picker log enforces carry even with -Controls'
+Remove-Item -LiteralPath "$dir/Controls-Picker-Guest.log"
 'Checking the Full controls route with Host driving' | Set-Content -LiteralPath "$dir/Controls-Full-Host.log"
 $rows = (Read-CrewFixture).routes
 Assert-CrewDigest ($rows.Count -eq 9 -and $rows[$names[0]].status -eq 'PENDING' -and
     $rows[$names[0]].checkpoint -eq 'paired survey' -and $rows[$names[3]].status -eq 'MISSING') 'first controls log'
+foreach ($driver in 'Host','Guest') {
+    $row = $rows["Drive-$driver"]
+    Assert-CrewDigest ($row.status -eq 'UNVERIFIED' -and $row.reason -eq 'invalid-evidence' -and
+        !$row.Contains('aimedCarry') -and !$row.Contains('pullM') -and
+        $rows["Anchor-$driver"].status -eq 'RECORDED') "$driver needs directUse only for Drive once Controls starts"
+    $sample = New-CrewRecovery $driver Drive -DirectUse
+    if ($driver -eq 'Host') { $sample.rescue.directUse.Remove('pickup') }
+    else { $sample.rescue.directUse.clip.firstTick = $sample.rescue.directUse.pickup.lastTick }
+    Write-CrewFieldFixture "Drive-$driver" $sample
+}
+$rows = (Read-CrewFixture).routes
+foreach ($driver in 'Host','Guest') {
+    $row = $rows["Drive-$driver"]
+    Assert-CrewDigest ($row.status -eq 'UNVERIFIED' -and $row.reason -eq 'invalid-evidence' -and
+        !$row.Contains('aimedCarry') -and !$row.Contains('pullM')) "$driver needs ordered E pickup and clip"
+    Write-CrewFieldFixture "Drive-$driver" (New-CrewRecovery $driver Drive -DirectUse)
+}
 foreach ($name in $names) {
     $null,$trial,$driver = $name.Split('-')
     Write-CrewFieldFixture $name (New-CrewFieldControls $driver $trial)
 }
 $rows = (Read-CrewFixture).routes
 Assert-CrewDigest ($rows.Count -eq 9 -and @($rows.Values | Where-Object status -ne 'RECORDED').Count -eq 0) 'complete nine sessions'
+foreach ($driver in 'Host','Guest') {
+    $row = $rows["Drive-$driver"]
+    Assert-CrewDigest ($row.aimedCarry -eq $true -and $row.pullM -eq .35 -and $row.stopMs -eq 140 -and
+        !$rows["Anchor-$driver"].Contains('aimedCarry')) "$driver verified carry retains only the flag and measurements"
+}
 foreach ($name in $names) {
     $row = $rows[$name]
     $null,$trial,$driver = $name.Split('-')
@@ -176,7 +219,7 @@ foreach ($name in $names) {
 $text = (& $reader -Id $id -RunControls) -join [Environment]::NewLine
 Assert-CrewDigest ($text -match 'Controls-Full-Host\s+RECORDED\s+83s\s+Tree\s+Guest on Host winch' -and
     $text -match '15 captures\s+reel ' -and $text -match 'Controls-Picker-Guest\s+RECORDED\s+83s\s+Portable\s+Host on Host winch' -and
-    $text -notmatch 'PRIVATE|\.png|PASS|[/\\]') 'compact controls console'
+    $text -notmatch 'PRIVATE|\.png|\.ndjson|PASS|[/\\]|E +(?:take|clip) ') 'compact controls console'
 
 $reject = [ordered]@{
     'Controls-Full-Host' = { $sample.controls.walk.motion.peer.Remove('riseM') }
@@ -252,8 +295,8 @@ $rows = (Read-CrewFixture).routes
 Assert-CrewDigest ($rows[$names[0]].reason -eq 'multiple-summaries' -and $rows[$names[1]].status -eq 'FAILED' -and
     $rows[$names[2]].status -eq 'RECORDED') 'controls reject duplicates and trailing errors independently'
 
-Write-CrewFieldFixture Drive-Host ((New-CrewRecovery Host Drive) + @{extra='PRIVATE'})
-$wrong = New-CrewRecovery Guest Drive
+Write-CrewFieldFixture Drive-Host ((New-CrewRecovery Host Drive -DirectUse) + @{extra='PRIVATE'})
+$wrong = New-CrewRecovery Guest Drive -DirectUse
 $wrong.plugin = 'c' * 64
 Write-CrewFieldFixture Drive-Guest $wrong
 $wrong = New-CrewRecovery Host Anchor
@@ -265,7 +308,7 @@ Write-CrewFieldFixture Anchor-Guest $wrong
 $rows = (Read-CrewFixture).routes
 Assert-CrewDigest ($rows.'Drive-Host'.status -eq 'RECORDED' -and $rows.'Drive-Guest'.reason -eq 'build-mismatch' -and
     $rows.'Anchor-Host'.reason -eq 'build-mismatch' -and $rows.'Anchor-Guest'.status -eq 'UNVERIFIED') 'build and evidence isolation'
-Write-CrewFieldFixture Drive-Guest (New-CrewRecovery Host Drive)
+Write-CrewFieldFixture Drive-Guest (New-CrewRecovery Host Drive -DirectUse)
 Assert-CrewDigest ((Read-CrewFixture).routes.'Drive-Guest'.status -eq 'UNVERIFIED') 'wrong driver'
 
 $partial = '2' * 32
