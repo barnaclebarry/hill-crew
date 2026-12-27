@@ -22,7 +22,7 @@ The host and the driver use separate monotonic clocks. Motion expires at 400 ms 
 | Fixture | Observable result |
 |---|---|
 | Program and SharedTests | Direct boarding, walking owner, one passenger, safe exits, operator contention, reversal and stop. Wrong reporters, expired commands and retired action tags fail. |
-| TransportTests | Both driving assignments run 70 seconds apart on their local clocks. Version 5 challenges and replies trigger a single mismatch notice in the version 6 receiver. Only the driver receives motor pulses. A refresh waiting in the queue at expiry cannot restart the motor. |
+| TransportTests | Both driving assignments run 70 seconds apart on their local clocks. Version 6 challenges and replies trigger a single mismatch notice in the version 7 receiver. Only the driver receives motor pulses. A refresh waiting in the queue at expiry cannot restart the motor. |
 | Tour | Both assignments board and walk a hook to a tree or registered portable. Synthetic readback starts and ends the cable. A late join sees the carry without replaying physical actions. |
 | Lifecycle and StrokeTests | Departure, rejoin, replacement, migrated host, missing stop, command blackout, delayed audit, invalid poses and stale controls. |
 | HillNetDouble | Registration, per-channel discovery, runner identity, sender, queue priority and disposal using managed stand-ins. |
