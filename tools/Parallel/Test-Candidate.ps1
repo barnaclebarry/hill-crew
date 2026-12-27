@@ -241,7 +241,7 @@ foreach ($until in 'Drive','Anchor') {
 # observations of the exact physical hook and tree on the walking client.
 $aimed=$valid | ConvertTo-Json -Depth 7 | ConvertFrom-Json -AsHashtable
 $aimed.hands=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;squeezes=1;stowed=18
-        reeling=11;payingOut=6;stalled=0;peakSagM=.218;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
+        reeling=11;payingOut=6;stalled=0;peakSagM=.218;peakRiseMm=0;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
 $aimed.rescue.directUse=@{
     pickup=@{step='Pickup';owner=1;kind='TakeHook';type='None';prompt='E   take P1 hook 1';truck=7;socket=1
         generation=2; objectId=0; firstTick=71; lastTick=74; aimError=.35; textured=$true
@@ -265,6 +265,7 @@ $badUses=@(
     { $c.handM=1.501 }
     { $c.handM=[double]::NaN }
     { $field.hands.hook=0 }
+    { $field.hands.Remove('peakRiseMm') }
     { $field.hands.neutral=0 }
     { $r.Remove('directUse') }
     { $p.kind='Clip' }
@@ -393,6 +394,7 @@ foreach ($driver in 'Host','Guest') {
                 placement=if ($full){'UNRUN'}else{'PASS'};loadedWinch=$load}}
         $wrong=@(
             { $field.hands.stowed=0 }, { $field.hands.release=0 }, { $field.hands.maxContactMm=7 }
+            { $field.hands.peakRiseMm=2.001 }
             { $field.status='OBSERVED' }, { $field.savesAndMods='changed' }, { $field.revision='a'*39 }
             { $c.trial='Walk' }, { $c.driver=$walker }, { $c.winch.online='PASS' }, { $c.winch.cancel='UNRUN' }
             { $c.winch.sequence=0 }, { $c.winch.handM=1.5 }, { $c.winch.operator=$driver }

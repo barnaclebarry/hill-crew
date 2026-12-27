@@ -33,7 +33,7 @@ function Assert-CrewEquipment($Hands,[bool]$PhysicalHook) {
             throw "Invalid equipment count for $key."
         }
     }
-    foreach ($key in 'peakSagM','maxRigMm','maxContactMm','maxPinMm') {
+    foreach ($key in 'peakSagM','peakRiseMm','maxRigMm','maxContactMm','maxPinMm') {
         $n=$Hands.$key
         if ($n -isnot [ValueType] -or $n -is [bool] -or ![double]::IsFinite($n) -or $n -lt 0) {
             throw "Invalid equipment measure for $key."
@@ -41,8 +41,8 @@ function Assert-CrewEquipment($Hands,[bool]$PhysicalHook) {
     }
     if (($PhysicalHook -and !$Hands.hook) -or !$Hands.neutral -or !$Hands.release -or $Hands.squeezes -ne $Hands.release -or !$Hands.stowed -or
         !$Hands.reeling -or !$Hands.payingOut -or $Hands.reeling -gt $Hands.pressedIn -or
-        $Hands.payingOut -gt $Hands.pressedOut -or $Hands.peakSagM -gt 1.2 -or $Hands.maxRigMm -gt 5 -or
-        $Hands.maxContactMm -gt 5 -or $Hands.maxPinMm -gt 5) {
+        $Hands.payingOut -gt $Hands.pressedOut -or $Hands.peakSagM -gt 1.2 -or $Hands.peakRiseMm -gt 2 -or
+        $Hands.maxRigMm -gt 5 -or $Hands.maxContactMm -gt 5 -or $Hands.maxPinMm -gt 5) {
         throw 'Incomplete hand, remote, switch or cable proof.'
     }
 }

@@ -21,7 +21,7 @@ $reader = Join-Path $scripts 'Read-Field.ps1'
 $revision = 'a' * 40
 $hash = 'b' * 64
 $equipment=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;squeezes=1;stowed=18
-        reeling=11;payingOut=6;stalled=0;peakSagM=.218;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
+        reeling=11;payingOut=6;stalled=0;peakSagM=.218;peakRiseMm=.1;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
 $pair = @{
     status='PASS'; revision=$revision; plugin=$hash; seconds=83; area='R1A1_Valley'
     loopback=$true; dynamicBodies=2; crew=$true; input=$true; savesAndMods='unchanged'
@@ -345,9 +345,14 @@ Assert-CrewDigest ($rows.'Traverse-Host'.status -eq 'RECORDED' -and $rows.'Trave
 $unpainted = New-CrewRecovery Host Drive -DirectUse
 $unpainted.rescue.directUse.clip.textured=$false
 Write-CrewFieldFixture Drive-Host $unpainted
+$tow.hands=$equipment.Clone()
+$tow.hands.Remove('peakRiseMm')
+Write-CrewFieldFixture TowE-Host $tow
 $walk.traverse.farFloorGapM=$null
 Write-CrewFieldFixture Traverse-Host $walk
 $rows=(Read-CrewFixture).routes
+Assert-CrewDigest ($rows.'TowE-Host'.status -eq 'UNVERIFIED' -and
+    $rows.'TowE-Host'.reason -eq 'invalid-evidence') 'missing cable rise measurement'
 Assert-CrewDigest ($rows.'Drive-Host'.status -eq 'UNVERIFIED' -and
     $rows.'Drive-Host'.reason -eq 'invalid-evidence') 'missing clip circle'
 Assert-CrewDigest ($rows.'Traverse-Host'.status -eq 'UNVERIFIED' -and

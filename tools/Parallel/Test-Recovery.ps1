@@ -11,7 +11,7 @@ $sample=@{
     area='R1A1_Valley'; dynamicBodies=2; savesAndMods='unchanged'; cloudCacheChanges=0
     screenSettingsRestored=0; screenSettingsVerified=$true
     hands=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;squeezes=1;stowed=18
-        reeling=11;payingOut=6;stalled=0;peakSagM=.218;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
+        reeling=11;payingOut=6;stalled=0;peakSagM=.218;peakRiseMm=0;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
     tow=@{
         status='PASS'; route='Hand'; driver='Host'; operator='Guest'
         source=12; sourceSocket=4; destination=13; destinationSocket=3
@@ -56,6 +56,10 @@ foreach ($driver in 'Host','Guest') {
             { $v.hands.reeling=0 },{ $v.hands.payingOut=0 },{ $v.hands.pressedIn=4 },
             { $v.hands.squeezes=0 },{ $v.hands.squeezes=2 },{ $v.hands.stowed=0 },{ $v.hands.release=0 },{ $v.hands.maxPinMm=[double]::NaN },
             { $v.hands.samples=$true },{ $v.hands.maxRigMm=7 },{ $v.hands.neutral=0 },
+            { $v.hands.PSObject.Properties.Remove('peakRiseMm') },{ $v.hands.peakRiseMm=$null },
+            { $v.hands.peakRiseMm=-.001 },{ $v.hands.peakRiseMm=2.001 },{ $v.hands.peakRiseMm='0' },
+            { $v.hands.peakRiseMm=$false },{ $v.hands.peakRiseMm=[double]::NaN },
+            { $v.hands.peakRiseMm=[double]::PositiveInfinity },
             { $v.tow.route='Baseline' },{ $v.tow.driver=$walker },{ $v.tow.operator=$driver },
             { $v.tow.destination=$v.tow.source },{ $v.tow.sourceSocket=0 },{ $v.tow.destinationSocket=0 },
             { $v.tow.release=$false },{ $v.tow.peers.Guest.released=4 },{ $v.tow.peers.Host.idleM=.072 },
@@ -81,6 +85,14 @@ foreach ($driver in 'Host','Guest') {
         )
         $failures=$common+$(if ($walking) { $travel } else { $tow })
         $json=$sample|ConvertTo-Json -Depth 7 -Compress
+        if ($kind -ceq 'Walker') {
+            # A carried line is measured even when its hook is outside the frame.
+            $v=$json|ConvertFrom-Json
+            $v.hands.hook=0
+            $v.hands.peakRiseMm=2
+            $null=Get-CrewTowProof $v $revision $hash $driver $false
+            $cases++
+        }
         foreach ($i in -1..($failures.Count-1)) {
             $v=$json|ConvertFrom-Json
             if ($i -ge 0) { & $failures[$i] }
