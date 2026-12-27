@@ -187,7 +187,7 @@ public sealed partial class HookModule
 
     // Trees have no other identity. Registered anchors can jitter by a
     // millimetre when Fusion projects their hook from a body-local point.
-    private static bool SamePoint(Target actual, Target shown) => actual == shown ||
+    internal static bool SamePoint(Target actual, Target shown) => actual == shown ||
         shown.Kind == TargetKind.Portable && actual.Kind == shown.Kind && actual.ObjectId == shown.ObjectId &&
         actual.Socket == shown.Socket && HookPoints.Distance(actual.World, shown.World) <= .002f;
 

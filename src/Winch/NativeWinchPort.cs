@@ -149,17 +149,18 @@ public sealed class NativeWinchPort : IWinchPort
 
     internal bool TryClip(Request request)
     {
-        if (crew == null) return TryClip(request.Intent.Truck, request.Intent.Target);
-        if ((crew as IServiceProvider)?.GetService(typeof(HookModule)) is not HookModule hooks) return false;
         var i = request.Intent;
-        if (i.Ref == HookModule.ManualSelection)
-            return hooks.CanSelectPoint(request) && Clip(i.Truck, i.Target, null);
+        bool manual = i.Ref == HookModule.ManualSelection;
+        if (crew == null) return Clip(i.Truck, i.Target, null, manual);
+        if ((crew as IServiceProvider)?.GetService(typeof(HookModule)) is not HookModule hooks) return false;
+        if (manual)
+            return hooks.CanSelectPoint(request) && Clip(i.Truck, i.Target, null, manual: true);
         return hooks.TryClipHand(request, out var hand) && Clip(i.Truck, i.Target, hand);
     }
 
     public bool TryClip(Truck truck, Target target) => Clip(truck, target, null);
 
-    private bool Clip(Truck truck, Target target, Hand? hand)
+    private bool Clip(Truck truck, Target target, Hand? hand, bool manual = false)
     {
         if (target.Socket < 1 || target.Kind is not (TargetKind.Tree or TargetKind.Portable) ||
             (target.Kind == TargetKind.Portable) != (target.ObjectId != 0) ||
@@ -189,6 +190,9 @@ public sealed class NativeWinchPort : IWinchPort
             NativeHookPort.Inspect(winch, match, origin, hand, portableIdentity) is not HookAnchor anchor ||
             anchor.Kind != target.Kind || anchor.ObjectId != target.ObjectId ||
             !anchor.InNativeRange || !anchor.Clear) return false;
+        // The wire preserves each float. The wider ambiguity and compressed
+        // readback tolerances must never let a nearby replacement take a Q clip.
+        if (manual && !HookModule.SamePoint(anchor.At(target.Socket), target)) return false;
         var mount = new HookSocket(truck, target.Socket, from, Live.FreeWinchRange(winch));
         if (!float.IsFinite(mount.MaxRange) || mount.MaxRange <= 0 || HookPoints.Distance(from, match.World) > mount.MaxRange ||
             hand is Hand walker && HookPoints.Validate(walker, mount, anchor) != HookProblem.None) return false;

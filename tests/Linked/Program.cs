@@ -49,6 +49,7 @@ internal static partial class Program
                 {
                     WalkingControls(driver, true);
                     WalkingControls(driver, false);
+                    WalkingControls(driver, true, lateTree: true);
                 }
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }

@@ -104,7 +104,13 @@ public static partial class Client
 
     public static void Key(string name, bool value)
     {
-        if (name == "longRangeFixture") { SetRangeFixture(); return; }
+        if (name == "longRangeFixture") { SetRangeFixture(value); return; }
+        if (name == "replaceTree")
+        {
+            Truck(driver).vehicleBase.winch.WorldAnchorPoints[0] = new VehicleWinchSystem.Anchor
+                { Position = new Vector3(value ? 1.22f : 1.1f, .95f, 10.35f) };
+            return;
+        }
         if (name == "lookAtHook") { AimAtSocket(value); return; }
         if (name == "channel") { JoofOTHFramework.HillNet.Online = value; return; }
         if (name is "blur" or "blurLoading")
