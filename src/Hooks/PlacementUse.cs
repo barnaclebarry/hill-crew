@@ -35,6 +35,38 @@ internal sealed class PlacementUse
         return Live.Same(Live.Get(key, "device"), keyboard) ? key : null;
     }
 
+    // The isolated keyboard exercise shares only these action primitives.
+    // They have no game state, placement screen or submit callback.
+    private static object CreateAction(object key)
+    {
+        var type = Live.TypeOf("UnityEngine.InputSystem.InputAction");
+        var kind = Live.TypeOf("UnityEngine.InputSystem.InputActionType");
+        if (type == null || kind == null || !Enum.TryParse(kind, "Button", out var category) ||
+            Live.Get(key, "path") is not string path || path.Length == 0)
+            throw new MissingMemberException();
+        var created = Activator.CreateInstance(type, "HillCrewPlace", category, path, null, null, "Button")
+            ?? throw new MissingMethodException();
+        try
+        {
+            if (!Live.Invoke(created, "Enable", out _) || Live.Get(created, "enabled") is not true)
+                throw new InvalidOperationException();
+            return created;
+        }
+        catch
+        {
+            CloseAction(created);
+            throw;
+        }
+    }
+
+    private static bool CloseAction(object current)
+    {
+        bool disabled, disposed;
+        try { disabled = Live.Invoke(current, "Disable", out _) && Live.Get(current, "enabled") is false; }
+        finally { disposed = Live.Invoke(current, "Dispose", out _); }
+        return disabled && disposed;
+    }
+
     internal void Observe(object? preview)
     {
         if (field == null) return;
@@ -44,14 +76,7 @@ internal sealed class PlacementUse
             if (!Live.Same(screen, preview) || !Live.Same(button, key))
             {
                 Stop();
-                var type = Live.TypeOf("UnityEngine.InputSystem.InputAction");
-                var kind = Live.TypeOf("UnityEngine.InputSystem.InputActionType");
-                if (type == null || kind == null || !Enum.TryParse(kind, "Button", out var category) ||
-                    Live.Get(key, "path") is not string path || path.Length == 0)
-                    throw new MissingMemberException();
-                action = Activator.CreateInstance(type, "HillCrewPlace", category, path, null, null, "Button");
-                if (!Live.Invoke(action, "Enable", out _) || Live.Get(action, "enabled") is not true)
-                    throw new InvalidOperationException();
+                action = CreateAction(key);
                 button = key;
                 screen = preview;
             }
@@ -78,22 +103,28 @@ internal sealed class PlacementUse
         if (!armed || action == null || button == null || preview == null) return false;
         armed = false;
         if (!Focused || !Live.Same(screen, preview) || !Live.Same(button, CurrentButton()) ||
-            Live.Get(preview, "cursorWithinViewport") is not true ||
-            Live.Get(button, "wasPressedThisFrame") is not true || !NativeInputIdle() ||
+            Live.Get(preview, "cursorWithinViewport") is not true || !NativeInputIdle()) return false;
+        var context = PerformedContext(action, button);
+        return context != null && Live.Invoke(preview, "PlaceObjectIfValidPoint", out _, context);
+    }
+
+    private static object? PerformedContext(object action, object button)
+    {
+        if (Live.Get(button, "wasPressedThisFrame") is not true ||
             Live.Get(action, "enabled") is not true || !Live.Same(button, Live.Get(action, "activeControl")) ||
-            Live.Call(action, "WasPerformedThisFrame") is not true) return false;
+            Live.Call(action, "WasPerformedThisFrame") is not true) return null;
 
         // Project the current action's live state and index for this call only.
         // Never hand the game a default context or one cached from an earlier frame.
         var state = Live.Get(Live.Get(action, "m_ActionMap"), "m_State");
         var type = Live.TypeOf("UnityEngine.InputSystem.InputAction+CallbackContext");
         if (type == null || !Live.Alive(state) || Live.Get(action, "m_ActionIndexInState") is not int index ||
-            index < 0 || Live.Get(state, "totalActionCount") is not int count || index >= count) return false;
+            index < 0 || Live.Get(state, "totalActionCount") is not int count || index >= count) return null;
         var context = Activator.CreateInstance(type);
         if (!Live.Set(context, "m_State", state) || !Live.Set(context, "m_ActionIndex", index) ||
             Live.Get(context, "performed") is not true || !Live.Same(action, Live.Get(context, "action")) ||
-            !Live.Same(button, Live.Get(context, "control"))) return false;
-        return Live.Invoke(preview, "PlaceObjectIfValidPoint", out _, context);
+            !Live.Same(button, Live.Get(context, "control"))) return null;
+        return context;
     }
 
     internal void Unavailable(Exception error)
@@ -111,8 +142,7 @@ internal sealed class PlacementUse
         if (old == null) return;
         try
         {
-            try { Live.Invoke(old, "Disable", out _); }
-            finally { Live.Invoke(old, "Dispose", out _); }
+            if (!CloseAction(old)) throw new InvalidOperationException();
         }
         catch (Exception error)
         {

@@ -13,6 +13,7 @@ internal static partial class Program
 {
     private static void PlacementKey()
     {
+        KeyboardReplay();
         var player = new ToolPlayer(new ToolNetworkObject(T2.NetworkId));
         var vehicle = new ToolVehicle(player);
         var menu = new RadialMenu(vehicle);
@@ -140,24 +141,24 @@ namespace Il2Cpp
 
 namespace UnityEngine.InputSystem
 {
-    public sealed class Keyboard
+    public sealed partial class Keyboard
     {
-        public static readonly Keyboard current = new();
+        public static Keyboard current { get; internal set; } = new();
         public readonly Key eKey = new("/Keyboard/e"), kKey = new("/Keyboard/k");
-        public bool enabled => true;
-        public bool added => true;
+        public bool enabled => added;
+        public bool added { get; internal set; } = true;
     }
     public sealed record Key(string path)
     {
         public Keyboard device => Keyboard.current;
-        public bool isPressed, wasPressedThisFrame;
+        public bool isPressed, wasPressedThisFrame, wasReleasedThisFrame;
     }
     public enum InputActionType { Button }
     public sealed class InputAction
     {
         private readonly Key key;
         public static int Live;
-        public static bool BadState, Missed;
+        public static bool BadState, Missed, WrongControl, FailEnable;
         public InputAction(string name, InputActionType type, string binding, string? interactions,
             string? processors, string expected)
         {
@@ -165,7 +166,12 @@ namespace UnityEngine.InputSystem
                 _ => throw new InvalidOperationException("Unknown binding") };
         }
         public bool enabled { get; private set; }
-        public void Enable() { ++Live; enabled = true; }
+        public void Enable()
+        {
+            ++Live;
+            enabled = true;
+            if (FailEnable) throw new InvalidOperationException("Interrupted after enable");
+        }
         public void Disable() => enabled = false;
         public void Dispose()
         {
@@ -173,6 +179,8 @@ namespace UnityEngine.InputSystem
             --Live;
         }
         public bool WasPerformedThisFrame() => enabled && key.wasPressedThisFrame && !Missed;
+        public bool WasReleasedThisFrame() => enabled && key.wasReleasedThisFrame;
+        public bool IsPressed() => enabled && key.isPressed;
         public object? activeControl => enabled && key.isPressed ? key : null;
         public int m_ActionIndexInState => BadState ? 1 : 0;
         public int totalActionCount => 1;
@@ -181,9 +189,11 @@ namespace UnityEngine.InputSystem
         {
             public InputAction? m_State;
             public int m_ActionIndex;
+            public int actionIndex => m_ActionIndex;
             public bool performed => m_ActionIndex == 0 && m_State?.WasPerformedThisFrame() == true;
             public object? action => m_State;
-            public object? control => m_State?.activeControl;
+            public object? control => WrongControl ? Keyboard.current.kKey : m_State?.activeControl;
+            public bool ReadValueAsButton() => performed && m_State?.IsPressed() == true;
         }
     }
 }
