@@ -57,7 +57,9 @@ function Measure-HandsTrial {
     param(
         [Parameter(Mandatory)][object[]]$Rows,
         [switch]$RequireHook, [switch]$RequireIn, [switch]$RequireOut,
-        [switch]$RequireRelease, [switch]$RequireMotor, [switch]$RequireNeutral
+        [switch]$RequireRelease, [switch]$RequireMotor, [switch]$RequireNeutral,
+        # For prior trace analysis only. Legacy runs never earn a two-contact squeeze.
+        [switch]$LegacyTrigger
     )
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
@@ -111,7 +113,7 @@ function Measure-HandsTrial {
     $count = $hook = $draw = $neutral = $pull = $pay = $trigger = $gone = $inMotor = $outMotor = $stalled = 0
     $worstRig = $worstButton = $worstLine = $maxSag = 0.0
     $initial = $prior = $null
-    $seatEdges = $keyEdges = 0
+    $seatEdges = $keyEdges = $squeezes = 0
     for ($i=0; $i -lt $Rows.Count; ++$i) {
         $row=$Rows[$i]
         $next=if ($i+1 -lt $Rows.Count) { $Rows[$i+1] }
@@ -167,6 +169,15 @@ function Measure-HandsTrial {
             continue
         }
         if (!$h.keys -or $h.loose) { throw "Malformed remote handoff at $($h.frame)." }
+        $hasLatch = if ($h -is [Collections.IDictionary]) { $h.Contains('latchMm') } else {
+            $null -ne $h.PSObject.Properties['latchMm']
+        }
+        if ($hasLatch -eq [bool]$LegacyTrigger) { throw "Wrong remote revision at $($h.frame)." }
+        if (!$LegacyTrigger -and (!(Test-HandsNumber $h.latchMm) -or !(Test-HandsNumber $h.contactLatchMm) -or
+            $h.latchMm -lt 0 -or $h.latchMm -gt 4.01 -or [Math]::Abs($h.latchMm-$h.releaseMm) -gt .05 -or
+            ($h.latchMm -gt 0 -and ($h.inMm -gt 0 -or $h.outMm -gt 0)))) {
+            throw "Release paddle and rear trigger disagree at $($h.frame)."
+        }
         if (!$shown) { continue }
         if ($h.phase -ceq 'Drawing') { ++$draw }
         if ($h.raised -lt .99) { continue }
@@ -185,6 +196,13 @@ function Measure-HandsTrial {
         } elseif ($h.releaseMm -ge 3.9 -and $h.lamp -ceq 'Release') {
             ++$trigger
             $contact = $h.contactReleaseMm
+            if (!$LegacyTrigger) {
+                if ($h.latchMm -lt 3.9 -or $h.contactLatchMm -lt 0 -or $h.contactLatchMm -gt 5 -or $contact -lt 0) {
+                    throw "Missing two-finger release at $($h.frame)."
+                }
+                ++$squeezes
+                $contact = [Math]::Max([double]$contact,[double]$h.contactLatchMm)
+            }
         } elseif ($h.button -ceq 'Neutral' -and $h.attached -and ($h.inMm -ge 3.9 -or $h.outMm -ge 3.9)) {
             $direction=if ($h.inMm -ge 3.9) { 'In' } else { 'Out' }
             if (Test-ButtonLift $prev $row $next $direction) {
@@ -201,13 +219,15 @@ function Measure-HandsTrial {
     if ($RequireNeutral -and !$neutral) { throw 'No attached remote at rest.' }
     if ($RequireIn -and !$pull) { throw 'No visible thumb contact on IN.' }
     if ($RequireOut -and !$pay) { throw 'No visible thumb contact on OUT.' }
-    if ($RequireRelease -and (!$trigger -or !$gone)) { throw 'No index contact followed by clean detachment.' }
+    if ($RequireRelease -and (!$trigger -or !$gone -or (!$LegacyTrigger -and $squeezes -ne $trigger))) {
+        throw 'No matched release contact followed by clean detachment.'
+    }
     if ($RequireMotor -and (($RequireIn -and !$inMotor) -or ($RequireOut -and !$outMotor) -or
         (!$RequireIn -and !$RequireOut -and !$inMotor -and !$outMotor))) {
         throw 'No simultaneous button contact and matching native cable motion.'
     }
     [pscustomobject]@{
-        seatTransitions=$seatEdges; buttonLifts=$keyEdges
+        seatTransitions=$seatEdges; buttonLifts=$keyEdges; squeezes=$squeezes
         samples=$count; hook=$hook; drawing=$draw; neutral=$neutral; pressedIn=$pull; pressedOut=$pay; release=$trigger
         stowed=$gone; reeling=$inMotor; payingOut=$outMotor; stalled=$stalled; peakSagM=[Math]::Round($maxSag,3)
         maxRigMm=$worstRig; maxContactMm=$worstButton; maxPinMm=$worstLine

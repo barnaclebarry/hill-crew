@@ -172,7 +172,7 @@ public sealed partial class Equipment : IDisposable
         a.Pending = a.Rejected = 0;
         a.Button = Button(i.Kind);
         // Preserve the short tap long enough to follow through even if the native line is gone next tick.
-        a.Release = i.Kind == ActionKind.Detach ? Now + (a.Pose.Raised > .9f ? 205 : 480) : 0;
+        a.Release = i.Kind == ActionKind.Detach ? Now + (a.Pose.Raised > .9f ? 320 : 560) : 0;
     }
 
     /// <summary>Call once before walking the local or replicated character.</summary>

@@ -6,7 +6,7 @@ using HillCrew.Host;
 
 namespace HillCrew.Hands;
 
-// Six static meshes, one atlas and one lit shared surface per session. Unity types
+// Static meshes, one atlas and one lit shared surface per session. Unity types
 // stay behind the same projection boundary as vehicles and the walking controller.
 internal sealed class GearAssets : IDisposable
 {

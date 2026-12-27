@@ -38,6 +38,8 @@ internal static class HandTests
                     var grip = HandSpace.Point(value.Center) + Vector3.Transform(HandSpace.Grip, value.Rotation);
                     equipment.Display(player, HandSpace.Game(grip), value.Rotation, value.ThumbPad, value.IndexPad);
                     if (value.InTravel * value.OutTravel != 0) throw new Exception("Both arrows depressed");
+                    if (value.ReleaseTravel * (value.InTravel + value.OutTravel) != 0)
+                        throw new Exception("Overlapping release and arrow");
                 }
                 return value;
             }
@@ -108,8 +110,26 @@ internal static class HandTests
                 Gap(release, release.IndexPad, HandSpace.Index(1)) < .00001f, "index follows quick detach");
             Check(Gap(release, release.IndexPad, HandSpace.Index(0) +
                   RecoveryKit.Stroke(GearPart.Trigger, release)) < .00001f, "index follows actual rear mesh");
-            Check(Step(400).Raised == 0, "remote stowed");
+            Check(Gap(release, release.ThumbPad, HandSpace.Latch(0) +
+                  RecoveryKit.Stroke(GearPart.Latch, release)) < .00001f, "thumb squeezes the front release paddle");
+            Check(Step(490).Raised == 0, "remote stowed");
             Check(intents == 4 && drives == 0, "animation never emits an intent or motor command");
+            bus.Emit(line);
+            Intent(ActionKind.ReelIn);
+            Check(Step(450).InTravel == 1, "held IN before immediate detach");
+            Intent(ActionKind.Detach);
+            bus.Emit(line with { Cable = 0, Attached = false });
+            var squeeze = Step(210);
+            Check(squeeze.ReleaseTravel == 1 && squeeze.InTravel == 0 &&
+                Gap(squeeze, squeeze.ThumbPad, HandSpace.Latch(1)) < .00001f &&
+                Gap(squeeze, squeeze.IndexPad, HandSpace.Index(1)) < .00001f, "release moves across from IN");
+            Decide(ActionKind.TakeHook);
+            actor = actor with { Carrying = true };
+            var swapped = Step();
+            Check(swapped.Phase == Gesture.Hook && swapped.ReleaseTravel == 0 && swapped.Raised == 0,
+                "fresh hook cannot inherit the old release stroke");
+            actor = actor with { Carrying = false };
+            Check(Step(430).Raised == 0 && drives == 0, "automatic return without a drive command");
 
             bus.Emit(line);
             Decide(ActionKind.PayOut, player: 9);

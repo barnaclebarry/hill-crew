@@ -15,7 +15,7 @@ public sealed partial class Equipment
         internal readonly object? Pilot;
         internal readonly Dictionary<GearPart, object> Keys = new();
         internal Panel? Lamp;
-        private float previousIn = -1, previousOut = -1, previousRelease = -1;
+        private float previousIn = -1, previousOut = -1, previousRelease = -1, previousLatch = -1;
 
         internal Tool(GearAssets assets, bool hook)
         {
@@ -25,7 +25,7 @@ public sealed partial class Equipment
             if (hook) return;
             try
             {
-                foreach (var part in new[] { GearPart.In, GearPart.Out, GearPart.Trigger })
+                foreach (var part in new[] { GearPart.In, GearPart.Out, GearPart.Trigger, GearPart.Latch })
                     Keys[part] = Live.Get(assets.Spawn(part, Root), "transform");
                 Pilot = assets.Pilot();
                 assets.Spawn(GearPart.Pilot, Root, Pilot);
@@ -51,6 +51,7 @@ public sealed partial class Equipment
             Move(GearPart.In, a.Pose, a.Pose.InTravel, ref previousIn);
             Move(GearPart.Out, a.Pose, a.Pose.OutTravel, ref previousOut);
             Move(GearPart.Trigger, a.Pose, a.Pose.ReleaseTravel, ref previousRelease);
+            Move(GearPart.Latch, a.Pose, a.Pose.ReleaseTravel, ref previousLatch);
             if (a.Pose.Lamp == Lamp) return;
             Lamp = a.Pose.Lamp;
             GearAssets.Light(Pilot!, Lamp.Value);

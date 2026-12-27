@@ -38,7 +38,7 @@ $rows = foreach ($i in 1..7) {
         frame=$i; ms=100*$i; owner=5; eye=$true; phase='Idle'; tool='Remote'; raised=1
         glove=$true; drawn=$true; visible=$true; onScreen=$true
         wristMm=.01; handMm=.02; gripMm=0; thumbMm=.01; indexMm=.03
-        keys=$true; inMm=0; outMm=0; releaseMm=0; travelErrorMm=0
+        keys=$true; inMm=0; outMm=0; releaseMm=0; latchMm=0; contactLatchMm=10; travelErrorMm=0
         contactInMm=10; contactOutMm=10; contactReleaseMm=10
         loose=$false; knots=0; lineDrawn=$false; socketMm=-1; swivelMm=-1; sag=$null; supports=$null
         truck=2; generation=1; cable=9; attached=$true; length=6; stalled=$false; slipping=$false
@@ -60,7 +60,7 @@ $rows = foreach ($i in 1..7) {
             $h.button=$h.lamp=$h.motor='Out'
         }
         6 {
-            $h.phase='Held'; $h.releaseMm=4; $h.contactReleaseMm=.6
+            $h.phase='Held'; $h.releaseMm=4; $h.contactReleaseMm=.6; $h.latchMm=4; $h.contactLatchMm=.7
             $h.lamp='Release'; $h.cable=0; $h.attached=$false
         }
         7 {
@@ -74,12 +74,13 @@ $rows = foreach ($i in 1..7) {
 $criteria = @{ Rows=$rows; RequireHook=$true; RequireIn=$true; RequireOut=$true
     RequireNeutral=$true; RequireMotor=$true; RequireRelease=$true }
 $result = Measure-HandsTrial @criteria
-if ($result.samples -ne 7 -or !$result.stowed -or !$result.drawing -or $result.maxContactMm -ne .6) {
+if ($result.samples -ne 7 -or !$result.stowed -or !$result.drawing -or $result.squeezes -ne 1 -or $result.maxContactMm -ne .7) {
     throw 'Valid contact sequence rejected.'
 }
 foreach ($mutation in @(0,'swivelMm',15), @(1,'handMm',[double]::NaN), @(2,'visible',$false),
     @(3,'owner',8), @(3,'outMm',1), @(3,'motor','Out'), @(4,'frame',3), @(4,'loose',$true),
-    @(4,'travelErrorMm',1), @(5,'contactReleaseMm',6), @(6,'attached',$true)) {
+    @(4,'travelErrorMm',1), @(5,'contactReleaseMm',6), @(5,'contactLatchMm',6), @(5,'latchMm',1),
+    @(5,'contactLatchMm',$null), @(6,'attached',$true)) {
     $sample = $rows[$mutation[0]].hands
     $key = $mutation[1]
     $saved = $sample.$key
@@ -89,7 +90,7 @@ foreach ($mutation in @(0,'swivelMm',15), @(1,'handMm',[double]::NaN), @(2,'visi
     finally { $sample.$key = $saved }
     if (!$blocked) { throw "Accepted an invalid $key." }
 }
-'PASS hand evidence scoring and 11 invalid traces'
+'PASS hand evidence scoring and 14 invalid traces'
 $trace = Join-Path $root 'artifacts/HandsTraceFixture'
 $null = New-Item -ItemType Directory -Path $trace -Force
 $rows | ForEach-Object {
@@ -99,6 +100,17 @@ $rows | ForEach-Object {
 $criteria.Rows = @(Read-HandsTrial -Dir $trace -Role Host -FromMs 100 -ToMs 700)
 $repeat = Measure-HandsTrial @criteria
 if ($repeat.samples -ne 7 -or $repeat.maxPinMm -ne .3) { throw 'Trace replay lost samples' }
+$refused=$false
+try { $null=Measure-HandsTrial @criteria -LegacyTrigger } catch { $refused=$true }
+if (!$refused) { throw 'New release evidence was downgraded to a legacy rear trigger.' }
+foreach ($entry in $criteria.Rows) {
+    $entry.hands.Remove('latchMm')
+    $entry.hands.Remove('contactLatchMm')
+}
+$refused=$false
+try { $null=Measure-HandsTrial @criteria } catch { $refused=$true }
+if (!$refused) { throw 'Old release evidence credited with a front paddle.' }
+if ((Measure-HandsTrial @criteria -LegacyTrigger).squeezes -ne 0) { throw 'Legacy replay credited with a squeeze.' }
 if (@(Read-HandsTrial -Dir $trace -Role Host -FromMs 300 -ToMs 500).Count -ne 3) { throw 'Wrong replay range' }
 'PASS bounded equipment trace reader'
 

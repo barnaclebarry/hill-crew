@@ -161,7 +161,7 @@ internal static class Projection
         renderer.Hide(7);
         pose = pose with { Carrying = false };
         Wait(20);
-        Require(!line.enabled && All<LineRenderer>().Length == 0 && All<MeshRenderer>().Length == 5, "handoff");
+        Require(!line.enabled && All<LineRenderer>().Length == 0 && All<MeshRenderer>().Length == 6, "handoff");
         bus.Emit(new Intent(ActionKind.ReelIn, truck, Cable: 8));
         Wait(10);
         Require(Key("In").z == .004f && Key("Out").z == 0, "IN");
@@ -169,8 +169,9 @@ internal static class Projection
         Wait(12);
         Require(Key("Out").z == .004f && Key("In").z == 0, "OUT");
         bus.Emit(new Intent(ActionKind.Detach, truck, Cable: 8));
-        Wait(6);
-        Require(Key("Trigger").z == -.004f && Key("Out").z == 0, "detach");
+        Wait(10);
+        Require(Key("Trigger").z == -.004f && Key("Latch").z == .004f && Key("Out").z == 0,
+            "release paddle pinched between thumb and index");
         renderer.Clear();
         bus.Emit(new Reset(3, "travel"));
         Require(UnityEngine.Object.Alive.Count == 0, "reset leaked a Unity object");

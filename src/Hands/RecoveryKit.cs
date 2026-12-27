@@ -4,7 +4,7 @@ using System.Numerics;
 
 namespace HillCrew.Hands;
 
-internal enum GearPart { Hook, Case, In, Out, Trigger, Pilot }
+internal enum GearPart { Hook, Case, In, Out, Trigger, Latch, Pilot }
 
 internal static class RecoveryKit
 {
@@ -23,6 +23,7 @@ internal static class RecoveryKit
             case GearPart.In: Key(m, true); break;
             case GearPart.Out: Key(m, false); break;
             case GearPart.Trigger: Trigger(m); break;
+            case GearPart.Latch: Latch(m); break;
             case GearPart.Pilot: m.Slab(0xFFFFFF, 12, 41, -17, -15, 15, 5, 2, .6f); break;
         }
         return m;
@@ -34,6 +35,7 @@ internal static class RecoveryKit
             GearPart.In => pose.InTravel,
             GearPart.Out => pose.OutTravel,
             GearPart.Trigger => -pose.ReleaseTravel,
+            GearPart.Latch => pose.ReleaseTravel,
             _ => 0
         });
 
@@ -104,12 +106,14 @@ internal static class RecoveryKit
                 m.Ink(Seal, x - 1, y - .4f, x + 1, y + .4f, .8f, -16);
             }
         }
-        m.Slab(Rubber, 0, -14, -15, -13, 45, 22, 6, .8f);
-        for (int i = 0; i < 4; ++i)
-            m.Slab(Seal, 0, -20 + i * 4, -15.6f, -14, 23 - i * 2, 2, .8f);
-        m.Slab(Seal, 0, -39, -13.6f, -12, 26, 8, 3);
-        for (int i = 0; i < 4; ++i)
-            m.Ink(Brass, -9 + i * 5, -41, -6 + i * 5, -37, 1.5f, -13.8f);
+        // Recessed emergency paddle. The grooves remain visible around the
+        // glove and the guard leaves the release distinct from both arrows.
+        m.Slab(Seal, 0, -14, -15.6f, -13, 55, 22, 5, .8f);
+        for (int s = -1; s <= 1; s += 2)
+            m.Slab(Iron, s * 24.5f, -14, -18.5f, -13, 4.2f, 17, 1.5f, .8f, Edge);
+        m.Slab(Rib, 0, -41, -13.6f, -12, 31, 15, 4);
+        for (int i = 0; i < 3; ++i)
+            m.Slab(Seal, 0, -45 + i * 4, -14.3f, -13, 19 + i * 2, 2, .8f);
         // Rear trigger surround with protective flanges, A/B battery cover and short antenna.
         m.Slab(Seal, 16, 4, 12, 16.7f, 27, 26, 5, 1);
         m.Slab(Iron, 0, -29, 13, 16, 46, 32, 7, 1);
@@ -154,12 +158,18 @@ internal static class RecoveryKit
     private static void Trigger(GearMesh m)
     {
         m.Slab(Red, 16, 4, 14, 22, 21, 18, 4, 1.8f);
-        // Mechanical tell-tale by the left rim. The index pulls from behind and
-        // the red slider advances four millimetres on the camera-facing side.
-        m.Slab(Scarlet, -29, -14, -17, -9, 11, 18, 3, 1.4f);
-        m.Ink(Cream, -31, -17, -27, -11, 1.5f, -17.18f);
-        m.Ink(Cream, -31, -11, -27, -17, 1.5f, -17.18f);
         for (int i = 0; i < 3; ++i)
             m.Slab(Scarlet, 16, -1 + 5 * i, 20.8f, 22.2f, 14, 2, .7f);
+    }
+
+    // Squeeze between the thumb and index finger. One existing detach
+    // action moves both faces, with no extra key or motor instruction.
+    private static void Latch(GearMesh m)
+    {
+        m.Slab(Scarlet, 0, -14, -21, -13, 42, 18, 3.6f, 1.8f, Red);
+        m.Ink(Cream, -10, -18, -2, -10, 2.7f, -21.25f);
+        m.Ink(Cream, -10, -10, -2, -18, 2.7f, -21.25f);
+        for (int i = 0; i < 3; ++i)
+            m.Ink(Red, 2 + i * 4, -18, 6 + i * 4, -10, 1.8f, -21.25f);
     }
 }

@@ -79,10 +79,12 @@ internal static class HandsTrial
             var pull = Key(keys, "In");
             var pay = Key(keys, "Out");
             var release = Key(keys, "Trigger");
-            bool buttons = remote && pull != null && pay != null && release != null;
+            var latch = Key(keys, "Latch");
+            bool buttons = remote && pull != null && pay != null && release != null && latch != null;
             float inMm = buttons ? pull.localPosition.z * 1000 : 0;
             float outMm = buttons ? pay.localPosition.z * 1000 : 0;
             float releaseMm = buttons ? -release.localPosition.z * 1000 : 0;
+            float safetyMm = buttons ? latch.localPosition.z * 1000 : 0;
             var anchor = remote ? root.TransformPoint(.040f, -.013f, .008f) : hook ? root.position : grip.position;
             var aim = buttons ? root.TransformPoint(0, .016f, -.021f) : anchor;
             var uv = camera.WorldToViewportPoint(aim);
@@ -114,12 +116,14 @@ internal static class HandsTrial
                 thumbMm = Mm(thumb, Contact(rig, "RightThumbPad")),
                 indexMm = Mm(index, Contact(rig, "RightIndexPad")),
                 keys = buttons, inMm = MathF.Round(inMm, 3), outMm = MathF.Round(outMm, 3),
-                releaseMm = MathF.Round(releaseMm, 3),
-                travelErrorMm = MathF.Round(MathF.Max(MathF.Abs(releaseMm - 4 * pose.ReleaseTravel),
+                releaseMm = MathF.Round(releaseMm, 3), latchMm = MathF.Round(safetyMm, 3),
+                travelErrorMm = MathF.Round(MathF.Max(
+                    MathF.Max(MathF.Abs(releaseMm - 4 * pose.ReleaseTravel), MathF.Abs(safetyMm - 4 * pose.ReleaseTravel)),
                     MathF.Max(MathF.Abs(inMm - 4 * pose.InTravel), MathF.Abs(outMm - 4 * pose.OutTravel))), 3),
                 contactInMm = buttons ? Mm(thumb, pull.TransformPoint(-.015f, .016f, -.021f)) : -1,
                 contactOutMm = buttons ? Mm(thumb, pay.TransformPoint(.015f, .016f, -.021f)) : -1,
                 contactReleaseMm = buttons ? Mm(index, release.TransformPoint(.016f, .004f, .022f)) : -1,
+                contactLatchMm = buttons ? Mm(thumb, latch.TransformPoint(-.006f, -.014f, -.021f)) : -1,
                 loose = knots > 0, knots, lineDrawn = Drawn(line, camera),
                 socketMm = knots > 0 && hint.HasValue && hint.Value.Hand.Player == player ?
                     Mm(line.GetPosition(0), Unity(hint.Value.Socket.World)) : -1,
@@ -138,7 +142,7 @@ internal static class HandsTrial
 
     private static CrewHost watching;
     private static IDisposable observer;
-    private static long hookStarted = -1, readyStarted = -1;
+    private static long hookStarted = -1, readyStarted = -1, squeezed = -1;
     private static readonly HashSet<string> shots = new(StringComparer.Ordinal);
 
     // Called only by the supervised Controls runner. Queue at most seven end-of-frame
@@ -149,7 +153,7 @@ internal static class HandsTrial
         if (next == watching) return;
         observer?.Dispose();
         watching = next;
-        hookStarted = readyStarted = -1;
+        hookStarted = readyStarted = squeezed = -1;
         observer = next?.Bus.On<RenderView>(_ =>
         {
             try
@@ -164,6 +168,8 @@ internal static class HandsTrial
                 else if (hookStarted < 0) hookStarted = next.Bus.Current.NowMs;
                 if (pose.Raised < .99f || pose.Phase != Gesture.Idle) readyStarted = -1;
                 else if (readyStarted < 0) readyStarted = next.Bus.Current.NowMs;
+                if (pose.ReleaseTravel < .98f) squeezed = -1;
+                else if (squeezed < 0) squeezed = next.Bus.Current.NowMs;
                 string cue = pose switch
                 {
                     // Give the stock temporal image history a few frames to settle after the reach.
@@ -171,7 +177,7 @@ internal static class HandsTrial
                     { Phase: Gesture.Drawing, Raised: > .35f and < .85f } => "Draw",
                     { Raised: >= .99f, InTravel: >= .98f } => "In",
                     { Raised: >= .99f, OutTravel: >= .98f } => "Out",
-                    { Raised: >= .99f, ReleaseTravel: >= .98f } => "Release",
+                    { Raised: >= .99f, ReleaseTravel: >= .98f } when next.Bus.Current.NowMs - squeezed >= 40 => "Release",
                     { Raised: >= .99f, Phase: Gesture.Idle } when next.Bus.Current.NowMs - readyStarted >= 150 => "Ready",
                     { Raised: 0 } when next.Module<HookModule>().Pickup.HasValue => "Pickup",
                     _ => null
