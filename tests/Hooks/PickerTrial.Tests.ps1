@@ -72,6 +72,9 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
     $vehicleId=10+$people[$Vehicle]
     $point=@{x=0;y=0;z=8}
     $base=@{x=0;y=0;z=0}
+    $aim=if ($Operator -ceq $Vehicle) { 'aim-own' } else { 'aim-rear' }
+    $sideSign=if ($Operator -ceq $Vehicle -or $Operator -ceq 'Host') { -1 } else { 1 }
+    if ($Place) { $base=@{x=-1.25*$sideSign;y=0;z=13} }
     $local=@{x=0;y=0;z=if ($Place) { -2 } else { 2 }}
     $slot=@{truck=$vehicleId;generation=1;index=2;owner=$people[$Vehicle];position=$base;local=$local;range=10}
     $badSlot=$slot.Clone()
@@ -92,7 +95,14 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
     $badPoint.objectId=0
     $sample=($fixture | Where-Object { $_.data.step -eq 'attached control' })[0].data.cable
     $sim=@{ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();stage='Closed';screen='None';issued=0
-        attached=$false;spent=0;correct=$false;step='';keys=@();length=8;z=0;checkpoints=@()}
+        attached=$false;spent=0;correct=$false;step='';keys=@();length=8;z=0;checkpoints=@();moves=0;aimed=$false}
+    function Move-RescueWalker($Dir,$Plan,$Goal,$Radius,$Holding) {
+        if ($Plan.walker -ne $Operator -or $Plan.walker -eq $Plan.driver -or $Holding -or $Goal.z -ne 5) {
+            throw 'Invalid setup for the walking view.'
+        }
+        $sim.moves++
+        return $sim.pair
+    }
     function Write-PickerFixture($Side,$Action,$Data,[int]$Offset=0) {
         $who=$people[$Side]
         $row=[ordered]@{run='synthetic';pid=200+$who;tick=[long](($sim.ms+$Offset)/20);owner=$who;truck=10+$who
@@ -109,6 +119,10 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
         switch ($Action) {
             tools { $sim.screen='Tools' }
             'choose-anchor' { $sim.screen='Anchor' }
+            { $_ -cin 'aim-own','aim-rear' } {
+                if ($_ -cne $aim -or $sim.moves -ne 2 -or $sim.screen -cne 'Anchor') { throw 'Wrong rear preview.' }
+                $sim.aimed=$true
+            }
             'cancel-tools' { $sim.screen='None' }
             menu {
                 $sim.stage=if ($sim.stage -eq 'Closed') { 'Sockets' } else { 'Closed' }
@@ -117,6 +131,7 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
             next { $sim.correct=!$sim.correct }
             use {
                 if ($sim.screen -eq 'Anchor') {
+                    if (!$sim.aimed) { throw 'Submitted the unaimed preview.' }
                     $sim.screen='None'
                     $sim.spent++
                     foreach ($row in (New-EquipmentFixture)) {
@@ -158,8 +173,10 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
             crew=$true;running=$true;both=$true;expiredWinchNotice=$false;mode=if ($operating) { 'Walking' } else { 'Driving' }
             state=switch ($screen) { Tools { 'StateSelectTool' } Anchor { 'StatePortableWinchAnchorPositioning' }
                 default { 'StateGame' } };cars=@();picker=$picker;selectable=!$used
+            people=@(@{owner=$people[$Operator];x=0;y=0;z=15})
             inventory=@{item=7;available=1-$used;equipped=1}
-            tools=@{active=$screen -ne 'None';screen=$screen;charges=$used;placements=$used;item=7;cursor=$point
+            tools=@{active=$screen -ne 'None';screen=$screen;charges=$used;placements=$used;item=7
+                cursor=if ($sim.aimed) { $point } else { @{x=-12;y=0;z=12} }
                 chargedOwner=$id;chargedItem=7;placedItem=7;placedAt=$point}
             rig=@{'rig-reel-in'=$true;'rig-pay-out'=$true;'rig-remote-control'=$true;'rig-stop'=$true;'rig-detach'=$true}}
         foreach ($driverSide in 'Host','Guest') {
@@ -175,11 +192,12 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
             $c.length=$sim.length
             if (!$busy) { $c.state='Disabled' }
             $reg=if ($sim.spent -and $driverSide -eq $Operator) { @{id=42;position=$point} } else { @{id=0} }
-            $view.cars+=@{owner=$truckOwner;id=10+$truckOwner;speed=0;local=$truckOwner -eq $id;x=0;y=0
+            $view.cars+=@{owner=$truckOwner;id=10+$truckOwner;speed=0;local=$truckOwner -eq $id
+                x=if (!$chosen) { 5*$sideSign } else { 0 };y=0
                 z=if ($chosen) { $sim.z } else { 0 };throttle=0;kinematic=$false
                 operation=@{id=$driverOp;player=$people[$Operator];cable=1}
                 cable=@{generation=1;id=[int]$busy;attached=$busy;length=$c.length}
-                stock=@{pull=$driverOp -eq 31;extend=$driverOp -eq 32;release=$false;cable=$c;portable=$reg}}
+                stock=@{facing=@{x=0;y=0;z=1};pull=$driverOp -eq 31;extend=$driverOp -eq 32;release=$false;cable=$c;portable=$reg}}
         }
         return $view
     }
@@ -232,7 +250,7 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
         return $sim.pair
     }
     $report=Invoke-PickerRoute -Dir $folder -Walker $Operator -Driver $Vehicle -Portable:$Place
-    $expected=if ($Place) { 'tools,choose-anchor,cancel-tools,tools,choose-anchor,use,tools,cancel-tools,' } else { '' }
+    $expected=if ($Place) { "tools,choose-anchor,cancel-tools,tools,choose-anchor,$aim,use,tools,cancel-tools," } else { '' }
     $expected+='menu,next,use,next,menu,menu,next,use,next,use,reel,pay,drop'
     Assert-Picker (($sim.keys -join ',') -ceq $expected) 'exact scripted key sequence'
     Assert-Picker ($report.status -ceq 'PASS' -and $report.sequence -eq 8 -and $report.truck -eq $vehicleId -and

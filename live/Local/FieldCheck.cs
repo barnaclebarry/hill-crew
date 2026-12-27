@@ -23,7 +23,7 @@ internal sealed class FieldCheck : IDisposable
 
     private readonly GroundTrial ground;
     private RearAim rear;
-    private bool rearRequired;
+    private bool rearRequired, confirmingRear;
 
     public FieldCheck(string file, Action<string> log, bool exercise, bool rescue, GroundTrial ground, bool controls = false)
     {
@@ -60,9 +60,9 @@ internal sealed class FieldCheck : IDisposable
             {
                 rear.Dispose();
                 rear = null;
-                if (!held && key != null && action == "confirm-anchor") { Finish("cancelled preview"); return; }
+                if (!held && key != null && confirmingRear) { Finish("cancelled preview"); return; }
             }
-            if (action == "aim-rear")
+            if (action is "aim-rear" or "aim-own")
             {
                 if (rear == null) Finish("cancelled preview");
                 else if (rear.Valid) Finish("released");
@@ -88,7 +88,7 @@ internal sealed class FieldCheck : IDisposable
                 }
                 if (!held && now >= until)
                 {
-                    if (rearRequired && action == "confirm-anchor" && rear?.Valid != true)
+                    if (confirmingRear && rear?.Valid != true)
                     { Finish("cancelled changed anchor"); return; }
                     if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
                     key.Press();
@@ -118,12 +118,13 @@ internal sealed class FieldCheck : IDisposable
             var age = DateTime.UtcNow - stamp;
             if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
             if (!exercise && request is not ("exit" or "return")) { log("check rejected: focus test"); return; }
-            if (request == "aim-rear" && rescue && !controls && ground == null && rear == null &&
-                File.ReadAllText(Path.Combine(Path.GetDirectoryName(command), "mode.txt")).Trim() == "Rescue")
+            if (request is "aim-rear" or "aim-own" && rescue && ground == null && rear == null &&
+                (controls || (request == "aim-rear" &&
+                    File.ReadAllText(Path.Combine(Path.GetDirectoryName(command), "mode.txt")).Trim() == "Rescue")))
             {
                 action = request;
                 rearRequired = true;
-                rear = new RearAim(log);
+                rear = new RearAim(log, request == "aim-own");
                 until = now + 2300;
                 return;
             }
@@ -181,6 +182,8 @@ internal sealed class FieldCheck : IDisposable
             };
             if (field == null) { log("check rejected: game binding unavailable"); return; }
             action = request;
+            confirmingRear = rearRequired && (request == "confirm-anchor" ||
+                request == "use" && StockExercise.Top<StatePortableWinchAnchorPositioning>() != null);
             var keyboard = UnityKey.Keyboard;
             key = new UnityKey(keyboard, field);
             string chord = action switch
@@ -217,6 +220,7 @@ internal sealed class FieldCheck : IDisposable
         finally { modifier?.Release(); }
         key = modifier = null;
         held = releasing = false;
+        confirmingRear = false;
         log("check " + action + " " + reason);
         action = null;
         next = Environment.TickCount64 + 400;
@@ -230,7 +234,7 @@ internal sealed class FieldCheck : IDisposable
     }
 
     // The stock cursor starts at the same side of each player's home truck.
-    // Aim its bound Unity pointer at terrain behind the OTHER truck. Never
+    // Aim its bound Unity pointer at terrain behind the selected truck. Never
     // write the cursor hit, candidate, placement state or OS mouse position.
     private sealed class RearAim : IDisposable
     {
@@ -240,7 +244,7 @@ internal sealed class FieldCheck : IDisposable
         private readonly Vector3 point;
         private readonly uint item;
 
-        internal RearAim(Action<string> note)
+        internal RearAim(Action<string> note, bool own)
         {
             var input = GameInput.PlayerInputActions.m_UI_Point;
             note($"rear preview present={screen != null} bound action={input?.enabled} pointer={Pointer}");
@@ -259,7 +263,7 @@ internal sealed class FieldCheck : IDisposable
             foreach (var player in UnityEngine.Object.FindObjectsOfType<FusionPlayer>())
             {
                 var obj = player?.Object;
-                if (player == null || !player.isActiveAndEnabled || obj == null || !obj.IsValid || obj.HasInputAuthority ||
+                if (player == null || !player.isActiveAndEnabled || obj == null || !obj.IsValid || obj.HasInputAuthority != own ||
                     obj.Runner?.Pointer != runner.Pointer || !obj.InputAuthority.IsRealPlayer ||
                     !runner.IsPlayerValid(obj.InputAuthority)) continue;
                 if (winch != null || Live.VehicleWinch(player.vehicleBase) is not VehicleWinchSystem other)
@@ -281,15 +285,20 @@ internal sealed class FieldCheck : IDisposable
             if (rear == null) throw new InvalidOperationException();
             var forward = body.transform.forward;
             var right = body.transform.right;
-            int side = Math.Sign(Vector3.Dot(screen.playerCarTransform.position - rear.position, right));
+            int side = own ? -1 : Math.Sign(Vector3.Dot(screen.playerCarTransform.position - rear.position, right));
             if (side == 0 || forward.z < .9f) throw new InvalidOperationException();
             note("rear preview socket found");
             foreach (float metres in new[] { 5f, 4.25f, 5.75f })
             {
                 var target = rear.position - metres * forward + side * 1.25f * right;
                 if (!Physics.Raycast(target + Vector3.up * 4, Vector3.down, out var hit, 10,
-                    Layers.TerrainLayerMask, QueryTriggerInteraction.Ignore)) continue;
+                    Layers.TerrainLayerMask, QueryTriggerInteraction.Ignore))
+                {
+                    note($"rear preview {metres} m terrain miss");
+                    continue;
+                }
                 var pixel = screen.camera.WorldToScreenPoint(hit.point);
+                note($"rear preview {metres} m uv={pixel.x/Screen.width:F2},{pixel.y/Screen.height:F2} depth={pixel.z:F2}");
                 if (!(pixel.z > 0 && pixel.x >= 4 && pixel.x < Screen.width - 4 &&
                     pixel.y >= 4 && pixel.y < Screen.height - 4)) continue;
                 point = hit.point;

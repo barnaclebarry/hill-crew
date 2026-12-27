@@ -151,20 +151,21 @@ function Test-FieldFocusKey([string]$Lines,[string]$Action) {
 function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
         [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return',
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
-            'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear',
+            'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own',
             'use','menu','tools','view','sprint','stride','jump','next','drop','pay')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
     if ($mode -cne 'Controls' -and $Action -cin 'use','menu','tools','view','sprint','stride','jump','next','drop','pay') {
         throw 'Contextual controls require the supervised Controls exercise.'
     }
-    $tools=$Action -cin 'choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear'
-    if (($Action -ceq 'aim-rear' -and $mode -cne 'Rescue') -or
+    $tools=$Action -cin 'choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own'
+    if (($Action -ceq 'aim-rear' -and $mode -cnotin 'Rescue','Controls') -or
+        ($Action -ceq 'aim-own' -and $mode -cne 'Controls') -or
         ($Action -ceq 'probe-ground' -and $mode -cne 'RescueGround') -or
         ($mode -ceq 'RescueGround' -and $Action -cnotin 'exit','plant','choose-anchor','probe-ground','cancel-tools')) {
         throw 'No such control in this exercise.'
     }
     $snapshot=if ($tools -or $Action -ceq 'use') { Get-FieldPair $Dir $Role } else { Get-FieldPair $Dir }
-    if ($Action -ceq 'aim-rear' -and (!$snapshot -or $snapshot[$Role].state -cne 'StatePortableWinchAnchorPositioning')) {
+    if ($Action -cin 'aim-rear','aim-own' -and (!$snapshot -or $snapshot[$Role].state -cne 'StatePortableWinchAnchorPositioning')) {
         throw 'Aiming requires the stock placement preview.'
     }
     if ($Action -ceq 'use' -and $snapshot -and $snapshot[$Role].state -cne 'StateGame') {

@@ -107,12 +107,32 @@ function Test-PickerEquipment($Pair,$Plan,[bool]$Spent) {
         (Get-AnchorRegistry $Pair.Host $Plan).id -eq (Get-AnchorRegistry $Pair.Guest $Plan).id))
 }
 
+function Get-PickerRearSurvey($Plan,$Start) {
+    $view=$Start[$Plan.walker]
+    $car=Get-RescueCar $view $Plan
+    $source=@($view.cars | Where-Object local)
+    $slots=@($view.picker.sockets | Where-Object {
+        $_.truck -eq $Plan.truck -and $_.generation -eq $Plan.generation -and $_.owner -eq $Plan.owner -and
+        [math]::Abs($_.local.x) -lt .5 -and $_.local.z -lt -1
+    })
+    if ($slots.Count -ne 1 -or $source.Count -ne 1 -or $source[0].id -ne $Plan.home -or
+        $car.cable.generation -ne $Plan.generation -or !(Test-RescuePoint $car.stock.facing) -or
+        $car.stock.facing.z -lt .9 -or $slots[0].range -le 0) { throw 'Missing rear Q placement geometry.' }
+    $survey=@{}
+    $survey[$Plan.walker]=@{truck=$Plan.home;position=$source[0]}
+    $survey[$Plan.driver]=@{truck=$car.id;owner=$car.owner;position=$car;facing=$car.stock.facing
+        sockets=$slots;range=$slots[0].range;cable=$car.stock.cable}
+    return $survey
+}
+
 function Invoke-PickerEquipment([string]$Dir,$Plan,$Start) {
     $walker=$Plan.walker
     $Plan.item=$Start[$walker].inventory.item
     if ($Plan.item -le 0 -or !(Test-PickerEquipment $Start $Plan $false)) {
         throw 'Q Tools requires one equipped and available portable anchor and an empty personal registry.'
     }
+    $survey=Get-PickerRearSurvey $Plan $Start
+    Move-RearView $Dir $Plan $survey $Start
     foreach ($step in 'cancel','place','repeat') {
         $repeat=$step -eq 'repeat'
         Send-FieldAction $Dir $walker tools
@@ -132,6 +152,10 @@ function Invoke-PickerEquipment([string]$Dir,$Plan,$Start) {
                     $v.tools.active -and $v.tools.item -eq $Plan.item -and $v.atMs -gt $tools[$walker].atMs+1200 -and
                     (Test-PickerEquipment $s $Plan $false)
             } -ToolUser $walker
+            if ($step -eq 'place') {
+                Save-RescueCheckpoint $Dir "$($Plan.tag)-preview-default" $preview
+                $preview=Invoke-RearAim $Dir $Plan $survey -Picker
+            }
             Save-RescueCheckpoint $Dir "$($Plan.tag)-preview-$step" $preview
         }
         if ($step -eq 'place') {
