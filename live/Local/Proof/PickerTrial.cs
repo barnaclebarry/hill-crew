@@ -103,9 +103,9 @@ internal static class PickerTrial
             var stock = winch.WorldAnchorPoints;
             for (int i = 0; stock != null && i < stock.Count && i < 256; i++)
             {
-                var point = stock[i];
-                if (point != null && point.Collider == null && !point.IsRigidbody)
-                    stockTrees.Add(At(point.Position));
+                var candidate = stock[i];
+                if (candidate != null && candidate.Collider == null && !candidate.IsRigidbody)
+                    stockTrees.Add(At(candidate.Position));
             }
             if (Live.Get(hooks, "pickerTargets") is not List<Intent> offered || offered.Count > 256) return null;
             foreach (var intent in offered)
