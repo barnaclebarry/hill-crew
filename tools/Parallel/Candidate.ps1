@@ -54,7 +54,7 @@ function Get-CrewCandidateResult($Revision,$Build,$Lab,$FixtureHash,[switch]$Duo
         $Lab.build -cne $Build.targetSteamBuild -or $Lab.signedIn -cne 'UNRUN' -or $Lab.twoPC -cne 'UNRUN') {
         throw 'Incomplete cached lab result.'
     }
-    $expected = [ordered]@{Boot=3; Engine=26}
+    $expected = [ordered]@{Boot=3; Engine=34}
     foreach ($player in 1..$players) {
         foreach ($suite in $expected.Keys) {
             $reports = @($Lab.evidence | Where-Object {
@@ -67,7 +67,7 @@ function Get-CrewCandidateResult($Revision,$Build,$Lab,$FixtureHash,[switch]$Duo
     }
     $result=[ordered]@{
         status='PASS'; revision=$Revision; pluginSHA256=$Build.pluginSHA256
-        offline=$Build.offlineAssertions; players=$players; boot=3*$players; engine=26*$players
+        offline=$Build.offlineAssertions; players=$players; boot=3*$players; engine=34*$players
         duo='UNRUN'; signedIn='UNRUN'; twoPC='UNRUN'; online='UNRUN'; stockCable='UNRUN'
     }
     if ($Duo) {

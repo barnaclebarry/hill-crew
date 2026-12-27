@@ -15,10 +15,10 @@ function New-Suite([string]$Name,[int]$Count) {
 $lab = @{
     state='PASS'; reason='complete'; build='27598189'; signedIn='UNRUN'; twoPC='UNRUN'
     files=@{'HillCrew.dll'=$hash.ToUpperInvariant()}
-    evidence=@((New-Suite Boot 3),(New-Suite Engine 26))
+    evidence=@((New-Suite Boot 3),(New-Suite Engine 34))
 }
 $result = Get-CrewCandidateResult $revision $build $lab $hash
-if ($result.status -cne 'PASS' -or $result.engine -ne 26 -or $result.boot -ne 3 -or
+if ($result.status -cne 'PASS' -or $result.engine -ne 34 -or $result.boot -ne 3 -or
     $result.signedIn -cne 'UNRUN' -or $result.twoPC -cne 'UNRUN') { throw 'Expected a bounded engine pass.' }
 
 $cases = @(
@@ -32,8 +32,9 @@ $cases = @(
     { $report.reason = 'timeout' }
     { $report.evidence = @($report.evidence[0]) }
     { $report.evidence[1].Suite = 'Boot' }
+    { $report.evidence[1] = New-Suite Engine 26 }
     { $report.evidence[0].Trials[0].Passed = @('only-one') }
-    { $report.evidence[1].Trials[0].Passed = @('duplicate') * 26 }
+    { $report.evidence[1].Trials[0].Passed = @('duplicate') * 34 }
     { $report.evidence[1].Trials[0].Missing = @('engine-complete') }
     { $report.evidence[1].Trials[0].Failed = @('engine-ready') }
     { $report.evidence[0].Trials[0].Events = 2 }
@@ -58,7 +59,7 @@ $shared = @{
     evidence=@()
 }
 foreach ($player in 1,2) {
-    foreach ($fixtureReport in @((New-Suite Boot 3),(New-Suite Engine 26))) {
+    foreach ($fixtureReport in @((New-Suite Boot 3),(New-Suite Engine 34))) {
         $fixtureReport.Player=$player
         $shared.evidence+=$fixtureReport
     }
@@ -76,7 +77,7 @@ $pair.Dropped=101
 $shared.evidence+=$pair
 $result=Get-CrewCandidateResult $revision $build $shared $hash -Duo
 if ($result.players -ne 2 -or $result.duoChecks -ne 120 -or $result.packets -ne 537 -or
-    $result.engine -ne 52 -or $result.duo -cne 'PASS' -or $result.online -cne 'UNRUN') {
+    $result.engine -ne 68 -or $result.duo -cne 'PASS' -or $result.online -cne 'UNRUN') {
     throw 'Invalid two-player summary.'
 }
 $mutations = @(
