@@ -257,7 +257,7 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         }
         if ($useTool) {
             $stage='portable placement'
-            $portable=Invoke-PortableTrial $Dir $plan $survey -InvalidGround:$InvalidGround
+            $portable=Invoke-PortableTrial $Dir $plan $survey -InvalidGround:$InvalidGround -Rear:($Until -eq 'Anchor')
             if ($Until -eq 'Portable') {
                 return [ordered]@{driver=$Driver; operator=$walker; portable=$portable; tree='UNRUN'; online='UNRUN'}
             }

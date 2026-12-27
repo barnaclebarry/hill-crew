@@ -62,7 +62,7 @@ Use the prepared private local game copies and disposable cabin profile. The lau
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Pull` | Adds a stationary control, loaded reel, release, payout and sustained physical detach |
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Drive` | Adds direct passenger boarding, travel with the driver, exit and return to the operator's own truck |
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Portable` | Walking tool shortcut, cancel, place and repeat with no available items left |
-| `./live/Local/Start.ps1 -Rescue -Driver Host -Until Anchor` | Adds a loaded pull from the rear socket on the other vehicle to that same registered object |
+| `./live/Local/Start.ps1 -Rescue -Driver Host -Until Anchor` | Aims the Unity pointer behind the other truck and waits for two stable in-range previews. Adds a loaded pull from the rear socket to that same registered object |
 | `./live/Local/Start.ps1 -Exercise` | Cabin route including direct boarding and driving with both vehicle owners |
 
 Set `-Driver Guest` to reverse roles. Run the two foreground checks separately from the candidate. For `./live/Local/Start.ps1 -FocusCheck`, select Guest and then Host as prompted. Wait for each player's plain E exit and Ctrl+Home return before switching. The cabin exercise also tests Ctrl+E. For `./live/Local/Start.ps1 -Rescue -Driver Host -Until Pull -FocusedWalker`, select Guest at the prompt and keep it focused throughout. The driver must report the background map and relay cable controls while its local controls stay paused. A physical keyboard or controller needs a separate playtest.

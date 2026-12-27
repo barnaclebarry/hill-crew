@@ -60,7 +60,7 @@ $steps = @{
     'Testing a walking recovery with Guest driving'='survey'
 }
 $observed = 'parked|carried|target|attached|cleared|control|reel|payout|detached|door|passenger|driven|returned|' +
-    '(?:before|tools|preview)-(?:cancel|place|repeat)|ground|cancelled|placed|exhausted|refused'
+    '(?:before|tools|preview)-(?:cancel|place|repeat)|preview-default|ground|cancelled|placed|exhausted|refused'
 $stages = 'survey|exit|portable placement|rear socket for placed anchor|front socket|pickup|' +
     'portable approach|tree approach|attachment|step clear of the front cable|loaded winch|board, drive and return'
 $controlNames = 'Controls-Full-Host','Controls-Full-Guest','Controls-Picker-Host','Controls-Picker-Guest'
