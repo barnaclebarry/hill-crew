@@ -286,6 +286,68 @@ foreach ($case in $badUses) {
     try { Assert-CrewRescueResult $field $revision $hash Host Drive -DirectUse } catch { $refused=$true }
     if (!$refused) { throw "Unexpected aimed carry acceptance for $case" }
 }
+# A direct peer carry must hit the placed network body, not just any
+# reachable gold offer. Keep the legacy Anchor and the two tree cases distinct.
+$carried=$aimed | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
+$carried.rescue.tree='UNRUN'
+$carried.rescue.passengerDrive='UNRUN'
+$carried.rescue.portable=@{owner=3; item=17; anchor=80; place='PASS'; clip='PASS'; cancel='PASS'
+    repeat='unavailable'; preview='cancelled'; reuse='PASS'}
+$eye=$carried.rescue.directUse.clip
+$eye.prompt='E   clip ground anchor'
+$eye.point='Portable'
+$eye.type='Portable'
+$eye.objectId=80
+$eye.end=@{x=5.5;y=1.0;z=-6.75}
+$badCarries=@(
+    { $p.objectId=80 }
+    { $c.objectId=0 }
+    { $c.objectId=81 }
+    { $c.objectId='80' }
+    { $c.type='Tree' }
+    { $c.point='Standing' }
+    { $c.prompt='E   clip tree' }
+    { $c.Remove('end') }
+    { $c.end.z=[double]::NaN }
+    { $c.end.x=$false }
+    { $c.handM=1.501 }
+    { $c.textured=$false }
+    { $c.firstTick=$p.lastTick }
+    { $r.portable.owner=$p.owner }
+    { $r.portable.anchor=$r.truck; $c.objectId=$r.truck }
+    { $r.portable.anchor=81 }
+    { $r.portable.item='17' }
+    { $r.portable.cancel='UNRUN' }
+    { $r.portable.preview='UNRUN' }
+    { $r.portable.place='UNRUN' }
+    { $r.portable.repeat='available' }
+    { $r.portable.reuse='UNRUN' }
+    { $r.loadedWinch.detached=$false }
+    { $r.loadedWinch.reel.peakTension=0 }
+    { $field.hands.hook=0 }
+)
+$carryChecks=0
+foreach ($driver in 'Host','Guest') {
+    $walker=if ($driver -eq 'Host') { 'Guest' } else { 'Host' }
+    $example=$carried | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
+    $example.rescue.driver=$driver
+    $example.rescue.operator=$walker
+    foreach ($mark in $example.rescue.directUse.pickup,$example.rescue.directUse.clip) {
+        $mark.picture=$mark.picture.Replace('Guest',$walker)
+        $mark.trace=$mark.trace.Replace('Guest',$walker)
+    }
+    Assert-CrewRescueResult $example $revision $hash $driver Anchor -DirectUse
+    $carryChecks++
+    foreach ($case in $badCarries) {
+        $field=$example | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
+        $r=$field.rescue; $p=$r.directUse.pickup; $c=$r.directUse.clip
+        . $case
+        $refused=$false
+        try { Assert-CrewRescueResult $field $revision $hash $driver Anchor -DirectUse } catch { $refused=$true }
+        if (!$refused) { throw "Unexpected $driver portable carry acceptance for $case" }
+        $carryChecks++
+    }
+}
 . "$PSScriptRoot/Controls.ps1"
 function New-ControlCapture([string]$Role,[string]$Step,[int]$Truck,[int]$Seat) {
     $side=2*$Seat-1
@@ -396,4 +458,4 @@ foreach ($driver in 'Host','Guest') {
         }
     }
 }
-"PASS $($controlChecks+$cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+$badUses.Count+6) synthetic candidate checks"
+"PASS $($controlChecks+$cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+$badUses.Count+$carryChecks+6) synthetic candidate checks"

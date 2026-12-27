@@ -134,7 +134,6 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
     if ($r.driver -cne $Driver -or $r.operator -cne $walker -or $r.online -cne 'UNRUN' -or
         $r.truck -lt 1 -or $r.cable -lt 1 -or $r.socket -lt 1) { throw 'Wrong crew or missing physical attachment.' }
     if ($DirectUse) {
-        if ($Until -cne 'Drive') { throw 'Aimed carry requires a tree recovery.' }
         Assert-CrewEquipment $Field.hands $true
         $take=$r.directUse.pickup
         $clip=$r.directUse.clip
@@ -148,23 +147,47 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
                 }
             }
             if ($a.owner -lt 1 -or $a.owner -ne [int]$a.owner -or $a.truck -ne $r.truck -or $a.socket -ne $r.socket -or $a.generation -lt 1 -or
-                $a.objectId -ne 0 -or $a.lastTick -le $a.firstTick -or $a.aimError -gt .5 -or
+                $a.lastTick -le $a.firstTick -or $a.aimError -gt .5 -or
                 $a.picture -cnotmatch ("^"+$walker+'\.view\.[0-9a-f]{32}\.png$') -or
                 $a.trace -cne ($a.picture -creplace '\.png$','.ndjson')) {
                 throw 'Aimed carry does not match the recorded truck, socket or walker.'
             }
         }
         $label="(?:P$([int]$take.owner)|Truck $([int]$take.truck))"
-        $expected=if ($clip.prompt -cmatch 'stump$') { 'Stump' } else { 'Standing' }
+        if ($Until -ceq 'Anchor') {
+            $placed=$r.portable
+            foreach ($id in $placed.item,$placed.anchor,$placed.owner,$clip.objectId) {
+                if (($id -isnot [int] -and $id -isnot [long]) -or $id -lt 1) {
+                    throw 'Expected a registered portable anchor.'
+                }
+            }
+            if ($placed.owner -eq $take.owner -or $placed.anchor -eq $r.truck -or
+                $placed.preview -cne 'cancelled' -or $placed.reuse -cne 'PASS' -or
+                $clip.type -cne 'Portable' -or $clip.objectId -ne $placed.anchor -or
+                $clip.prompt -cnotmatch '^E +clip ground anchor$') {
+                throw 'The aimed anchor must match the peer placement and the single charge.'
+            }
+            foreach ($v in $clip.end.x,$clip.end.y,$clip.end.z) {
+                if ($v -isnot [ValueType] -or $v -is [bool] -or ![double]::IsFinite($v)) {
+                    throw 'Missing portable eyelet position.'
+                }
+            }
+            $expected='Portable'
+        } else {
+            if ($clip.type -cne 'Tree' -or $clip.objectId -ne 0 -or $clip.prompt -cnotmatch '^E +clip (tree|stump)$') {
+                throw 'Expected an aimed tree or stump.'
+            }
+            $expected=if ($clip.prompt -cmatch 'stump$') { 'Stump' } else { 'Standing' }
+        }
         if ($clip.point -cne $expected -or $clip.handM -isnot [ValueType] -or $clip.handM -is [bool] -or
             ![double]::IsFinite($clip.handM) -or $clip.handM -lt 0 -or $clip.handM -gt 1.5) {
-            throw 'Missing in-reach evidence for the exact terrain type.'
+            throw 'Missing in-reach evidence for the exact target.'
         }
         if ($take.owner -ne $clip.owner -or $take.step -cne 'Pickup' -or $take.kind -cne 'TakeHook' -or $take.type -cne 'None' -or
             $take.prompt -cnotmatch "^E +take $label hook $([int]$r.socket)$" -or $clip.step -cne 'Clip' -or
-            $clip.kind -cne 'Clip' -or $clip.type -cne 'Tree' -or $clip.prompt -cnotmatch '^E +clip (tree|stump)$' -or
+            $clip.kind -cne 'Clip' -or $take.objectId -ne 0 -or
             $take.picture -ceq $clip.picture -or $take.generation -ne $clip.generation -or $take.lastTick -ge $clip.firstTick) {
-            throw 'Missing ordered E pickup and tree or stump clip.'
+            throw 'Missing ordered E pickup and clip.'
         }
     }
     $load = $r.loadedWinch
