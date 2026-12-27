@@ -54,6 +54,15 @@ function Get-CrewClimbProof($Field,$Revision,$FixtureHash,[ValidateSet('Host','G
         $r.truckTravelM -lt 3 -or $r.stuckSeconds -lt 2) {
         throw 'Missing matched ascent and descent, high obstacle refusal or in-game truck stall.'
     }
+    $hook=$r.hookClimb
+    foreach ($k in 'riseM','maxSlopeDeg','maxLengthM','rangeM') {
+        if (!(Test-CrewMeasure $hook.$k)) { throw "Invalid carried climb sample $k." }
+    }
+    if ($hook.status -cne 'PASS' -or $hook.pickup -cne 'PASS' -or $hook.cancel -cne 'PASS' -or
+        $hook.maxSlopeDeg -le 42 -or $hook.maxSlopeDeg -gt 52.1 -or $hook.riseM -lt .30 -or
+        $hook.maxLengthM -le 0 -or $hook.maxLengthM -gt $hook.rangeM -or $hook.rangeM -gt 10) {
+        throw 'Missing carried ascent, original cable limit, pickup or release.'
+    }
     return $r
 }
 

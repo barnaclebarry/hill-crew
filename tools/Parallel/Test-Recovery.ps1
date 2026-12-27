@@ -85,7 +85,8 @@ $motor=@{status='PASS';release='PASS';operator='Host';truck=12;cable=23;lastInsi
     neutralBeforeReleaseMs=488;heldInsideMs=372;outsidePaySamples=7;owner=$leg;peer=$leg}
 $climb=@{status='PASS';trial='Climb';driver='Host';walker='Guest';targetM=65;kind='Bank';slopeDeg=46
     riseM=1.6;accepted='PASS';rejected='PASS';rejectedRiseM=1.24;returned='PASS';truckTravelM=18
-    truckClimb='BLOCKED';stuckSeconds=2.1}
+    truckClimb='BLOCKED';stuckSeconds=2.1
+    hookClimb=@{status='PASS';pickup='PASS';cancel='PASS';maxSlopeDeg=46.4;riseM=1.6;maxLengthM=5.8;rangeM=10}}
 foreach ($route in 'cutoff','climb') {
     if ($route -eq 'cutoff') {
         $sample.traverse.motorBoundary=$motor
@@ -96,7 +97,11 @@ foreach ($route in 'cutoff','climb') {
         $sample.traverse=$climb
         $faults=@({$r.truckClimb='CRESTED'},{$r.accepted='UNRUN'},{$r.walker='Host'},{$r.riseM=.1},
             {$r.rejected='UNRUN'},{$r.returned='UNRUN'},{$r.stuckSeconds=.5},{$r.truckTravelM=0},
-            {$r.rejectedRiseM=.9},{$r.slopeDeg=[double]::NaN})
+            {$r.rejectedRiseM=.9},{$r.slopeDeg=[double]::NaN},
+            {$r.hookClimb=$null},{$r.hookClimb.pickup='UNRUN'},{$r.hookClimb.cancel='UNRUN'},
+            {$r.hookClimb.status='FAIL'},{$r.hookClimb.maxLengthM=0},{$r.hookClimb.rangeM=0},
+            {$r.hookClimb.rangeM=12},{$r.hookClimb.maxLengthM=10.3},{$r.hookClimb.maxSlopeDeg=42},
+            {$r.hookClimb.maxSlopeDeg=90},{$r.hookClimb.riseM=.2},{$r.hookClimb.riseM=[double]::NaN})
     }
     $json=$sample|ConvertTo-Json -Depth 8 -Compress
     foreach ($n in -1..($faults.Count-1)) {

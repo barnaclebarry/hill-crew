@@ -162,6 +162,8 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
                 } elseif ($kind -ceq 'Climb') {
                     $proof=Get-CrewClimbProof $data $Summary.revision $Summary.pluginSHA256 $driver 65
                     foreach ($k in 'slopeDeg','riseM','truckTravelM','stuckSeconds') { $row[$k]=$proof[$k] }
+                    $row.hookClimbM=$proof.hookClimb.riseM
+                    $row.hookLengthM=$proof.hookClimb.maxLengthM
                 } else {
                     $motor=$kind -ceq 'Cutoff' -or ($DistanceM -eq 65 -and $driver -ceq 'Guest')
                     $target=if ($motor) { 65 } else { $DistanceM }

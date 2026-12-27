@@ -11,7 +11,8 @@ both walkers operating their own winch at an equipped portable anchor.
 and a marked round trip with the second truck moving while the walker waits.
 The default traversal combines one 65 m walk with the remote cutoff test.
 Other distances get a separate 65 m cutoff trip. A single additional session
-compares real uphill traversal and a driven truck on the surveyed route.
+compares an ascent with a driven truck on the same bank, then requires
+a second ascent carrying the stalled truck's hook and a release at the crest.
 .EXAMPLE
 ./tools/Test-Candidate.ps1 -RunLab -Json
 #>
@@ -223,7 +224,8 @@ try {
                 $log=Join-Path $dir "$name.log"
                 if ((Get-CandidateRevision) -cne $revision) { throw $phase }
                 $argsForRun=if ($route -in 'Traverse','Climb','Cutoff') {
-                    @{Traverse=$true; DistanceM=$targetM; MotorRange=$motor; Climb=$route -eq 'Climb'}
+                    @{Traverse=$true; DistanceM=$targetM; MotorRange=$motor
+                          Climb=$route -eq 'Climb'; HookClimb=$route -eq 'Climb'}
                 }
                     else { @{Tow=$true; Hand=$route -eq 'TowE'} }
                 try { & "$root/live/Local/Start.ps1" -Driver $driver @argsForRun *> $log }
