@@ -309,6 +309,20 @@ try {
     [IO.File]::Copy($good,$harmony)
     [IO.File]::WriteAllBytes($proxy,[byte[]]::new(0))
     Confirm-HillRefusal { Install-HillCrew } 'empty version\.dll'
+    # A loader update may stop during the header or after writing most sections.
+    $working = Join-Path $game 'version.dll'
+    foreach ($length in 2,([IO.FileInfo]::new($working).Length-1)) {
+        [IO.File]::Copy($working,$proxy,$true)
+        $stream = [IO.File]::OpenWrite($proxy)
+        try { $stream.SetLength($length) } finally { $stream.Dispose() }
+        $hash = Get-HillFileDigest $proxy
+        $changed = [IO.File]::GetLastWriteTimeUtc($proxy)
+        Confirm-HillRefusal { Install-HillCrew } 'invalid or incomplete x64 version\.dll'
+        Confirm-HillTest ((Get-HillFileDigest $proxy) -ceq $hash -and
+            [IO.File]::GetLastWriteTimeUtc($proxy) -eq $changed) 'truncated proxy untouched'
+    }
+    [IO.File]::Copy((Join-Path ([Environment]::SystemDirectory) 'version.dll'),$proxy,$true)
+    Confirm-HillTest (Test-HillProxy $proxy) 'accept another x64 DLL without a hash pin'
     [IO.File]::Copy((Join-Path $game 'version.dll'),$proxy,$true)
     [IO.File]::Delete($harmony)
     Confirm-HillRefusal { Install-HillCrew } 'missing or empty 0Harmony'

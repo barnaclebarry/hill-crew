@@ -195,6 +195,39 @@ function Get-HillAssembly([string]$Path,[string]$Expected) {
     return $identity.Version
 }
 
+function Test-HillProxy([string]$Path) {
+    # Read only the PE headers. Never load the proxy or require a particular build.
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
+    try {
+        $file = $reader.BaseStream
+        if ($file.Length -lt 64 -or $reader.ReadUInt16() -ne 0x5A4D) { return $false }
+        $file.Position = 60
+        $pe = [long]$reader.ReadUInt32()
+        if ($pe -lt 64 -or $pe+26 -gt $file.Length) { return $false }
+        $file.Position = $pe
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { return $false }
+        $count = $reader.ReadUInt16()
+        $file.Position = $pe+20
+        $optional = $reader.ReadUInt16()
+        if (!$count -or $count -gt 96 -or $optional -lt 112 -or
+            !($reader.ReadUInt16() -band 0x2000) -or $reader.ReadUInt16() -ne 0x20B) { return $false }
+        # Every file-backed section must fit, including the last one after an interrupted copy.
+        $table = $pe+24+$optional
+        $end = $table+40*$count
+        if ($end -gt $file.Length) { return $false }
+        $data = $false
+        for ($i=0; $i -lt $count; ++$i) {
+            $file.Position = $table+40*$i+16
+            $size = [long]$reader.ReadUInt32()
+            $offset = [long]$reader.ReadUInt32()
+            if (!$size) { continue }
+            if ($offset -lt $end -or $offset+$size -gt $file.Length) { return $false }
+            $data = $true
+        }
+        return $data
+    } finally { $reader.Dispose() }
+}
+
 function Get-HillPrerequisites([string]$Root,[string]$Temp) {
     $plan = [ordered]@{}
     $loader = Get-HillSafePath $Root 'MelonLoader/net6/MelonLoader.dll'
@@ -206,6 +239,9 @@ function Get-HillPrerequisites([string]$Root,[string]$Temp) {
         }
         if ([IO.FileInfo]::new($proxy).Length -eq 0) {
             throw 'Found an empty version.dll. Repair MelonLoader or select a clean copy.'
+        }
+        if (!(Test-HillProxy $proxy)) {
+            throw 'Found an invalid or incomplete x64 version.dll. Repair MelonLoader or select a clean copy.'
         }
         $harmony = Get-HillSafePath $Root 'MelonLoader/net6/0Harmony.dll'
         if (![IO.File]::Exists($harmony) -or [IO.FileInfo]::new($harmony).Length -eq 0) {
