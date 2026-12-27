@@ -35,7 +35,12 @@ function Assert-LabSnapshot([string]$Cache,[Collections.IDictionary]$FieldAssets
     }
     if ($files.Count) { throw 'Missing snapshot inputs.' }
 }
-function Assert-LabContainer($Info,[string]$Id,[string]$LoopbackOf) {
+function Get-LabCpuLimit([string]$Value) {
+    if ([string]::IsNullOrEmpty($Value)) { return 6 }
+    if ($Value -cnotmatch '\A[1-6]\z') { throw 'HILLCREW_LAB_CPUS must be a whole number from 1 to 6 per isolated player.' }
+    return [int]$Value
+}
+function Assert-LabContainer($Info,[string]$Id,[string]$LoopbackOf,[ValidateRange(1,6)][int]$CpuLimit=6) {
     # Only the second player may share the freshly inspected first player's
     # network namespace. That namespace is created with --network=none.
     $name = "/hillcrew-lab-$Id"
@@ -47,6 +52,7 @@ function Assert-LabContainer($Info,[string]$Id,[string]$LoopbackOf) {
         $name += '-guest'
         $network = "container:$LoopbackOf"
     }
+    if ($Info.HostConfig.NanoCpus -ne (1000000000L * $CpuLimit)) { throw 'Unexpected CPU quota for isolated player.' }
     if ($Id -cnotmatch '\A[a-f0-9]{32}\z' -or $Info.Config.Labels.'hillcrew.run' -cne $Id -or
         $Info.Name -cne $name -or $Info.Config.User -cne '10001:10001' -or
         $Info.HostConfig.NetworkMode -cne $network -or $Info.HostConfig.Privileged -or

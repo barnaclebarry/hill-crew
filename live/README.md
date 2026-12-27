@@ -4,6 +4,16 @@ For real co-op on one PC, use the [Emerald Lake launcher](Local/README.md). It s
 
 **Manual play** uses **Over the Hill - Local Co-op** or [Play-OverTheHill.cmd](../Play-OverTheHill.cmd). Click a window or press Alt+Tab. [Play-HillCrew.cmd](../Play-HillCrew.cmd) opens the separate [practice yard](Play/README.md) with simulated vehicles and Tab switching.
 
+While someone is playing another game, use a prepared cache and reduce the background workload in a dedicated PowerShell process. The example limits CI to one worker and each container to three CPU equivalents. Duo uses two containers. No visible game, desktop input or signed-in slot is needed.
+
+```powershell
+$env:HILLCREW_JOBS = '1'
+$env:HILLCREW_LAB_CPUS = '3'
+./tools/Test-Candidate.ps1 -RunLab -Json
+```
+
+The optional per-player CPU limit accepts 1 through 6 and defaults to 6. The launcher verifies the quota before starting each container. Very tight budgets or heavy host load can cause an incomplete run. Retain the failed attempt and repeat on the same commit when resources permit. Only complete matching evidence counts.
+
 **Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. With approval for signed-in testing on a prepared Windows PC, the coordinator can add `-RunField` for the cabin route and a comparison of all three DLL hashes. Reserve the desktop, both private game copies and disposable Player5 for the entire signed-in run. GitHub Actions runs synthetic checks of the field rules.
 
 For a **0.4.0 release candidate**, run the combined check from a clean, reviewed checkout.
