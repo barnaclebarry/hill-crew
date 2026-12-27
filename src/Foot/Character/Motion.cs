@@ -46,6 +46,7 @@ internal static class Curves
 
 public sealed partial class HumanRig
 {
+    private static readonly Vector3 DeviceGrip=new(.040f,-.013f,.008f);
     private Link Foot(int s,float t,float run,float span)
     {
         float offset=Curves.Stride(t)*span;
@@ -128,7 +129,7 @@ public sealed partial class HumanRig
         }
         else if(right)
         {
-            var held=root.At(.244f,1.164f+.009f*MathF.Cos(period*2)*gait,.454f,0,-7,5);
+            var held=root.At(.244f,1.164f+.009f*MathF.Cos(period*2)*gait,.454f,-19,10,7);
             float blend=Smooth(hold);
             rotation=Quaternion.Slerp(rotation,held.Q,blend);
             grip=Vector3.Lerp(idle,held.P,blend);
@@ -142,14 +143,24 @@ public sealed partial class HumanRig
         var physical=grip;
         var physicalRotation=rotation;
         if(right && Carrying && carryDisplay.HasValue)
-            grip=Vector3.Lerp(grip,V(carryDisplay.Value),Smooth(hold)*(1-attempt));
+        {
+            float weight=Smooth(hold)*(1-attempt);
+            grip=Vector3.Lerp(grip,V(carryDisplay.Value),weight);
+            rotation=Quaternion.Slerp(rotation,root.Q*Turn(carryPitch)*Turn(-19,10,7),weight);
+        }
         if(meter>0)
         {
             var ctr=new Link(V(device.World),device.Rotation);
-            grip=Vector3.Lerp(grip,ctr.Point(.040f,-.013f,.008f),meter);
+            grip=Vector3.Lerp(grip,ctr.Point(DeviceGrip),meter);
             rotation=Quaternion.Slerp(rotation,ctr.Q,meter);
         }
-        var desired=grip-Vector3.Transform(gripOffset,rotation);
+        // Rotate the palm about the shank independently of the hook. With a
+        // device the index follows its back edge, thumb on the near face.
+        var fist=Turn(roll:-58*Smooth(hold)*(1-attempt));
+        var palm=rotation*Quaternion.Slerp(fist,Turn(-113,-9),meter);
+        var socket=Vector3.Lerp(Vector3.Transform(gripOffset,fist),new(-.030f,.029f,.059f),meter);
+        var local=Vector3.Transform(socket,rotation);
+        var desired=grip-local;
         var wrist=Limit(shoulder.P,desired,.589f);
         var pole=Vector3.Transform(new Vector3(s*.34f,-.89f,-.51f),chest.Q);
         var elbow=Bend(shoulder.P,wrist,pole,.302f,.288f);
@@ -157,11 +168,11 @@ public sealed partial class HumanRig
         var lower=Aim(wrist-elbow,chest.Q);
         Put(Side(s,Joint.ShoulderL,Joint.ShoulderR),new(shoulder.P,upper));
         Put(Side(s,Joint.ElbowL,Joint.ElbowR),new(elbow,lower));
-        var hand=Put(Side(s,Joint.WristL,Joint.WristR),new(wrist,rotation));
+        var hand=Put(Side(s,Joint.WristL,Joint.WristR),new(wrist,palm));
         if(right)
         {
-            var shown=Put(Joint.Grip,new(hand.Point(gripOffset),rotation));
-            var physicalOffset=Vector3.Transform(gripOffset,physicalRotation);
+            var shown=Put(Joint.Grip,new(wrist+local,rotation));
+            var physicalOffset=Vector3.Transform(gripOffset,physicalRotation*fist);
             Grip=carryDisplay.HasValue && Carrying || meter>0?
                 new RigContact(Game(Limit(shoulder.P,physical-physicalOffset,.589f)+physicalOffset),physicalRotation):
                 shown.Contact;
@@ -177,22 +188,44 @@ public sealed partial class HumanRig
             var lengths=Lengths(finger);
             int first=(int)Digit(s,finger);
             var origin=wrist.Point(DigitRoot(s,finger));
-            float tight=hold*(isThumb?.92f:1);
-            float curve=(isThumb?24:9+finger*3)+tight*(isThumb?31:51);
-            float forward=isThumb?-28+tight*19:0;
-            var start=wrist.Q*Turn(forward,0,-s*curve);
-            var mid=start*Turn(0,0,-s*(isThumb?17+tight*12:16+tight*62));
-            var tip=mid*Turn(0,0,-s*(isThumb?9+tight*10:9+tight*37));
+            // Separate arcs for each digit around the round shaft. The smaller
+            // fingers need a shallower curl to clear the near side of the grip.
+            float firstCurve=finger switch { 1=>53, 2=>63, 3=>55, _=>39 };
+            float nextCurve=finger switch { 1=>126, 2=>143, 3=>133, _=>99 };
+            float lastCurve=finger switch { 1=>191, 2=>205, 3=>190, _=>137 };
+            float rest=9+finger*3;
+            Quaternion Curl(float open,float closed,float device)
+            {
+                float arc=open+(closed-open)*hold+(device-closed)*remote;
+                return wrist.Q*Turn(roll:-s*arc);
+            }
+            var start=Curl(rest,firstCurve,41);
+            var mid=Curl(rest+16,nextCurve,97);
+            var tip=Curl(rest+25,lastCurve,136);
+            if(isThumb)
+            {
+                // Oppose the index rather than folding the thumb into the palm.
+                Quaternion Oppose(float angle,float x,float y,float z)=>
+                    Quaternion.Slerp(wrist.Q*Turn(-18,0,-s*angle),
+                        Aim(Vector3.Transform(new Vector3(s*x,y,z),wrist.Q),wrist.Q),hold);
+                start=Oppose(24,-.93f,-.28f,.16f);
+                mid=Oppose(41,-.37f,-.86f,.34f);
+                tip=Oppose(50,.07f,-.90f,-.4f);
+            }
             Vector3 next=origin+Vector3.Transform(-Vector3.UnitY*lengths.X,start);
             Vector3 last=next+Vector3.Transform(-Vector3.UnitY*lengths.Y,mid);
             Vector3 end=last+Vector3.Transform(-Vector3.UnitY*lengths.Z,tip);
             if(remote>0 && finger<2)
             {
-                var goal=Vector3.Lerp(end,V(isThumb?thumb:index),remote);
+                // Keep the pad targets on the prop during draw, stow and arm
+                // extension limits. Convert the target into actual casing space.
+                var panel=new Link(V(device.World),device.Rotation);
+                var local=panel.Local(V(isThumb?thumb:index))-DeviceGrip;
+                var goal=Vector3.Lerp(end,Bone(Joint.Grip).Point(local),remote);
                 float l=lengths.Y+lengths.Z;
                 end=Limit(origin,goal,lengths.X+l-.0001f);
-                var pole=Vector3.Transform(new Vector3(isThumb?.22f:-.1f,isThumb?.7f:-.35f,
-                    isThumb?-1:1),wrist.Q);
+                var pole=Vector3.Transform(new Vector3(isThumb?.14f:.07f,isThumb?.75f:-1,
+                    isThumb?1:.17f),wrist.Q);
                 next=Bend(origin,end,pole,lengths.X,l);
                 last=Vector3.Lerp(next,end,lengths.Y/l);
                 start=Aim(next-origin,wrist.Q);

@@ -8,7 +8,7 @@ namespace HillCrew.Foot.Studio;
 
 // An offline triangle renderer for the same weighted vertices and joint poses
 // sent to Unity. Conditions are deliberately fixed across art studies.
-internal sealed class Preview
+internal sealed partial class Preview
 {
     private readonly int w,h;
     private readonly Vector3 focus,side,up,light;
@@ -285,6 +285,10 @@ internal sealed class Preview
     private static int Main(string[] args)
     {
         Directory.CreateDirectory(args[0]);
+#if HILL_GEAR
+        Equipment(args[0]);
+        if(args.Length>1 && args[1]=="hands") return 0;
+#endif
         Board(args[0]);
         Turntable(args[0]);
         Motion(args[0],args.Length>1 && args[1]=="video");

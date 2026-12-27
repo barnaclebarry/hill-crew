@@ -113,7 +113,7 @@ internal sealed partial class TrailMesh
             new(.739f,.033f,.048f,x),
             new(.756f,.037f,.045f,x),new(.767f,.036f,.043f,x)
         });
-        Bud(Hide,wrist,P(x-.021f*s,.724f,-.022f),P(.015f,.031f,.027f),14);
+        Bud(Hide,wrist,P(x-.021f*s,.724f,.022f),P(.015f,.031f,.027f),14);
         Panel(HideLight,wrist,P(x+.029f*s,.715f,.004f),P(.076f,.050f,.009f),
             0,s*90,1);
         Piping(flax,wrist,.0019f,P(x+.035f*s,.713f,-.029f),P(x+.035f*s,.702f,-.001f),

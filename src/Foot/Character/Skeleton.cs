@@ -48,7 +48,7 @@ internal static class Skeleton
     // Anatomical glove locations in wrist space. Digit zero is the thumb.
     internal static Vector3 DigitRoot(int side,int finger) => finger switch
     {
-        0 => new(-side*.022f,-.021f,-.031f),
+        0 => new(-side*.022f,-.021f,.026f),
         1 => new(-side*.006f,-.071f,.036f),
         2 => new(-side*.004f,-.075f,.012f),
         3 => new(-side*.004f,-.073f,-.011f),

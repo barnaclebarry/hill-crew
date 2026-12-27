@@ -25,7 +25,7 @@ public sealed partial class HumanRig
     private Vec? target,carryDisplay;
     private RigContact device;
     private Vec thumb,index;
-    private float raised;
+    private float raised,carryPitch;
 
     public HumanRig(int player)
     {
@@ -54,8 +54,11 @@ public sealed partial class HumanRig
 
     // Only presentation uses this camera-dependent override. Hook reach and
     // network samples always use Grip in world space.
-    public void SetCarryDisplay(Vec? world) =>
+    public void SetCarryDisplay(Vec? world,float pitch=0)
+    {
         carryDisplay=world is Vec p && FootMath.Valid(p)?p:null;
+        carryPitch=carryDisplay.HasValue && float.IsFinite(pitch)?Math.Clamp(pitch,-82,82):0;
+    }
 
     // A remote frame is centered on its casing, with +Y up and +Z away from
     // the viewer. Targets are the moving surfaces of the physical buttons.

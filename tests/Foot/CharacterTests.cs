@@ -107,6 +107,30 @@ public static partial class Program
                 $"camera-corrected grip leaves the gameplay grip alone at {fps}");
             Test(MathF.Abs(rig.RightBoot.World.Y-7.18f)<.007f &&
                 MathF.Abs(rig.LeftBoot.World.Y-7)<.007f,$"uneven footing at {fps}");
+            var levelGrip=rig.Grip;
+            var points=rig.Joints;
+            var shank=points[(int)Joint.Grip];
+            bool wrapped=true;
+            for(int f=1;f<=4;f++)
+            {
+                int digit=(int)Digit(1,f);
+                var palm=shank.Local(points[digit].P);
+                var knuckle=shank.Local(points[digit+1].P);
+                var far=shank.Local(points[digit+2].P);
+                float radius=new Vector2(knuckle.X,knuckle.Y).Length();
+                wrapped &= radius is >.018f and <.04f && Vector3.Distance(palm,far)>.044f &&
+                    MathF.Abs(far.Z-palm.Z)<.001f;
+            }
+            Test(wrapped,$"all four fingers curl around the hook shank at {fps}");
+            foreach(float pitch in new[]{-74f,68f})
+            {
+                rig.SetCarryDisplay(shown,pitch);
+                rig.Walk(carry,dt);
+                Test(Distance(levelGrip.World,rig.Hand)<.0005f &&
+                    Quaternion.Dot(levelGrip.Rotation,rig.Grip.Rotation)>.9999f &&
+                    Quaternion.Dot(levelGrip.Rotation,rig.CarryDisplay.Rotation)<.9f,
+                    $"pitch {pitch} affects displayed hook only at {fps}");
+            }
             rig.SetCarryDisplay(null);
             rig.SetFooting(0,0,0);
             var motion=level with { SpeedMps=2.15f };
