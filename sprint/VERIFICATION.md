@@ -4,9 +4,9 @@ Use both copies of *over the hill* on Steam build `27598189` for Windows x64. We
 
 ## Match the build to the tests
 
-**Development candidate. Release validation is still in progress.**
+**Local validation in progress. The public stable installer still serves the previous release.**
 
-The tested DLL has SHA-256 `1cd7bf104747fc25220be8b204e1ca2e530906d3a55d01f35c7ec8ba9d119391`. Compare `pluginSHA256` in the published `BUILD.json` with this value. The ZIP also contains documentation and the Git revision. Its checksum changes when GitHub packages the squash merge. The hosted job has no Steam profile. Its `liveGame` field stays `UNRUN` even when this separate local record covers the same DLL.
+The tested DLL has SHA-256 `30ebfc8e7771a945afb334f1b164034b07805ab4efad987fadf0034d21b58b93`. Compare `pluginSHA256` in the published `BUILD.json` with this value. The ZIP also contains documentation and the Git revision. Its checksum changes when GitHub packages the squash merge. The hosted job has no Steam profile. Its `liveGame` field stays `UNRUN` even when this separate local record covers the same DLL.
 
 ## What the game did on its own
 
@@ -20,14 +20,17 @@ The new interaction layer identifies both live truck mounts and asks the game to
 - The walker could be in reach of a socket almost 81° to the side while the ring lay outside the frame. [Control tests](../tests/Runtime/CrewControls.cs) put the target behind the eye, at the edge, outside the image and back in view. The same projection now governs the ring and E. Q retains its separate cycling path.
 - The capsule met a steeper bank before the centre ground ray crossed the seam. [Movement tests](../tests/Foot/MotionTests.cs) replay the measured 27° to 48.4° and 43.5° to 46.4° transitions. A supported neighbouring surface can change the clearance calculation. The complete capsule must still fit.
 - The supervised distance test took a 27-second detour without gaining radius. [Navigation tests](../tests/Foot/TraversePathTests.cs) exercise a 120 m inward turn and repeated replanning from a standstill. Only new measured waypoints on an outward route count as motion. Arrival still depends on actual separation from the home truck.
+- In two development runs, the walker still saw a loose hook for two samples after the truck reported a stock cable. The projected rope now reads its source on every draw. A busy menu alone leaves the hook in hand. The [runtime replay](../tests/Hooks/RuntimeTests.cs) checks delayed crew messages, a cached aim point and a reverted attachment. The [live scorer](../live/Local/Proof/HandsTrial.ps1) checks the independent stock flag for the right truck and generation.
 
 ## Tests on the player build
 
-The rendered single-client Unity lab at `c22fb03084` passed 3 boot and 34 engine checks in 157 seconds. This checks the real game renderer in the isolated lab. The signed-in tests below ran the game in two windows on one Windows PC. Each pair connected over loopback, entered Emerald Lake on disposable slot 5, then closed with game saves, the normal mod installation, Cloud cache and screen settings checked.
+The rendered single-client Unity lab at `e79b4d10e0` passed 3 boot and 34 engine checks in 150.69 seconds. The lab used the real renderer on a private virtual display. The remaining game trials used two signed-in game windows on one Windows PC, connected over loopback on Emerald Lake. We used disposable slot 5 and checked the saves, normal mods, Steam Cloud cache and screen settings after each run.
 
-The 250 m walking test at `4946866335` reached 250.46 m from the parked home truck. At the far stop, both clients saw the walker with 0.06 m of separation between their readings and no measured floor gap. The moving snapshots differed by up to 1.61 m during the trip. The other truck travelled 8.62 m while the walker held still. The walker covered 247.92 m of homeward displacement before Ctrl+Home. The run recorded 1,122 paired checks over 116 seconds.
+At `30bf424cc0` the local offline suite passed 5,162 assertions, 24 extended linked trips and 29 script fixtures. The separate isolated pair passed 6 boot, 68 engine and 120 linked checks in 97.1 seconds. The Windows installer at `7de9d9268d` passed 128 checks. That change affects the installer and its test only.
 
-The walker climbed a 46.4° face, gained 4.32 m of elevation and descended on the same course. The truck reached the slope but one front tyre left the ground. That comparison lacks complete contact evidence. The kilometre walk, full paired release suite and public installer checks are still in progress. Keep using the published Latest build for play until those checks finish.
+The first signed-in pair boarded and shared one truck for 5.60 m. The second driver travelled 3.20 m. In the first hill run, a walker climbed 4.30 m up a measured 46.4° bank and returned on foot. The truck stopped 1.384 m across the measured line. That misses the 1.35 m limit, so the comparison was rejected.
+
+The earlier 250 m round trip and two full hill comparisons used a development DLL without the final fix for the loose line. Keep using the current stable release until this candidate has its own complete signed-in checks.
 
 ## Character and capture review
 
