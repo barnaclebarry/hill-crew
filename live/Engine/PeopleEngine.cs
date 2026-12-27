@@ -47,6 +47,10 @@ public sealed class PeopleEngine : IEngineCase
     private int start = -1, next, sample, releasedAt;
     private Vec sprintStart, takeoff;
     private float peak, clippedPeak;
+    private object beam, jumpController;
+    private Vec pinned;
+    private int blockedAt, blockedMs;
+    private bool setBack;
     private bool landed;
     private bool finished, released, releaseFailed;
     private bool recovery;
@@ -362,6 +366,7 @@ public sealed class PeopleEngine : IEngineCase
         // Give a new low beam three frames to enter the broadphase before
         // pressing again. All contacts use the production Unity adapter.
         ++sample;
+        if (sample > 39) return BlockedLanding(sample-42);
         bool low = sample > 26;
         course.Axes = new WalkAxes(0,0,0,Jump:sample <= 23 || low);
         var actual = Walk(true);
@@ -384,7 +389,7 @@ public sealed class PeopleEngine : IEngineCase
             if (sample == 23)
             {
                 Check(landed && peak is > .79f and < .94f);
-                Create("Beam",takeoff with { Y=takeoff.Y+ExitSolver.Height+.44f },new Vec(2,.2f,2));
+                beam = Create("Beam",takeoff with { Y=takeoff.Y+ExitSolver.Height+.44f },new Vec(2,.2f,2));
             }
             if (sample == 26)
             {
@@ -399,6 +404,65 @@ public sealed class PeopleEngine : IEngineCase
         clippedPeak = MathF.Max(clippedPeak,rise);
         if (sample < 39) return false;
         Check(clippedPeak > .15f && walker.Grounded && MathF.Abs(rise) < .07f);
+        fault = "Prepare landing obstacle";
+        Check(Live.Invoke(beam,"SetActive",out _,false));
+        jumpController = Live.Get(port,"controller");
+        // A 200 ms walking jump followed by air braking travels ~0.70 m.
+        // The box begins 0.12 m ahead of that mark, outside the floor ray
+        // but overlapping the leading edge of the descending capsule.
+        Create("Toe",takeoff with { Y=takeoff.Y+.19f, Z=takeoff.Z+.87f },new Vec(1,.38f,.10f));
+        return false;
+    }
+
+    private bool BlockedLanding(int step)
+    {
+        // Release the previous jump and let the new collider settle for three frames.
+        course.Axes = new WalkAxes(0,step is >= 1 and <= 4 ? 1 : 0,0,Jump:step==1);
+        var actual = Walk(true);
+        var trace = walker.Traversal;
+        float forward = actual.Z-takeoff.Z, rise = actual.Y-takeoff.Y;
+        fault = $"Toe n={step} dz={Millimetres(forward)} y={Millimetres(rise)} blocked={blockedAt}";
+        Check(step <= 30 && ReferenceEquals(jumpController,Live.Get(port,"controller")));
+        Check(port.TryFloor(actual,out var floor) && ExitSolver.Walkable(floor) &&
+            MathF.Abs(floor.Height-takeoff.Y)<.025f && rise>=-.04f &&
+            port.CanStand(actual,ExitSolver.Radius,ExitSolver.Height));
+        if (step <= 0)
+        {
+            Near(actual,takeoff);
+            if (step == 0)
+            {
+                var toe = takeoff with { Z=takeoff.Z+.70f };
+                Check(port.TryFloor(toe,out var under) && MathF.Abs(under.Height-takeoff.Y)<.025f &&
+                    !port.CanStand(toe,ExitSolver.Radius,ExitSolver.Height) &&
+                    port.CanStand(toe with { Y=toe.Y+.34f },ExitSolver.Radius,ExitSolver.Height));
+            }
+            return false;
+        }
+        if (step==6) Check(rise is > .79f and < .94f);
+        if (trace.Phase==TraversalPhase.Airborne && trace.Reason=="Clearance")
+        {
+            Check(!setBack && step>=11 && !walker.Grounded && forward is > .62f and < .78f &&
+                rise is > .19f and < .34f && pose.Value.SpeedMps<.05f);
+            Near(trace.LastSafeFeet,takeoff);
+            if (blockedAt==0) { blockedAt=step; pinned=actual; }
+            Near(actual,pinned,.005f);
+            blockedMs=(step-blockedAt)*50;
+            return false;
+        }
+        if (blockedAt==0)
+        {
+            Check(!walker.Grounded && trace.Phase==TraversalPhase.Airborne && step<=14);
+            return false;
+        }
+        Check(blockedMs>=400 && pose.Value.SpeedMps<.05f);
+        Near(actual,takeoff,.045f);
+        Check(ReferenceEquals(walkRoot,Avatar(false,true)));
+        if (!setBack)
+        {
+            setBack=true;
+            return false;
+        }
+        Check(walker.Grounded && trace.Phase==TraversalPhase.Grounded);
         return true;
     }
 
@@ -485,7 +549,7 @@ public sealed class PeopleEngine : IEngineCase
             }
             if (next == 5)
             {
-                if (Jump()) Pass($"Single held jump mm={Millimetres(peak)} and low beam mm={Millimetres(clippedPeak)}, both landed");
+                if (Jump()) Pass($"Jump mm={Millimetres(peak)}, beam mm={Millimetres(clippedPeak)}, toe mm={Millimetres(pinned.Y-takeoff.Y)} blocked {blockedMs} ms, same controller grounded at takeoff");
                 return false;
             }
             if (next == 6)
