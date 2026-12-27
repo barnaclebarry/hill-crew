@@ -2,13 +2,16 @@
 <#
 .SYNOPSIS
 Summarize saved field logs from one candidate. This never runs a test.
+.PARAMETER Controls
+Include the two Full and two Picker sessions before their first log appears.
+Any one of those logs also enables all four rows automatically.
 .EXAMPLE
 ./tools/Parallel/Read-Field.ps1
 .EXAMPLE
-./tools/Parallel/Read-Field.ps1 -Candidate 0123456789abcdef0123456789abcdef -Json
+./tools/Parallel/Read-Field.ps1 -Candidate 0123456789abcdef0123456789abcdef -Controls -Json
 #>
 [CmdletBinding()]
-param([Alias('Id','Directory')][string]$Candidate, [switch]$Json)
+param([Alias('Id','Directory')][string]$Candidate, [switch]$Json, [Alias('RunControls')][switch]$Controls)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'Candidate.ps1')
@@ -59,6 +62,14 @@ $observed = 'parked|carried|target|attached|control|reel|payout|detached|door|pa
     '(?:before|tools|preview)-(?:cancel|place|repeat)|ground|cancelled|placed|exhausted|refused'
 $stages = 'survey|exit|portable placement|rear socket for placed anchor|front socket|pickup|' +
     'portable approach|tree approach|attachment|loaded winch|board, drive and return'
+$controlNames = 'Controls-Full-Host','Controls-Full-Guest','Controls-Picker-Host','Controls-Picker-Guest'
+$controlStages = 'paired survey|default driving view and exterior toggle|walk, sprint, landing and orbit|' +
+    'use own door|physical hook and passenger entry|independent cameras in both seats|' +
+    'passenger E exit and recovery|Q selection and native cable|same drivers restored'
+$pickerStages = 'parked trucks|Q Tools, cancel, E placement and empty stock|starter socket|Q cancel|' +
+    'Q reopen and E confirm|stock call and matching decisions|R pull, T extend, release and detach'
+$pickerSteps = 'start|tools-(?:cancel|place|repeat)|preview-(?:cancel|place)|cancel|place|repeat|' +
+    'socket|preview|cancelled|before|attached|reel|pay|detached'
 
 function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
     $row = [ordered]@{status='MISSING'; checkpoint=$null}
@@ -67,6 +78,12 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
     if (!$file.Exists) { return $row }
     $row.status = 'UNVERIFIED'
     if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 1MB) { return $row }
+    $control = $Name -cin $controlNames
+    if ($control) {
+        $null,$trial,$driver = $Name.Split('-')
+        $walker = if ($driver -ceq 'Host') { 'Guest' } else { 'Host' }
+        $tag = if ($trial -ceq 'Full') { "picker-$walker-$driver-Tree" } else { "picker-$walker-$walker-Portable" }
+    }
     $record = $null
     $failed = $closing = $false
     $count = 0
@@ -80,6 +97,24 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
             elseif ($line -cmatch "^Observed ($observed) in both games\.$") { $row.checkpoint = $Matches[1] }
             elseif ($line -ceq 'Closing the pair and checking your saves') { $closing = $true }
             elseif ($line.StartsWith('{')) { $count++; $record = $line }
+            elseif ($control -and $line -ceq "Checking the $trial controls route with $driver driving") {
+                $row.checkpoint = 'paired survey'
+            }
+            elseif ($control -and $line -cmatch '^Observed (controls-(?:start|walk|seats|winch)) in both games\.$') {
+                $row.checkpoint = $Matches[1]
+            }
+            elseif ($control -and $line -cmatch "^Observed $tag-($pickerSteps) in both games\.$") {
+                $row.checkpoint = 'picker-' + $Matches[1]
+            }
+            elseif ($control -and $line -cmatch "Q picker stopped at ($pickerStages)\.") {
+                $failed = $true; $row.failedAt = $Matches[1]
+            }
+            elseif ($control -and $line -cmatch "Controls stopped at ($controlStages)\.") {
+                $failed = $true; $row.failedAt = $Matches[1]
+            }
+            elseif ($control -and $line -match 'Controls stopped at |Q picker stopped at |^Observed controls-error in both games\.$') {
+                $failed = $true
+            }
             elseif ($line -cmatch "Rescue stopped at ($stages)\.") { $failed = $true; $row.failedAt = $Matches[1] }
             elseif ($line -match '^\s*(?:\w*Exception:|FAIL(?:ED)?\b|Error:)|Rescue stopped at |Private diagnostics are in ') {
                 $failed = $true
@@ -108,12 +143,23 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
                 $row.reason = 'build-mismatch'
                 return $row
             }
-            $until,$driver = $Name.Split('-')
-            Assert-CrewRescueResult $data $Summary.revision $Summary.pluginSHA256 $driver $until
-            $load = $data.rescue.loadedWinch
-            $row.pullM = [math]::Round($load.reel.fromM - $load.reel.toM,3)
-            $row.payM = [math]::Round($load.payout.toM - $load.payout.fromM,3)
-            $row.stopMs = [math]::Max($load.reel.driverSettleMs,$load.payout.driverSettleMs)
+            if ($control) {
+                $proof = Get-CrewControlProof $data $Summary.revision $Summary.pluginSHA256 $driver $trial
+                # Only relay the validator's measurements and role names.
+                # Keep the same stopMs convention as the recovery rows.
+                foreach ($key in 'operator','winch','point','handM','pullM','payM') { $row[$key] = $proof.$key }
+                $row.stopMs = $proof.driverStopMs
+                if ($trial -ceq 'Full') {
+                    foreach ($key in 'jumpM','peerRiseM','driftDeg','frames') { $row[$key] = $proof.$key }
+                }
+            } else {
+                $until,$driver = $Name.Split('-')
+                Assert-CrewRescueResult $data $Summary.revision $Summary.pluginSHA256 $driver $until
+                $load = $data.rescue.loadedWinch
+                $row.pullM = [math]::Round($load.reel.fromM - $load.reel.toM,3)
+                $row.payM = [math]::Round($load.payout.toM - $load.payout.fromM,3)
+                $row.stopMs = [math]::Max($load.reel.driverSettleMs,$load.payout.driverSettleMs)
+            }
         }
         if ($data['seconds'] -is [long] -and $data.seconds -ge 0) { $row.seconds = $data.seconds }
         $row.status = 'RECORDED'
@@ -128,17 +174,29 @@ try {
     if ($directory) { $summary.candidate = $directory.Name }
     else { $summary.reason = 'no-candidate' }
 } catch { $summary.reason = 'invalid-candidate' }
-foreach ($name in 'Field','Drive-Host','Drive-Guest','Anchor-Host','Anchor-Guest') {
+$names = 'Field','Drive-Host','Drive-Guest','Anchor-Host','Anchor-Guest'
+if ($Controls -or ($directory -and ($controlNames | Where-Object {
+    [IO.File]::Exists((Join-Path $directory.FullName "$_.log"))
+}))) {
+    . (Join-Path $PSScriptRoot 'Controls.ps1')
+    $names += $controlNames
+}
+foreach ($name in $names) {
     try { $summary.routes[$name] = Read-CrewFieldLog $directory $name $summary }
     catch { $summary.routes[$name] = @{status='UNVERIFIED'; checkpoint=$null; reason='unreadable'} }
 }
 if ($Json) { $summary | ConvertTo-Json -Compress -Depth 4; return }
 "Saved field logs | $($summary.candidate ?? $summary.reason)"
 if ($summary.revision) { "Revision $($summary.revision) | DLL $($summary.pluginSHA256)" }
+$format = if ($names.Count -gt 5) { '{0,-21}  {1,-10}  {2}' } else { '{0,-12}  {1,-10}  {2}' }
 foreach ($route in $summary.routes.GetEnumerator()) {
     $row = $route.Value
     $detail = if ($row.status -eq 'RECORDED') {
         if ($row.Contains('seconds')) { "$($row.seconds)s" }
+        if ($row.Contains('point')) { "$($row.point)  $($row.operator) on $($row.winch) winch  hand $($row.handM)m" }
+        if ($row.Contains('jumpM')) {
+            "jump $($row.jumpM)m  peer $($row.peerRiseM)m  drift $($row.driftDeg)deg  $($row.frames) captures"
+        }
         if ($row.Contains('pullM')) { "reel $($row.pullM)m  pay $($row.payM)m  stop $($row.stopMs)ms" }
     } else {
         if ($row['reason']) { $row.reason }
@@ -146,5 +204,5 @@ foreach ($route in $summary.routes.GetEnumerator()) {
         if ($row.checkpoint) { "last $($row.checkpoint)" }
         if ($row['closing']) { 'closing' }
     }
-    ('{0,-12}  {1,-10}  {2}' -f $route.Key,$row.status,($detail -join '  ')).TrimEnd()
+    ($format -f $route.Key,$row.status,($detail -join '  ')).TrimEnd()
 }

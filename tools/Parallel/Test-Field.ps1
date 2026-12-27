@@ -14,7 +14,7 @@ $id = '1' * 32
 $dir = Join-Path $candidates $id
 [void][IO.Directory]::CreateDirectory($scripts)
 [void][IO.Directory]::CreateDirectory($dir)
-foreach ($name in 'Candidate.ps1','Read-Field.ps1') {
+foreach ($name in 'Candidate.ps1','Controls.ps1','Read-Field.ps1') {
     [IO.File]::Copy((Join-Path $PSScriptRoot $name),(Join-Path $scripts $name))
 }
 $reader = Join-Path $scripts 'Read-Field.ps1'
@@ -48,21 +48,80 @@ function New-CrewRecovery([string]$Driver,[string]$Kind) {
     }
     return $pair + @{rescue=$r}
 }
+function New-CrewFieldCapture([string]$Role,[string]$Step,[int]$Truck,[int]$Seat) {
+    $ms = if ($Step -eq 'Walking') { 5250 } else { 950 }
+    return @{
+        role=$Role; step=$Step; scene='Parked'; truck=$Truck; seat=$Seat; generation=2
+        mode=if ($Seat -eq 0) { 'Driving' } elseif ($Seat -eq 1) { 'Riding' } else { 'Walking' }
+        firstMs=1200; lastMs=1200+$ms; durationMs=$ms; frames=54; maxYawDrift=.4; travel=.5; aimError=.2
+        picture="$Role.view.$([guid]::NewGuid().ToString('N')).png"; trace='C:\PRIVATE\capture'
+        yaw=if ($Step -in 'Ground','Side') { 166*(2*$Seat-1) } else { 0 }
+        pitch=if ($Step -eq 'Ground') { 82 } else { 1 }; ground=$Step -eq 'Ground'
+    }
+}
+function New-CrewFieldControls($Driver,$Trial) {
+    $walker = if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
+    $full = $Trial -eq 'Full'
+    $load = (New-CrewRecovery $Driver Drive).rescue.loadedWinch
+    $load.pay = $load.payout
+    $load.Remove('payout')
+    $c = @{
+        status='PASS'; trial=$Trial; driver=$Driver; walker=$walker; home=8; truck=7; online='UNRUN'
+        winch=@{
+            status='PASS'; operator=$walker; cancel='PASS'; distanceM=6; handM=5.83; online='UNRUN'
+            driver=if ($full) { $Driver } else { $walker }; truck=if ($full) { 7 } else { 8 }
+            kind=if ($full) { 'Tree' } else { 'Portable' }; objectId=if ($full) { 0 } else { 45 }
+            placement=if ($full) { 'UNRUN' } else { 'PASS' }; sequence=9; socket=1; cable=3; loadedWinch=$load
+        }
+    }
+    if ($full) {
+        $c.hood = New-CrewFieldCapture $walker Driver 8 0
+        $c.walk = @{
+            actor=$walker; observer=$Driver; status='PASS'
+            motion=@{walkM=.7; sprintM=1.8; jumpHeightM=.87; heldMs=1250; airborneSamples=12; flightMs=620
+                samples=80; yawDriftDeg=.2; peer=@{samples=77; travelM=3.11; riseM=.81}}
+            eye=New-CrewFieldCapture $walker Eye 8 -1
+            follow=New-CrewFieldCapture $walker Follow 8 -1
+            turns=New-CrewFieldCapture $walker Walking 8 -1
+        }
+        foreach ($which in 'board','hook','ride') {
+            $c[$which] = @{
+                driver=if ($which -eq 'board') { $walker } else { $Driver }; walker=$walker
+                truck=if ($which -eq 'board') { 8 } else { 7 }; generation=2; seat=[int]($which -eq 'ride')
+                mode=if ($which -eq 'board') { 'Driving' } elseif ($which -eq 'ride') { 'Riding' } else { 'Walking' }
+                prompt='E   PRIVATE'; socket=[int]($which -eq 'hook'); pickupCancelled=$which -eq 'hook'
+                aim=New-CrewFieldCapture $walker Aim 8 -1
+            }
+        }
+        $c.sight = @{driver=$Driver; scene='Parked'; checks=@()}
+        foreach ($role in $Driver,$walker) {
+            foreach ($step in 'Forward','Side','Ground','Return') {
+                $c.sight.checks += New-CrewFieldCapture $role $step 7 ([int]($role -eq $walker))
+            }
+        }
+    }
+    return $pair + @{controls=$c}
+}
 function Write-CrewFieldFixture($Name,$Report) {
     $Report | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath "$dir/$Name.log"
 }
 function Read-CrewFixture {
     $json = & $reader -Candidate $id -Json
-    if ($json -match 'PASS|PRIVATE|[/\\]|\bCI\b') { throw 'Digest leaked raw evidence or test credit.' }
+    if ($json -match '\bPASS\b|PRIVATE|[/\\]|\bCI\b|\.png|\.ndjson') { throw 'Digest leaked raw evidence or test credit.' }
     $json | ConvertFrom-Json -AsHashtable
 }
+$checks = 0
 function Assert-CrewDigest($Condition,[string]$Label) {
     if (!$Condition) { throw "Field digest failed $Label." }
+    $script:checks++
 }
 
 $missing = & $reader -Id ('f' * 32)
 Assert-CrewDigest (@($missing -match '\bMISSING$').Count -eq 5 -and
     ($missing -join ' ') -notmatch 'PASS|[/\\]') 'unknown candidate with no fallback'
+$missing = & $reader -Id ('f' * 32) -RunControls
+Assert-CrewDigest (@($missing -match '\bMISSING$').Count -eq 9 -and
+    ($missing -join ' ') -notmatch 'PASS|[/\\]') 'explicit controls never fall back to another candidate'
 Write-CrewFieldFixture Field $field
 foreach ($driver in 'Host','Guest') {
     foreach ($kind in 'Drive','Anchor') { Write-CrewFieldFixture "$kind-$driver" (New-CrewRecovery $driver $kind) }
@@ -81,6 +140,117 @@ $noDuration.Remove('seconds')
 Write-CrewFieldFixture Drive-Host $noDuration
 $text = (& $reader -Candidate ".\artifacts\candidates\$id\") -join [Environment]::NewLine
 Assert-CrewDigest ($text -match 'Drive-Host\s+RECORDED\s+reel ') 'optional duration'
+
+# The first real controls log opts this candidate into all four sessions.
+# A release operator can also display those rows before launching any of them.
+'PRIVATE' | Set-Content -LiteralPath "$dir/Controls-Walk-Host.log"
+Assert-CrewDigest ((Read-CrewFixture).routes.Count -eq 5) 'unrelated log preserves five rows'
+$requested = & $reader -Id $id -Controls -Json | ConvertFrom-Json -AsHashtable
+Assert-CrewDigest ($requested.routes.Count -eq 9 -and
+    @($requested.routes.Values | Where-Object status -eq 'MISSING').Count -eq 4) 'requested controls before start'
+$names = 'Controls-Full-Host','Controls-Full-Guest','Controls-Picker-Host','Controls-Picker-Guest'
+'Checking the Full controls route with Host driving' | Set-Content -LiteralPath "$dir/Controls-Full-Host.log"
+$rows = (Read-CrewFixture).routes
+Assert-CrewDigest ($rows.Count -eq 9 -and $rows[$names[0]].status -eq 'PENDING' -and
+    $rows[$names[0]].checkpoint -eq 'paired survey' -and $rows[$names[3]].status -eq 'MISSING') 'first controls log'
+foreach ($name in $names) {
+    $null,$trial,$driver = $name.Split('-')
+    Write-CrewFieldFixture $name (New-CrewFieldControls $driver $trial)
+}
+$rows = (Read-CrewFixture).routes
+Assert-CrewDigest ($rows.Count -eq 9 -and @($rows.Values | Where-Object status -ne 'RECORDED').Count -eq 0) 'complete nine sessions'
+foreach ($name in $names) {
+    $row = $rows[$name]
+    $null,$trial,$driver = $name.Split('-')
+    $walker = if ($driver -eq 'Host') { 'Guest' } else { 'Host' }
+    Assert-CrewDigest ($row.operator -ceq $walker -and $row.seconds -eq 83 -and $row.handM -eq 5.83 -and
+        $row.pullM -eq .35 -and $row.payM -eq .66 -and $row.stopMs -eq 140) "$name measured winch"
+    if ($trial -eq 'Full') {
+        Assert-CrewDigest ($row.winch -ceq $driver -and $row.point -ceq 'Tree' -and $row.frames -eq 15 -and
+            $row.jumpM -eq .87 -and $row.peerRiseM -eq .81 -and $row.driftDeg -eq .4) "$name full metrics"
+    } else {
+        Assert-CrewDigest ($row.winch -ceq $walker -and $row.point -ceq 'Portable' -and
+            !$row.Contains('jumpM') -and !$row.Contains('frames')) "$name own portable winch"
+    }
+}
+$text = (& $reader -Id $id -RunControls) -join [Environment]::NewLine
+Assert-CrewDigest ($text -match 'Controls-Full-Host\s+RECORDED\s+83s\s+Tree\s+Guest on Host winch' -and
+    $text -match '15 captures\s+reel ' -and $text -match 'Controls-Picker-Guest\s+RECORDED\s+83s\s+Portable\s+Host on Host winch' -and
+    $text -notmatch 'PRIVATE|\.png|PASS|[/\\]') 'compact controls console'
+
+$reject = [ordered]@{
+    'Controls-Full-Host' = { $sample.controls.walk.motion.peer.Remove('riseM') }
+    'Controls-Full-Guest' = { $sample.controls.ride.aim.picture=$sample.controls.board.aim.picture }
+    'Controls-Picker-Host' = { $sample.controls.winch.loadedWinch.releaseSamples.Guest=1 }
+    'Controls-Picker-Guest' = { $sample.controls.winch.placement='UNRUN' }
+}
+foreach ($name in $names) {
+    $null,$trial,$driver = $name.Split('-')
+    $sample = New-CrewFieldControls $driver $trial
+    . $reject[$name]
+    Write-CrewFieldFixture $name $sample
+}
+$rows = (Read-CrewFixture).routes
+foreach ($name in $names) {
+    Assert-CrewDigest ($rows[$name].status -eq 'UNVERIFIED' -and $rows[$name].reason -eq 'invalid-evidence' -and
+        !$rows[$name].Contains('pullM')) "$name rejects an incomplete summary"
+}
+Write-CrewFieldFixture Controls-Full-Host (New-CrewFieldControls Guest Full)
+Write-CrewFieldFixture Controls-Full-Guest (New-CrewFieldControls Guest Picker)
+$sample = New-CrewFieldControls Host Picker
+$sample.plugin = 'c' * 64
+Write-CrewFieldFixture Controls-Picker-Host $sample
+$sample = New-CrewFieldControls Guest Picker
+$sample.revision = 'e' * 40
+Write-CrewFieldFixture Controls-Picker-Guest $sample
+$rows = (Read-CrewFixture).routes
+Assert-CrewDigest ($rows[$names[0]].status -eq 'UNVERIFIED' -and $rows[$names[1]].status -eq 'UNVERIFIED' -and
+    $rows[$names[2]].reason -eq 'build-mismatch' -and $rows[$names[3]].reason -eq 'build-mismatch') 'controls keyed to role, trial and build'
+
+Write-CrewFieldFixture Controls-Full-Host $field
+$sample = New-CrewFieldControls Guest Full
+$sample.Remove('screenSettingsRestored')
+Write-CrewFieldFixture Controls-Full-Guest $sample
+$sample = New-CrewFieldControls Host Picker
+$sample.controls.winch.loadedWinch.pay.heldMs = 'PRIVATE'
+Write-CrewFieldFixture Controls-Picker-Host $sample
+'Observed controls-start in both games.', 'Q picker stopped at PRIVATE. PRIVATE C:\PRIVATE\profile' |
+    Set-Content -LiteralPath "$dir/Controls-Picker-Guest.log"
+$rows = (Read-CrewFixture).routes
+foreach ($name in $names[0..2]) {
+    Assert-CrewDigest ($rows[$name].status -eq 'UNVERIFIED' -and $rows[$name].reason -eq 'invalid-evidence' -and
+        !$rows[$name].Contains('operator')) "$name requires a valid controls report, cleanup and measurements"
+}
+Assert-CrewDigest ($rows[$names[3]].status -eq 'FAILED' -and !$rows[$names[3]].Contains('failedAt') -and
+    $rows[$names[3]].checkpoint -eq 'controls-start') 'unknown error retains only an allowlisted checkpoint'
+
+'Observed controls-walk in both games.', 'Observed PRIVATE in both games.', '{"status":"P' |
+    Set-Content -LiteralPath "$dir/Controls-Full-Host.log"
+'Observed controls-seats in both games.', 'Observed controls-error in both games.',
+    'Controls stopped at independent cameras in both seats. PRIVATE C:\PRIVATE\screenshot.png' |
+    Set-Content -LiteralPath "$dir/Controls-Full-Guest.log"
+'Observed picker-Guest-Guest-Portable-tools-place in both games.',
+    'Observed picker-Host-Host-Portable-detached in both games.', 'Closing the pair and checking your saves' |
+    Set-Content -LiteralPath "$dir/Controls-Picker-Host.log"
+'Observed picker-Host-Host-Portable-pay in both games.',
+    'Controls stopped at Q selection and native cable. Q picker stopped at R pull, T extend, release and detach. PRIVATE' |
+    Set-Content -LiteralPath "$dir/Controls-Picker-Guest.log"
+$rows = (Read-CrewFixture).routes
+Assert-CrewDigest ($rows[$names[0]].status -eq 'PENDING' -and $rows[$names[0]].checkpoint -eq 'controls-walk' -and
+    $rows[$names[1]].status -eq 'FAILED' -and $rows[$names[1]].failedAt -eq 'independent cameras in both seats' -and
+    $rows[$names[1]].checkpoint -eq 'controls-seats') 'safe controls progress and failure'
+Assert-CrewDigest ($rows[$names[2]].status -eq 'PENDING' -and $rows[$names[2]].closing -and
+    $rows[$names[2]].checkpoint -eq 'picker-tools-place' -and $rows[$names[3]].status -eq 'FAILED' -and
+    $rows[$names[3]].checkpoint -eq 'picker-pay' -and
+    $rows[$names[3]].failedAt -eq 'R pull, T extend, release and detach') 'picker checkpoints bound to the intended owner'
+Write-CrewFieldFixture Controls-Full-Host (New-CrewFieldControls Host Full)
+Add-Content -LiteralPath "$dir/Controls-Full-Host.log" -Value '{"status":"PASS"}'
+Write-CrewFieldFixture Controls-Full-Guest (New-CrewFieldControls Guest Full)
+Add-Content -LiteralPath "$dir/Controls-Full-Guest.log" -Value 'Observed controls-error in both games.'
+Write-CrewFieldFixture Controls-Picker-Host (New-CrewFieldControls Host Picker)
+$rows = (Read-CrewFixture).routes
+Assert-CrewDigest ($rows[$names[0]].reason -eq 'multiple-summaries' -and $rows[$names[1]].status -eq 'FAILED' -and
+    $rows[$names[2]].status -eq 'RECORDED') 'controls reject duplicates and trailing errors independently'
 
 Write-CrewFieldFixture Drive-Host ((New-CrewRecovery Host Drive) + @{extra='PRIVATE'})
 $wrong = New-CrewRecovery Guest Drive
@@ -135,7 +305,8 @@ $field.route.directBoarding = $false
 Write-CrewFieldFixture Field $field
 $report = Read-CrewFixture
 Assert-CrewDigest (!$report.revision -and $report.routes.Field.status -eq 'UNVERIFIED' -and
-    $report.routes.'Drive-Host'.status -eq 'UNVERIFIED') 'invalid base route'
+    $report.routes.'Drive-Host'.status -eq 'UNVERIFIED' -and
+    $report.routes.'Controls-Picker-Host'.reason -eq 'field-required') 'invalid base route'
 foreach ($bad in '../PRIVATE',"$partial/../$id",'..\PRIVATE',"artifacts/candidates/$id/Field.log",
     "$dir/../$partial","$fixture/PRIVATE/$id",'*','') {
     $response = & $reader -Candidate $bad -Json
@@ -150,4 +321,4 @@ try {
     $report = & $reader -Id $linkId -Json | ConvertFrom-Json -AsHashtable
     Assert-CrewDigest (!$report.candidate -and $report.reason -eq 'invalid-candidate') 'redirected candidate'
 } finally { Remove-Item -LiteralPath $link }
-'PASS saved field matrix, both roles, partial and failed routes, mismatched builds and path isolation'
+"PASS $checks saved field digest checks for legacy and Controls routes, partial logs, evidence and path isolation"
