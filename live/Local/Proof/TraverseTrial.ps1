@@ -11,7 +11,7 @@ function New-TraverseScore($Pair,[ValidateSet('Host','Guest')][string]$Driver,[i
         !(Test-RescuePoint $v.motion) -or !(Test-RescuePoint $parked[0]) -or
         (Get-FieldDistanceM $v.motion $parked[0]) -gt 4) { throw 'No walking origin at the cabin.' }
     return @{
-        initial=$Pair; home=$parked[0]; previous=$null; pause=$null; phase='Out'; moving=0; returning=0
+        initial=$Pair; home=$parked[0]; previous=$null; pause=$null; driveStart=$null; phase='Out'; moving=0; returning=0
         report=[ordered]@{
             status='UNRUN'; driver=$Driver; walker=$walker; targetM=$DistanceM
             furthestM=0.0; reachedM=0.0; homewardM=0.0; maxPeerGapM=0.0; peerVisible=$false
@@ -94,7 +94,9 @@ function Add-TraverseSample($Score,$Pair) {
         Rest {
             if ($Score.phase -cnotin 'Out','Rest' -or $Score.moving -lt 5) { throw 'Missing outbound control samples.' }
             $Score.phase='Rest'
-            if ((Test-TraverseRest $t) -and $gap -le .4 -and $distance -ge $r.targetM -and
+            # A sprint can end one interpolation interval before the remote
+            # hip settles. Require convergence before starting the dwell.
+            if ((Test-TraverseRest $t) -and $gap -le .10 -and $distance -ge $r.targetM -and
                 (Get-FieldDistanceM $remote $Score.home) -ge $r.targetM-.35) {
                 if (!$Score.pause) { $Score.pause=$Pair }
                 $r.reachedM=$distance
@@ -127,10 +129,10 @@ function Add-TraverseSample($Score,$Pair) {
 
 function Set-TraverseDriveResult($Score,$Pair) {
     $r=$Score.report
-    if (!$Score.pause -or $Score.phase -cne 'Rest') { throw 'Missing settled distance observation.' }
+    if (!$Score.pause -or !$Score.driveStart -or $Score.phase -cne 'Rest') { throw 'Missing settled distance observation.' }
     $min=[double]::PositiveInfinity
     foreach ($side in 'Host','Guest') {
-        $start=$Score.pause[$side]
+        $start=$Score.driveStart[$side]
         $v=$Pair[$side]
         $who=$Score.initial[$r.walker].me
         $truck=$Score.initial[$r.driver].current
@@ -189,7 +191,8 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
                 }
                 if ($score.pause -and !$drove -and $v.atMs-$score.pause[$walker].atMs -gt 600) {
                     $stage='stationary'
-                    Save-RescueCheckpoint $Dir 'traverse-far' $pair
+                    $score.driveStart=$pair
+                    Save-RescueCheckpoint $Dir 'traverse-far' $score.driveStart
                     $car=$pair[$Driver].cars | Where-Object id -eq $pair[$Driver].current
                     $f=$car.stock.facing
                     if (!(Test-RescuePoint $f) -or !(Test-FieldParked $pair)) { throw 'No parked driver facing.' }

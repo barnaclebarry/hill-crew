@@ -58,14 +58,24 @@ foreach ($driver in 'Host','Guest') {
     for ($i=1;$i -lt 65;$i++) {
         Add-TraverseSample $score (New-TraversalPair $driver $i ($i+1) 'Out')
     }
-    $far=New-TraversalPair $driver 65 66 'Rest'
+    # Real cabin run. The capsule had stopped while the observer was still
+    # interpolating its final 27 cm. Do not use this as the departure baseline.
+    $lag=New-TraversalPair $driver 65 66 'Rest'
+    $lag[$driver].people[0].z=65.73
+    Add-TraverseSample $score $lag
+    if ($score.pause) { throw 'Started dwell on a moving peer.' }
+    $far=New-TraversalPair $driver 66 66 'Rest'
     Add-TraverseSample $score $far
+    $score.driveStart=$far
     Assert-TraversalRejection $score $far 'did not move away' -Drive
-    $moving=New-TraversalPair $driver 66 66 'Rest' 5
+    $moved=New-TraversalPair $driver 67 66 'Rest' 8
+    $moved[$driver].people[0].z=66.26
+    Assert-TraversalRejection $score $moved 'did not move away' -Drive
+    $moving=New-TraversalPair $driver 67 66 'Rest' 5
     Add-TraverseSample $score $moving
     Set-TraverseDriveResult $score $moving
-    for ($i=67;$i -le 130;$i++) {
-        Add-TraverseSample $score (New-TraversalPair $driver $i (132-$i) 'Home' 5)
+    for ($i=68;$i -le 130;$i++) {
+        Add-TraverseSample $score (New-TraversalPair $driver $i (133-$i) 'Home' 5)
     }
     $bad=New-TraversalPair $driver 131 2 'Done' 5
     $bad[$walker].traversal.floor=$false
@@ -93,4 +103,4 @@ foreach ($driver in 'Host','Guest') {
     $bad[$walker].mode=$bad[$walker].view.mode='Driving'
     Assert-TraversalRejection $score $bad 'Unexpected return'
 }
-Write-Output 'PASS traversal scoring, both roles, simulated 65 m outbound + truck departure + walk home and 14 negative cases.'
+Write-Output 'PASS traversal scoring, both roles, simulated 65 m round trip, measured arrival lag and 16 negative cases.'
