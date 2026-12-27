@@ -15,9 +15,20 @@ namespace UnityEngine
     public readonly record struct Quaternion(float x, float y, float z, float w);
     public enum QueryTriggerInteraction { Ignore }
     public sealed record Collider(Transform transform);
-    public sealed record RaycastHit(float distance, Collider collider);
+    public sealed record RaycastHit(float distance, Collider collider)
+    {
+        public RaycastHit() : this(0, new(new())) { }
+    }
     public static class Physics
     {
+        public static RaycastHit? FollowHit;
+        public static bool SphereCast(Vector3 from, float radius, Vector3 direction, out RaycastHit hit,
+            float distance, int mask, QueryTriggerInteraction mode)
+        {
+            hit = FollowHit ?? new();
+            return FollowHit != null && hit.distance <= distance;
+        }
+
         public static RaycastHit[] Obstacles = Array.Empty<RaycastHit>();
         public static RaycastHit[] SphereCastAll(Vector3 from, float radius, Vector3 direction,
             float distance, int mask, QueryTriggerInteraction mode) => throw new NotSupportedException("Stripped");
