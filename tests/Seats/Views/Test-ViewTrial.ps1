@@ -66,4 +66,4 @@ foreach ($seat in 0,1) {
 [IO.File]::WriteAllText("$dir/mode.txt",'Live')
 try { $null=Start-ViewCheck $dir Host Ground; throw 'Interactive view command permitted.' }
 catch { if ($_.Exception.Message -notlike 'A supervised Controls*') { throw } }
-Write-Output 'Synthetic view replay PASS. Driver, passenger, aim, walk, orbit, incline, wall and negative cases.'
+Write-Output 'PASS rendered camera trace fixtures for both seats, aim, walk, orbit, incline, wall and negative cases.'

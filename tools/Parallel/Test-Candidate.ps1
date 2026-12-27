@@ -220,4 +220,88 @@ foreach ($until in 'Drive','Anchor') {
         if (!$refused) { throw "Unexpected $until acceptance for $case" }
     }
 }
-"PASS $($cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+5) synthetic candidate checks"
+. "$PSScriptRoot/Controls.ps1"
+function New-ControlCapture([string]$Role,[string]$Step,[int]$Truck,[int]$Seat) {
+    $side=2*$Seat-1
+    $ms=if($Step -eq 'Walking'){5250} else {950}
+    return @{step=$Step;role=$Role;scene='Parked';truck=$Truck;generation=2;seat=$Seat
+        mode=if($Seat -eq -1){'Walking'}elseif($Seat){'Riding'}else{'Driving'}
+        durationMs=$ms;firstMs=4567;lastMs=4567+$ms;frames=60;travel=.42;maxYawDrift=.5;aimError=.24
+        ground=$Step -eq 'Ground';picture="$Role.view.$([Guid]::NewGuid().ToString('N')).png"
+        yaw=if ($Step -in 'Ground','Side'){172*$side}else{0}
+        pitch=if ($Step -eq 'Ground'){84}else{0}}
+}
+$controlChecks=0
+foreach ($driver in 'Host','Guest') {
+    $walker=if ($driver -eq 'Host') { 'Guest' } else { 'Host' }
+    foreach ($trial in 'Full','Picker') {
+        $full=$trial -ceq 'Full'
+        $source=$valid | ConvertTo-Json -Depth 9 | ConvertFrom-Json -AsHashtable
+        $load=$source.rescue.loadedWinch
+        $load.pay=$load.payout
+        $load.Remove('payout')
+        $source.Remove('rescue')
+        $source.seconds=110
+        $source.controls=@{status='PASS';driver=$driver;walker=$walker;trial=$trial;home=8;truck=7;online='UNRUN'
+            winch=@{status='PASS';operator=$walker;driver=if($full){$driver}else{$walker}
+                truck=if ($full){7}else{8};kind=if($full){'Tree'}else{'Portable'};objectId=if($full){0}else{32}
+                sequence=17;cable=23;socket=1;cancel='PASS';distanceM=6;handM=5.8;online='UNRUN'
+                placement=if ($full){'UNRUN'}else{'PASS'};loadedWinch=$load}}
+        $wrong=@(
+            { $field.status='OBSERVED' }, { $field.savesAndMods='changed' }, { $field.revision='a'*39 }
+            { $c.trial='Walk' }, { $c.driver=$walker }, { $c.winch.online='PASS' }, { $c.winch.cancel='UNRUN' }
+            { $c.winch.sequence=0 }, { $c.winch.handM=1.5 }, { $c.winch.operator=$driver }
+            { $c.winch.socket=0 }, { $c.winch.driver='Other' }, { $c.winch.truck=99 }
+            { $c.winch.loadedWinch.pay.operation=1 }, { $c.winch.loadedWinch.releaseSamples.Guest=0 }
+            { $c.winch.loadedWinch.reel.peakTension=0 }, { $c.winch.loadedWinch.pay.heldMs='600' }
+            { $c.winch.loadedWinch.controlDriftM=.17 }, { $c.winch.loadedWinch.detached=$false }
+        )
+        if ($full) {
+            $c=$source.controls
+            $c.hood=New-ControlCapture $walker Driver 8 0
+            $c.walk=@{actor=$walker;observer=$driver;status='PASS';motion=@{
+                walkM=.8;sprintM=1.85;jumpHeightM=.86;airborneSamples=9;flightMs=663;heldMs=1320;yawDriftDeg=.3
+                samples=87;peer=@{samples=78;riseM=.77;travelM=2.6}}
+                eye=New-ControlCapture $walker Eye 8 -1
+                follow=New-ControlCapture $walker Follow 8 -1
+                turns=New-ControlCapture $walker Walking 8 -1}
+            foreach ($which in 'board','hook','ride') {
+                $c[$which]=@{driver=if($which -eq 'board'){$walker}else{$driver};walker=$walker;generation=2
+                    prompt="E   $which";aim=New-ControlCapture $walker Aim 8 -1
+                    truck=if($which -eq 'board'){8}else{7};seat=[int]($which -eq 'ride')
+                    mode=if($which -eq 'board'){'Driving'}elseif($which -eq 'hook'){'Walking'}else{'Riding'}
+                    socket=[int]($which -eq 'hook');pickupCancelled=$which -eq 'hook'}
+            }
+            $c.sight=@{scene='Parked';driver=$driver;checks=@()}
+            foreach ($role in $driver,$walker) {
+                foreach ($step in 'Forward','Side','Ground','Return') {
+                    $c.sight.checks+=New-ControlCapture $role $step 7 ([int]($role -ceq $walker))
+                }
+            }
+            $wrong+=@(
+                { $c.walk.motion.samples=2 }, { $c.walk.motion.jumpHeightM=0 }, { $c.walk.turns.maxYawDrift=22 }
+                { $c.walk.follow.picture=$c.walk.eye.picture }, { $c.walk.actor=$driver }
+                { $c.walk.motion.peer.riseM=0 }, { $c.hood.truck=$c.truck }, { $c.hook.aim.aimError=2 }
+                { $c.sight.checks[2].ground=$false }, { $c.sight.checks[6].yaw=-152 }
+                { $c.sight.checks[3].pitch=56 }, { $c.ride.generation=7 }, { $c.ride.mode='Driving' }
+                { $c.hook.pickupCancelled=$false }, { $c.sight.checks[2].role=$walker }
+            )
+        } else {
+            $wrong+=@({ $c.winch.objectId=0 },{ $c.winch.placement='UNRUN' },{ $c.winch.kind='Tree' })
+        }
+        $good=$source | ConvertTo-Json -Depth 10 -Compress
+        $proof=Get-CrewControlProof ($good|ConvertFrom-Json) $revision $hash $driver $trial
+        if ($proof.operator -cne $walker -or ($full -and $proof.frames -ne 15)) { throw 'Control summary mismatch.' }
+        $controlChecks++
+        foreach ($case in $wrong) {
+            $field=$good | ConvertFrom-Json -AsHashtable
+            $c=$field.controls
+            . $case
+            $refused=$false
+            try { $null=Get-CrewControlProof $field $revision $hash $driver $trial } catch { $refused=$true }
+            if (!$refused) { throw "Invalid $driver $trial control evidence accepted for $case" }
+            $controlChecks++
+        }
+    }
+}
+"PASS $($controlChecks+$cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+5) synthetic candidate checks"

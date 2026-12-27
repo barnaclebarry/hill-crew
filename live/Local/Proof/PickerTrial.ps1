@@ -329,11 +329,13 @@ function Invoke-PickerStroke([string]$Dir,$Plan,$Before,$Target) {
         $s.Host.atMs-$clear.Host.atMs -ge 1000 -and $s.Guest.atMs-$clear.Guest.atMs -ge 1000 -and
             (Test-PickerDetached $s $Plan)
     }
+    $result.releaseSamples=[ordered]@{}
     foreach ($side in 'Host','Guest') {
         $rows=@(Read-LoadInterval $Dir $Plan $side $clear $done -Detached | Where-Object { !$_.repeated })
         if ($rows.Count -lt 5 -or $rows[-1].tick-$rows[0].tick -lt 25 -or $rows[-1].atMs-$rows[0].atMs -lt 1000) {
             throw "Incomplete $side release."
         }
+        $result.releaseSamples[$side]=$rows.Count
     }
     Save-RescueCheckpoint $Dir "$($Plan.tag)-detached" $done
     $result.detached=$true
