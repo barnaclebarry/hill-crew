@@ -115,6 +115,7 @@ internal static class ViewTrial
         private readonly IDisposable observer;
         private readonly StringBuilder trace = new();
         private readonly long started = Environment.TickCount64;
+        private readonly ViewAim.MouseStart mouseStart = new();
         private long settled;
         private int lastFrame = -1, sentFrame = -10;
         private bool done;
@@ -145,8 +146,10 @@ internal static class ViewTrial
             if (step is not ("Side" or "Ground" or "Return" or "Aim")) return true;
             if (step == "Aim" ? !value.first : !value.hood) throw new InvalidOperationException("mode");
             var mouse = Mouse.current;
-            if (mouse == null || !mouse.enabled || !mouse.added ||
-                mouse.leftButton.isPressed || mouse.rightButton.isPressed) throw new InvalidOperationException("mouse");
+            bool present = mouse != null && mouse.added && mouse.enabled;
+            bool pressed = present && (mouse.leftButton?.isPressed == true || mouse.rightButton?.isPressed == true);
+            bool available = present && mouse.leftButton != null && mouse.rightButton != null && mouse.delta != null;
+            if (!mouseStart.Ready(step == "Aim", value.ms - started, available, pressed)) return false;
             float yaw, pitch, rate;
             if (target.HasValue)
             {
@@ -173,7 +176,8 @@ internal static class ViewTrial
                 if (!float.IsFinite(rate) || rate is < .08f or > .35f)
                     throw new InvalidOperationException("sensitivity");
                 var motion = Vector2.ClampMagnitude(new Vector2(x / rate, y / rate), 95);
-                InputControlExtensions.QueueValueChange<Vector2>(mouse.delta, motion, -1d);
+                try { InputControlExtensions.QueueValueChange<Vector2>(mouse.delta, motion, -1d); }
+                catch (InvalidOperationException e) { throw new InvalidOperationException("mouse-queue", e); }
                 sentFrame = value.frame;
             }
             return false;
@@ -196,6 +200,9 @@ internal static class ViewTrial
                 ScreenCapture.CaptureScreenshot(file + ".png");
                 Finish(null);
             }
+            catch (InvalidOperationException e) when (e.Message is "mouse-held" or "mouse-lost" or
+                "mouse-unavailable" or "mouse-timeout" or "mouse-queue" or "target" or "mode" or "pitch" or "sensitivity")
+            { Finish("aim-" + e.Message); }
             catch (Exception error) { Finish(error.GetBaseException().GetType().Name); }
         }
 
