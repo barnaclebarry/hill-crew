@@ -377,10 +377,14 @@ public sealed partial class GameSession : IDisposable
             lines.Add($"P{winch.SelectedDriver} cable {w.LengthM:0.0} m     tension {Math.Clamp(w.NormalizedTension, 0, 1):0%}{flags}");
             if (control.TryGetValue(rig, out var operation) && operation.Operator != world.Me)
                 lines.Add($"P{operation.Operator} is winching");
+        }
+        if (attached || Detailed)
+        {
             string reel = walking ? Control(LocalButton.Reel) : Key(ActionKind.ReelIn);
             string pay = walking ? Control(LocalButton.Pay) : Key(ActionKind.PayOut);
-            string detach = walking ? cancel : Key(ActionKind.Detach);
-            lines.Add(MotorBound ? $"{reel} reel     {pay} pay out     Release to stop     {detach} detach" :
+            string detach = walking && (hooks.Carrying || hooks.Awaiting) ? "" :
+                $"     {(walking ? cancel : Key(ActionKind.Detach))} detach";
+            lines.Add(MotorBound ? $"{reel} reel     {pay} pay out     Release to stop{detach}" :
                 "Use stock driver controls");
         }
         if (last - lastNotice < 3300 && notice.Length > 0) lines.Add(notice);
@@ -389,9 +393,9 @@ public sealed partial class GameSession : IDisposable
 #if HILLCREW_MELON
             lines.Add($"Build {CrewMod.ReleaseVersion}    Use the same Hill Crew version on both PCs");
 #endif
-            lines.Add($"{use} exit, board or handle a hook     {Key(ActionKind.ReturnHome)} recover");
-            lines.Add($"Tap {menu} for winch     Hold {menu} + D for tools on foot");
-            lines.Add($"Hold {Control(LocalButton.Reel)} to reel or {Control(LocalButton.Pay)} to pay out     {cancel} drop or detach");
+            lines.Add($"{use} {(walking ? "board or handle a hook" : "get out")}     {Key(ActionKind.ReturnHome)} recover");
+            lines.Add(walking ? $"Tap {menu} for winch     Hold {menu} + D for tools on foot" :
+                "Driver's winch & tools     Stock radial menu (default Q)");
             lines.Add("Third person     Left drag orbit     Right drag steer     Scroll zoom");
             lines.Add("Hood     Turn toward either side and look down");
             lines.Add($"{game.Count} trucks    {InputDescription}    {Samples} input samples");

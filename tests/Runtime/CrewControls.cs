@@ -217,9 +217,25 @@ internal static partial class Program
             Plain(K.eKey);
             Settle();
             Assert(hooks.Carrying && hooks.Preview.HasValue,"E picks up exactly the shown hook");
+            // A nearby truck can already have its own attached cable. Its
+            // motor remains available but X must drop the loose hook first.
+            var other = new Truck(20,1);
+            var bus = Session.Host.Bus;
+            bus.Emit(new TruckView(other,2,default,0));
+            bus.Emit(new WinchReadback(other,7,true,5,0,false,false));
+            Tap(K.f9Key);
+            Assert(Session.Detailed && GUI.Text.Any(s => s.Contains("P2 cable")) &&
+                GUI.Text.Any(s => s.Contains("Tap Q")) && GUI.Text.Any(s => s.Contains("R reel") && s.Contains("T pay out")) &&
+                GUI.Text.Any(s => s.Contains("X drop hook")) && !GUI.Text.Any(s => s.Contains("detach")),
+                "F9 offers X only to drop the carried hook when another cable is attached");
             Plain(K.xKey);
             Settle();
             Assert(!hooks.Carrying && !hooks.Awaiting && winch.Clips==0,"X drops the hook without attaching");
+            Assert(GUI.Text.Any(s => s.Contains("X detach")) && !GUI.Text.Any(s => s.Contains("X drop hook")),
+                "X becomes detach after the loose hook is dropped");
+            Tap(K.f9Key);
+            bus.Emit(new TruckLost(other));
+            bus.Emit(new MemberLeft(2,other));
         }
         finally { Camera.main.transform=original; socket.position=position; }
         K.wKey.isPressed=K.dKey.isPressed=true;

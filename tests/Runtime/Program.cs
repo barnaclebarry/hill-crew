@@ -171,6 +171,10 @@ internal static partial class Program
         Tap(K.f9Key);
         Assert(GUI.Text.Any(t => t.Contains("input samples")), "keyboard to diagnostics overlay");
         Assert(GUI.Text.Any(t => t.Contains(CrewMod.ReleaseVersion)), "expanded HUD identifies the exact multiplayer build");
+        Assert(GUI.Text.Any(t => t.Contains("Stock radial menu (default Q)")) &&
+            GUI.Text.Any(t => t.Contains("[ reel") && t.Contains("] pay out") && t.Contains("Ctrl+X detach")) &&
+            !GUI.Text.Any(t => t.Contains("Tap Q") || t.Contains("Hold Q") || t.Contains("Hold R") || t.Contains("R reel") ||
+                t.Contains("T pay out") || t.Contains("X drop")), "seated F9 shows stock wheel and seated winch bindings");
         var panel = GUI.Panel;
         Assert(panel.width > 0 && panel.height > 0 && panel.x >= 0 && panel.y >= 0 &&
             panel.x + panel.width <= Screen.width && panel.y + panel.height <= Screen.height,
