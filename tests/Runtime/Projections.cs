@@ -293,7 +293,8 @@ namespace Il2Cpp
     }
     public static class GameInput
     {
-        public enum Map { Driving, UIWithCameraZoomAndOrbit, LoadingScreen, GameHasNoFocus }
+        public enum Map { Driving, UIWithCameraZoomAndOrbit, LoadingScreen, GameHasNoFocus,
+            RadialMenuNavigation, UIWithCameraZoomOrbitAndMouse }
         public static Map CurrentMap = Map.Driving;
         public static bool Covered;
         public static Map[] Overlay { get; set; }

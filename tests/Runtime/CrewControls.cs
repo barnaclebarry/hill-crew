@@ -23,6 +23,43 @@ internal static partial class Program
         Frame(); Frame();
     }
 
+    private static void SeatedWheel(SeatModule seat)
+    {
+        // Both stock Q routes keep Driving current and active underneath the
+        // wheel, then put the native tool or winch selection page on top.
+        int toggles = 0;
+        using var watch = Session.Host.Bus.On<ViewInput>(v => { if (v.Toggle) ++toggles; });
+        bool Seated() => !seat.SuppressDriving && !Session.Picker.Open && toggles == 0 &&
+            GameInput.CurrentMap == GameInput.Map.Driving && GameInput.IsMapActive(GameInput.Map.Driving);
+        void Cover(GameInput.Map top)
+        {
+            GameInput.Overlay = new[] { top, GameInput.Map.Driving };
+            K.eKey.isPressed = K.bKey.isPressed = true;
+            Frame();
+            Assert(Session.Paused && Session.InputMap() == top.ToString() && Seated(),
+                $"stock {top} takes priority over seated E and B");
+        }
+        try
+        {
+            K.qKey.isPressed = true;
+            Cover(GameInput.Map.RadialMenuNavigation);
+            K.eKey.isPressed = K.bKey.isPressed = false;
+            Frame();
+            Cover(GameInput.Map.UIWithCameraZoomOrbitAndMouse);
+            K.qKey.isPressed = false;
+            Frame();
+            Assert(Session.Paused && Seated(), "releasing Q leaves the stock selection page in control");
+            GameInput.Overlay = null;
+            Frame(); Frame();
+            Assert(!Session.Paused && Seated(), "E and B held through menu close cannot exit or toggle the view");
+            K.eKey.isPressed = K.bKey.isPressed = false;
+            Frame();
+            Plain(K.bKey);
+            Assert(toggles == 1 && !seat.SuppressDriving, "a fresh B after menu close toggles the seated view once");
+        }
+        finally { GameInput.Overlay = null; K.qKey.isPressed = K.eKey.isPressed = K.bKey.isPressed = false; }
+    }
+
     private static void ClipByMenu()
     {
         var winch=Local.vehicleBase.winch;
@@ -78,10 +115,11 @@ internal static partial class Program
         Frame();
         Plain(K.qKey);
         Assert(!picker.Open && !seat.SuppressDriving,"driver Q stays with the game");
+        SeatedWheel(seat);
         K.eKey.isPressed=true;
         Settle(15);
         Assert(seat.SuppressDriving && Session.FirstPerson && !hooks.Carrying,
-            "holding plain E exits once into first person without picking up a hook");
+            "a fresh E after menu close exits once into first person without picking up a hook");
         K.eKey.isPressed=false;
         Frame();
         var walker=Session.Host.Module<WalkerModule>();
