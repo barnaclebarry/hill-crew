@@ -89,7 +89,12 @@ function New-ControlTracks($Pair) {
             grounded=$lift -eq 0;airborne=$lift -gt 0;input=@{x=0;z=[int]$forward;sprint=$sprint;jump=$jump}}
         $hips=New-ControlBody $walker.me $false $z $lift
         $parked=New-ControlBody $driver.me $true
-        $local+=$common+@{me=$walker.me;pid=$walker.pid;mode='Walking';motion=$m;people=@($hips,$parked)}
+        $stage=if ($lift -gt 0) { 'Air' } elseif ($sprint) { 'Sprint' } elseif ($forward) { 'Walk' } else { 'Idle' }
+        $leg=if ($i%2) { 1 } else { -1 }
+        $skin=@{player=$walker.me;frame=$m.frame;stage=$stage;healthy=$true;mask=14;first=$true
+            vertices=17300;faces=24288;joints=55;driftMm=.1;gloveMm=5.4;bootMm=.3
+            strideMm=195*$leg;sleeveMm=-105*$leg;bakeFrame=@{Idle=300;Walk=315;Sprint=354;Air=408}[$stage]}
+        $local+=$common+@{me=$walker.me;pid=$walker.pid;mode='Walking';motion=$m;character=$skin;people=@($hips,$parked)}
         $delay=$local[[math]::Max(0,$i-2)].people[0].Clone()
         $remote+=$common+@{me=$driver.me;pid=$driver.pid;mode='Driving';motion=$null;people=@($parked,$delay)}
     }
@@ -316,7 +321,7 @@ function Invoke-CabinHook($Dir,$Walker,$Driver) {
     $sim.events+='hook'
     return @{mode='Walking';truck=$sim[$Driver].truck;pickupCancelled=$sim.fault -ne 'hook'}
 }
-function Invoke-PickerRoute($Dir,$Walker,$Driver,[switch]$Portable) {
+function Invoke-PickerRoute($Dir,$Walker,$Driver,[switch]$Portable,[switch]$Standing) {
     $sim.events+='picker'
     return @{status='PASS';operator=$Walker;driver=$Driver;truck=$sim[$Driver].truck
         kind=if ($Portable) { 'Portable' } else { 'Tree' };loadedWinch=@{detached=$sim.fault -ne 'picker'}}
@@ -340,7 +345,7 @@ function Test-ControlReports {
             if ($trial -in 'Full','Walk') {
                 $expected+=$walk
                 Assert-Controls ($r.walk.status -eq 'PASS' -and $r.walk.actor -eq $sim.walker -and
-                    $r.walk.observer -eq $driver -and $r.walk.motion.samples -eq 71 -and
+                    $r.walk.observer -eq $driver -and $r.walk.motion.samples -eq 71 -and $r.walk.motion.character.skinBakes -eq 4 -and
                     [math]::Abs($r.walk.motion.peer.travelM-3.1825) -lt .001 -and $r.walk.motion.peer.riseM -eq .87 -and
                     $r.walk.motion.jumpHeightM -eq .87 -and $r.walk.turns.step -eq 'Walking' -and
                     'controls-walk' -in $sim.saved) "$name motion"

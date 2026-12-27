@@ -20,6 +20,8 @@ foreach ($name in 'Candidate.ps1','Controls.ps1','Read-Field.ps1') {
 $reader = Join-Path $scripts 'Read-Field.ps1'
 $revision = 'a' * 40
 $hash = 'b' * 64
+$equipment=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;stowed=18
+        reeling=11;payingOut=6;stalled=0;peakSagM=.218;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
 $pair = @{
     status='PASS'; revision=$revision; plugin=$hash; seconds=83; area='R1A1_Valley'
     loopback=$true; dynamicBodies=2; crew=$true; input=$true; savesAndMods='unchanged'
@@ -58,6 +60,7 @@ function New-CrewRecovery([string]$Driver,[string]$Kind,[switch]$DirectUse) {
                 firstTick=120; lastTick=128; picture="$clip.png"; trace="$clip.ndjson"}
         }
     }
+    if ($DirectUse) { return $pair + @{rescue=$r;hands=$equipment} }
     return $pair + @{rescue=$r}
 }
 function New-CrewFieldCapture([string]$Role,[string]$Step,[int]$Truck,[int]$Seat) {
@@ -97,7 +100,9 @@ function New-CrewFieldControls($Driver,$Trial) {
         $c.walk = @{
             actor=$walker; observer=$Driver; status='PASS'
             motion=@{walkM=.7; sprintM=1.8; jumpHeightM=.87; heldMs=1250; airborneSamples=12; flightMs=620
-                samples=80; yawDriftDeg=.2; peer=@{samples=77; travelM=3.11; riseM=.81}}
+                samples=80; yawDriftDeg=.2; peer=@{samples=77; travelM=3.11; riseM=.81}
+                character=@{samples=80;vertices=17300;faces=24288;skinBakes=4;strideMm=1372;wristMm=555
+                    maxGloveMm=5.3;maxBootMm=.16;maxDriftMm=0}}
             eye=New-CrewFieldCapture $walker Eye 8 -1
             follow=New-CrewFieldCapture $walker Follow 8 -1
             turns=New-CrewFieldCapture $walker Walking 8 -1
@@ -118,7 +123,7 @@ function New-CrewFieldControls($Driver,$Trial) {
             }
         }
     }
-    return $pair + @{controls=$c}
+    return $pair + @{controls=$c;hands=$equipment}
 }
 function Write-CrewFieldFixture($Name,$Report) {
     $Report | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath "$dir/$Name.log"

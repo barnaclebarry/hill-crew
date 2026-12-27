@@ -35,6 +35,15 @@ foreach ($role in 'Host','Guest') {
     $after.picker.requests=1
     Assert-Picker (!(Test-PickerIdle $before $after)) 'cancel must not issue an intent'
     Assert-Picker (Test-PickerCandidate $before $target) 'stock point beyond hand reach'
+    $plan=@{owner=1;truck=11;generation=1;socket=2;anchor=0;standing=$true}
+    $before.picker.stage='Points'
+    $before.picker.chosenPoint=$target
+    Assert-Picker (!(Get-PickerChoice $before $plan)) 'missing native stump flag is not proof'
+    $target.stump=$true
+    Assert-Picker (!(Get-PickerChoice $before $plan)) 'no credit for a stump on a standing tree route'
+    $target.stump=$false
+    Assert-Picker ($null -ne (Get-PickerChoice $before $plan)) 'positive standing tree evidence'
+    $target.Remove('stump')
     $before.picker.targets=@()
     Assert-Picker (!(Test-PickerCandidate $before $target)) 'removed while shown'
     $before.picker.targets=@($target,$target)
