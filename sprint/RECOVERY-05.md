@@ -1,6 +1,6 @@
 # Hill Crew 0.5.0 proposal • On-foot recovery
 
-**Ready to schedule. No 0.5.0 code or live verdicts yet.** Based on [0.4.0](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/v0.4.0-build.40.1), revision `c256abe31b`, Steam build `27598189`. Keep the one-click update, co-op without permission prompts, first-person exit, B camera toggle, shared rides and native winch physics.
+**Original scope for 0.5.0.** For results and outstanding coverage see [verification](VERIFICATION.md). For current commands see the [live guide](../live/Local/Proof/README.md#recovery-routes). This plan was based on [0.4.0](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/v0.4.0-build.40.1), revision `c256abe31b`, Steam build `27598189`. Keep the one-click update, co-op without permission prompts, first-person exit, B camera toggle, shared rides and native winch physics.
 
 ## The trip that has to work
 
@@ -114,6 +114,6 @@ $assignments = ./tools/Team/Wave.ps1 Start -Wave recovery05 -Base $base -Plan $p
 
 Use a fresh wave name if the reviewed plan or base changes. The command prepares prompts and worktrees. The coordinator starts the chats. Each worker owns its tests. Only the coordinator runs a signed-in session or publishes. Validate on the prepared private copies with slot 5 backed up. Keep the normal Steam installation and other mods intact. One signed-in pair runs at a time while offline CI, isolated Unity, clip review and regression reduction proceed concurrently.
 
-Run `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json` for the existing nine sessions, plus the new routes above and the focused two-window checks. The current command does not exercise the new features yet. Freeze the release binary and assets before the full pass. Compare to the [0.4.0 measurements](VERIFICATION.md), including the 400 ms motor timeout, and record every remaining gap. A single-PC pass cannot establish internet play.
+Use `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -Json` for all 16 release sessions. Run focused window checks, length variants and stock observations separately. Freeze the release binary and assets before the full pass. Compare to the [0.4.0 measurements](https://github.com/barnaclebarry/rv-over-the-hill-yet/blob/v0.4.0-build.40.1/sprint/VERIFICATION.md), including the 400 ms motor timeout, and record every remaining gap. A single-PC pass cannot establish internet play.
 
 Require a demonstrated native vehicle-to-vehicle pull, usable traversal, reviewed character motion and first-person button contact. If a required path fails, report the specific blocked case and continue independent work. Keep 0.4.0 as Latest until the new candidate passes. Then follow the protected PR flow, compare all published hashes, verify anonymous first and repeat installs and retest the pinned two-window launcher. Keep the friend download URL stable.

@@ -35,6 +35,17 @@ try {
         if ($settings.Controls.$key -cne $defaults[$key]) { throw "Unexpected default binding for $key." }
     }
     if ($build.version -cne '0.5.0' -or $build.wireVersion -ne 7) { throw 'Unexpected multiplayer protocol version.' }
+    # Validate the guide in this archive. A later section may discuss a different release.
+    $guide = [Text.Encoding]::UTF8.GetString($files['QUICKSTART.md']).TrimStart([char]0xFEFF)
+    $intro = ($guide -split '(?m)^##[ \t]',2)[0]
+    $title = [regex]::Match($intro,'\A# Hill Crew ([0-9]+\.[0-9]+\.[0-9]+)(?=\s|$)')
+    $wire = [regex]::Match($intro,'(?i)\bwire[ \t]+protocol[ \t]+(?:\*\*)?([0-9]+)\b(?!\.\d)')
+    if (!$title.Success -or $title.Groups[1].Value -cne $build.version) {
+        throw 'QUICKSTART.md version does not match BUILD.json.'
+    }
+    if (!$wire.Success -or $wire.Groups[1].Value -cne [string]$build.wireVersion) {
+        throw 'QUICKSTART.md wire protocol does not match BUILD.json.'
+    }
     $sums = [Text.Encoding]::UTF8.GetString($files['SHA256SUMS.txt']).Trim() -split '\r?\n'
     if ($sums.Count -ne $allowed.Count-1) { throw 'Invalid manifest count.' }
     if ($build.installerProtocol -ne 1 -or $build.version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Invalid installer metadata.' }
