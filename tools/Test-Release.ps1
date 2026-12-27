@@ -34,7 +34,7 @@ try {
     foreach ($key in $defaults.Keys) {
         if ($settings.Controls.$key -cne $defaults[$key]) { throw "Unexpected default binding for $key." }
     }
-    if ($build.wireVersion -ne 6) { throw 'Unexpected multiplayer protocol version.' }
+    if ($build.version -cne '0.5.0' -or $build.wireVersion -ne 7) { throw 'Unexpected multiplayer protocol version.' }
     $sums = [Text.Encoding]::UTF8.GetString($files['SHA256SUMS.txt']).Trim() -split '\r?\n'
     if ($sums.Count -ne $allowed.Count-1) { throw 'Invalid manifest count.' }
     if ($build.installerProtocol -ne 1 -or $build.version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Invalid installer metadata.' }
