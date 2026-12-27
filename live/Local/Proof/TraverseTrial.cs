@@ -403,11 +403,17 @@ internal static class TraverseTrial
                     keys=new[]{new UnityKey(keyboard,"wKey"),new UnityKey(keyboard,"aKey"),new UnityKey(keyboard,"dKey")};
                 }
                 if (!Live.Same(keyboard,UnityKey.Keyboard) || Environment.TickCount64-started>58000) { Stop(); return; }
-                // The supervisor atomically replaces its latest input. Let
-                // Windows retire the old inode even during this frame's read.
-                using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+                // Read only complete lines. Appending while the Unity device
+                // polls avoids a Windows replace race with open file handles.
+                using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+                if (stream.Length>32768) { Stop(); return; }
+                if (stream.Length>80) stream.Seek(-80,SeekOrigin.End);
                 using var reader=new StreamReader(stream);
-                int target=reader.ReadToEnd().Trim() switch
+                string tail=reader.ReadToEnd();
+                int end=tail.LastIndexOf('\n');
+                if (end<1) return;
+                int start=tail.LastIndexOf('\n',end-1)+1;
+                int target=tail[start..end].Trim() switch
                 {
                     "left"=>3,"right"=>5,"ahead"=>1,"coast"=>0,"rollLeft"=>2,"rollRight"=>4,_=>-1
                 };

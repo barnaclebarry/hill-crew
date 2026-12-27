@@ -137,6 +137,26 @@ $local.speed=7
 if ((Get-ClimbDriveSample $course $local $truck 0).command -cne 'rollRight') { throw 'Lost steering on coast.' }
 Write-Output 'PASS replicated driver throttle, steering lead and coast steering.'
 
+# Mirror Unity's long-lived reader while the supervisor refreshes the drive
+# transcript. Replacing this file caused intermittent access-denied errors.
+$journal=[IO.Path]::GetTempFileName()
+$reader=$null
+try {
+    $reader=[IO.FileStream]::new($journal,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+    foreach ($i in 1..25) {
+        foreach ($direction in 'left','ahead','rollRight','coast','rollLeft','right') {
+            Add-ClimbCommand $journal $direction
+        }
+    }
+    Add-ClimbCommand $journal stop
+    $rows=[IO.File]::ReadAllLines($journal)
+    if ($rows.Length -ne 151 -or $rows[-1] -cne 'stop') { throw 'Dropped a truck control command.' }
+} finally {
+    if ($reader) { $reader.Dispose() }
+    [IO.File]::Delete($journal)
+}
+Write-Output 'PASS 151 drive appends with the Unity reader open.'
+
 $socket=@{truck=12; generation=4; owner=2; index=3; range=10; position=@{x=0;y=1;z=0}}
 $plan=@{truck=12; generation=4; owner=2; socket=3; range=10; origin=@{x=0;y=1;z=0}}
 $hook=@{truck=12; generation=4; socket=3; carrying=$true; hand=@{x=6;y=1;z=8}}

@@ -283,6 +283,10 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0) {
     }
 }
 
+function Add-ClimbCommand([string]$Path,[ValidateSet('left','right','ahead','coast','rollLeft','rollRight','stop')][string]$Command) {
+    [IO.File]::AppendAllText($Path,$Command+[Environment]::NewLine)
+}
+
 function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
     $role=$Report.driver
     $id=$Initial[$role].current
@@ -341,12 +345,11 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
                     break
                 }
             }
-            [IO.File]::WriteAllText("$path.next",$step.command)
-            [IO.File]::Move("$path.next",$path,$true)
+            Add-ClimbCommand $path $step.command
             Start-Sleep -Milliseconds 72
         }
     } finally {
-        if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
+        if ([IO.File]::Exists($path)) { Add-ClimbCommand $path stop }
     }
     if ($Report.truckClimb -cne 'BLOCKED') { throw 'No sustained truck stall on the walked line.' }
     $null=Wait-FieldFact $Dir 'neutral driver after the bank' { param($s)
