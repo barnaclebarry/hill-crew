@@ -144,7 +144,16 @@ namespace HillCrew.Foot
                 flightTime=Grounded ? 0 : flightTime+h;
                 unsupportedFor=safe && flightTime<1 ? 0 : unsupportedFor+h;
                 if (unsupportedFor >= .5f-.00001f)
-                    throw new InvalidOperationException("Walking surface lost. Returning home.");
+                {
+                    // A descending jump can catch the capsule on a lip while
+                    // the central ray still sees ground. Retreat once, to the
+                    // original footing only. A stuck controller still fails.
+                    if (safe || !jumping || dy>=0 || !TryBackstep(world,port,ref feet))
+                        throw new InvalidOperationException("Walking surface lost. Returning home.");
+                    WaitAtFeet("Clearance");
+                    Travel=default;
+                    return Pose = Pose with { Position=feet, Yaw=yaw, SpeedMps=0, Carrying=carrying };
+                }
                 if (Grounded) lastSafe=feet;
                 Traversal=new(!Grounded ? TraversalPhase.Airborne :
                     slope>ExitSolver.SlopeLimitDegrees ? TraversalPhase.Scramble : TraversalPhase.Grounded,
@@ -256,23 +265,51 @@ namespace HillCrew.Foot
         private static float SupportSlack(Floor f) => MathF.Max(.09f,
             ExitSolver.Radius*(1/MathF.Max(.6f,f.NormalY)-1)+.04f);
 
+        private static bool SupportedFeet(IFootGround world,Vec p) =>
+            world.TryFloor(p,out var floor) && Trail.Standable(world,p,floor) &&
+            MathF.Abs(floor.Height-p.Y)<=SupportSlack(floor) &&
+            world.CanStand(p,ExitSolver.Radius,ExitSolver.Height);
+
+        private bool TryBackstep(IFootGround world,IFootPort port,ref Vec feet)
+        {
+            // Keep this one correction within the remote interpolation range.
+            float distance=FootMath.DistanceSquared(feet,lastSafe);
+            if (!(distance<=9) || !SupportedFeet(world,lastSafe)) return false;
+            var delta=new Vec(lastSafe.X-feet.X,lastSafe.Y-feet.Y,lastSafe.Z-feet.Z);
+            // Preflight the full capsule at UnityFootPort.MoveBody spacing.
+            int steps=(int)MathF.Ceiling(MathF.Sqrt(distance)/.075f);
+            for (int i=1;i<steps;i++)
+            {
+                float t=i/(float)steps;
+                var p=new Vec(feet.X+t*delta.X,feet.Y+t*delta.Y,feet.Z+t*delta.Z);
+                if (!world.CanStand(p,ExitSolver.Radius,ExitSolver.Height)) return false;
+            }
+            var landed=port?.MoveBody(delta) ?? lastSafe;
+            if (!FootMath.Valid(landed) || FootMath.DistanceSquared(landed,lastSafe)>.0064f ||
+                !SupportedFeet(world,landed)) return false;
+            feet=landed;
+            return true;
+        }
+
         // A missing tile, deep water or a rejected bank does not imply a lost
         // player. Stop vertical motion and retry a short, clear step next frame.
         // An unsupported jump can retreat only to still-valid takeoff ground.
         private void WaitForGround(IFootGround world, IFootPort port, ref Vec feet,bool retreat=false)
         {
-            if ((jumping || retreat) && FootMath.DistanceSquared(feet,lastSafe)<=25 &&
-                world.TryFloor(lastSafe,out var prior) && Trail.Standable(world,lastSafe,prior) &&
-                MathF.Abs(prior.Height-lastSafe.Y)<=SupportSlack(prior) &&
-                world.CanStand(lastSafe,ExitSolver.Radius,ExitSolver.Height))
+            if ((jumping || retreat) && FootMath.DistanceSquared(feet,lastSafe)<=25 && SupportedFeet(world,lastSafe))
             {
                 feet=lastSafe;
                 port?.SetBody(true,feet);
             }
+            WaitAtFeet(groundFailure);
+        }
+
+        private void WaitAtFeet(string reason)
+        {
             Grounded=jumping=false;
             buffered=grace=vertical=flightTime=unsupportedFor=0;
             velocity=default;
-            Traversal=new(TraversalPhase.Waiting,lastSafe,0,0,0,groundFailure);
+            Traversal=new(TraversalPhase.Waiting,lastSafe,0,0,0,reason);
         }
     }
 

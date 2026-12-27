@@ -425,8 +425,77 @@ namespace HillCrew.Foot.Tests
             }
         }
 
+        private static void PinnedJumpTests()
+        {
+            // Reproduce the long walk's final jump in takeoff-local coordinates.
+            // The toe meets a lip after .688 m of travel. The centre ray still
+            // sees ground .257 m below the pinned, descending capsule.
+            void Replay(int hz,bool carrying,string fault="")
+            {
+                bool far=fault=="far";
+                float stop=far ? 5.4f*.5785f : .688f;
+                bool Clear(Vec p) => p.Z<=stop+.001f && (p.Z<stop-.03f || p.Y>=.227f);
+                var scene=new Scene
+                {
+                    FloorAt=p=>new Floor(p.Z>.6f ? -.02895f : 0,1),
+                    Clear=Clear
+                };
+                scene.SetBody(true,default);
+                var motor=new FootMotor();
+                motor.Start(1,default,0);
+                var axes=new WalkAxes(0,1,0,far,true);
+                void Advance(float seconds)
+                {
+                    while (seconds>.00001f)
+                    {
+                        float dt=MathF.Min(seconds,1f/hz);
+                        motor.Step(dt,axes,carrying,scene,scene);
+                        seconds-=dt;
+                    }
+                }
+                Advance(.32f);
+                Advance(.2585f);
+                var edge=scene.Feet;
+                Advance(.49f);
+                Test(Near(edge.Z,stop) && Near(edge.Y,.227675f) && scene.Feet==edge &&
+                    motor.Traversal.Phase==TraversalPhase.Airborne && motor.Traversal.Reason=="Clearance",
+                    $"hold the pinned descent before the deadline, {hz} Hz {fault}");
+                switch (fault)
+                {
+                    case "missing": scene.FloorAt=p=>p.Z<.05f ? null : new Floor(-.02895f,1); break;
+                    case "changed": scene.FloorAt=p=>new Floor(p.Z<.05f ? .2f : -.02895f,1); break;
+                    case "water": scene.FloorAt=p=>new Floor(-.02895f,1,p.Z<.05f ? .8f : 0); break;
+                    case "occupied": scene.Clear=p=>p.Z>.05f && Clear(p); break;
+                    case "wall": scene.Clear=p=>MathF.Abs(p.Z-.35f)>.05f && Clear(p); break;
+                    case "stuck": scene.Stuck=true; break;
+                }
+                bool emergency=false;
+                try { Advance(.01f); }
+                catch (InvalidOperationException e) when (e.Message=="Walking surface lost. Returning home.")
+                { emergency=true; }
+                if (fault!="")
+                {
+                    Test(emergency && scene.Feet==edge && scene.Starts==1,$"unsafe jump retreat refused: {fault}");
+                    return;
+                }
+                Test(!emergency && motor.Traversal.Phase==TraversalPhase.Waiting &&
+                    motor.Traversal.Reason=="Clearance" && !motor.Grounded &&
+                    scene.Feet==default && scene.Starts==1 && motor.Pose.Position==scene.Feet &&
+                    motor.Travel==default && motor.Pose.SpeedMps==0 && motor.Pose.Carrying==carrying,
+                    $"return to takeoff with the same controller, {hz} Hz carry={carrying}");
+                axes=new WalkAxes(0,-1,0,false,true);
+                Advance(.1f);
+                Test(motor.Grounded && scene.Feet.Z<-.2f,"back away without another jump from held input");
+            }
+            foreach (int hz in new[]{30,60,120})
+                foreach (bool carry in new[]{false,true}) Replay(hz,carry);
+            foreach (string fault in new[]{"missing","changed","water","occupied","wall","stuck","far"})
+                Replay(60,false,fault);
+        }
+
         private static void JumpTests()
         {
+            PinnedJumpTests();
             var flat=new FlatGround();
             var high=new Vec(-317,640,411);
             flat.TryFloor(high,out _);
