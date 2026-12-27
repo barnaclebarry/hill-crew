@@ -397,7 +397,9 @@ internal sealed class FieldProof : IDisposable
                     kind = shown.Kind.ToString(), truck = shown.Truck.NetworkId, generation = shown.Truck.Generation,
                     seat = shown.Seat, socket = shown.Target.Socket, type = shown.Target.Kind.ToString(),
                     objectId = shown.Target.ObjectId, destination = shown.Target.Destination.NetworkId,
-                    destinationSocket = shown.Target.DestinationSocket, x = shown.Target.World.X, y = shown.Target.World.Y,
+                    destinationSocket = shown.Target.DestinationSocket, destinationGeneration = shown.Target.Destination.Generation,
+                    destinationLocal = FieldSurvey.At(new Vector3(shown.Target.DestinationLocal.X, shown.Target.DestinationLocal.Y, shown.Target.DestinationLocal.Z)),
+                    x = shown.Target.World.X, y = shown.Target.World.Y,
                     z = shown.Target.World.Z, prompt = active.UsePrompt
                 };
             if (state.Mode == Mode.Walking)

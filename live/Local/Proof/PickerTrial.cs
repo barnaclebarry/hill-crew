@@ -45,6 +45,8 @@ internal static class PickerTrial
         {
             truck = intent.Truck.NetworkId, generation = intent.Truck.Generation, socket = target.Socket,
             kind = target.Kind.ToString(), objectId = target.ObjectId, end = At(end),
+            destination = target.Destination.NetworkId, destinationGeneration = target.Destination.Generation,
+            destinationSocket = target.DestinationSocket, destinationLocal = At(World(target.DestinationLocal)),
             distance = origin.HasValue ? Vector3.Distance(origin.Value, end) : (float?)null,
             handDistance = hand.HasValue ? Vector3.Distance(hand.Value, end) : (float?)null
         };
@@ -111,7 +113,9 @@ internal static class PickerTrial
             chosenSocket = Live.Get(picker, "Socket") is HookSocket current ? new
                 { truck = current.Truck.NetworkId, generation = current.Truck.Generation, index = current.Index } : null,
             chosenPoint = chosen is HillCrew.V1.Target point ? new
-                { kind = point.Kind.ToString(), objectId = point.ObjectId, end = At(World(point.World)) } : null,
+                { kind = point.Kind.ToString(), objectId = point.ObjectId, end = At(World(point.World)),
+                  destination = point.Destination.NetworkId, destinationGeneration = point.Destination.Generation,
+                  destinationSocket = point.DestinationSocket, destinationLocal = At(World(point.DestinationLocal)) } : null,
             requests = count.Count, last = count.Last
         };
     }
