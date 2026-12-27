@@ -7,6 +7,7 @@ game with Hill Crew disabled for a stock trace. Add -ToolsOnly to
 skip the tree and exercise the placed anchor from the rear socket.
 -Tow -Driver Host runs the vehicle to vehicle check. Add -Baseline for seated stock selection.
 -Traverse -DistanceM 50 tests the walking player with the other player seated.
+Add -Climb to survey real ledges, or -MotorRange with 65 m to drive the remote through its limit.
 -Controls -Driver Host runs the paired 0.4 checks with Guest on foot.
 Use -Trial Walk|Cabin|Picker to rerun a single stage. Picker can exercise
 the walker's -Own truck and -Portable inventory.
@@ -36,6 +37,8 @@ param(
     [Parameter(ParameterSetName='Tow')][switch]$Hand,
     [Parameter(ParameterSetName='Traverse',Mandatory)][switch]$Traverse,
     [Parameter(ParameterSetName='Traverse')][ValidateSet(50,65,250,1000)][int]$DistanceM=50,
+    [Parameter(ParameterSetName='Traverse')][switch]$Climb,
+    [Parameter(ParameterSetName='Traverse')][switch]$MotorRange,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
@@ -50,6 +53,7 @@ param(
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
 )
 $ErrorActionPreference='Stop'
+if ($MotorRange -and ($Climb -or $DistanceM -ne 65)) { throw 'Use -MotorRange on a separate -Traverse -DistanceM 65 run.' }
 if ($Hand -and $Baseline) { throw 'Select either a seated baseline or a physical carry.' }
 $towRoute=if($Baseline){'Baseline'}elseif($Hand){'Hand'}else{'Walker'}
 if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
@@ -69,7 +73,10 @@ $scriptedControls=$Controls -or $Traverse -or $Tow
 if ($Exercise -or $scriptedControls -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
 if ($Exercise -or $Rescue -or $scriptedControls) { . "$PSScriptRoot/Proof/Rescue.ps1" }
 if ($scriptedControls) { . "$PSScriptRoot/Proof/Controls.ps1" }
-if ($Tow) { . "$PSScriptRoot/Proof/TowTrial.ps1" }
+if ($Tow -or $MotorRange) { . "$PSScriptRoot/Proof/TowTrial.ps1" }
+$checkEquipment=($Tow -and !$Baseline) -or ($DirectUse -and $Until -in 'Drive','Pull') -or
+    ($Controls -and $Trial -in 'Full','Picker')
+if ($checkEquipment) { . "$PSScriptRoot/Proof/HandsTrial.ps1" }
 if ($Traverse) { . "$PSScriptRoot/Proof/TraverseTrial.ps1" }
 if ($DirectUse -or $Tow) {
     . "$PSScriptRoot/Proof/ViewTrial.ps1"
@@ -204,7 +211,7 @@ try {
                 }
             } elseif ($Traverse) {
                 Write-FieldProgress "Testing walking at $DistanceM metres with $Driver driving" 100
-                $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM
+                $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM -Climb:$Climb -MotorRange:$MotorRange
                 if ($result.traverse.status -cne 'PASS' -or $result.traverse.driver -cne $Driver -or
                     $result.traverse.targetM -ne $DistanceM) { throw 'Missing or incomplete traversal observations.' }
             } elseif ($Controls) {
@@ -242,6 +249,13 @@ try {
             }
             $after=Complete-FieldTrip $run
             if ($result -and !$issue) {
+                if ($checkEquipment) {
+                    $operator=if ($Tow) { $result.tow.operator } elseif ($Controls) { $result.controls.walker } else { $result.rescue.operator }
+                    $handRows=@(Read-HandsTrial -Dir $run -Role $operator)
+                    $expectHook=$DirectUse -or $Hand -or ($Controls -and $Trial -ceq 'Full')
+                    $result.hands=Measure-HandsTrial -Rows $handRows -RequireHook:$expectHook -RequireNeutral `
+                        -RequireIn -RequireOut -RequireRelease -RequireMotor
+                }
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
                     elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
                     elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}

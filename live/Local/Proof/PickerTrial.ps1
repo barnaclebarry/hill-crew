@@ -392,7 +392,10 @@ function Test-PickerStart($Pair,[string]$Walker,[string]$Peer) {
 # Begin after exit near two stationary starter trucks. Driver always denotes
 # the selected truck's input owner, including the operator's own parked truck.
 function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$Walker,
-        [ValidateSet('Host','Guest')][string]$Driver,[switch]$Portable) {
+        [ValidateSet('Host','Guest')][string]$Driver,[switch]$Portable,[switch]$HoldOnly) {
+    if ($HoldOnly -and ($Portable -or $Driver -cne $Walker -or ![IO.File]::Exists("$Dir/traverse"))) {
+        throw 'A held test cable requires a traversal run and the walking player''s own truck.'
+    }
     if ([IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls') { throw 'Requires a Controls run.' }
     $peer=if ($Walker -eq 'Host') { 'Guest' } else { 'Host' }
     $kind=if ($Portable) { 'Portable' } else { 'Tree' }
@@ -459,6 +462,7 @@ function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$W
             if ($side -eq 'Host') { $issued=$sequence }
             elseif ($sequence -ne $issued) { throw 'Clip decision sequence disagrees.' }
         }
+        if ($HoldOnly) { return @{plan=$plan;settled=$settled} }
         $stage='R pull, T extend, release and detach'
         $stroke=Invoke-PickerStroke $Dir $plan $before $target
         return [ordered]@{status='PASS';operator=$Walker;driver=$Driver;truck=$plan.truck;cable=$plan.cable

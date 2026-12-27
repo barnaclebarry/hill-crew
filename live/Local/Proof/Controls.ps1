@@ -3,6 +3,7 @@
 # goes through the two Unity test devices. Never interact with other programs.
 . "$PSScriptRoot/StockReference.ps1"
 . "$PSScriptRoot/MotionTrial.ps1"
+. "$PSScriptRoot/CharacterTrial.ps1"
 . "$PSScriptRoot/PickerTrial.ps1"
 . "$PSScriptRoot/ViewTrial.ps1"
 . "$PSScriptRoot/CabinWalk.ps1"
@@ -198,6 +199,7 @@ function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,
         $tracks[$side]=@(Get-Content -LiteralPath $file | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable -Depth 8 })
     }
     $motion=Measure-CrewMotionTrial -Rows $tracks[$Walker]
+    $motion.character=Measure-CrewCharacterTrial -Rows $tracks[$Walker]
     $motion.peer=Measure-PeerMotion $before $Walker $tracks[$Walker] $tracks[$Driver]
     Send-FieldAction $Dir $Walker view
     $null=Wait-FieldFact $Dir 'follow mode with complete local human' { param($s) Test-ControlWalker $s $Walker $false }
