@@ -23,6 +23,7 @@ internal sealed class FieldCheck : IDisposable
     private UnityKey drumIn, drumOut;
     private string action;
     private bool held, releasing;
+    internal bool MotorEdgeQueued { get; private set; }
 
     private readonly GroundTrial ground;
     private RearAim rear;
@@ -57,6 +58,7 @@ internal sealed class FieldCheck : IDisposable
 
     public void Tick(bool allowed)
     {
+        MotorEdgeQueued = false;
         var now = Environment.TickCount64;
         try
         {
@@ -90,12 +92,14 @@ internal sealed class FieldCheck : IDisposable
                     if (now >= until) Finish(key.Up ? "released" : "release missed");
                     return;
                 }
+                bool motorKey = motorRange && (key == drumIn || key == drumOut);
                 if (!held && now >= until)
                 {
                     if (confirmingRear && rear?.Valid != true)
                     { Finish("cancelled changed anchor"); return; }
                     if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
                     key.Press();
+                    MotorEdgeQueued = motorKey;
                     held = true;
                     until = now + (action switch
                     {
@@ -108,7 +112,9 @@ internal sealed class FieldCheck : IDisposable
                 }
                 else if (held && now >= until)
                 {
-                    if (modifier == null || !key.Down) Finish(key.Down ? "released" : "missed");
+                    MotorEdgeQueued = motorKey;
+                    if (!key.Down) Finish("missed");
+                    else if (modifier == null && !motorKey) Finish("released");
                     else { key.Release(); releasing = true; until = now + 80; }
                 }
                 return;

@@ -49,8 +49,18 @@ if ($r.status -cne 'PASS' -or $r.lastInsideM -ge 60 -or $r.firstOutsideM -le 60 
     $r.neutralBeforeReleaseMs -ne 550 -or $r.heldInsideMs -lt 600 -or $r.peer.freshM -lt .3) {
     throw 'Incomplete positive motor replay.'
 }
+# At the far stop the walker let go of W on the outbound R release
+# frame. A separate next-frame R-up is valid. A local release message alone
+# or the R-up 8182 ms later during shutdown must never pass the crossing.
+$edge=New-MotorReplay
+$edge.events[3].atMs=$edge.events[2].atMs+1365
+if ((Measure-MotorRange @edge).neutralBeforeReleaseMs -ne 565) {
+    throw 'Missing observed R-up after the far stop.'
+}
 $checks=0
 foreach ($change in @(
+    {$case.events=@($case.events | Where-Object { $_ -ne $case.events[3] })},
+    {$case.events[3].atMs=$case.events[2].atMs+8182},
     {$case.events[3].data.Held=$true},
     {$case.events[4].data.key='ReelIn'},
     {$case.events[12].data.Cable=2},

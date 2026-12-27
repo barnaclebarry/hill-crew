@@ -197,7 +197,9 @@ public sealed class FieldMod : MelonMod
             bool allowed = proof.Both && (exercise || panes.Focused) && selected && link?.Ready == true;
             check?.Tick(allowed);
             if (controls) ViewTrial.Tick(FileFor(".view"), allowed);
-            if (controls) TraverseTrial.Tick(FileFor(".traverse"), allowed);
+            // Both drivers queue whole Unity keyboard snapshots. Give R/T edges
+            // one input update before allowing movement to queue another snapshot.
+            if (controls && check?.MotorEdgeQueued != true) TraverseTrial.Tick(FileFor(".traverse"), allowed);
             if (controls) TowTrial.Tick(FileFor(".tow"), allowed);
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
             if (selected) map.Tick(windowed && running && hostReady);
