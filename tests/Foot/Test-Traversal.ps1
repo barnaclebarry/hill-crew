@@ -137,6 +137,29 @@ $local.speed=7
 if ((Get-ClimbDriveSample $course $local $truck 0).command -cne 'rollRight') { throw 'Lost steering on coast.' }
 Write-Output 'PASS replicated driver throttle, steering lead and coast steering.'
 
+$socket=@{truck=12; generation=4; owner=2; index=3; range=10; position=@{x=0;y=1;z=0}}
+$plan=@{truck=12; generation=4; owner=2; socket=3; range=10; origin=@{x=0;y=1;z=0}}
+$hook=@{truck=12; generation=4; socket=3; carrying=$true; hand=@{x=6;y=1;z=8}}
+$view=@{hook=$hook; picker=@{carrying=$true; sockets=@($socket)}}
+if ((Get-ClimbHookLength $view $plan) -ne 10) { throw 'Lost the exact native rope limit.' }
+foreach ($case in 'Long','Offset','Mismatched','Dropped','WrongRange') {
+    $bad=@{hook=$hook.Clone(); picker=@{carrying=$true; sockets=@($socket.Clone())}}
+    switch ($case) {
+        Long { $bad.hook.hand=@{x=6;y=1.50;z=8} }
+        Offset { $bad.picker.sockets[0].position=@{x=.7;y=1;z=0} }
+        Mismatched { $bad.hook.socket=4 }
+        Dropped { $bad.hook.carrying=$false }
+        WrongRange { $bad.picker.sockets[0].range=12 }
+    }
+    try { $null=Get-ClimbHookLength $bad $plan }
+    catch {
+        if ($_.Exception.Message -notmatch 'source') { throw }
+        continue
+    }
+    throw "Accepted invalid hook climb $case."
+}
+Write-Output 'PASS physical hand distance at 10 m and five invalid carried ascents.'
+
 # A real 250 m attempt stopped at a broad obstacle after 235 m, with the
 # walker grounded and still visible. Never promote that to a distance pass.
 $origin=New-TraversalPair Host 0 1 Out

@@ -161,7 +161,8 @@ function Set-TraverseDriveResult($Score,$Pair) {
 }
 
 function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,
-        [ValidateSet(50,65,250,1000)][int]$DistanceM=50,[switch]$Climb,[switch]$MotorRange) {
+        [ValidateSet(50,65,250,1000)][int]$DistanceM=50,[switch]$Climb,[switch]$MotorRange,[switch]$HookClimb) {
+    if ($HookClimb -and !$Climb) { throw 'Hook climb requires a completed climb and truck comparison.' }
     if ($MotorRange -and ($DistanceM -ne 65 -or $Climb)) { throw 'Test the operator range on a separate 65 m walk.' }
     $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
     $file="$Dir/$walker.traverse"
@@ -171,7 +172,7 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
         [IO.File]::Exists("$Dir/stop") -or [IO.File]::Exists($file) -or [IO.File]::Exists("$file.resume")) {
         throw 'A fresh supervised traversal is required.'
     }
-    if ($Climb) { return Invoke-CrewClimbTrial $Dir $Driver $DistanceM }
+    if ($Climb) { return Invoke-CrewClimbTrial $Dir $Driver $DistanceM -HookClimb:$HookClimb }
     $score=$pair=$motor=$null
     $time=[Diagnostics.Stopwatch]::StartNew()
     $stage='exit'
@@ -354,7 +355,114 @@ function Invoke-ClimbTruck([string]$Dir,$Initial,$Course,$Report) {
     }
 }
 
-function Invoke-CrewClimbTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,[int]$DistanceM) {
+function Get-ClimbHookLength($View,$Plan) {
+    $h=$View.hook
+    $slots=@($View.picker.sockets | Where-Object {
+        $_.truck -eq $Plan.truck -and $_.generation -eq $Plan.generation -and $_.owner -eq $Plan.owner -and
+        $_.index -eq $Plan.socket
+    })
+    if ($slots.Count -ne 1 -or $h.carrying -ne $true -or $View.picker.carrying -ne $true -or
+        $h.truck -ne $Plan.truck -or $h.socket -ne $Plan.socket -or $h.generation -ne $Plan.generation -or
+        $slots[0].range -ne $Plan.range -or $Plan.range -le 0 -or
+        (Get-RescueDistance $slots[0].position $Plan.origin) -gt .28) { throw 'Lost the parked hook source.' }
+    $length=Get-RescueDistance $slots[0].position $h.hand
+    if ($length -gt $Plan.range -or $length -gt 10) { throw 'Carried ascent exceeded the source cable range.' }
+    return $length
+}
+
+function Invoke-ClimbHook([string]$Dir,$Report,$Proof) {
+    $walker=$Report.walker
+    $driver=$Report.driver
+    $file="$Dir/$walker.traverse"
+    $start=Invoke-ControlExit $Dir $walker
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $proof.home=$start[$walker].view.truck
+    $previous=0
+    $plan=$null
+    $seen=0
+    $ascending=$false
+    [IO.File]::WriteAllText("$file.hook","repeat after the comparison")
+    while ($timer.Elapsed.TotalSeconds -lt 135) {
+        if ([IO.File]::Exists("$Dir/stop")) { throw 'Hook climb interrupted.' }
+        [IO.File]::SetLastWriteTimeUtc("$Dir/watch",[DateTime]::UtcNow)
+        $pair=Get-FieldPair $Dir
+        if ($pair -and (!(Test-FieldParked $pair) -or $pair[$walker].mode -cne 'Walking' -or
+            $pair[$walker].view.first -ne $true -or $pair[$driver].current -ne $start[$driver].current -or
+            $pair[$driver].mode -cne 'Driving' -or $pair[$walker].me -ne $start[$walker].me -or
+            $pair[$walker].pid -ne $start[$walker].pid)) { throw 'Lost the parked hook climb pair.' }
+        $v=if ($pair) { $pair[$walker] }
+        $t=$v.traversal
+        if (!$t.hookPass -or $v.atMs -le $previous) {
+            if ($timer.Elapsed.TotalSeconds-$seen -gt 5) { throw 'Lost hook climb telemetry.' }
+            Start-Sleep -Milliseconds 80
+            continue
+        }
+        $seen=$timer.Elapsed.TotalSeconds
+        $previous=$v.atMs
+        [IO.File]::AppendAllText("$Dir/climb-hook.ndjson",($t|ConvertTo-Json -Compress -Depth 6)+[Environment]::NewLine)
+        if ($t.issue) { throw "Hook climb interrupted, $($t.issue)." }
+        if (!(Test-RescuePoint $t) -or $t.owner -ne $v.me -or $t.truck -ne $Proof.home -or
+            $t.poseError -gt .12 -or !$t.course.found) { throw 'Hook climb missing a supported approach.' }
+        if ($t.stage -ceq 'Align' -and !$plan) {
+            $socket=$v.picker.sockets | Where-Object {
+                $_.owner -eq $pair[$driver].me -and $_.truck -eq $pair[$driver].current -and
+                $_.range -gt 0 -and (Get-FieldDistanceM $_.position $t) -le 1.4
+            } | Sort-Object { Get-FieldDistanceM $_.position $t } | Select-Object -First 1
+            if (!$socket) { throw 'No reachable source at the surveyed bank.' }
+            $plan=@{
+                run=$v.run; people=@{Host=$pair.Host.me;Guest=$pair.Guest.me}
+                pids=@{Host=$pair.Host.pid;Guest=$pair.Guest.pid}; driver=$driver; walker=$walker
+                owner=$socket.owner; truck=$socket.truck; socket=$socket.index; generation=$socket.generation
+                home=$Proof.home; range=$socket.range; origin=$socket.position
+            }
+            $take=Invoke-CarryUse -Dir $Dir -Plan $plan -Step Pickup
+            if ($take.kind -cne 'TakeHook' -or !$take.textured) { throw 'No E pickup at the bank.' }
+            $held=Wait-FieldFact $Dir 'replicated E pickup on the slope' { param($s)
+                (Test-RescueWalker $s $plan $true) -and $s[$walker].traversal.carrying -eq $true
+            }
+            $Proof.pickup='PASS'
+            $Proof.maxLengthM=Get-ClimbHookLength $held[$walker] $plan
+            $Proof.rangeM=$plan.range
+            Save-RescueCheckpoint $Dir 'climb-hook-start' $held
+            $c=$t.course
+            $null=Invoke-ViewAim $Dir $walker @(($c.top.x+$c.axis.x),($c.top.y+.8),($c.top.z+$c.axis.z))
+            [IO.File]::WriteAllText("$file.ascend","ascend with the hook")
+            $seen=$timer.Elapsed.TotalSeconds
+        } elseif ($plan) {
+            $length=Get-ClimbHookLength $v $plan
+            $Proof.maxLengthM=[math]::Max($Proof.maxLengthM,$length)
+            if (!$t.carrying -or $v.motion.carrying -ne $true) { throw 'Lost physical carry before crest.' }
+            if ($t.stage -ceq 'Climb' -and $t.ahead -eq 1 -and $t.phase -ceq 'Scramble' -and
+                $t.slope -gt 42 -and $t.speed -gt .1 -and $t.y -gt $t.course.start.y) {
+                $ascending=$true
+                $Proof.maxSlopeDeg=[math]::Max($Proof.maxSlopeDeg,$t.slope)
+            }
+            if ($t.stage -ceq 'Done') {
+                if (!$ascending -or !$t.braced -or !(Test-TraverseRest $t) -or $t.elevation -lt .30 -or
+                    (Get-FieldDistanceM $t $t.course.top) -gt .75 -or !(Test-RescueWalker $pair $plan $true)) {
+                    throw 'No supported, replicated hook ascent.'
+                }
+                $Proof.riseM=[math]::Round($t.elevation,2)
+                $Proof.maxSlopeDeg=[math]::Round($Proof.maxSlopeDeg,1)
+                $Proof.maxLengthM=[math]::Round($Proof.maxLengthM,2)
+                Save-RescueCheckpoint $Dir 'climb-hook-crest' $pair
+                Send-FieldAction $Dir $walker drop
+                $null=Wait-FieldFact $Dir 'X cancel on the crest' { param($s)
+                    (Test-RescueWalker $s $plan $false) -and $s[$walker].hook.carrying -eq $false -and
+                    (Get-RescueCar $s[$walker] $plan).stock.cable.attached -eq $false
+                }
+                Reset-ControlDriver $Dir $walker $Proof.home
+                $Proof.cancel='PASS'
+                $Proof.status='PASS'
+                return
+            }
+        }
+        Start-Sleep -Milliseconds 80
+    }
+    throw 'Carried ascent timed out.'
+}
+
+function Invoke-CrewClimbTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,[int]$DistanceM,[switch]$HookClimb) {
     $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
     $file="$Dir/$walker.traverse"
     $r=[ordered]@{status='UNRUN';driver=$Driver;walker=$walker;targetM=$DistanceM;trial='Climb'
@@ -445,6 +553,11 @@ function Invoke-CrewClimbTrial([string]$Dir,[ValidateSet('Host','Guest')][string
         }
         Invoke-ClimbTruck $Dir $initial $course $r
         if ($r.rejected -cne 'PASS') { throw 'No naturally high wall was probed.' }
+        if ($HookClimb) {
+            $r.hookClimb=[ordered]@{status='UNRUN';pickup='UNRUN';cancel='UNRUN';maxSlopeDeg=0.0}
+            Save-RescueCheckpoint $Dir 'climb-unladen' $r
+            Invoke-ClimbHook $Dir $r $r.hookClimb
+        }
         $r.elapsedS=[int]$timer.Elapsed.TotalSeconds
         $r.status='PASS'
         return $r

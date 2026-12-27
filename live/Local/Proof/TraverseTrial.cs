@@ -35,7 +35,7 @@ internal static class TraverseTrial
             !body.gameObject.activeInHierarchy || Camera.main==null ||
             Live.Get(walker,"view") is not ValueTuple<float,bool,bool> eye || !eye.Item2 ||
             Live.Get(Live.Get(walker,"motor"),"Pose") is not Pose current ||
-            current.Player!=state.Player || current.Carrying) return false;
+            current.Player!=state.Player || current.Carrying && run?.Hook!=true) return false;
         truck=session.Host.Bus.FindTruck(state.Home) as VehicleBase;
         pose=current;
         yaw=eye.Item1;
@@ -48,7 +48,8 @@ internal static class TraverseTrial
     {
         Comparison.Tick(path,allowed);
         if (run?.Stage=="Releasing") { run.Release(); return; }
-        if (run?.Finished==true || run==null && !File.Exists(path)) return;
+        bool repeat=run?.Stage=="Done" && run.Site!=null && !run.Hook && File.Exists(path+".hook");
+        if (run?.Finished==true && !repeat || run==null && !File.Exists(path)) return;
         try
         {
             string dir=Path.GetDirectoryName(path);
@@ -65,6 +66,14 @@ internal static class TraverseTrial
                 run?.Abort("LostWalkerOrCamera");
                 return;
             }
+            if (repeat)
+            {
+                if ((DateTime.UtcNow-File.GetLastWriteTimeUtc(path+".hook")).TotalSeconds is < -1 or > 4 ||
+                    !walker.Grounded || pose.SpeedMps>.1f || pose.Carrying) return;
+                var prior=run.Site;
+                run=new Route(run.Goal,pose,truck);
+                run.BeginHook(session,walker,truck,ground,prior);
+            }
             if (run==null)
             {
                 string driver=File.ReadAllText(Path.Combine(dir,"traverse")).Trim();
@@ -77,7 +86,7 @@ internal static class TraverseTrial
                 run=new Route(goal,pose,truck);
                 if (File.Exists(Path.Combine(dir,"traverse-climb"))) run.BeginSurvey(goal,session,walker,truck);
             }
-            run.Advance(pose,yaw,ground,walker,truck,File.Exists(path+".resume"));
+            run.Advance(pose,yaw,ground,walker,truck,File.Exists(path+(run.Hook ? ".ascend" : ".resume")));
         }
         catch (Exception e) { run?.Abort(e.GetBaseException().GetType().Name); }
     }
@@ -113,7 +122,7 @@ internal static class TraverseTrial
             goal=run.Goal, stage=run.Stage, issue=run.Issue, rejected=run.Rejected,
             turns=run.Turns, detours=run.Detours, uphillM=run.Uphill, maxSlope=run.MaxSlope,
             waits=run.Waits, lastBlock=run.LastBlock, lastWait=run.LastWait,
-            bearing=run.Bearing, openM=run.Open,
+            bearing=run.Bearing, openM=run.Open, hookPass=run.Hook, carrying=pose.Carrying,
             course=run.Site?.Read(), braced=run.Braced, elevation=run.ClimbMetres, obstruction=run.Obstruction
         };
     }
@@ -129,6 +138,7 @@ internal static class TraverseTrial
         private int sweep=-125;
         private float best=float.NegativeInfinity;
         public Vec Approach,Start,Top,Axis,Wall;
+        public Vec? Aisle;
         public float Angle,Rise,WallRise;
         public int Rays,Banks,Steps,Blocked;
         private int issues,offset,available;
@@ -158,6 +168,70 @@ internal static class TraverseTrial
                 return;
             }
             throw new InvalidOperationException("Missing driver");
+        }
+
+        // The source is now parked at the failed truck approach. Find a
+        // supported line beside it, beginning within reach of a side socket.
+        // The first course is immutable evidence of the empty-handed attempt.
+        public void BesideTruck(IFootGround ground,Course prior)
+        {
+            Ready=true;
+            float facing=yaw*MathF.PI/180;
+            float sx=MathF.Cos(facing),sz=-MathF.Sin(facing);
+            bool Contact(float x,float z,out Vec feet,out float up)
+            {
+                Rays++;
+                feet=default;
+                up=0;
+                if (!Physics.Raycast(new Vector3(x,origin.Y+9,z),Vector3.down,out var hit,18,
+                    ~(1<<2),QueryTriggerInteraction.Ignore) || hit.rigidbody!=null) return false;
+                feet=new Vec(x,hit.point.y,z);
+                if (!ground.TryFloor(feet,out var f) || MathF.Abs(feet.Y-f.Height)>.13f ||
+                    f.WaterDepth>ExitSolver.MaxWaterDepth || f.NormalY<.616f ||
+                    !ground.CanStand(feet,ExitSolver.Radius,ExitSolver.Height)) return false;
+                up=f.NormalY;
+                return true;
+            }
+            foreach (int side in new[]{-1,1})
+            {
+                float x=origin.X+side*sx*1.86f,z=origin.Z+side*sz*1.86f;
+                if (!Contact(x,z,out var pickup,out float level) || level<.75f ||
+                    !Contact(x+sz*3.6f,z-sx*3.6f,out var aisle,out _)) continue;
+                foreach (float turn in new[]{0,-12,12,-23,23})
+                {
+                    float a=MathF.Atan2(prior.Axis.X,prior.Axis.Z)+turn*MathF.PI/180;
+                    var axis=new Vec(MathF.Sin(a),0,MathF.Cos(a));
+                    var last=pickup;
+                    float steep=0,angle=0;
+                    for(float d=.14f;d<7.5f;d+=.14f)
+                    {
+                        if (!Contact(x+d*axis.X,z+d*axis.Z,out var at,out float up) ||
+                            MathF.Abs(at.Y-last.Y)>.27f) break;
+                        if (up<.742f && at.Y>last.Y)
+                        {
+                            steep+=.14f;
+                            angle=MathF.Max(angle,MathF.Acos(up)*180/MathF.PI);
+                        }
+                        last=at;
+                        float rise=at.Y-pickup.Y;
+                        if (up<.75f || steep<.28f || rise<.45f) continue;
+                        Banks++;
+                        float score=steep+rise-d*.22f-MathF.Abs(turn)*.02f;
+                        if (score>best)
+                        {
+                            best=score;
+                            Aisle=aisle;
+                            Start=Approach=pickup;
+                            Top=at;
+                            Axis=axis;
+                            Angle=angle;
+                            Rise=rise;
+                            Found=true;
+                        }
+                        break;
+                    }
+                }
+            }
         }
 
         public void Scan(IFootGround ground)
@@ -461,6 +535,7 @@ internal static class TraverseTrial
         }
 
         public Course Site;
+        public bool Hook;
         public float ClimbMetres;
         public bool Braced;
         public object Obstruction;
@@ -486,6 +561,16 @@ internal static class TraverseTrial
         {
             Site=new Course(radius,session,walker,truck);
             Stage="Survey";
+        }
+
+        public void BeginHook(GameSession session,WalkerModule walker,VehicleBase truck,IFootGround ground,Course prior)
+        {
+            Hook=true;
+            Site=new Course(Goal,session,walker,truck);
+            Site.BesideTruck(ground,prior);
+            if (!Site.Found) { Abort("NoDryLineBesideTruck"); return; }
+            phaseAt=Environment.TickCount64;
+            Stage="Approach";
         }
 
         private bool Climb(Vec p,float yaw,IFootGround ground,WalkerModule walker,bool aimed,long now)
@@ -515,7 +600,9 @@ internal static class TraverseTrial
             if (Stage=="Approach")
             {
                 Remember(p);
-                float remaining=Distance(Site.Approach,p);
+                Vec target=Site.Aisle ?? Site.Approach;
+                float remaining=Distance(target,p);
+                if (Site.Aisle!=null && remaining<.6f) { Site.Aisle=null; next=0; return true; }
                 if (now-phaseAt>15000+Site.Rise*1500+trail.Count*950 || now-began>105000)
                 { Abort("ApproachBlocked"); return true; }
                 if (remaining<.17f)
@@ -527,7 +614,7 @@ internal static class TraverseTrial
                 {
                     float merit=float.NegativeInfinity;
                     int chosen=-1;
-                    float aim=MathF.Atan2(Site.Approach.X-p.X,Site.Approach.Z-p.Z);
+                    float aim=MathF.Atan2(target.X-p.X,target.Z-p.Z);
                     for(int i=0;i<8;i++)
                     {
                         float angle=(yaw+45*i)*MathF.PI/180;
@@ -551,7 +638,7 @@ internal static class TraverseTrial
             }
             if (Stage=="Align")
             {
-                if (!aimed) { if (now-phaseAt>15000) Abort("NoAim"); return true; }
+                if (!aimed) { if (now-phaseAt>(Hook ? 38000 : 15000)) Abort("NoAim"); return true; }
                 Stage="Climb";
                 phaseAt=now;
                 checkedAt=now;
@@ -583,6 +670,7 @@ internal static class TraverseTrial
             if (Stage=="Crest")
             {
                 if (now-phaseAt<1450) return true;
+                if (Hook) { Stage="Done"; return true; }
                 Stage="Descend";
                 phaseAt=now;
             }
@@ -712,6 +800,8 @@ internal static class TraverseTrial
             }
             last=p;
             float range=Distance(home,p);
+            if (Hook && (Stage is "Climb" or "Crest" || Stage=="Align" && resume) && !pose.Carrying)
+            { Abort("LostHook"); return; }
             if (Site!=null && Climb(p,yaw,ground,walker,resume,now)) return;
             if (Stage=="Out" && range>=Goal+.35f && walker.Grounded) { Stage="Rest"; rest=0; }
             if (Stage=="Home" && Distance(trail[0],p)<1.3f) { Stage="Settle"; rest=0; }
