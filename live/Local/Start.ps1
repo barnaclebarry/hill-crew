@@ -214,6 +214,7 @@ try {
                 }
             } elseif ($Traverse) {
                 Write-FieldProgress "Testing walking at $DistanceM metres with $Driver driving" 100
+                if ($MotorRange -or $Climb) { $null=Invoke-FieldSurvey $run }
                 $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM -Climb:$Climb -MotorRange:$MotorRange
                 if ($result.traverse.status -cne 'PASS' -or $result.traverse.driver -cne $Driver -or
                     $result.traverse.targetM -ne $DistanceM) { throw 'Missing or incomplete traversal observations.' }
