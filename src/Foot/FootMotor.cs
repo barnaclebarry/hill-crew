@@ -27,11 +27,12 @@ namespace HillCrew.Foot
         private const float Walk = 2.15f, Sprint = 5.4f, Gravity = 18f;
         private const float MaxDrop = 1.2f, Launch = 5.6f, AirAcceleration = 8;
         private const float Grace = .10f, Buffer = .12f;
-        private float vertical, unsupportedFor, grace, buffered, takeoffY;
+        private float vertical, unsupportedFor, grace, buffered, takeoffY, flightTime;
         private bool jumpHeld, jumping;
         private Vec velocity;
 
         public Pose Pose { get; private set; }
+        public Vec Travel { get; private set; }
         public bool Grounded { get; private set; }
 
         public void StopInput()
@@ -48,6 +49,7 @@ namespace HillCrew.Foot
             Grounded=true;
             jumping=false;
             grace=Grace;
+            flightTime=0;
             vertical = 0;
             unsupportedFor = 0;
         }
@@ -92,6 +94,7 @@ namespace HillCrew.Foot
                     Grounded=false;
                     jumping=true;
                     takeoffY=feet.Y;
+                    flightTime=0;
                     vertical=Launch;
                 }
                 buffered=MathF.Max(0,buffered-h);
@@ -109,11 +112,15 @@ namespace HillCrew.Foot
                 vertical=Grounded ? 0 : vertical-Gravity*h;
                 if (Grounded) jumping=false;
                 grace=Grounded ? Grace : MathF.Max(0,grace-h);
-                unsupportedFor=safe ? 0 : unsupportedFor+h;
+                // The longest legal drop from a jump takes under .8 seconds.
+                // A controller pinned over the floor must also eventually recover.
+                flightTime=Grounded ? 0 : flightTime+h;
+                unsupportedFor=safe && flightTime<1 ? 0 : unsupportedFor+h;
                 if (unsupportedFor >= .5f-.00001f)
                     throw new InvalidOperationException("Walking surface lost. Returning home.");
             }
             float dx = feet.X-start.X, dz = feet.Z-start.Z;
+            Travel=new Vec(dx,0,dz);
             float measured = dt == 0 ? 0 : MathF.Min(Sprint, MathF.Sqrt(dx*dx+dz*dz)/dt);
             return Pose = Pose with { Position=feet, Yaw=yaw, SpeedMps=measured, Carrying=carrying };
         }
@@ -165,31 +172,48 @@ namespace HillCrew.Foot
         private Pose to;
         private long received;
         private bool hasSample;
+        private float liftFrom, liftTo;
+        public Vec Travel => new(to.Position.X-from.Position.X,0,to.Position.Z-from.Position.Z);
 
         public void Start(Pose initial)
         {
             from = to = initial;
             hasSample = false;
+            liftFrom=liftTo=0;
         }
 
-        public bool Accept(Pose next, long now)
+        // A remote pose already includes foot elevation. Use only a visual terrain
+        // probe at packet rate, never a second controller or predicted displacement.
+        public bool Accept(Pose next, long now, IFootGround terrain)
         {
             if (!FootMath.Valid(next.Position) || !float.IsFinite(next.Yaw) ||
-                !(next.SpeedMps >= 0 && next.SpeedMps <= 9)) return false;
+                !(next.SpeedMps >= 0 && next.SpeedMps <= 9) || next.Player!=to.Player ||
+                (hasSample && now<received)) return false;
+            float lift=terrain.TryFloor(next.Position,out var floor) && ExitSolver.Walkable(floor)
+                ? Math.Clamp(next.Position.Y-floor.Height,0,1) : 0;
             from = Sample(now);
+            liftFrom=Lift(now);
             if (!hasSample || now-received > 600 || FootMath.DistanceSquared(from.Position,next.Position)>9)
+            {
                 from = next;
+                liftFrom=lift;
+            }
+            liftTo=lift;
             to = next;
             received = now;
             hasSample = true;
             return true;
         }
 
+        private float Blend(long now) => Math.Clamp((now-received)/100f,0,1);
+        private float Lift(long now) => liftFrom+(liftTo-liftFrom)*Blend(now);
+        public bool Airborne(long now) => Lift(now)>.12f;
+
         public Pose Sample(long now)
         {
             if (!hasSample) return to;
             long age = now - received;
-            float t = Math.Clamp(age/100f,0,1);
+            float t = Blend(now);
             var a=from.Position;
             var b=to.Position;
             var p=new Vec(a.X+(b.X-a.X)*t,a.Y+(b.Y-a.Y)*t,a.Z+(b.Z-a.Z)*t);

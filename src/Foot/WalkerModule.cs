@@ -7,9 +7,14 @@ namespace HillCrew.Foot
     // Synthetic ground for the shared offline fixture only.
     public sealed class FlatGround : IFootGround
     {
+        private float? height;
+
         public bool TryFloor(Vec near, out Floor floor)
         {
-            floor = new Floor(near.Y, 1);
+            // A synthetic course may be far above sea level. Anchor its plane
+            // once so a jumping actor cannot pull the floor up with their feet.
+            height ??= near.Y;
+            floor = new Floor(height.Value, 1);
             return true;
         }
         public bool CanStand(Vec feet, float radius, float height) => true;
@@ -170,7 +175,11 @@ namespace HillCrew.Foot
             var pose=packet.Value;
             if (pose.Player == crew.Current.Me || !actors.TryGetValue(pose.Player,out var actor) ||
                 actor.State.Mode != Mode.Walking) return;
-            if (actor.Remote.Accept(pose,crew.Current.NowMs)) actor.LastPose=crew.Current.NowMs;
+            try
+            {
+                if (actor.Remote.Accept(pose,crew.Current.NowMs,ground)) actor.LastPose=crew.Current.NowMs;
+            }
+            catch (Exception error) { Report(error); }
         }
 
         // E emits seat transforms during Frame. Nested messages dispatch after Frame, so
@@ -261,7 +270,9 @@ namespace HillCrew.Foot
         private void Tick(Frame frame)
         {
             if (bodyOwner.HasValue && bodyOwner != frame.Me) ReleaseBody();
-            if (port is UnityFootPort unity)
+            // A scripted input provider owns its simulation clock. The lab can
+            // advance several 50 ms samples in a single Unity render frame.
+            if (input==port && port is UnityFootPort unity)
                 frame=frame with { DeltaSeconds=unity.ScaledDelta(frame.DeltaSeconds) };
             foreach (var actor in actors.Values)
             {
@@ -284,7 +295,7 @@ namespace HillCrew.Foot
                     try
                     {
                         var pose=Advance(actor,frame);
-                        actor.Rig.Walk(pose,frame.DeltaSeconds);
+                        actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,!motor.Grounded);
                         crew.Emit(new LocalPose(pose));
                         crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + 1.55f }, pose.Yaw));
                     }
@@ -307,7 +318,8 @@ namespace HillCrew.Foot
                     if (!FootMath.Valid(pose.Position)) continue;
                     // The ordered host decision also arrives in a late join snapshot.
                     // A delayed or lost motion sample must never undo pickup or cancel.
-                    actor.Rig.Walk(pose with { Carrying=actor.Hook.HasValue },frame.DeltaSeconds);
+                    actor.Rig.Walk(pose with { Carrying=actor.Hook.HasValue },frame.DeltaSeconds,
+                        actor.Remote.Travel,actor.Remote.Airborne(frame.NowMs));
                 }
                 Show(actor);
             }

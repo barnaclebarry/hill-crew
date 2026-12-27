@@ -6,7 +6,7 @@ namespace HillCrew.Foot.Tests
 {
     internal sealed class Scene : Surface, IFootPort
     {
-        public bool Active, LayoutMissing, Fault;
+        public bool Active, LayoutMissing, Fault, Stuck;
         public int Starts,Stops;
         public Vec Feet;
         public WalkAxes Axes;
@@ -26,6 +26,7 @@ namespace HillCrew.Foot.Tests
         public Vec MoveBody(Vec delta)
         {
             if (Fault || !Active) throw new InvalidOperationException("Controller lost");
+            if (Stuck) return Feet;
             return Feet=new Vec(Feet.X+delta.X,Feet.Y+delta.Y,Feet.Z+delta.Z);
         }
         public void Show(HumanRig actor) => Visible[actor.Player]=actor;
@@ -81,6 +82,22 @@ namespace HillCrew.Foot.Tests
 
         private static void JumpTests()
         {
+            var flat=new FlatGround();
+            var high=new Vec(-317,640,411);
+            flat.TryFloor(high,out _);
+            var sample=new FootMotor();
+            sample.Start(1,high,0);
+            for (int i=0;i<80;i++) sample.Step(.016f,new WalkAxes(0,0,0,false,true),false,flat,null);
+            Test(sample.Grounded && sample.Pose.Position==high,"land on elevated synthetic plane");
+            var stuck=new Scene();
+            stuck.SetBody(true,default);
+            sample.Start(1,default,0);
+            sample.Step(.1f,new WalkAxes(0,0,0,false,true),false,stuck,stuck);
+            stuck.Stuck=true;
+            bool recovered=false;
+            try { for (int i=0;i<18;i++) sample.Step(.1f,default,false,stuck,stuck); }
+            catch (InvalidOperationException) { recovered=true; }
+            Test(recovered,"controller stuck in air recovers");
             foreach (int fps in new[]{30,60,120})
             {
                 var ground=new Surface();

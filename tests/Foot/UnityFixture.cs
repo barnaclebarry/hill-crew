@@ -246,6 +246,14 @@ namespace HillCrew.Foot.Tests
             bus.Tick(50);
             Test(bus.Last<LocalPose>().Value.Yaw==0 && bus.Last<LocalPose>().Value.Position.X>Check().Ground.X,
                 "first-person strafe follows explicit look heading");
+            var start=bus.Last<LocalPose>().Value.Position;
+            Time.deltaTime=0f;
+            bus.Tick(100);
+            Test(bus.Last<LocalPose>().Value.Position==start,"paused simulation freezes the capsule");
+            Time.deltaTime=.025f;
+            bus.Tick(100);
+            Test(Near(bus.Last<LocalPose>().Value.Position.X-start.X,.025f*2.15f),"scaled simulation clock");
+            Time.deltaTime=null;
             module.SetView(90,false,false);
             Test(children.All(Visible),"restore all renderers on toggle");
             module.SetView(0,true,false);

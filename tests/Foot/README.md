@@ -1,19 +1,30 @@
 # Walking and seated humans
 
-Run `pwsh -NoProfile -File ./tests/Foot/Run.ps1` from the worktree. The .NET 6 tests use synthetic terrain and a queued ICrew. UnityFixture.cs provides test-only in-memory types for Host.Live. No installed game, loader, save, or mod is used.
+Run `./Build.ps1 -Suite Foot -Jobs 1` from the worktree. The .NET 6 tests use synthetic terrain and a queued ICrew. UnityFixture.cs provides test-only in-memory types for Host.Live. No installed game, loader, save, or mod is used.
 
 ## Offline evidence
 
-The suite covers both doors, the rear fallback, missing and uneven support, slope and water limits, capsule clearance, synchronized exits, returning to the home vehicle, menus, gravity, wall slides, walking and jogging, hook pickup and cancellation, attached-cable confirmation and the exact right-glove target. It samples the stance foot for 100 frames at each of four speeds. Remote poses interpolate over 100 ms and stop animating after 350 ms of silence. Missing walking peers are hidden after 3 seconds until fresh data arrives. Seated actors use the current seat transform as soon as it arrives.
+The suite covers both doors, the rear fallback, missing and uneven support, slope and water limits, capsule clearance, synchronized exits, returning to the home vehicle, menus, gravity, wall slides, walking and sprinting, hook pickup and cancellation, attached-cable confirmation and the exact right-glove target. It samples the stance foot for 100 frames at each of four speeds.
+
+The movement rules below are Hill Crew choices. The ignored layer pair comes from the Unity wall observation in `UnityFixture.cs`. All new timing, terrain, animation and packet variations are synthetic.
+
+| Case | Evidence |
+| --- | --- |
+| First person, free orbit, steering | Body yaw follows look while strafing or backing up in first person. Free orbit allows facing travel. Switching to eye view hides just 16 upper-body pieces on the local walker, leaving the remote actor and the actual glove enabled. |
+| 30, 60 and 120 Hz | Holding Space yields one takeoff, roughly 0.87 m above the starting floor. A 100 ms grace period follows a ledge and a 120 ms buffer preserves a press shortly before landing. Tests cover both sides of each window, limited air control, a low ceiling, wall slide, an upward slope beyond a gap and missing terrain. |
+| 10 Hz pose replay | The viewer receives either a free or a carrying walker at each frame rate above, with 0, 90 and 240 ms of delay, 35 ms alternating jitter, one lost sample and two consecutive losses. Feet converge after landing. Rendered hand and authoritative hook state agree throughout. |
+
+Remote poses interpolate over 100 ms with no extrapolation. A local floor sample at packet arrival supplies the visual knee tuck. If terrain is unavailable the arm and leg pose can differ, while the received position remains authoritative. A silent peer stops animating after 350 ms and disappears after 3 seconds until fresh data arrives. Seated actors use the current seat transform as soon as it arrives.
 
 The host confirms who carries a hook. Loss or reordering of motion packets must leave that decision intact. The remote animation tests deliver stale poses after pickup, rejection, cancellation and cable readback. The linked tests drop all pose packets at pickup and cancellation with each driver assignment.
 
-The simulated Unity checks exercise keyboard, gamepad, heading, ground rays, water volumes, collision queries, CharacterController movement, primitive construction, material reuse, failure rollback and teardown. Only a local walker owns a controller. All 35 visual pieces have disabled and removed colliders. A lost supporting surface for half a second of simulation or a failed controller requests ReturnHome once. A rejected request preserves manual ReturnHome.
+The simulated Unity checks exercise keyboard, gamepad, scaled time, heading, ground rays, water volumes, collision queries, CharacterController movement, primitive construction, material reuse, failure rollback and teardown. Only a local walker owns a controller. All 35 visual pieces have disabled and removed colliders. A lost supporting surface for half a second of simulation or a failed controller requests ReturnHome once. A deliberate jump can cross a ray gap within the 1.2 m drop limit. A stuck capsule also times out. A rejected request preserves manual ReturnHome.
 
 ## Host integration
 
 - `WalkerModule()` uses UnityFootPort in the plugin. Call `Suspend()` on menus, text entry and focus loss and `Resume()` on return to play. These suppress movement input and new exit requests. The seat module controls driving maps, camera and brakes.
-- Defaults are camera-relative WASD and left Shift, or the left stick and stick click. Register `IWalkingInput.ReadAxes()` to supply alternate bindings. `IFootPort` replaces the whole adapter for tests or a specialised backend. The creator disposes any injected port.
+- The host passes look direction through `SetView` and held sprint and jump states through `SetModifiers`. Release held modifiers after a seat transition, menu or focus change before using them again. WASD or the left stick walks at up to 2.15 m/s, Shift or stick click sprints at up to 5.4 m/s, and Space jumps. Carrying caps ground speed at a walk.
+- Register `IWalkingInput.ReadAxes()` to supply scripted axes, heading and buttons on the frame clock. The ordinary Unity adapter uses scaled game time. `IFootPort` replaces the whole adapter for tests or a specialised backend. The creator disposes any injected port.
 - The seat module supplies seat positions at pelvis height. Hand.World follows the right glove. Walking camera targets are 1.55 m above the feet. New SeatPose values update both model and hand immediately. The network module owns network rate limits and permission changes.
 - Ground probes exclude triggers, moving rigidbodies, layer 2 and the named Water layer. `WaterBodyRegistry.TryGetWaterSurface` supplies the surface elevation, with a separate ray and volume overlap as a fallback when the binding is absent. A registered `IWaterProbe` takes priority. Invalid depth blocks the exit.
 - Default door centres are 1.65 m to either side and 0.18 m forward from the vehicle root, with a 2.8 m rear fallback. The full capsule is 1.82 m tall and 0.30 m in radius. Limits are 0.35 m/s for exiting, 42 degrees for slopes, 0.32 m for a step and 0.42 m of water. These are provisional tuning choices.
