@@ -427,6 +427,12 @@ try {
                     }
                     $result.stockPush=Read-StockKick -Path "$run/Host.kick.ndjson" -Run (Split-Path -Leaf $run) -KickMethod:$KickMethod
                 }
+                if ($ZoomMap) {
+                    . "$PSScriptRoot/Proof/MapZoomTrial.ps1"
+                    $checkedZoom=Read-ClosedMapZoom $run $result.controls.navigation.zoom $Driver $result.controls.walker
+                    $result.controls.navigation.zoom=$checkedZoom
+                    Save-RescueCheckpoint $run 'map-zoom-done' $checkedZoom
+                }
                 if ($checkEquipment) {
                     $operator=if ($Tow) { $result.tow.operator } elseif ($Controls) { $result.controls.walker } else { $result.rescue.operator }
                     $handRows=@(Read-HandsTrial -Dir $run -Role $operator)

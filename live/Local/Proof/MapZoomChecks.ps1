@@ -50,6 +50,19 @@ function Test-MapZoomRoute($Driver) {
         $start[$role]=$trace[$role][0]
         $end[$role]=$trace[$role][-1]
     }
+    $token=New-MapInterval $start $end $Driver $walker
+    Assert-MapInterval $token $start $end ('a'*32) $Driver $walker
+    Assert-MapZoom ($token.status -ceq 'CAPTURED') 'the live interval has no pass credit'
+    foreach ($change in @(
+        {$interval.Guest.stop--},{$interval.Host.start++},{$interval.Host.pid++},{$interval.Guest.owner++},
+        {$interval.run='c'*32},{$interval.truck++},{$interval.status='PASS'},{$interval.driver=$walker}
+    )) {
+        $interval=New-MapInterval $start $end $Driver $walker
+        & $change
+        $rejected=$false
+        try { Assert-MapInterval $interval $start $end ('a'*32) $Driver $walker } catch {$rejected=$true}
+        Assert-MapZoom $rejected 'changed zoom interval'
+    }
     $served=Measure-MapZoom $trace[$walker] $start $end $walker $Driver
     $driven=Measure-MapZoom $trace[$Driver] $start $end $Driver $Driver
     Assert-MapZoom ($served.scrolls -eq 4 -and $served.resets -eq 4 -and ($served.levels -join ',') -ceq '4,8,4,2,4' -and

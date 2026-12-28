@@ -160,7 +160,6 @@ function Wait-MapZoomStep($Dir,$Walker,$Driver,$Basis,[int]$Step,$Prior) {
 }
 
 function Invoke-MapZoomTrial($Dir,$Walker,$Driver,$Shown) {
-    . "$PSScriptRoot/TowTrial.ps1"
     if ($Walker -ceq $Driver -or !(Test-NavigationPair $Shown $Walker $Driver $true $null) -or
         $Shown[$Walker].navigation.inset.size -ne .25 -or
         [IO.File]::Exists("$Dir/zoom-period") -or [IO.File]::Exists("$Dir/map-zoom-before.json")) {
@@ -181,11 +180,51 @@ function Invoke-MapZoomTrial($Dir,$Walker,$Driver,$Shown) {
             Save-RescueCheckpoint $Dir "map-zoom-$step" $held
         }
     } finally { [IO.File]::Delete("$Dir/zoom-period") }
-    $report=[ordered]@{status='PASS';driver=$Driver;passenger=$Walker;parked=$true;truck=$begin[$Driver].current}
-    foreach ($role in $Driver,$Walker) {
-        $rows=@(Read-TowTrace $Dir $role $begin[$role] $held[$role])
-        $report[$role]=Measure-MapZoom $rows $begin $held $role $Driver
+    # Record only the boundaries while the clients are still writing.
+    # Neither this token nor a picture can satisfy the closed zoom check.
+    return New-MapInterval $begin $held $Driver $Walker
+}
+
+function New-MapInterval($Begin,$End,[string]$Driver,[string]$Walker) {
+    $interval=[ordered]@{status='CAPTURED';driver=$Driver;passenger=$Walker;run=$Begin.Host.run;truck=$Begin[$Driver].current}
+    foreach ($role in 'Host','Guest') {
+        $interval[$role]=@{pid=$Begin[$role].pid;owner=$Begin[$role].me;start=$Begin[$role].atMs;stop=$End[$role].atMs}
     }
-    Save-RescueCheckpoint $Dir 'map-zoom-done' $report
+    return $interval
+}
+
+function Assert-MapInterval($Interval,$Begin,$End,[string]$Run,[string]$Driver,[string]$Walker) {
+    if ($Run -cnotmatch '^[0-9a-f]{32}$' -or $Interval.run -cne $Run -or $Interval.status -cne 'CAPTURED' -or
+        $Driver -cnotin 'Host','Guest' -or $Walker -cnotin 'Host','Guest' -or $Walker -ceq $Driver -or
+        $Driver -cne $Interval.driver -or $Walker -cne $Interval.passenger -or
+        $Interval.truck -le 0 -or $Interval.Host.pid -eq $Interval.Guest.pid -or $Interval.Guest.owner -eq $Interval.Host.owner) {
+        throw 'Mismatched map interval.'
+    }
+    foreach ($role in 'Host','Guest') {
+        $p=$Interval[$role]
+        if ($p.stop -le $p.start -or $Begin[$role].atMs -ne $p.start -or $End[$role].atMs -ne $p.stop) {
+            throw 'Mismatched opening or closing frame.'
+        }
+        foreach ($row in $Begin[$role],$End[$role]) {
+            if ($row.run -cne $Run -or $row.pid -ne $p.pid -or $row.me -ne $p.owner -or $row.current -ne $Interval.truck) {
+                throw 'Map interval changed player or truck.'
+            }
+        }
+    }
+}
+
+function Read-ClosedMapZoom([string]$Dir,$Interval,[string]$Driver,[string]$Walker) {
+    $run=Split-Path -Leaf $Dir
+    if (![IO.File]::Exists("$Dir/stop") -or ![IO.File]::Exists("$Dir/after.json") -or
+        [IO.File]::ReadAllText("$Dir/zoom-map") -cne $Driver) {throw 'Require a closed zoom trip.'}
+    . "$PSScriptRoot/TowTrial.ps1"
+    $first=Get-Content "$Dir/map-zoom-before.json" -Raw|ConvertFrom-Json -AsHashtable -Depth 14
+    $last=Get-Content "$Dir/map-zoom-4.json" -Raw|ConvertFrom-Json -AsHashtable -Depth 14
+    Assert-MapInterval $Interval $first $last $run $Driver $Walker
+    $report=[ordered]@{status='PASS';driver=$Driver;passenger=$Walker;parked=$true;truck=$first[$Driver].current}
+    foreach ($role in $Driver,$Walker) {
+        $rows=@(Read-TowTrace $Dir $role $first[$role] $last[$role])
+        $report[$role]=Measure-MapZoom $rows $first $last $role $Driver
+    }
     return $report
 }
