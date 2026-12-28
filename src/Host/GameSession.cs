@@ -168,6 +168,7 @@ public sealed partial class GameSession : IDisposable
             rig.SetFooting(f.LeftRise,f.RightRise,f.Climb,f.Mantle,f.Height,f.Heading,f.Lip);
         seats = host.Module<SeatModule>();
         walker.PrepareExit = seats.PrepareExit;
+        host.Module<NetworkModule>().ValidateExit = walker.ValidateExit;
         walker.Notice = Inform;
         winch = host.Module<WinchModule>();
         hooks = host.Module<HookModule>();
