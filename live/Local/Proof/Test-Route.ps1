@@ -34,6 +34,8 @@ $count=0
 try {
     Assert-Route (Test-FieldFocusKey "00:01 focus binding exit plain eKey`r`n00:02 check exit released" exit) 'focus exit uses plain E'
     Assert-Route (Test-FieldFocusKey '00:01 focus binding return leftCtrlKey homeKey' return) 'focus return uses Ctrl+Home'
+    Assert-Route (Test-FieldFocusKey '00:01 focus binding focus-wheel plain qKey' focus-wheel) 'release centered Q in a real window'
+    Assert-Route (!(Test-FieldFocusKey '00:01 focus binding focus-wheel leftCtrlKey qKey' focus-wheel)) 'wrong Q modifier'
     Assert-Route (!(Test-FieldFocusKey 'focus binding exit leftCtrlKey eKey' exit)) 'legacy exit in focus check'
     Assert-Route (!(Test-FieldFocusKey 'check exit released' exit)) 'missing focus binding'
     Assert-Route (!(Test-FieldFocusKey 'focus binding exit plain eKeyOther' exit)) 'wrong focus binding'

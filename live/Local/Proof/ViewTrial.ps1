@@ -4,12 +4,14 @@
 # The probe observes Unity cursor setters and mouse warps. A crosshair is
 # drawn by the game. Its presence is independent of the system pointer.
 function Test-CursorTrace {
-    param([Parameter(Mandatory)][string]$Dir)
+    param([Parameter(Mandatory)][string]$Dir,[switch]$RequireWheel)
     $result=[ordered]@{}
     $processes=@()
     foreach ($role in 'Guest','Host') {
         $previous=$null
         $count=$idle=$moved=0
+        $hoodRun=$wheelFrames=$openings=$afterWheel=0
+        $wheelClosed=$false
         $lastEye=$lastIdle=$false
         $file=Join-Path $Dir "$role.cursor.ndjson"
         foreach ($line in [IO.File]::ReadAllLines($file)) {
@@ -36,13 +38,27 @@ function Test-CursorTrace {
             }
             # Session state can advance between input and the render callback.
             # Compare consecutive active frames in the same walking interval.
-            $eye=$row.focus -and !$row.paused -and $row.mode -ceq 'Walking' -and $row.page -ceq 'Closed'
+            $eye=$row.focus -and !$row.paused -and $row.mode -ceq 'Walking'
+            $wheel=$row.page -ceq 'Radial'
+            if ($row.focus -and !$row.paused -and $row.mode -ceq 'Driving' -and $row.owned) {
+                $hoodRun++
+                if ($hoodRun -ge 3 -and $row.after.visible) { throw "$role kept a visible pointer in hood view." }
+            } else { $hoodRun=0 }
             $blur=!$row.focus -and $row.paused
             if ($eye) {
-                if (!$row.eye -or !$row.mouse -or !$row.reticle -or !$row.owned -or
+                if ($row.page -cnotin 'Closed','Radial' -or !$row.eye -or !$row.mouse -or
+                    $row.reticle -eq $wheel -or !$row.owned -or
                     $row.before.visible -or $row.after.visible -or
                     $row.before.mode -cne 'Locked' -or $row.after.mode -cne 'Locked') {
                     throw "$role lost foreground eye capture at frame $($row.frame)."
+                }
+                if ($wheel) {
+                    if (!$lastEye) { throw 'Missing focused walk before Q.' }
+                    if ($previous.page -cne 'Radial') { $openings++ }
+                    if ($row.frame -gt $previous.frame) { $wheelFrames++ }
+                } elseif ($wheelFrames) {
+                    if ($lastEye -and $previous.page -ceq 'Radial') { $wheelClosed=$true }
+                    if ($wheelClosed -and $lastEye -and $row.frame -gt $previous.frame) { $afterWheel++ }
                 }
             }
             if ($eye -and $lastEye) {
@@ -67,8 +83,12 @@ function Test-CursorTrace {
         if ($count -lt 3 -or !$idle -or $previous.pid -in $processes) {
             throw "Incomplete foreground and idle cursor observations on $role."
         }
+        if ($RequireWheel -and ($openings -ne 1 -or $wheelFrames -lt 2 -or $afterWheel -lt 2)) {
+            throw "$role did not return directly to walking after one centered wheel."
+        }
         $processes+=$previous.pid
-        $result[$role]=[ordered]@{walkingFrames=$count;pausedFrames=$idle;mouseDeltaFrames=$moved}
+        $result[$role]=[ordered]@{walkingFrames=$count;pausedFrames=$idle;mouseDeltaFrames=$moved;
+            radialFrames=$wheelFrames;afterWheel=$afterWheel}
     }
     return $result
 }

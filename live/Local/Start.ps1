@@ -257,7 +257,7 @@ try {
                 $result.survey=Get-SurveySummary (Invoke-FieldSurvey $run)
             } elseif ($FocusCheck) {
                 $result.switches=Invoke-FieldFocus $run
-                $result.cursor=Test-CursorTrace -Dir $run
+                $result.cursor=Test-CursorTrace -Dir $run -RequireWheel
             } elseif (!$Check) {
                 while (!${ProgressState}?['Cancelled'] -and !$launched.Host.HasExited -and !$launched.Guest.HasExited -and
                        ![IO.File]::Exists("$run/stop")) {

@@ -100,6 +100,25 @@ foreach ($role in 'Host','Guest') {
     Write-CursorCase $role
 }
 Write-Output 'PASS paired foreground eye capture, paused release and invalid cursor traces.'
+$open={param($r) foreach($i in 3,4){$r[$i].page='Radial';$r[$i].reticle=$false}}
+Write-CursorCase Guest $open
+Write-CursorCase Host $open
+$wheel=Test-CursorTrace -Dir $dir -RequireWheel
+if ($wheel.Guest.radialFrames -ne 2 -or $wheel.Host.afterWheel -ne 2) { throw 'Missing wheel transition.' }
+foreach($mutation in @(
+    {param($r) $r[3].reticle=$true},
+    {param($r) $r[4].owned=$false},
+    {param($r) $r[4].page='Sockets'},
+    {param($r) $r[5].after.visible=$true},
+    {param($r) $r[5].after.locks++},
+    {param($r) $r[5].reticle=$false;$r[5].page='Radial'}
+)) {
+    Write-CursorCase Host {param($r) & $open $r; & $mutation $r}
+    $bad=$false
+    try { $null=Test-CursorTrace -Dir $dir -RequireWheel } catch { $bad=$true }
+    if (!$bad) { throw "Invalid wheel transition was accepted $mutation" }
+}
+Write-Output 'PASS one contiguous Q gesture, release and post-wheel eye capture.'
 function New-ViewRows([string]$Step,[int]$Seat) {
     $walk=$Seat -eq -1
     $sign=if ($Seat -eq 1) { 1 } else { -1 }

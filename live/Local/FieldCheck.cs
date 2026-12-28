@@ -105,6 +105,7 @@ internal sealed class FieldCheck : IDisposable
                     {
                         "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" or "pay" => 850,
                         "jump" => 1350, "sprint" => 465, "stride" => 395,
+                        "focus-wheel" => 480,
                         _ when action.StartsWith("walk-") => 700,
                         _ when action.StartsWith("step-") => 190,
                         _ => 140
@@ -127,7 +128,7 @@ internal sealed class FieldCheck : IDisposable
             File.Delete(command);
             var age = DateTime.UtcNow - stamp;
             if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
-            if (!exercise && request is not ("exit" or "return")) { log("check rejected: focus test"); return; }
+            if (!exercise && request is not ("exit" or "focus-wheel" or "return")) { log("check rejected: focus test"); return; }
             if (request is "aim-rear" or "aim-own" && rescue && ground == null && rear == null &&
                 (controls || (request == "aim-rear" &&
                     File.ReadAllText(Path.Combine(Path.GetDirectoryName(command), "mode.txt")).Trim() == "Rescue")))
@@ -165,6 +166,7 @@ internal sealed class FieldCheck : IDisposable
                 "walk-right" or "step-right" => "dKey",
                 "use" when controls => "eKey",
                 "menu" when controls => "qKey",
+                "focus-wheel" when !exercise => "qKey",
                 "winch-menu" when controls => "wKey",
                 "tools" when controls => "dKey",
                 "view" when controls => "bKey",

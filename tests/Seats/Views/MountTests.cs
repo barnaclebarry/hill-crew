@@ -184,6 +184,12 @@ internal static partial class Spec
         bus.Emit(new RenderView());
         Check(!Cursor.visible && camera.transform.position == down, "Refocus ignores the stale delta");
         mouse.delta.Value = default;
+        Cursor.lockState=CursorLockMode.Confined;
+        Cursor.visible=true;
+        int hoodLocks=Cursor.Locks, hoodShows=Cursor.Visibility;
+        for(int frame=0;frame<45;++frame) bus.Emit(Play);
+        Check(!Cursor.visible && Cursor.Visibility==hoodShows+1 && Cursor.Locks==hoodLocks,
+            "delayed foreground cursor reset hides once without fighting the native hood");
         local.LiveView = VehicleCameraView.Orbit;
         bus.Emit(Play with { Ui = true, Toggle = true });
         camera.transform.position = new Vector3(5, 7, 9);
