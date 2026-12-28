@@ -6,6 +6,8 @@
 
 ## Install or update on both PCs
 
+**Already have an installer from 0.4.0 or 0.5.0?** Download a fresh copy once. The installer from 0.5.1 onward recognizes the same GitHub project under its planned name, `hill-crew`.
+
 1. Close the game. [Download Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) on each PC. No GitHub login is required.
 2. Double-click the file to update the usual Steam copy. For a separate test copy, [set the target folder in PowerShell](QUICKSTART.md#install-or-update-on-windows-x64) first. The installer checks downloads, adds missing dependencies and keeps compatible loaders, settings and other mods, including Wheel Tuning.
 3. Start the game, use a disposable save and invite your friend to a private session. Press **F9** in each truck. Look for **Host** and **Guest** and check both versions. For an exact match, compare the ten-character build IDs printed by the installers.
