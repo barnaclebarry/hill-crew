@@ -77,9 +77,44 @@ internal sealed class TraversePath
         internal float reach,stop;
         internal Sector(string name) { direction=name; }
     }
-    internal sealed record Survey(int id,string end,float fromX,float fromZ,float gridM,float targetM,
-        int edges,int cells,int probes,int clear,int wideChecks,int wideClear,
-        Dictionary<string,int> rejected,Sector[] sectors);
+    // A record class would emit nullable metadata the Unity bindings cannot supply.
+    internal sealed class Survey
+    {
+        public int id { get; }
+        public string end { get; }
+        public float fromX { get; }
+        public float fromZ { get; }
+        public float gridM { get; }
+        public float targetM { get; }
+        public int edges { get; }
+        public int cells { get; }
+        public int probes { get; }
+        public int clear { get; }
+        public int wideChecks { get; }
+        public int wideClear { get; }
+        public Dictionary<string,int> rejected { get; }
+        public Sector[] sectors { get; }
+
+        internal Survey(int id,string end,float fromX,float fromZ,float gridM,float targetM,
+            int edges,int cells,int probes,int clear,int wideChecks,int wideClear,
+            Dictionary<string,int> rejected,Sector[] sectors)
+        {
+            this.id=id;
+            this.end=end;
+            this.fromX=fromX;
+            this.fromZ=fromZ;
+            this.gridM=gridM;
+            this.targetM=targetM;
+            this.edges=edges;
+            this.cells=cells;
+            this.probes=probes;
+            this.clear=clear;
+            this.wideChecks=wideChecks;
+            this.wideClear=wideClear;
+            this.rejected=rejected;
+            this.sectors=sectors;
+        }
+    }
     private Sector[] sectors;
     private Dictionary<string,int> rejected;
     private int baseline,clear,wideChecks,wideClear;
