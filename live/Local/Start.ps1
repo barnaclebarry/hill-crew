@@ -373,11 +373,9 @@ try {
     try {
         if ($run) {
             Write-FieldProgress 'Closing the pair and checking your saves' 100
-            [IO.File]::WriteAllText("$run/stop","stop")
-            foreach ($child in $launched.Values) {
-                if (!$child.WaitForExit(45000)) { throw 'Close the remaining game window normally, then check the private run log.' }
-            }
+            $exits=Close-FieldGames $run $launched
             $after=Complete-FieldTrip $run
+            Assert-FieldExit $exits
             if ($result -and !$issue) {
                 if ($DrivePulse) {
                     # Never enter Read-StockKick or count traction as an isolated kick.
@@ -410,6 +408,7 @@ try {
                     elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}
                     elseif ($IgnitionDelivery){'OBSERVED'}
                     elseif ($Survey -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
+                $result.exitCodes=$exits
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges
                 $result.screenSettingsRestored=$after.resolutionRestored

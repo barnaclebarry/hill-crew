@@ -166,7 +166,7 @@ public sealed class FieldMod : MelonMod
                 bool tracking = controls && File.Exists(FileFor(".track"));
                 next = now + (tracking ? 44 : trace != null && stock == null ? 80 : 250);
                 if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
-                    now > stopAt) { Stop("end of run"); return; }
+                    File.Exists(FileFor(".stop")) || now > stopAt) { Stop("end of run"); return; }
                 if (supervised && DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(run, "watch")) > TimeSpan.FromSeconds(60))
                 { Stop("launcher closed"); return; }
                 if (partner == null && running) BindPartner();
