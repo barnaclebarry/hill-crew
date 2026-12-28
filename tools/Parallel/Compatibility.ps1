@@ -9,8 +9,9 @@ function Get-CrewCompatibility {
     )
     $catalog=@{}
     foreach ($entry in $Evidence) {
-        if ($null -eq $entry -or $entry.status -cne 'PASS' -or $entry.pluginSHA256 -ine $PluginSHA256) { continue }
-        if ($entry.pluginSHA256 -isnot [string] -or $entry.revision -isnot [string] -or
+        if ($null -eq $entry -or $entry.status -isnot [string] -or $entry.status -cne 'PASS' -or
+            $entry.pluginSHA256 -isnot [string] -or $entry.pluginSHA256 -ine $PluginSHA256) { continue }
+        if ($entry.revision -isnot [string] -or
             $entry.revision -notmatch '\A[0-9a-f]{40}\z' -or $entry.scope -isnot [string] -or
             $entry.scope -cnotin 'local-pair','solo','unity-lab','two-pc' -or
             $entry.steamBuild -isnot [string] -or $entry.steamBuild -cnotmatch '\A[1-9][0-9]{0,14}\z' -or
