@@ -48,4 +48,13 @@ foreach ($roles in @(@('Host'),@('Host','Guest'),@('Host','Guest','Third','Fourt
         [IO.Directory]::Delete($dir)
     }
 }
+Assert-FieldExit ('{"Host":0,"Guest":0}'|ConvertFrom-Json -AsHashtable) -Pair
+$checks++
+foreach ($invalid in @($null,@{},@{Host=0},@{Host=0;Guest=0;Third=0},@{Host=0;Guest=-1073741819},
+        @{Host=0;Guest='0'},@{Host=$false;Guest=0},@{Host=$null;Guest=0},@{Host=0;guest=0})) {
+    $rejected=$false
+    try { Assert-FieldExit $invalid -Pair } catch { $rejected=$true }
+    if (!$rejected) { throw 'Accepted an incomplete or faulted pair.' }
+    $checks++
+}
 "PASS $checks sequential game shutdown and abnormal exit checks"

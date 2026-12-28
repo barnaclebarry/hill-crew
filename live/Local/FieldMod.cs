@@ -220,6 +220,7 @@ public sealed class FieldMod : MelonMod
             // one input update before allowing movement to queue another snapshot.
             if (controls && check?.MotorEdgeQueued != true) TraverseTrial.Tick(FileFor(".traverse"), allowed);
             if (controls) TowTrial.Tick(FileFor(".tow"), allowed);
+            if (controls) MapZoomTrial.Tick(FileFor(".zoom"), allowed);
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
             if (selected) map.Tick(windowed && running && hostReady);
             if (host && !announced && link?.Ready == true && proof.CanJoin)

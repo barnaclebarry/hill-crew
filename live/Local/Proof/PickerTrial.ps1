@@ -124,6 +124,11 @@ function Invoke-NavigationTrial([string]$Dir,[ValidateSet('Host','Guest')]$Walke
             (Test-NavigationPair $s $Walker $Driver $true $before) -and
             $s[$Walker].navigation.inset.paints -gt $open[$Walker].navigation.inset.paints
     }
+    $zoom='UNRUN'
+    if ([IO.File]::Exists("$Dir/zoom-map")) {
+        . "$PSScriptRoot/MapZoomTrial.ps1"
+        $zoom=Invoke-MapZoomTrial $Dir $Walker $Driver $shown
+    }
     Send-FieldAction $Dir $Walker map
     $closed=Wait-FieldFact $Dir 'passenger map closed, camera and input retained' {param($s)
         $s[$Walker].atMs -gt $shown[$Walker].atMs -and $s[$Driver].atMs -gt $shown[$Driver].atMs -and
@@ -134,7 +139,7 @@ function Invoke-NavigationTrial([string]$Dir,[ValidateSet('Host','Guest')]$Walke
     return [ordered]@{status='PASS'; passenger=$Walker; driver=$Driver; truck=$shown[$Walker].current
         generation=$shown[$Walker].view.generation; neutralFrames=$data.wheel.native; order=$data.wheel.order
         paints=$data.inset.paints; aligned=$data.inset.aligned; errorM=$data.inset.errorM
-        crop=$data.inset.crop; fog=$data.inset.fog; closed=$true; moving='UNRUN'; zoom='UNRUN'}
+        crop=$data.inset.crop; fog=$data.inset.fog; closed=$true; moving='UNRUN'; zoom=$zoom}
 }
 
 # Separate from the initial parked map proof. The second M-open stays active

@@ -190,9 +190,13 @@ function Close-FieldGames([string]$Directory,[System.Collections.IDictionary]$Ch
     return $codes
 }
 
-function Assert-FieldExit($Codes) {
+function Assert-FieldExit($Codes,[switch]$Pair) {
+    if ($Pair -and ($Codes -isnot [System.Collections.IDictionary] -or $Codes.Count -ne 2 -or
+        'Host' -cnotin $Codes.Keys -or 'Guest' -cnotin $Codes.Keys)) {
+        throw 'Missing exit codes for the signed-in pair.'
+    }
     foreach ($role in $Codes.Keys) {
-        if ($Codes[$role] -isnot [int] -or $Codes[$role] -ne 0) {
+        if (($Codes[$role] -isnot [int] -and $Codes[$role] -isnot [long]) -or $Codes[$role] -ne 0) {
             throw "Abnormal $role game exit ($($Codes[$role])). Review the closed player log and repeat this route."
         }
     }

@@ -13,6 +13,7 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Parallel/Compatibility.ps1"
 . "$PSScriptRoot/Parallel/Candidate.ps1"
 . "$PSScriptRoot/Parallel/Together.ps1"
+. "$PSScriptRoot/../live/Local/FieldFiles.ps1"
 $root=Split-Path -Parent $PSScriptRoot
 $directory=(Resolve-Path -LiteralPath $Directory).Path
 $summary=Get-Content -LiteralPath "$directory/tested-build.json" -Raw|ConvertFrom-Json -AsHashtable
@@ -24,6 +25,7 @@ $logs+=@('Repair-Host','Repair-Guest')
 $reports=foreach ($route in $logs) {
     $last=Get-Content -LiteralPath "$directory/$route.log" -Tail 1
     $r=$last|ConvertFrom-Json -AsHashtable -Depth 80
+    Assert-FieldExit $r.exitCodes -Pair
     if ($r.loopback -ne $true -or $r.savesAndMods -cne 'unchanged' -or $r.cloudCacheChanges -ne 0 -or
         $r.screenSettingsVerified -ne $true -or $r.seconds -le 0) { throw "Incomplete local checks for $route." }
     if ($route -cmatch '^(Repair|Controls-Full)-(Host|Guest)$') {

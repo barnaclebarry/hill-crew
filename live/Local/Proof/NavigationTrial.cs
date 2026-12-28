@@ -334,6 +334,10 @@ internal static class NavigationTrial
         float dx = (center.x-rect.x)/rect.width - px, dy = (center.y-rect.y)/rect.height - py;
         var back = direct ? Unproject(grid,new Vector2(px*units,py*units),anchor) : view.UIToWorldPosition(center,false);
         var full=new Rect(0,0,1,1);
+        var terrainUv=Live.Get(map,"TerrainUV");
+        var fogUv=Live.Get(map,"FogUV");
+        float terrainCrop=CropError(terrainUv,direct ? full : view.mapRawImage.uvRect,window);
+        float fogCrop=direct ? CropError(fogUv,full,window) : FogError(fogUv,view,x,y,size);
         return new
         {
             source=direct ? "native-grid" : "native-view",units,u=px,v=py,span=manager.MapWidth,
@@ -343,9 +347,9 @@ internal static class NavigationTrial
             inFrame=size==Read(window,"Height") && px>=x && px<=x+size && py>=y && py<=y+size,
             errorUv=MathF.Sqrt(dx*dx+dy*dy), errorM=MathF.Sqrt((back.x-anchor.x)*(back.x-anchor.x)+(back.z-anchor.z)*(back.z-anchor.z)),
             aligned=axis.x*Read(heading,"X")+axis.y*Read(heading,"Y"),
-            crop=CropError(Live.Get(map,"TerrainUV"),direct ? full : view.mapRawImage.uvRect,window)+
-                (direct ? CropError(Live.Get(map,"FogUV"),full,window) :
-                    FogError(Live.Get(map,"FogUV"),view,x,y,size)),
+            crop=terrainCrop+fogCrop,terrainCrop,fogCrop,height=Read(window,"Height"),
+            terrainW=Read(terrainUv,"Width"),terrainH=Read(terrainUv,"Height"),
+            fogW=Read(fogUv,"Width"),fogH=Read(fogUv,"Height"),
             paints=Live.Get(map,"Painted"), ageMs=session.Host.Bus.Current.NowMs-(long)Live.Get(map,"PaintedAt")
         };
     }
@@ -366,6 +370,7 @@ internal static class NavigationTrial
             return new
             {
                 wheel, stage=session.Picker.Page.ToString(), open=session.MapOpen, inset=Inset(session,state),
+                zoom=MapZoomTrial.Sample(),
                 requests=Live.Get(session,"MapRequests"),reason=Live.Get(session,"MapStage"),lookup=wheel.lookup,
                 top=maps == null || maps.Length == 0 ? "" : FieldProof.Asset(maps[0].ToString()),
                 orbit=GameInput.IsMapActive(GameInput.Map.UIWithCameraZoomAndOrbit),

@@ -24,6 +24,7 @@ $fixtures = [ordered]@{
     Field    = 'live/Local/Proof/Test.ps1'
     Panes    = 'live/Local/Panes/Test.ps1'
     Route    = 'live/Local/Proof/Test-Route.ps1'
+    MapZoom        = 'live/Local/Proof/MapZoomChecks.ps1'
     OrderlyExit    = 'tools/Parallel/Test-OrderlyExit.ps1'
     CabinAudio = 'live/Local/Proof/Test-Radio.ps1'
     Repair   = 'live/Local/Proof/Test-Repair.ps1'

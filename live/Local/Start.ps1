@@ -56,6 +56,7 @@ param(
     [Parameter(ParameterSetName='Controls')][switch]$Navigation,
     [Parameter(ParameterSetName='Controls')][switch]$CaptureMap,
     [Parameter(ParameterSetName='Controls')][switch]$MapDrive,
+    [Parameter(ParameterSetName='Controls')][switch]$ZoomMap,
     [Parameter(ParameterSetName='Controls')][switch]$CabinGear,
     [Parameter(ParameterSetName='Controls')][switch]$Radio,
     [Parameter(ParameterSetName='Controls')][switch]$Ignition,
@@ -105,6 +106,9 @@ if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
 }
 if ($Standing -and $Rescue -and !$DirectUse) { throw 'Use -Standing with -DirectUse for a physical tree recovery.' }
 if ($Standing -and $Controls -and ($Portable -or $Trial -notin 'Full','Picker')) { throw 'Use -Standing with Full or Picker on terrain.' }
+if ($ZoomMap -and (!$MapDrive -or !$Navigation -or $Trial -cne 'Cabin')) {
+    throw 'Use -Controls -Trial Cabin -Navigation -MapDrive -ZoomMap for a passenger zoom check.'
+}
 if (($CaptureMap -or $MapDrive) -and !$Navigation) { throw 'Use -Navigation for inset image or motion checks.' }
 if ($MapDrive -and ($Trial -ne 'Cabin' -or $Ignition -or $Repair -or $Shove -or $CabinGear)) {throw 'Use -MapDrive with a parked Navigation Cabin run.'}
 if ($Navigation -and $Trial -notin 'Full','Cabin') { throw 'Use -Navigation with Full or Cabin for a passenger trip.' }
@@ -261,6 +265,7 @@ try {
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
         if ($CaptureMap) { [IO.File]::WriteAllText("$run/map-portrait","PassengerMap") }
         if ($MapDrive) { [IO.File]::WriteAllText("$run/map-drive",$Driver) }
+        if ($ZoomMap) { [IO.File]::WriteAllText("$run/zoom-map",$Driver) }
         if ($Portraits) { [IO.File]::WriteAllText("$run/portraits","character") }
         if ($Radio) { [IO.File]::WriteAllText("$run/radio","passenger") }
         if ($Ignition) { [IO.File]::WriteAllText("$run/ignition","walker") }
