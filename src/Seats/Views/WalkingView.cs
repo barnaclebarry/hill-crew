@@ -92,7 +92,7 @@ internal sealed class WalkingView
     }
 
     public ViewPose Place(Vec eye, float seconds, Func<Vector3, Vector3, float, float> clearance,
-        bool crouched = false, Func<Vector3, Vector3, float, float>? headroom = null)
+        bool crouched = false, Func<Vector3, Vector3, float, float>? headroom = null, float? waterline = null)
     {
         float dt = Math.Clamp(seconds, 0, .15f);
         // CameraTarget is the accepted eye at the current feet. Smooth only
@@ -106,9 +106,14 @@ internal sealed class WalkingView
         float rise = (target - stance) * (1.55f - 1.06f);
         headroom ??= clearance;
         if (rise > 0) rise = Math.Clamp(headroom(point, Vector3.UnitY, rise), 0, rise);
-        point.Y += rise;
+        // A crouched wader can rise into a swim in one frame. Limit any residual
+        // smoothing to the dry side of the measured surface, never above the
+        // clear eye. Clip the *destination* before casting to keep walls solid.
+        float floor = waterline is float surface && float.IsFinite(surface) ?
+            MathF.Min(eye.Y, surface + .12f) : float.NegativeInfinity;
+        point.Y = MathF.Max(point.Y + rise, floor);
         if (FirstPerson) return new(point + Forward * Advance(point, headroom), Yaw, Pitch);
-        point.Y -= .15f;
+        point.Y = MathF.Max(point.Y - .15f, floor);
         // Follow a moving pivot. Cast from the *actual* upper body to the desired eye,
         // so a smoothed pivot can never drift through a corner and bypass a wall.
         pivot = length == 0 || Vector3.DistanceSquared(pivot, point) > 4 ? point :
@@ -116,6 +121,7 @@ internal sealed class WalkingView
         const float rad = MathF.PI / 180;
         var facing = Quaternion.CreateFromYawPitchRoll(Yaw * rad, Pitch * rad, 0);
         var path = pivot - Vector3.Transform(Vector3.UnitZ, facing) * Distance - point;
+        path.Y = MathF.Max(path.Y, floor - point.Y);
         float wanted = path.Length();
         if (wanted < .001f) return new(point, Yaw, Pitch);
         var direction = path / wanted;

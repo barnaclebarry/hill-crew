@@ -1,0 +1,72 @@
+#Requires -Version 7.2
+<#
+.SYNOPSIS
+Run selected feature checks sequentially on the local signed-in pair.
+The default only prints the proposed trips. -Run starts disposable slot 5
+on a reviewed development PC. Existing game sessions are never force closed.
+.EXAMPLE
+./tools/Test-FieldCases.ps1 -Case Map,Shove,Roof -Driver Host,Guest -Run
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('RollHand','RollQ','Map','Zoom','TreeReuse','LitWalk','Wheel','Shove','Roof','Swim','Trail','TrailFinish')][string[]]$Case,
+    [ValidateSet('Host','Guest')][string[]]$Driver=@('Host','Guest'),
+    [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$Plugin,
+    [switch]$Run
+)
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+. "$PSScriptRoot/Parallel/Candidate.ps1"
+. "$PSScriptRoot/Parallel/FieldCases.ps1"
+function Get-PinnedRevision {
+    $head=git --no-optional-locks -C $root rev-parse HEAD
+    if ($LASTEXITCODE -or $head -cnotmatch '\A[a-f0-9]{40}\z') { throw 'Missing source revision.' }
+    $changes=git --no-optional-locks -C $root status --porcelain
+    if ($LASTEXITCODE -or $changes) { throw 'Use a clean checkout.' }
+    return $head
+}
+
+$plan=[ordered]@{}
+foreach ($name in $Case) {
+    foreach ($seat in $Driver) {
+        $key="$name-$seat"
+        if ($plan.Contains($key)) { throw 'Repeated field case.' }
+        $plan[$key]=Get-CrewFieldParameters $name $seat
+    }
+}
+if (!$Run) { return ($plan | ConvertTo-Json -Compress) }
+if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
+    throw 'Requires an interactive Windows development PC.'
+}
+$revision=Get-PinnedRevision
+$id=[guid]::NewGuid().ToString('N')
+$dir=Join-Path $root "artifacts/field-cases/$id"
+[void][IO.Directory]::CreateDirectory($dir)
+$results=@()
+$game=$null
+foreach ($key in $plan.Keys) {
+    if ((Get-PinnedRevision) -cne $revision) { throw 'Source changed between trips.' }
+    $params=$plan[$key]
+    $log=Join-Path $dir "$key.log"
+    Write-Host "Starting $key in field-cases/$id"
+    try {
+        & "$root/live/Local/Start.ps1" @params *> $log
+        $lines=@(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
+        if ($lines.Count -ne 1 -or (Get-PinnedRevision) -cne $revision) { throw 'Missing a single clean, closed result.' }
+        $report=$lines[0] | ConvertFrom-Json
+        if (!$Plugin) { $Plugin=$report.plugin }
+        if (!$game) { $game=$report.gameBuild }
+        if ($game -cne $report.gameBuild) { throw 'Game version changed between trips.' }
+        $proof=Get-CrewFieldProof $key.Split('-')[0] $params.Driver $report $revision $Plugin
+        $results+=$proof
+        $proof|ConvertTo-Json -Compress|Set-Content -LiteralPath "$dir/$key.json"
+        Write-Host "PASS $key ($($proof.seconds) s)"
+    } catch {
+        $_ | Out-String | Add-Content -LiteralPath $log
+        throw "$key failed. See artifacts/field-cases/$id/$key.log"
+    }
+}
+$summary=[ordered]@{status='PASS';revision=$revision;plugin=$Plugin;game=$game;scope='local-pair';cases=$results}
+$json=$summary | ConvertTo-Json -Compress -Depth 5
+[IO.File]::WriteAllText("$dir/summary.json",$json)
+$json

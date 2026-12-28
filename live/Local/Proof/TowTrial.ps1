@@ -20,6 +20,19 @@ function Read-TowTrace([string]$Dir,[string]$Role,$Start,$End) {
     }
 }
 
+# A side recovery measured 46.7 mm between the rigidbody and the
+# interpolated truck. Compare each endpoint in three consistent frames.
+# Never widen the physical tolerance to compensate for interpolation.
+function Test-TowMount($Slot,$Local,$Physics,$Display,$Car,$Instance) {
+    ($Slot.id -is [int] -or $Slot.id -is [long]) -and $Slot.id -ne 0 -and
+        $Slot.id -eq $Instance -and $Slot.markerId -eq $Car.id -and
+        $Slot.markerOwner -eq $Car.owner -and $Slot.sameBody -is [bool] -and $Slot.sameBody -and
+        $Slot.collider -is [bool] -and $Slot.collider -and
+        (Get-RescueDistance $Slot.mount $Local) -le .04 -and
+        (Get-RescueDistance $Slot.bodyPoint $Physics) -le .04 -and
+        (Get-RescueDistance $Slot.position $Display) -le .04
+}
+
 function Measure-TowTrial($Rows,$Plan) {
     $connected=$false
     $released=0
@@ -48,18 +61,20 @@ function Measure-TowTrial($Rows,$Plan) {
             continue
         }
         if (!$connected) { $sourceLocal=$c.socketLocal; $targetLocal=$c.end }
-        $connected=$true
         $left=@($t.slots|Where-Object index -eq $Plan.sourceSocket)
         $right=@($b.stock.tow.slots|Where-Object index -eq $Plan.destinationSocket)
+        if (!$connected) {
+            $nearInstance=$left[0].id
+            $farInstance=$right[0].id
+            $connected=$true
+        }
         if ($released -or $c.state -cne 'AttachedToOtherPlayer' -or $c.fixedPoint -ne $false -or
             $c.mount.id -ne $Plan.destination -or $t.player -ne $Plan.remote -or $t.farId -ne $Plan.destination -or $t.farPlayer -ne $t.player -or
             $left.Count -ne 1 -or $right.Count -ne 1 -or $c.length -le 0 -or ![double]::IsFinite($c.length) -or
             (Get-RescueDistance $sourceLocal $c.socketLocal) -ne 0 -or
             (Get-RescueDistance $targetLocal $c.end) -ne 0 -or
-            (Get-RescueDistance $left[0].local $c.socketLocal) -gt .04 -or
-            (Get-RescueDistance $right[0].local $c.end) -gt .04 -or
-            (Get-RescueDistance $left[0].position $t.origin) -gt .04 -or
-            (Get-RescueDistance $right[0].position $t.end) -gt .04) { throw "Native tow endpoints differ at tick $($v.tick)." }
+            !(Test-TowMount $left[0] $c.socketLocal $t.origin $t.nearView $a $nearInstance) -or
+            !(Test-TowMount $right[0] $c.end $t.end $t.farView $b $farInstance)) { throw "Native tow endpoints differ at tick $($v.tick)." }
         if ($a.throttle -ne 0 -or $b.throttle -ne 0) {throw 'Unexpected driving input.'}
         $peak=[math]::Max([double]$c.tension,$peak)
         if ($c.motion -ceq 'Pulling') {
@@ -98,16 +113,22 @@ function Measure-TowTrial($Rows,$Plan) {
 function Set-TowGeometry($Plan,$Start) {
     $a=$Start[$Plan.walker].cars | Where-Object id -eq $Plan.source
     $b=$Start[$Plan.walker].cars | Where-Object id -eq $Plan.destination
+    # On a side roll the two side sockets can be almost equidistant.
+    # Guide the test operator to the high one using the measured world
+    # positions. The ordinary picker must still offer and paint it.
+    $sideRoll=$Plan.Contains('roll') -and $Plan.roll -and [math]::Abs($b.stock.tow.up) -lt .4
     $pairs=foreach ($s in $a.stock.tow.slots) {
         foreach ($t in $b.stock.tow.slots) {
             if (!$s.sameBody -or !$t.sameBody -or $s.markerId -ne $a.id -or $t.markerId -ne $b.id -or
                 $s.markerOwner -ne $a.owner -or $t.markerOwner -ne $b.owner) { continue }
+            if ($sideRoll -and (!$s.collider -or !$t.collider -or $t.position.y -lt $b.y+.45)) { continue }
             @{from=$s;to=$t;distance=Get-RescueDistance $s.position $t.position}
         }
     }
     $pairs=@($pairs | Sort-Object { $_.distance })
     $best=$pairs[0]
-    if ($pairs.Count -lt 2 -or $best.distance -lt 3 -or $best.distance -gt 5 -or
+    $limit=if ($Plan.Contains('roll') -and $Plan.roll) {8.5} else {5}
+    if ($pairs.Count -lt 2 -or $best.distance -lt 3 -or $best.distance -gt $limit -or
         $pairs[1].distance-$best.distance -lt .2) { throw 'No unique side-by-side tow route.' }
     $Plan.sourceSocket=$Plan.socket=$best.from.index
     $Plan.destinationSocket=$best.to.index
@@ -285,7 +306,7 @@ function Assert-TowActions($Events,$Plan,[string]$Role,[bool]$Hand) {
     return $d.Sequence
 }
 
-function Invoke-TowTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,[switch]$Baseline,[switch]$Hand) {
+function Invoke-TowTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,[switch]$Baseline,[switch]$Hand,[switch]$RollTarget) {
     if ($Baseline -and $Hand) {throw 'Pick a single Tow route.'}
     $mode=if ($Baseline) { 'Baseline' } elseif ($Hand) { 'Hand' } else { 'Walker' }
     if ([IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls' -or
@@ -295,9 +316,14 @@ function Invoke-TowTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driv
         (Test-FieldParked $s) -and (Test-FieldSpawn $s) -and
             @($s.Host.cars|Where-Object {$_.stock.tow.slots.Count -gt 0 -and !$_.stock.cable.attached}).Count -eq 2
     }
+    if ($RollTarget) {
+        if ($Baseline -or $Driver -cne 'Guest') { throw 'Stage only a supervised Host roll.' }
+        $start=Invoke-RollSetup $Dir $start
+    }
     $a=$start[$Driver].cars | Where-Object local
     $b=$start[$other].cars | Where-Object local
-    $plan=@{source=$a.id;destination=$b.id;owner=$a.owner;remote=$b.owner;aGen=$a.cable.generation;bGen=$b.cable.generation}
+    $plan=@{source=$a.id;destination=$b.id;owner=$a.owner;remote=$b.owner;aGen=$a.cable.generation;bGen=$b.cable.generation;roll=[bool]$RollTarget}
+    $rollEvidence=if ($RollTarget) { [ordered]@{setup='One lab impulse';truck=$b.id} } else {'UNRUN'}
     if ($Baseline) {
         $request="$Dir/$Driver.tow"
         [IO.File]::WriteAllText("$request.tmp",'stock')
@@ -331,6 +357,7 @@ function Invoke-TowTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driv
     foreach ($role in 'Host','Guest') {
         $rows=@(Read-TowTrace $Dir $role $start[$role] $stop[$role])
         $samples[$role]=Measure-TowTrial $rows $plan
+        if ($RollTarget) { $rollEvidence[$role]=Get-FirstRollClip $rows $plan }
         if (!$Baseline) {
             $events=@(Read-PickerActions $Dir $plan $role $start $stop)
             $check=Assert-TowActions $events $plan $role ([bool]$Hand)
@@ -344,7 +371,7 @@ function Invoke-TowTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driv
     return [ordered]@{status='PASS';route=$mode;driver=$Driver;operator=if($Baseline){$Driver}else{$other}
         source=$a.id;sourceSocket=$plan.sourceSocket;destination=$b.id;destinationSocket=$plan.destinationSocket
         release=$true;pullM=$samples.Host.pullM;payM=$samples.Host.payM;peak=$samples.Host.peak;towardM=$samples.Host.towardM
-        peers=$samples;online='UNRUN'}
+        peers=$samples;online='UNRUN';roll=$rollEvidence}
 }
 
 # Optional -Traverse -MotorRange. Q attaches only the walker's own parked

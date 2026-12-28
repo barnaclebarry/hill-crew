@@ -58,6 +58,16 @@ public sealed class ContextInput
         before = held = 0;
     }
 
+    // Suppress one ground-only action until released without interrupting
+    // an existing grip, lever, camera gesture or shoreline jump.
+    internal void Consume(LocalButton key)
+    {
+        uint bit=Bit(key);
+        inhibited |= held & bit;
+        before &= ~bit;
+        held &= ~bit;
+    }
+
     public void Sample(bool allow, Func<string,bool> pressed)
     {
         if (!allow) { Reset(); return; }

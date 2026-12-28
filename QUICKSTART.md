@@ -1,12 +1,12 @@
-# Hill Crew 0.6.0 alpha
+# Hill Crew 0.7.0 alpha
 
-**Both PCs need the same build.** This guide covers wire protocol **9** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
+**Both PCs need the same build.** This guide covers wire protocol **10** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
 
 ## Install or update on Windows x64
 
-1. Close the game. On each PC, [download a fresh Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd). No GitHub login is required. Windows may ask about the unsigned file. You can [review the installer](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer).
+1. Close the game. On each PC, [download a fresh Install-HillCrew.cmd](https://github.com/barnaclebarry/hill-crew/releases/latest/download/Install-HillCrew.cmd). No GitHub login is required. Windows may ask about the unsigned file. You can [review the installer](https://github.com/barnaclebarry/hill-crew/tree/master/installer).
 2. **For the usual Steam copy**, double-click the file. If asked to locate the game, select `over the hill.exe`. **For a separate test copy**, use the PowerShell commands below. Keep the same target folder on updates.
-3. Compare the version, ten-character build ID and protocol printed on both PCs. Download a fresh installer if you saved a copy before 0.5.1. The new one checks the original GitHub project ID and supports the planned move to `hill-crew`.
+3. Compare the version, ten-character build ID and protocol printed on both PCs. Download a fresh installer if you saved a copy before 0.5.1. The installer verifies the original GitHub project ID after the move to `hill-crew`.
 4. Launch the updated copy yourself, through Steam for the usual install. Allow MelonLoader to finish its first launch. Start a private session and invite your friend as usual. In each truck press **F9**. Check for **Host** on one panel, **Guest** on the other and advancing input sample counts. **Solo** is for playing alone.
 
 To update a separate copy, open PowerShell in the installer folder. Change the example path and run both commands in the same window.
@@ -16,9 +16,9 @@ $env:HILLCREW_GAME_DIR = 'D:\Games\over the hill test'
 & .\Install-HillCrew.cmd
 ```
 
-The script checks the release digest and package checksums. It adds missing [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) and [JoofOTHFramework 1.2.0, Hill Crew Windows build 2](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/joof-1.2.0-hc2). It backs up the mod and recognized build 1 framework files before replacing them. It keeps other compatible installations, settings and mods. Wheel Tuning is optional. If the script reports a partial loader or file conflict, repair that installation or use a clean test copy.
+The script checks the release digest and package checksums. It adds missing [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) and [JoofOTHFramework 1.2.0, Hill Crew Windows build 2](https://github.com/barnaclebarry/hill-crew/releases/tag/joof-1.2.0-hc2). It backs up the mod and recognized build 1 framework files before replacing them. It keeps other compatible installations, settings and mods. Wheel Tuning is optional. If the script reports a partial loader or file conflict, repair that installation or use a clean test copy.
 
-The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) exercises real game physics on one PC. Separate-PC Steam play, controller support, distant terrain and alignment on other vehicles still need playtesting. See the [verification record](https://github.com/barnaclebarry/rv-over-the-hill-yet/blob/master/sprint/VERIFICATION.md).
+The [two-window developer setup](https://github.com/barnaclebarry/hill-crew/tree/master/live/Local) exercises real game physics on one PC. Separate-PC Steam play, controller support, distant terrain and alignment on other vehicles still need playtesting. See the [verification record](https://github.com/barnaclebarry/hill-crew/blob/master/sprint/VERIFICATION.md).
 
 ## Get out, explore and ride
 
@@ -42,9 +42,17 @@ The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hi
 
 Hold **Q** and point at the named segment. Release **Q** over it to act, or move back to the center before releasing to cancel. An unavailable action shows why it is disabled. Check the vehicle number before changing ignition. The wheel reads the engine state from the host, since the guest's stock dashboard and RPM can lag or disagree. Wait for a fresh status before trying again.
 
+### Water and moving trucks
+
+Walk into deeper water to swim. Aim toward a gentle bank and use **WASD** to cross. Let go to tread. Your feet take over when there is solid ground close enough below the surface.
+
+Climb a low surface with **W + Space**, then walk or crouch on a solid roof or deck as your friend drives. The vehicle carries you along until you leave the surface. A seat inside stays available to another player.
+
 ### Riding shotgun
 
 Use **Q** and choose music to change the selection for everyone in that vehicle. Each player hears their own installed game audio at their own volume. Press **M** for the map and scroll to zoom. You can leave the inset open while the driver steers and looks around.
+
+Board before a challenge starts. Stay in the same passenger seat with the same driver through a checkpoint and the finish. Press **F9** between trails to see your passenger finishes for this session. You can follow the route if you join partway through. That ride won’t add a finish. The count resets with the session. Check the game’s own results for saved rewards.
 
 ## Winch by hand
 

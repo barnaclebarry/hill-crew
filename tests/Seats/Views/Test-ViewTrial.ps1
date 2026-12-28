@@ -111,6 +111,31 @@ Write-CursorCase Guest $open
 Write-CursorCase Host $open
 $wheel=Test-CursorTrace -Dir $dir -RequireWheel
 if ($wheel.Guest.radialFrames -ne 2 -or $wheel.Host.afterWheel -ne 2) { throw 'Missing wheel transition.' }
+# A movement while selecting, or on the first frame of release, is not
+# evidence of normal mouse input after the wheel.
+foreach ($role in 'Guest','Host') {
+    Write-CursorCase $role {
+        param($r)
+        & $open $r
+        $r[6].moved=$true
+    }
+}
+$turn=Test-CursorTrace -Dir $dir -RequireWheel -RequireLook
+if ($turn.Guest.afterMotion -ne 1 -or $turn.Host.afterMotion -ne 1) { throw 'Missing motion after Q.' }
+foreach ($motionIndex in 2,3,4,5) {
+    Write-CursorCase Host {
+        param($r)
+        & $open $r
+        foreach ($item in $r) { $item.moved=$false }
+        $r[$motionIndex].moved=$true
+    }
+    $blocked=$false
+    try { $null=Test-CursorTrace -Dir $dir -RequireWheel -RequireLook }
+    catch { if ($_.Exception.Message -notlike 'Missing unscripted Host mouse movement*') {throw}; $blocked=$true }
+    if (!$blocked) { throw "Accepted only a pre-release delta on $motionIndex." }
+}
+Write-CursorCase Guest $open
+Write-Output 'PASS post-wheel mouse movement on both clients.'
 Write-CursorCase Host {
     param($r)
     & $open $r

@@ -25,6 +25,22 @@ function Assert-Rejected([hashtable]$Bad, [string]$Name) {
     Assert-Note $rejected $Name
 }
 
+$meta=@{targetSteamBuild=$published.steamBuild;recorded=@{samePlugin=$false}}
+$meta.testedGameBuilds=@(Get-CrewCompatibility -PluginSHA256 $plugin -Evidence @($published))
+Assert-Note (Test-CrewPackagePair $meta) 'reviewed signed-in pair independent of old replay digest'
+$meta.recorded.samePlugin=$true
+foreach ($scope in 'solo','unity-lab','two-pc') {
+    $other=$published.Clone()
+    $other.scope=$scope
+    $meta.testedGameBuilds=@(Get-CrewCompatibility -PluginSHA256 $plugin -Evidence @($other))
+    Assert-Note (!(Test-CrewPackagePair $meta)) "a $scope check and matching replay do not establish a local pair"
+}
+$meta.testedGameBuilds=@(Get-CrewCompatibility -PluginSHA256 ('d'*64) -Evidence @($published))
+Assert-Note (!(Test-CrewPackagePair $meta)) 'reviewed pair excludes a changed DLL'
+$meta.testedGameBuilds=@(Get-CrewCompatibility -PluginSHA256 $plugin -Evidence @($published))
+$meta.targetSteamBuild='27598190'
+Assert-Note (!(Test-CrewPackagePair $meta)) 'reviewed pair excludes a changed Steam build'
+
 $heading = '**Tested with Over the Hill `26.12.22_4754739`** · Steam build `27598189` · Windows x64'
 $limit = 'Separate-PC Steam multiplayer remains unverified.'
 $local = "Two local game clients passed. $limit"

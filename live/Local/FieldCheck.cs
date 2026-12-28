@@ -113,6 +113,7 @@ internal sealed class FieldCheck : IDisposable
                     {
                         "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" or "pay" => 850,
                         "jump" => 1350, "sprint" => 465, "stride" => 395,
+                        "vault" => 360,
                         "push" => 700,
                         "focus-wheel" => 480,
                         _ when action.StartsWith("walk-") => 700,
@@ -217,7 +218,7 @@ internal sealed class FieldCheck : IDisposable
                 "light" when controls => "lKey",
                 "push" when controls => "hKey",
                 "sprint" or "stride" when controls => "wKey",
-                "jump" when controls => "spaceKey",
+                "jump" or "vault" when controls => "spaceKey",
                 "next" when controls => "tabKey",
                 "drop" when controls => "xKey",
                 "pay" when controls => "tKey",
@@ -263,6 +264,7 @@ internal sealed class FieldCheck : IDisposable
             {
                 "tools" or "winch-menu" => "qKey",
                 "sprint" => "leftShiftKey",
+                "vault" => "wKey",
                 // Verify is the foreground switch check. Exercise plain E there with
                 // the real focus guard. Cabin and rescue still cover legacy Ctrl+E.
                 "exit" when !exercise => null,

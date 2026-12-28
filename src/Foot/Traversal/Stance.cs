@@ -16,6 +16,7 @@ internal sealed partial class FootMotor
         if (climbing.HasValue || !Grounded && Traversal.Phase!=TraversalPhase.Waiting) return false;
         if (rising>0) { rising=0; return true; }
         bool lower=!Pose.Crouched;
+        if (lower && Pose.Water==WaterMotion.Wading && Pose.SurfaceY-Pose.Position.Y>=StandDepth) return false;
         if (!world.CanStand(Pose.Position,ExitSolver.Radius,ExitSolver.BodyHeight(lower))) return false;
         buffered=0;
         if (lower) SetCrouched(port,true);

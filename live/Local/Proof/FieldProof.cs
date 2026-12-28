@@ -158,6 +158,11 @@ internal sealed class FieldProof : IDisposable
         public object shove { get; set; }
         public object pairedShove { get; set; }
         public object cabin { get; set; }
+        public object trail { get; set; }
+        public object roof { get; set; }
+        public object swim { get; set; }
+        public object swimmer { get; set; }
+        public object partnerSwimmer { get; set; }
         public object navigation { get; set; }
         public object radio { get; set; }
         public object wheelScreens { get; set; }
@@ -231,7 +236,7 @@ internal sealed class FieldProof : IDisposable
         InField = s.inField;
         Both = s.both;
         if (controls)
-            Motion = JsonSerializer.Serialize(new {s.run,s.pid,s.me,s.atMs,s.tick,s.state,s.mode,s.crew,s.both,s.paused,s.motion,s.people,s.character});
+            Motion = JsonSerializer.Serialize(new {s.run,s.pid,s.me,s.atMs,s.tick,s.state,s.mode,s.crew,s.both,s.paused,s.motion,s.people,s.character,s.roof,s.swim});
         if (trace != null && s.crew)
         {
             trace.Record("field", s);
@@ -440,6 +445,7 @@ internal sealed class FieldProof : IDisposable
                 foreach (var line in active.Lines())
                     if (line == hint) { s.expiredWinchNotice = true; break; }
         }
+        if (s.crew) s.trail = ChallengeTrial.Sample(active);
         if (controls && s.crew)
         {
             var player = players.Find(p => p?.Object != null && p.Object.IsValid && p.Object.HasInputAuthority &&
@@ -452,6 +458,10 @@ internal sealed class FieldProof : IDisposable
             s.shove = pushTrial.Sample(active);
             if (PushDirectory!=null) s.pairedShove=PairedShoveTrial.Sample(active);
             s.cabin = active.CabinReadback();
+            s.roof = RoofTrial.Sample(active,player);
+            s.swim = SwimTrial.Sample(active,player);
+            s.swimmer = SwimFrames.Sample(active,state.Player);
+            s.partnerSwimmer = SwimFrames.Sample(active,other.owner);
             s.picker = PickerTrial.Sample(player, active);
             s.navigation = NavigationTrial.Sample(player,active);
             s.radio = RadioTrial.Current?.Sample(active);
@@ -529,6 +539,7 @@ internal sealed class FieldProof : IDisposable
         if (observed == null)
         {
             observed = crew.Bus;
+            if (controls) RoofTrial.Watch(observed,records);
             if (controls) pushTrial.Watch(observed,records);
             if (controls && PushDirectory!=null) PairedShoveTrial.Watch(observed,records,PushDirectory);
             rigging.Bind(active, observed, (id, ok, detail) =>

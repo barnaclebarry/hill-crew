@@ -49,7 +49,7 @@ Every candidate runs offline regression. Use the [live test guide](live/README.m
 
 ## Release policy
 
-- Every branch push runs the Windows build and publishes its successful output to [Releases](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases). Topic branches produce prereleases. A pull request checks the proposed merge separately with a read-only token. Synthetic merge commits are never released.
+- Every branch push runs the Windows build and publishes its successful output to [Releases](https://github.com/barnaclebarry/hill-crew/releases). Topic branches produce prereleases. A pull request checks the proposed merge separately with a read-only token. Synthetic merge commits are never released.
 - The protected `master` requires an up-to-date **PR regression** result from GitHub Actions and resolved conversations. Solo maintainers can merge passing pull requests. Use squash merge for a linear history. Direct pushes, force pushes and deletion are blocked for administrators too.
 - The publisher runs on a separate Linux runner with a temporary repository write token. It downloads the verified artifact, checks the commit and all file digests, then compares all six uploaded assets with GitHub's recorded SHA-256 digests before publishing the immutable release. It never runs the downloaded content. Only the current master revision can replace Latest.
 - Tags use `dev-VERSION-RUN.ATTEMPT` for development and `vVERSION-build.RUN.ATTEMPT` for integration. Rerun the entire workflow for a new attempt. To recover a bad deployment, submit a revert through a new PR. Use the older ZIP manually while the fix runs.

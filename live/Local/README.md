@@ -39,6 +39,7 @@ Only the authorized coordinator runs these checks, one at a time, with the norma
 |---|---|
 | `./live/Local/Start.ps1 -Check` | Verify two distinct game processes, one loopback host, the correct map, nearby trucks, both drivers, the Hill Crew handshake, outgoing input and HUD. Close and verify cleanup. |
 | `./live/Local/Start.ps1 -FocusCheck` | Select Guest, wait for the E exit and Ctrl+Home return, then select Host when prompted. In-process Unity key presses use the normal focus checks. The other window must pause its controls and stay seated. |
+| `./live/Local/Start.ps1 -FocusCheck -MouseLook` | Follow the same sequence. When prompted after Q, move the mouse horizontally in the active game. Each walking player must turn at least 2° and register mouse movement after the wheel has closed. The check times out after 60 seconds per turn. |
 | `./live/Local/Start.ps1 -Exercise` | Run the cabin route unattended. Check walking, direct boarding, passenger input isolation, driver and passenger motion, hook pickup and cancellation, return and independent Guest driving. Verify both copies agree. |
 | `./live/Local/Start.ps1 -Controls -Driver Host -Trial Full` | Guest walks, sprints and jumps, uses aimed E prompts, boards Host's truck, tests both parked hood views and uses Q to connect Host's winch to a tree. |
 | `./live/Local/Start.ps1 -Controls -Driver Host -Trial Picker -Own -Portable` | Guest places an equipped portable anchor and uses the winch on Guest's own parked truck. Repeat both Controls commands with `-Driver Guest` to put Host on foot. |
@@ -50,6 +51,8 @@ Only the authorized coordinator runs these checks, one at a time, with the norma
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Clip -DirectUse` | Use plain E to exit, aim at a truck's physical hook, pick it up and clip a tree by hand. Use `-Until Drive` for the loaded R/T/X recovery and passenger ride. Reverse the driver to check the other walker. |
 | `./live/Local/Start.ps1 -Rescue -Driver Guest -Until Anchor` | Cancel and place a portable anchor via stock Tools. Verify exactly one charge, both registries and the exhausted item. Clip the rear hook to that body and repeat the pull. `-Until Portable` ends after the inventory check. |
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Pull -FocusedWalker` | When prompted, click Guest and leave it focused. The background driver must relay the physical stroke while its local controls stay paused. |
+| `./tools/Test-FieldCases.ps1 -Case RollHand,RollQ -Driver Guest` | Test a tipped truck with E and Q in separate disposable sessions. The lab rolls the target once with a physics impulse, then leaves both vehicles to the game. Require an exit, the same exposed socket on both screens while still tipped, a loaded pull, payout and release of that cable. |
+| `./tools/Test-FieldCases.ps1 -Case TrailFinish -Driver Host` | Follow a passenger from before the first gate through the native finish. Require an uninterrupted seat, independently observed checkpoints, one session credit and a visible message that expires with the total intact. Game rewards stay unverified. |
 | `./live/Local/Start.ps1` | Manual play from a clean checkout. Check the final JSON for `CLOSED`. It earns no scripted route result. |
 
 For the **0.5.0 candidate** use the combined command from a clean, reviewed checkout.

@@ -64,6 +64,16 @@ internal static partial class Program
         Application.isFocused = true;
         Tick();
         Check(!hooks.ConfirmPlacement(), "inhibit the held key on focus return");
+        Keyboard.current.added = false;
+        try
+        {
+            Check(!Press(e) && InputAction.Live == 0 && anchor.Submitted == 1,
+                "keyboard removal during a stock preview disarms the placement listener");
+        }
+        finally { Keyboard.current.added = true; }
+        Tick();
+        Check(InputAction.Live == 1 && !hooks.ConfirmPlacement() && anchor.Submitted == 1,
+            "a held placement key on device return must first be released");
         anchor.HasCursorHit = false;
         Check(!Press(e), "no ground hit");
         anchor.HasCursorHit = true;

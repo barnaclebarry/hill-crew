@@ -1,0 +1,100 @@
+using System;
+
+namespace HillCrew.Local;
+
+// Full route only. Positions guide driving. A leg is released by the
+// driver's matching game event and proximity to its own measured gate.
+internal sealed class TrailLegs
+{
+    internal enum Command { Drive, Hold, Advance, Stop }
+    internal readonly int Count;
+    internal int Leg { get; private set; }
+    internal int Confirmed { get; private set; }
+    internal int Index { get; private set; }
+    internal bool Finished { get; private set; }
+    internal string Issue { get; private set; }="";
+    private readonly float contact;
+    private uint attempt;
+    private int elapsed;
+    private bool authorized;
+    private long atGate=-1,departed;
+
+    internal TrailLegs(int count,float radius,long now)
+    {
+        if(count is <3 or >48 || radius is not (>=1 and <=8)) throw new ArgumentOutOfRangeException();
+        Count=count;
+        // Trigger radius plus at most 3 m to the vehicle's nose. Body
+        // travel to the gate centre is checked separately on the approach.
+        contact=radius+3;
+        departed=now;
+    }
+
+    internal void Observe(string step,uint number,int count,int index,int ms,float here,float previous)
+    {
+        if(Issue.Length!=0 || Finished) return;
+        if(number==0 || count!=Count || index<Index || index>Count || ms<elapsed ||
+            !float.IsFinite(here) || here<0 || !float.IsFinite(previous) || previous<0)
+        { Issue="TrailIdentity";return; }
+        elapsed=ms;
+        if(step=="Start")
+        {
+            if(attempt!=0 || Leg!=0 || ms!=0 || index>2 || here>contact)
+            { Issue="UnexpectedStart";return; }
+            attempt=number;
+            authorized=true;
+        }
+        else if(attempt==0 || number!=attempt) { Issue="ChangedAttempt";return; }
+        else if(step=="Waypoint")
+        {
+            if(index<=Index || index>Leg+2) { Issue="SkippedWaypoint";return; }
+            if(Leg==0 && here<=contact || Leg==1 && previous<=contact && index<=2)
+            {
+                // The first activation may trail the start by one heartbeat.
+                // It does not authorize the following leg.
+            }
+            else if(here>contact || index<Leg+1 || authorized)
+            { Issue="DistantWaypoint";return; }
+            else if(Leg<Count-1)
+            {
+                authorized=true;
+                Confirmed++;
+            }
+        }
+        else if(step=="Finish")
+        {
+            if(Leg!=Count-1 || Confirmed!=Count-2 || here>contact || ms<=0 ||
+                index!=Index || index<Count-1)
+            { Issue="UnexpectedFinish";return; }
+            Finished=true;
+        }
+        else { Issue=step=="Abandon" ? "Abandoned" : "TrailChanged";return; }
+        Index=index;
+    }
+
+    internal Command Next(long now,float gap,float speed)
+    {
+        if(Issue.Length!=0) return Command.Stop;
+        if(!float.IsFinite(gap) || gap<0 || speed is not (>=0 and <=14) || now<departed)
+            Issue="InvalidMotion";
+        else if(now-departed>(Leg==0 ? 200000 : 90000)) Issue="LegTimeout";
+        else if(Finished) return Command.Stop;
+        else if(atGate<0 && gap>=(Leg==0 ? 2.25f : 1.75f)) return Command.Drive;
+        else
+        {
+            if(atGate<0) atGate=now;
+            if(gap>contact) Issue="MissedGate";
+            else if(now-atGate>4500) Issue=Leg==0 ? "MissingStart" : Leg==Count-1 ? "MissingFinish" : "MissingCheckpoint";
+            else if(!authorized || speed>=1.1f) return Command.Hold;
+            else if(Leg==Count-1) Issue="MissingFinish";
+            else
+            {
+                Leg++;
+                authorized=false;
+                departed=now;
+                atGate=-1;
+                return Command.Advance;
+            }
+        }
+        return Command.Stop;
+    }
+}

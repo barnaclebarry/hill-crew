@@ -79,6 +79,11 @@ public sealed partial class GameSession
             else if(engine==null || engine=="starting")
                 unavailable[WheelItem.Ignition]=engine??"Engine status unavailable";
             if(host.Bus.GetService(typeof(IPortablePort))==null) unavailable[WheelItem.Tools]="No local inventory";
+            if(Swimming)
+            {
+                unavailable[WheelItem.Tools]="Reach ground before using tools";
+                unavailable[WheelItem.Ignition]="Reach ground before using a panel";
+            }
         }
         installed?.Show(WheelAvailable);
     }

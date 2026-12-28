@@ -1,0 +1,150 @@
+#Requires -Version 7.2
+# Fast regression of the selector and closed-run gate. The map, roof and
+# shove, wheel and swim figures are reduced from signed-in observations on Steam 27598189.
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/Candidate.ps1"
+. "$PSScriptRoot/FieldCases.ps1"
+$revision='a'*40
+$hash='b'*64
+$checks=0
+function Reject-FieldCase([scriptblock]$Action) {
+    $rejected=$false
+    try { $null=& $Action } catch { $rejected=$true }
+    if (!$rejected) { throw "Unexpected signed field proof for $Action" }
+    $script:checks++
+}
+$plan=& "$PSScriptRoot/../Test-FieldCases.ps1" -Case Map,Zoom,LitWalk,Wheel,Shove,Roof,Swim,Trail,TrailFinish | ConvertFrom-Json -AsHashtable
+if ($plan.Count -ne 18 -or !$plan.'TrailFinish-Host'.TrailFinish -or $plan.'Trail-Guest'.Contains('TrailFinish') -or !$plan.'LitWalk-Host'.LitWalk -or !$plan.'LitWalk-Guest'.Traverse -or
+    $plan.'LitWalk-Guest'.Contains('Controls') -or !$plan.'Wheel-Guest'.WheelScreens -or !$plan.'Zoom-Host'.ZoomMap -or !$plan.'Map-Guest'.MapDrive -or !$plan.'Shove-Host'.PairShove -or
+    !$plan.'Trail-Guest'.TrailDrive -or $plan.'Roof-Host'.Terrain -cne 'Roof' -or
+    $plan.'Swim-Guest'.Terrain -cne 'Swim') { throw 'Dry run returned the wrong flags.' }
+Reject-FieldCase { & "$PSScriptRoot/../Test-FieldCases.ps1" -Case Roof,Roof }
+Reject-FieldCase { Get-CrewFieldParameters 'Survey' Host }
+Reject-FieldCase { Get-CrewFieldParameters 'Map' Third }
+foreach ($driver in 'Host','Guest') {
+    $other=if ($driver -ceq 'Host') {'Guest'}else{'Host'}
+    $base=@{status='PASS';revision=$revision;plugin=$hash;area='R1A1_Valley';dynamicBodies=2;steamBuild='27598189'
+        gameBuild='26.12.22_4754739';seconds=115;savesAndMods='unchanged';cloudCacheChanges=0
+        screenSettingsRestored=0;screenSettingsVerified=$true;loopback=$true;crew=$true;input=$true
+        exitCodes=@{Host=0;Guest=0}}
+    foreach ($case in 'Map','Zoom','LitWalk','Wheel','Shove','Roof','Swim','Trail','TrailFinish') {
+        $s=$base.Clone()
+        $c=@{status='PASS';trial='Cabin';truck=1210;driver=$driver;walker=$other}
+        $extra=switch ($case) {
+            { $_ -cin 'Map','Zoom' } {
+                $s.controls=$c
+                $c.mapDrive=@{status='PASS';driver=$driver;passenger=$other;truck=1210
+                    $driver=@{presses=1;released=$true};$other=@{mapM=5.572;movingRepaints=33}}
+                { $b.controls.mapDrive.$other.movingRepaints=0 }
+                { $b.controls.mapDrive.$driver.released='true' }
+                { $b.controls.mapDrive.truck++ }
+                if ($case -ceq 'Zoom') {
+                    $c.navigation=@{zoom=@{status='PASS';driver=$driver;passenger=$other;truck=1210;parked=$true
+                        $driver=@{scrolls=0};$other=@{scrolls=4;resets=4;levels=@(4,8,4,2,4)}}}
+                    { $b.controls.navigation.zoom.$driver.scrolls=1 }
+                    { $b.controls.navigation.zoom.$other.resets=3 }
+                    { $b.controls.navigation.zoom.$other.levels[3]=4 }
+                }
+            }
+            LitWalk {
+                $s.traverse=@{status='PASS';driver=$driver;walker=$other;targetM=65;reachedM=65.4;furthestM=65.4
+                    homewardM=63.2;driveAwayM=7.2;maxPeerGapM=1.7;checks=298;peerVisible=$true;milestones=@(50,59,61)
+                    farPeer='Visible';farGapM=.07;farFloorGapM=0;returnReason='Ctrl+Home after arrival';stationary='PASS'
+                    motorBoundary='UNRUN';scramble='UNRUN';mantle='UNRUN'
+                    stepLatency=@{matched=122;sent=122;seen=122;spanMs=30862;medianMs=56;p95Ms=78;worstWindowMs=74;peakMs=114}
+                    litWalk=@{status='PASS';driver=$driver;walker=$other;pairedSwitches=2;paired=264;far=33
+                        outward=90;back=95;aligned=250;maxHipDistanceM=.71}}
+                { $b.traverse.stepLatency.p95Ms=478 }
+                { $b.traverse.litWalk.back=0 }
+                { $b.traverse.litWalk.aligned=180 }
+                { $b.traverse.litWalk.maxHipDistanceM=5 }
+                { $b.traverse.litWalk.pairedSwitches=1 }
+            }
+            Wheel {
+                $s.controls=$c
+                $c.wheelScreens=@{status='PASS';walker=$other;driver=$driver;driverChecks=37;steps=@(
+                    @{action='Camera';frames=5;first=$false;shutter=$false},
+                    @{action='Camera';frames=5;first=$true;shutter=$false},
+                    @{action='Map';frames=5;first=$true;inset=$true;paints=2;shutter=$false},
+                    @{action='Map';frames=5;first=$true;inset=$false;shutter=$false},
+                    @{action='Compendium';frames=7;first=$true;modal='StateCompendiumMenu';observations=2;exitKey='escapeKey';shutter=$false},
+                    @{action='Photo';frames=5;first=$true;modal='StatePolaroidModeMenu';observations=2;exitKey='escapeKey';originM=0;angle=0;shutter=$false})}
+                { $b.controls.wheelScreens.steps[0].first=$true }
+                { $b.controls.wheelScreens.steps[1].frames=0 }
+                { $b.controls.wheelScreens.steps[2].paints=0 }
+                { $b.controls.wheelScreens.steps[3].inset=$true }
+                { $b.controls.wheelScreens.steps[4].modal='StatePhotoModeMenu' }
+                { $b.controls.wheelScreens.steps[5].originM=.27 }
+                { $b.controls.wheelScreens.steps[5].angle=3 }
+                { $b.controls.wheelScreens.steps[5].exitKey='returnKey' }
+                { $b.controls.wheelScreens.steps[5].shutter=$true }
+                { $b.controls.wheelScreens.driverChecks=0 }
+            }
+            Shove {
+                $s.pairShove=@{status='PASS';driver=$driver;impulses=2;observers=2;contributions=@(2,3)
+                    overlapMs=204;impulseNs=283.6396;projectedMps=.164}
+                { $b.pairShove.impulses=1 }
+                { $b.pairShove.overlapMs=0 }
+                { $b.pairShove.contributions=@(2) }
+            }
+            Roof {
+                $s.terrain=$c; $c.trial='Roof'
+                $c.movement=@{status='PASS';paired=24;distanceM=2.314;peerVisibleMoving=24;jumpRiseM=.677;releasedMps=3.58}
+                { $b.terrain.movement.paired=0 }
+                { $b.terrain.movement.jumpRiseM=0 }
+                { $b.terrain.trial='Survey' }
+            }
+            Swim {
+                $s.terrain=$c; $c.trial='Swim'
+                $c.movement=@{status='PASS';paired=1481;swimReachM=16.351;pairedDeep=115;treadSeconds=32.876}
+                { $b.terrain.movement.treadSeconds=29 }
+                { $b.terrain.movement.pairedDeep=1 }
+                { $b.terrain.movement.swimReachM=0 }
+            }
+            { $_ -cin 'Trail','TrailFinish' } {
+                $s.controls=$c
+                $c.trailDrive=@{status='PASS';driver=$driver;walker=$other;truck=1210;trail=1239687479;sequence=1;credit='UNVERIFIED'}
+                if ($case -ceq 'TrailFinish') {
+                    $d=$c.trailDrive
+                    $d.scope='full trail and passenger session finish'
+                    $d.session=@{counted=$true;finish=18;count=3}
+                    $d.sequence=18
+                    $d.banner=@{retained=$true;sequence=18;paints=223;ms=4860;maxGapMs=130}
+                    $s.trailFinish=@{trail=$d.trail;credit='UNVERIFIED';outcome='Finish';checkpoints=7;passengerNotices=9
+                        session=@{status='PASS';scope='Hill Crew session only';before=2;after=3;matchedCheckpoints=7
+                            player=3;seat=1;banner=$d.banner}}
+                    { $b.trailFinish.session.before='2' }
+                    { $b.trailFinish.session.after=4 }
+                    { $b.trailFinish.session.banner.retained=$false }
+                    { $b.trailFinish.session.banner.paints=19 }
+                    { $b.trailFinish.session.matchedCheckpoints=0 }
+                    { $b.controls.trailDrive.banner.sequence=19 }
+                    { $b.controls.trailDrive.banner.ms=3499 }
+                    { $b.controls.trailDrive.session.finish=17 }
+                    { $b.trailFinish.outcome='Abandon' }
+                    { $b.trailFinish.credit='PASS' }
+                    { $b.trailFinish.trail++ }
+                    { $b.trailFinish=$null }
+                }
+                { $b.controls.trailDrive.sequence=0 }
+                { $b.controls.trailDrive.credit='PASS' }
+                { $b.controls.trailDrive.walker=$driver }
+            }
+        }
+        $json=$s|ConvertTo-Json -Depth 6 -Compress
+        $result=Get-CrewFieldProof $case $driver ($json|ConvertFrom-Json) $revision $hash
+        if ($result.driver -cne $driver -or $result.case -cne $case) {throw 'Wrong receipt.'}
+        $checks++
+        Reject-FieldCase { Get-CrewFieldProof $case $other ($json|ConvertFrom-Json) $revision $hash }
+        foreach ($edit in (@($extra)+@(
+            { $b.exitCodes.Host=1 },{ $b.exitCodes.Guest='0' },{ $b.exitCodes=$null },
+            { $b.status='OBSERVED' },{ $b.cloudCacheChanges=1 },{ $b.gameBuild='' },
+            { $b.plugin='c'*64 },{ $b.revision='d'*40 },{ $b.input=$false },{ $b.screenSettingsVerified=$false }
+        ))) {
+            $b=$json|ConvertFrom-Json
+            & $edit
+            Reject-FieldCase { Get-CrewFieldProof $case $driver $b $revision $hash }
+        }
+    }
+}
+"PASS $checks field case and cleanup checks"

@@ -45,6 +45,7 @@ param(
     [Parameter(ParameterSetName='Tow',Mandatory)][switch]$Tow,
     [Parameter(ParameterSetName='Tow')][switch]$Baseline,
     [Parameter(ParameterSetName='Tow')][switch]$Hand,
+    [Parameter(ParameterSetName='Tow')][switch]$RollTarget,
     [Parameter(ParameterSetName='Traverse',Mandatory)][switch]$Traverse,
     [Parameter(ParameterSetName='Traverse')][ValidateSet(50,65,250,1000)][int]$DistanceM=50,
     [Parameter(ParameterSetName='Traverse')][switch]$Climb,
@@ -56,6 +57,11 @@ param(
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
     [Parameter(ParameterSetName='Controls')][switch]$Portraits,
     [Parameter(ParameterSetName='Controls')][switch]$Navigation,
+    [Parameter(ParameterSetName='Controls')][ValidateSet('Roof','Swim','Survey')][string]$Terrain,
+    [Parameter(ParameterSetName='Play')][Parameter(ParameterSetName='Stock')]
+    [Parameter(ParameterSetName='Controls')][switch]$Trail,
+    [Parameter(ParameterSetName='Controls')][switch]$TrailDrive,
+    [Parameter(ParameterSetName='Controls')][switch]$TrailFinish,
     [Parameter(ParameterSetName='Controls')][switch]$CaptureMap,
     [Parameter(ParameterSetName='Controls')][switch]$MapDrive,
     [Parameter(ParameterSetName='Controls')][switch]$ZoomMap,
@@ -82,9 +88,14 @@ param(
     [Parameter(ParameterSetName='Controls')][Parameter(ParameterSetName='Rescue')][ValidateSet('Host','Guest')][string]$Driver='Host',
     [Parameter(ParameterSetName='Rescue')][ValidateSet('Clip','Pull','Portable','Drive','Anchor')][string]$Until='Pull',
     [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
+    [Parameter(ParameterSetName='Switch')][switch]$MouseLook,
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
 )
 $ErrorActionPreference='Stop'
+if ($MouseLook -and (!$FocusCheck -or (Test-Path -LiteralPath "$PSScriptRoot/inventory.json") -or
+    !(Test-Path -LiteralPath "$PSScriptRoot/../../.git"))) {
+    throw 'Use -FocusCheck -MouseLook in a development checkout.'
+}
 if ($HookClimb -and !$Climb) { throw 'Repeat an ascent with a hook using -Traverse -Climb -HookClimb.' }
 if ($MotorRange -and ($Climb -or $DistanceM -ne 65)) { throw 'Use -MotorRange on a separate -Traverse -DistanceM 65 run.' }
 if ($ParkFirst -and ($Climb -or $DistanceM -ne 1000)) { throw 'Use -ParkFirst only on the unladen kilometre walk.' }
@@ -93,6 +104,13 @@ if ($LitWalk -and ($DistanceM -ne 65 -or $Climb -or $MotorRange -or $HookClimb -
 }
 if ($ParkAtBank -and ($ParkFirst -or $Driver -cne 'Guest' -or $Climb -or $DistanceM -ne 1000)) {
     throw 'Use -ParkAtBank only with -Traverse -Driver Guest -DistanceM 1000 and no other parking option.'
+}
+if ($RollTarget) {
+    if ($Driver -cne 'Guest' -or $Baseline -or (Test-Path -LiteralPath "$PSScriptRoot/inventory.json") -or
+        !(Test-Path -LiteralPath "$PSScriptRoot/../../.git")) {
+        throw 'Use -Tow -Driver Guest -RollTarget with optional -Hand in a private source checkout.'
+    }
+    . "$PSScriptRoot/Proof/RollSetup.ps1"
 }
 if ($Hand -and $Baseline) { throw 'Select either a seated baseline or a physical carry.' }
 $towRoute=if($Baseline){'Baseline'}elseif($Hand){'Hand'}else{'Walker'}
@@ -136,6 +154,19 @@ if ($Repair -and (!$Controls -or $Kit -cne 'Repair' -or $Trial -cne 'Cabin' -or 
     throw 'Use -Controls -Trial Cabin -Kit Repair -Repair alone in a development checkout.'
 }
 if ($CabinGear -and $Trial -eq 'Picker') { throw 'Use -CabinGear with Full, Walk or Cabin.' }
+if ($TrailFinish) {
+    $extra=@($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Trial','Driver','Trail','TrailDrive','TrailFinish','Verbose','ErrorAction' })
+    if (!$TrailDrive -or !$Trail -or $extra.Count -or $Trial -cne 'Cabin' -or
+        (Test-Path -LiteralPath "$PSScriptRoot/inventory.json") -or !(Test-Path -LiteralPath "$PSScriptRoot/../../.git")) {
+        throw 'Use -Controls -Trial Cabin -Trail -TrailDrive -TrailFinish with an optional driver in the private checkout.'
+    }
+}
+if ($TrailDrive -and (!$Trail -or $Trial -cne 'Cabin' -or $Terrain -or $Navigation -or $CabinGear -or $Shove -or $Radio -or $Ignition -or $Kit)) {
+    throw 'Use a dedicated -Controls -Trial Cabin -Trail -TrailDrive run.'
+}
+if ($Terrain -and ($PSBoundParameters.ContainsKey('Trial') -or $Navigation -or $CabinGear -or $Radio -or $Ignition -or $Portable -or $Standing -or $Own)) {
+    throw 'Run the selected terrain case separately from walking, cabin and picker checks.'
+}
 if (($Radio -or $Ignition) -and $Trial -notin 'Full','Cabin') { throw 'Use -Radio and -Ignition with Full or Cabin.' }
 if ($IgnitionAuthority -and (!$Ignition -or $StockIgnition -or $IgnitionDelivery)) {
     throw 'Use -Ignition -IgnitionAuthority separately from the stock parity and input diagnostics.'
@@ -170,9 +201,10 @@ $scriptedControls=$Controls -or $Traverse -or $Tow
 if ($Exercise -or $scriptedControls -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
 if ($Exercise -or $Rescue -or $scriptedControls) { . "$PSScriptRoot/Proof/Rescue.ps1" }
 if ($scriptedControls -or $carryAnchor) { . "$PSScriptRoot/Proof/Controls.ps1" }
+if ($Terrain) { . "$PSScriptRoot/Proof/RoofTrial.ps1" }
 if ($Tow -or $MotorRange) { . "$PSScriptRoot/Proof/TowTrial.ps1" }
 $checkEquipment=$carryAnchor -or ($Tow -and !$Baseline) -or ($DirectUse -and $Until -in 'Drive','Pull') -or
-    ($Controls -and $Trial -in 'Full','Picker')
+    ($Controls -and !$Terrain -and $Trial -in 'Full','Picker')
 if ($checkEquipment) { . "$PSScriptRoot/Proof/HandsTrial.ps1" }
 if ($Traverse) { . "$PSScriptRoot/Proof/TraverseTrial.ps1" }
 if ($DirectUse -or $Tow -or $HookClimb -or $FocusCheck) {
@@ -289,6 +321,10 @@ try {
             [IO.File]::WriteAllText("$run/wheel-screens",$subject)
         }
         if ($Portraits) { [IO.File]::WriteAllText("$run/portraits","character") }
+        if ($TrailDrive) { [IO.File]::WriteAllText("$run/traildrive",$Driver) }
+        if ($TrailFinish) { [IO.File]::WriteAllText("$run/trailfinish",$Driver) }
+        if ($Trail) { [IO.File]::WriteAllText("$run/trail","observe") }
+        if ($Terrain) { [IO.File]::WriteAllText("$run/terrain",$Terrain) }
         if ($Radio) { [IO.File]::WriteAllText("$run/radio","passenger") }
         if ($Ignition) { [IO.File]::WriteAllText("$run/ignition","walker") }
         if ($IgnitionAuthority) { [IO.File]::WriteAllText("$run/ignition-authority",$Driver) }
@@ -307,6 +343,7 @@ try {
             [IO.File]::WriteAllText("$run/traction",$pilot)
         }
         if ($Tow) { [IO.File]::WriteAllText("$run/tow.txt",$towRoute) }
+        if ($RollTarget) { [IO.File]::WriteAllText("$run/roll-target","$(Split-Path -Leaf $run)|Host") }
         if ($Traverse) { [IO.File]::WriteAllText("$run/traverse",$Driver) }
         if ($LitWalk) { [IO.File]::WriteAllText("$run/lit-walk",$Driver) }
         if ($MotorRange) { [IO.File]::WriteAllText("$run/motor-range",$Driver) }
@@ -341,7 +378,7 @@ try {
             if ($ProgressState) { $ProgressState.Ready=$true }
             if ($Tow) {
                 Write-FieldProgress "Testing vehicle attachment with $Driver as source" 100
-                $result.tow=Invoke-TowTrial $run $Driver -Baseline:$Baseline -Hand:$Hand
+                $result.tow=Invoke-TowTrial $run $Driver -Baseline:$Baseline -Hand:$Hand -RollTarget:$RollTarget
                 if ($result.tow.status -cne 'PASS' -or !$result.tow.release -or
                     $result.tow.driver -cne $Driver -or $result.tow.route -cne $towRoute -or
                     !$result.tow.source -or !$result.tow.destination -or $result.tow.source -eq $result.tow.destination) {
@@ -353,6 +390,11 @@ try {
                 $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM -Climb:$Climb -MotorRange:$MotorRange -HookClimb:$HookClimb -ParkFirst:$ParkFirst -ParkAtBank:$ParkAtBank
                 if ($result.traverse.status -cne 'PASS' -or $result.traverse.driver -cne $Driver -or
                     $result.traverse.targetM -ne $DistanceM) { throw 'Missing or incomplete traversal observations.' }
+            } elseif ($Terrain) {
+                Write-FieldProgress "Checking terrain $Terrain with $Driver driving" 100
+                $result.terrain=Invoke-CrewTerrainTrial $run $Driver $Terrain
+                if ($result.terrain.status -cne 'PASS' -or ($Terrain -cne 'Survey' -and
+                    $result.terrain.movement.status -cne 'PASS')) { throw 'Terrain checks are incomplete.' }
             } elseif ($PairShove) {
                 Write-FieldProgress 'Checking two simultaneous physical pushes' 100
                 . "$PSScriptRoot/Proof/PairedShoveTrial.ps1"
@@ -387,8 +429,8 @@ try {
                 Write-FieldProgress 'Reading the stock winch, trees, terrain and tool inventory' 100
                 $result.survey=Get-SurveySummary (Invoke-FieldSurvey $run)
             } elseif ($FocusCheck) {
-                $result.switches=Invoke-FieldFocus $run
-                $result.cursor=Test-CursorTrace -Dir $run -RequireWheel
+                $result.switches=Invoke-FieldFocus $run -MouseLook:$MouseLook
+                $result.cursor=Test-CursorTrace -Dir $run -RequireWheel -RequireLook:$MouseLook
             } elseif (!$Check) {
                 while (!${ProgressState}?['Cancelled'] -and !$launched.Host.HasExited -and !$launched.Guest.HasExited -and
                        ![IO.File]::Exists("$run/stop")) {
@@ -408,6 +450,13 @@ try {
             $after=Complete-FieldTrip $run
             Assert-FieldExit $exits
             if ($result -and !$issue) {
+                if ($TrailFinish) {
+                    . "$PSScriptRoot/Proof/ChallengeTrial.ps1"
+                    $result.trailFinish=Read-ChallengeTrial -Dir $run -Driver $Driver -Trail $result.controls.trailDrive.trail -SessionFinish
+                    if ($result.trailFinish.session.status -cne 'PASS' -or $result.trailFinish.credit -cne 'UNVERIFIED') {
+                        throw 'Missing session-only passenger finish.'
+                    }
+                }
                 if ($DrivePulse) {
                     # Never enter Read-StockKick or count traction as an isolated kick.
                     $result.traction=[ordered]@{mode=$pilot;source='Driving.Throttle';kickMeasurement=$false
@@ -447,8 +496,7 @@ try {
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
                     elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
                     elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}
-                    elseif ($IgnitionDelivery){'OBSERVED'}
-                    elseif ($Survey -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
+                    elseif ($IgnitionDelivery -or $Survey -or $Terrain -ceq 'Survey' -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
                 $result.exitCodes=$exits
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges

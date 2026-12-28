@@ -51,6 +51,11 @@ namespace HillCrew.Foot
         {
             Pose = new Pose(player,feet,yaw,0,false) { Crouched=crouched };
             StopInput();
+            leavingDeck=false;
+            openWater=null;
+            bedRetry=0;
+            pointVelocity=default;
+            soleGap=0;
             climbing=null;
             Grounded=true;
             jumping=false;
@@ -68,6 +73,7 @@ namespace HillCrew.Foot
             float? facing = null)
         {
             float dt = FootMath.Delta(elapsed);
+            Follow(world,port,false);
             HeadroomBlocked=false;
             if (!float.IsFinite(axes.CameraYaw) || !(MathF.Abs(axes.Right) <= 1.01f) ||
                 !(MathF.Abs(axes.Forward) <= 1.01f)) axes = default;
@@ -91,7 +97,15 @@ namespace HillCrew.Foot
                 }
                 if ((climbing.HasValue || buffered>0) && Mantle(world,port,ref feet,desired,axes,carrying,h)) continue;
                 if (Traversal.Phase==TraversalPhase.Hanging && HoldEdge(world,port,ref feet,desired,h)) continue;
-                if (Grounded || Traversal.Phase==TraversalPhase.Waiting) velocity=desired;
+                if (Swimming || Grounded || Traversal.Phase==TraversalPhase.Waiting)
+                {
+                    velocity=desired;
+                    if (Swimming || Pose.Water==WaterMotion.Wading && Pose.SurfaceY-feet.Y>ExitSolver.MaxWaterDepth)
+                    {
+                        float capped=MathF.Min(1,SwimSpeed/(speed*MathF.Max(1,input)));
+                        velocity=new Vec(desired.X*capped,0,desired.Z*capped);
+                    }
+                }
                 else
                 {
                     // Preserve take-off momentum. Turning, releasing and reversing
@@ -109,6 +123,7 @@ namespace HillCrew.Foot
                     jumping=true;
                     takeoffY=feet.Y;
                     vertical=Launch;
+                    Release(true,true);
                 }
                 buffered=MathF.Max(0,buffered-h);
                 float x = velocity.X*h, z = velocity.Z*h;
@@ -135,9 +150,29 @@ namespace HillCrew.Foot
                     safe=true;
                     vertical=0;
                 }
+                if (bedRetry>0) bedRetry-=h;
+                if ((!safe || !Grounded && !Swimming) && openWater==feet && feet==before &&
+                    bedRetry<=0 && port is UnityFootPort unity)
+                {
+                    bedRetry=.1f;
+                    if (unity.LeaveStreamedBed(feet,out var moved,out float level))
+                    {
+                        feet=moved;
+                        Wet(level,feet,false);
+                        WaitAtFeet("Bed");
+                        continue;
+                    }
+                }
                 if (!safe && groundFailure!=null)
                 {
                     WaitForGround(world,port,ref feet);
+                    if (Pose.Water!=WaterMotion.Dry && Surface(world,feet)==null) Wet(null,feet,false);
+                    continue;
+                }
+                if (Swimming)
+                {
+                    Release(false,false);
+                    leavingDeck=false;
                     continue;
                 }
                 if (!safe) Grounded=false;
@@ -146,7 +181,8 @@ namespace HillCrew.Foot
                 // gives a reason to change seats. Never store up falling speed.
                 bool pinned=!Grounded && dy<0 && (!safe || feet.Y>=before.Y-.00001f);
                 vertical=Grounded || pinned ? 0 : MathF.Max(-15,vertical-Gravity*h);
-                if (Grounded) jumping=hopUsed=false;
+                if (Grounded) jumping=hopUsed=leavingDeck=false;
+                else if (OnDeck) Release(false,safe && groundFailure==null);
                 grace=Grounded ? Grace : MathF.Max(0,grace-h);
                 unsupportedFor=pinned ? unsupportedFor+h : 0;
                 if (unsupportedFor >= .5f-.00001f)
@@ -168,6 +204,7 @@ namespace HillCrew.Foot
                         Traversal=Traversal with { Phase=TraversalPhase.Hanging };
                     }
                     Travel=default;
+                    Release(false,false);
                     return Pose = Pose with { Position=feet, Yaw=yaw, SpeedMps=0, Carrying=carrying };
                 }
                 CheckRise(world,port,feet,h);
@@ -180,8 +217,11 @@ namespace HillCrew.Foot
             }
             float dx = feet.X-start.X, dz = feet.Z-start.Z;
             Travel=new Vec(dx,0,dz);
+            if (dt>0) Capture(world,feet);
+            Stroke(Travel,dt);
             float measured = dt == 0 ? 0 : MathF.Min(Sprint, MathF.Sqrt(dx*dx+dz*dz)/dt);
-            return Pose = Pose with { Position=feet, Yaw=yaw, SpeedMps=measured, Carrying=carrying };
+            return Pose = Pose with { Position=feet, Yaw=yaw, SpeedMps=Swimming ? MathF.Min(measured,SwimSpeed) : measured,
+                Carrying=carrying };
         }
 
         private static bool LandingAhead(IFootGround world,Vec feet,float x,float z)
@@ -207,19 +247,20 @@ namespace HillCrew.Foot
             groundFailure=null;
             var next = feet with { X=feet.X+x, Z=feet.Z+z };
             bool found=world.TryFloor(next,out var floor);
-            if (!found && dy<=0) found=AcrossSeam(world,next,out floor);
+            float? surface=!found || floor.WaterDepth>0 || Pose.Water!=WaterMotion.Dry ? Surface(world,next) : null;
+            if (!found && !surface.HasValue && dy<=0) found=AcrossSeam(world,next,out floor);
             // A truck or terrain can move out from under a walker. A longer
             // ray is only for descending in place or an existing flight. Do
             // not grant a blind long step over the edge of a cliff.
-            bool descending=dy<0 && (!Grounded || x==0 && z==0);
-            if (!found && descending && world is UnityFootPort depth)
-                found=depth.TryDrop(next,out floor);
-            bool knownDrop=descending && found && world is UnityFootPort &&
-                feet.Y-floor.Height is >=0 and <=4 && ExitSolver.Walkable(floor);
+            bool fromDeck=OnDeck || leavingDeck;
+            bool descending=dy<0 && (fromDeck || !Grounded || x==0 && z==0);
+            if (!found && !surface.HasValue && descending && port is UnityFootPort depth)
+                found=fromDeck ? depth.WalkFloor(next,6.49f,out floor) : depth.TryDrop(next,out floor);
             // Reuse the normal movement probe. Only a bank or its transition
             // needs a second sample at the reduced walking distance.
-            if (!jumping && found && Trail.Supports(floor) &&
-                (Traversal.Phase==TraversalPhase.Scramble || !ExitSolver.Walkable(floor)))
+            var contact=Trail.ForWalker(floor,surface);
+            if (!jumping && found && Trail.Supports(contact) && (!Swimming || MathF.Abs(feet.Y-contact.Height)<=.24f) &&
+                (Traversal.Phase==TraversalPhase.Scramble || !ExitSolver.Walkable(contact)))
             {
                 float cap=climbStep*(floor.Height<feet.Y ? 4f/3 : 1);
                 float distanceSquared=x*x+z*z;
@@ -230,62 +271,98 @@ namespace HillCrew.Foot
                     z*=scale;
                     next=feet with { X=feet.X+x, Z=feet.Z+z };
                     found=world.TryFloor(next,out floor);
+                    surface=!found || floor.WaterDepth>0 || Pose.Water!=WaterMotion.Dry ? Surface(world,next) : null;
+                    contact=Trail.ForWalker(floor,surface);
                 }
             }
-            bool land=false;
-            if (found)
+            bool land=false,knownDrop=false;
+            bool floating=Column(surface,found,floor,out float targetY);
+            if (floating)
             {
+                float rise=targetY-feet.Y;
+                // The water is an actual destination for a bounded fall, never
+                // an excuse to climb a wall or to jump from the surface.
+                if (rise>ExitSolver.MaxStep || rise < (fromDeck ? -6 : -4)) { groundFailure="Water"; return false; }
+                // A modest fall in the measured waterline is still a swim,
+                // not a new fall onto the submerged bed. Keep the dry floor
+                // tolerance separate and always sweep the whole move.
+                land=dy<=0 && (rise>=dy || (Swimming ? rise>=-.16f : Grounded && rise>=-.09f));
+                if (land) dy=rise;
+            }
+            else if (found)
+            {
+                floor=contact;
                 if (!Trail.Standable(world,next,floor))
                 {
                     groundFailure=floor.WaterDepth>ExitSolver.MaxWaterDepth ? "Water" : "Slope";
                     return false;
                 }
                 float rise=floor.Height-feet.Y;
+                // Only the verified landing surface counts. A wader can
+                // land on a matched bed above the vehicle's exit depth.
+                knownDrop=descending && (fromDeck || port is UnityFootPort) &&
+                    rise<=0 && rise>=(fromDeck ? -6 : -4) && ExitSolver.Walkable(floor);
                 if (rise>ExitSolver.MaxStep || (!jumping && rise < -MaxDrop && !knownDrop))
                 {
                     groundFailure="Height";
                     return false;
                 }
-                if (!Grounded && Traversal.Phase!=TraversalPhase.Waiting && rise>MathF.Max(0,dy)+.09f) return false;
-                land=dy<=0 && (rise>=dy || ((Grounded || Traversal.Phase==TraversalPhase.Waiting) &&
+                if (!Grounded && !Swimming && Traversal.Phase!=TraversalPhase.Waiting && rise>MathF.Max(0,dy)+.09f) return false;
+                land=dy<=0 && (rise>=dy || ((Grounded || Swimming || Traversal.Phase==TraversalPhase.Waiting) &&
                     rise>=-SupportSlack(floor)));
                 if (land) dy=rise;
             }
             // A deliberate arc can cross a ray gap or rise beyond the ordinary
             // ground probe. Never accept an unlimited fall through unloaded terrain.
-            if ((!found && (!jumping || feet.Y+dy<takeoffY-.06f)) || (jumping && feet.Y+dy<takeoffY-MaxDrop && !knownDrop))
+            if (!floating && ((!found && (!jumping || feet.Y+dy<takeoffY-.06f)) ||
+                (jumping && feet.Y+dy<takeoffY-MaxDrop && !knownDrop)))
             {
                 groundFailure=found ? "Drop" : "MissingFloor";
                 return false;
             }
             next = next with { Y=feet.Y+dy };
-            var support=floor;
+            bool riseNow=Pose.Crouched && surface is float water && water-next.Y>=StandDepth;
+            if (riseNow && (!world.CanStand(feet,ExitSolver.Radius,ExitSolver.Height) ||
+                !world.CanStand(next,ExitSolver.Radius,ExitSolver.Height))) return false;
+            var support=contact;
             bool clear=world.CanStand(next,ExitSolver.Radius,BodyHeight);
             if (port is UnityFootPort unity)
             {
-                bool bank=land && !ExitSolver.Walkable(floor);
-                if (land && !jumping && !bank && (!clear || floor.NormalY<.97f))
+                // The lower hemisphere can meet the bank before wading begins.
+                // Require the same measured bed as the first supported stride.
+                bool touching=land && (!floating || found && MathF.Abs(next.Y-contact.Height)<=.24f &&
+                    Trail.Standable(world,next,contact));
+                bool bank=touching && !ExitSolver.Walkable(contact);
+                if (touching && !jumping && !bank && (!clear || contact.NormalY<.97f))
                 {
                     float sign=dy<0 ? -1 : 1;
-                    bank=Trail.Shoulder(world,next,floor,x*sign,z*sign,out support) ||
-                        (!clear && Trail.Neighbour(world,next,floor,out support));
+                    bank=Trail.Shoulder(world,next,contact,x*sign,z*sign,out support) ||
+                        (!clear && Trail.Neighbour(world,next,contact,out support));
                 }
                 if (!clear && bank)
                     clear=unity.BankClearance(next,ExitSolver.Radius,BodyHeight,support.NormalY);
                 if (clear) unity.SetBank(bank,support.NormalY);
             }
             if (!clear) return false;
+            if (riseNow)
+            {
+                rising=0;
+                SetCrouched(port,false);
+            }
             if (port != null)
             {
                 var result = port.MoveBody(new Vec(x,dy,z));
                 if (!FootMath.Valid(result) || FootMath.DistanceSquared(result,next) > .36f)
                     throw new InvalidOperationException("Controller moved outside walking bounds.");
                 if (dy>0 && result.Y<next.Y-.005f) vertical=0;
-                if (land && MathF.Abs(result.Y-next.Y)>SupportSlack(support)) land=false;
+                if (land && MathF.Abs(result.Y-next.Y)>(floating ? .09f : SupportSlack(support))) land=false;
                 next=result;
             }
-            Grounded=land;
-            slope=land ? Trail.Angle(floor) : 0;
+            Grounded=land && !floating;
+            slope=Grounded ? Trail.Angle(floor) : 0;
+            Wet(surface,next,floating && land);
+            if (Swimming && !found) openWater=next;
+            else if (Grounded || openWater!=next) openWater=null;
             feet=next;
             return true;
         }
@@ -351,13 +428,16 @@ namespace HillCrew.Foot
         private bool hasSample;
         private float liftFrom, liftTo;
         private ObservedLedge ledge;
+        private IRideGround deck;
         public FootingSample Brace(Vec feet,long now) => ledge.Sample(feet,now);
         public float Climb { get; private set; }
-        public Vec Travel => new(to.Position.X-from.Position.X,0,to.Position.Z-from.Position.Z);
+        public Vec Travel { get; private set; }
 
         public void Start(Pose initial)
         {
             from = to = initial;
+            Travel=default;
+            deck=null;
             hasSample = false;
             liftFrom=liftTo=0;
             Climb=0;
@@ -371,18 +451,36 @@ namespace HillCrew.Foot
             if (!FootMath.Valid(next.Position) || !float.IsFinite(next.Yaw) ||
                 !(next.SpeedMps >= 0 && next.SpeedMps <= 9) || next.Player!=to.Player ||
                 (hasSample && now<received)) return false;
+            deck=terrain as IRideGround;
+            if (next.Support!=default)
+            {
+                // Preserve the host-approved world sample when the client
+                // cannot independently project this exact truck generation.
+                next=deck!=null && deck.Locate(next.Support,out var hit) ?
+                    next with {Position=hit.World} : next with {Support=default};
+            }
             bool supported=terrain.TryFloor(next.Position,out var floor) && Trail.Supports(floor);
-            ledge.Record(to,next,now,hasSample ? now-received : 0,terrain,supported ? floor.Height : null);
+            if (next.Water!=WaterMotion.Dry || to.Water!=WaterMotion.Dry || next.Support!=default || to.Support!=default)
+            {
+                ledge=default;
+                supported=false;
+            }
+            else ledge.Record(to,next,now,hasSample ? now-received : 0,terrain,supported ? floor.Height : null);
             Climb=supported && !ExitSolver.Walkable(floor) && MathF.Abs(next.Position.Y-floor.Height)<=.25f
                 ? Math.Clamp((Trail.Angle(floor)-32)/20,.4f,1) : 0;
             float lift=supported && Climb==0 ? Math.Clamp(next.Position.Y-floor.Height,0,1) : 0;
             from = Sample(now);
             liftFrom=Lift(now);
-            if (!hasSample || now-received > 600 || FootMath.DistanceSquared(from.Position,next.Position)>9)
+            if (!hasSample || now-received > 600 || next.Support!=default && from.Support.Truck!=next.Support.Truck ||
+                FootMath.DistanceSquared(from.Position,next.Position)>9)
             {
                 from = next;
                 liftFrom=lift;
             }
+            // Both endpoints now refer to the current body pose. Translation
+            // and yaw of a supporting truck never become leg travel.
+            Travel=from.Support.Truck==next.Support.Truck ?
+                new Vec(next.Position.X-from.Position.X,0,next.Position.Z-from.Position.Z) : default;
             liftTo=lift;
             to = next;
             received = now;
@@ -402,7 +500,20 @@ namespace HillCrew.Foot
             var a=from.Position;
             var b=to.Position;
             var p=new Vec(a.X+(b.X-a.X)*t,a.Y+(b.Y-a.Y)*t,a.Z+(b.Z-a.Z)*t);
-            return to with { Position=p, Yaw=FootMath.Angle(from.Yaw,to.Yaw,t),
+            var contact=to.Support;
+            if (contact!=default && deck!=null)
+            {
+                var delta=DeckPoint.Subtract(to.Support.LocalPoint,from.Support.LocalPoint);
+                var local=DeckPoint.Add(from.Support.LocalPoint,new Vec(t*delta.X,t*delta.Y,t*delta.Z));
+                contact=contact with {LocalPoint=local};
+                if (deck.Locate(contact,out var point,false)) p=point.World;
+                else contact=default;
+            }
+            float stroke=to.Stroke;
+            if (to.Water==WaterMotion.Swimming && from.Water==WaterMotion.Swimming)
+                stroke=(from.Stroke+((to.Stroke-from.Stroke+1)%1f)*t)%1f;
+            return to with { Position=p, Support=contact, Yaw=FootMath.Angle(from.Yaw,to.Yaw,t), Stroke=stroke,
+                SwimDirection=age>=350 ? default : to.SwimDirection,
                 SpeedMps=age>=350 ? 0 : from.SpeedMps + (to.SpeedMps-from.SpeedMps)*t };
         }
     }

@@ -107,7 +107,8 @@ function Test-FieldSelection($Pair,[string]$Role,[bool]$Walking) {
     }
     return $true
 }
-function Invoke-FieldFocus([string]$Dir) {
+function Invoke-FieldFocus([string]$Dir,[switch]$MouseLook) {
+    $look=[ordered]@{}
     foreach ($role in 'Guest','Host') {
         Write-Host "Select $role. Keep this window focused until the driver returns."
         $start=Wait-FieldFact $Dir "$role foreground controls" {
@@ -119,8 +120,18 @@ function Invoke-FieldFocus([string]$Dir) {
         }
         # A centered press and release must leave the reticle and eye live.
         Send-FieldAction $Dir $role focus-wheel
-        $null=Wait-FieldFact $Dir "$role eye and free controls after Q" {
+        $after=Wait-FieldFact $Dir "$role eye and free controls after Q" {
             param($s) Test-FieldSelection $s $role $true
+        }
+        if ($MouseLook) {
+            Write-Host "Turn the $role view horizontally with the mouse after Q."
+            $turned=Wait-FieldFact $Dir "$role mouse turn after Q" {
+                param($s)
+                if (!(Test-FieldSelection $s $role $true) -or $s[$role].pid -ne $after[$role].pid -or
+                    $s[$role].atMs -le $after[$role].atMs -or $s[$role].me -ne $after[$role].me) { return $false }
+                (Get-ViewDelta $after[$role].yaw $s[$role].yaw) -ge 2
+            } 60
+            $look[$role]=Get-ViewDelta $after[$role].yaw $turned[$role].yaw
         }
         Start-Sleep -Milliseconds 350
         Send-FieldAction $Dir $role return
@@ -132,7 +143,7 @@ function Invoke-FieldFocus([string]$Dir) {
         }
         Write-Host "$role controls verified."
     }
-    return @{status='PASS';switchOrder='Guest,Host';pausedPeer=$true;peerRelayReady=$true;input='focused Unity keyboard';exitKey='E';returnKey='Ctrl+Home'}
+    return @{status='PASS';lookDegrees=$look;switchOrder='Guest,Host';pausedPeer=$true;peerRelayReady=$true;input='focused Unity keyboard';exitKey='E';returnKey='Ctrl+Home'}
 }
 
 function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Timeout=8,[string]$ToolUser='') {
@@ -159,7 +170,7 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
         [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return','focus-wheel',
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
             'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own',
-            'use','menu','winch-menu','tools','view','crouch','map','light','push','sprint','stride','jump','next','drop','pay',
+            'use','menu','winch-menu','tools','view','crouch','map','light','push','sprint','stride','jump','vault','next','drop','pay',
             'radio-wheel','ignition-wheel','wheel-screens','choose-repair','repair-use')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
     if ($Action -ceq 'wheel-screens') {
@@ -175,7 +186,7 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
             throw 'Cabin wheel input requires an armed supervised Controls run.'
         }
     }
-    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','winch-menu','tools','view','crouch','map','light','push','sprint','stride','jump','next','drop','pay') {
+    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','winch-menu','tools','view','crouch','map','light','push','sprint','stride','jump','vault','next','drop','pay') {
         throw 'Contextual controls require the supervised Controls exercise.'
     }
     $repairAction=$Action -cin 'choose-repair','repair-use'

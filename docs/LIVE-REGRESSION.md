@@ -2,6 +2,12 @@
 
 Start with a question the game can answer. For example, when a player cancels placement, what does the original game do to the item, selection, and existing anchor? Observe that before deciding what a test should expect.
 
+## Check the release package
+
+After reviewing the signed-in trips, run `./tools/Record-TestedBuild.ps1 -Directory artifacts/candidates/<id>` and commit the small build record. Use `./tools/Test-Candidate.ps1 -RunLab -RequireTestedPair -Json` on the proposed release commit. This checks that the packaged DLL matches a reviewed local pair on the target Steam build. Plain `-RunLab` also works on a new build before the first signed-in run.
+
+Read `matchesReviewedPair` for that package check. The separate `matchesRecordedPlugin` compares the DLL to the older replay fixtures in `live/Evidence/recorded`. A lab run alone leaves `signedIn` at `UNRUN`. Only a new game run can measure a new route.
+
 ## One case, from play to CI
 
 1. **Establish the reference.** On the approved disposable setup, run the ordinary single-player action with the mod's gameplay overrides inactive. Record the build, equipment, starting state, action, observable outcome and any side effects. Include refusal and cancellation. For behavior unique to Hill Crew, use the agreed co-op rule and observe both players in a real game. Keep the source of a rule explicit.
@@ -82,6 +88,17 @@ The first truck can appear before its radio finishes loading. Leaving the driver
 
 For a full candidate, run `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -RunTogether -Json` on the prepared, available desktop. Use `./tools/Parallel/Read-Field.ps1 -Controls -Recovery -Together -Json` to see the first unfinished stage. Keep the local observations in their private run directory. Preserve only the smallest reviewed constants, timings and regression cases in the repository.
 
+## Repeating the short live checks
+
+From a clean development checkout, select only the changed features and driver assignments. The first command prints the planned field flags without touching Steam. The second needs the prepared Windows pair and a free desktop. It opens one disposable trip at a time. A failed trip stops the list.
+
+```powershell
+./tools/Test-FieldCases.ps1 -Case TreeReuse,LitWalk,Zoom,Wheel,Shove,Roof,Swim,Trail
+./tools/Test-FieldCases.ps1 -Case TreeReuse,LitWalk -Driver Guest -Run
+```
+
+Keep CI and the isolated lab running alongside the pair as CPU and memory permit. Use `-Plugin` with the expected SHA-256 to pin the first launch. All later trips must use that same DLL, game build and revision. The runner rechecks both exit codes, the real action measurements and cleanup before writing the compact receipt to `artifacts/field-cases`. Leave the raw game logs on the test PC. Run `./tools/Parallel/Test-FieldCases.ps1` to check the receipt reader without launching Unity.
+
 ## Cases calibrated in 0.3.0
 
 Repeat the [ordinary game traces and paired exercises](../live/Local/Proof/README.md) on a reviewed checkout when the game build changes. The [verification report](../sprint/VERIFICATION.md) separates those runs from offline results. Repeatable checks run in hosted CI on every branch.
@@ -89,6 +106,8 @@ Repeat the [ordinary game traces and paired exercises](../live/Local/Proof/READM
 | Observed in the game | What to vary offline | Fast command |
 |---|---|---|
 | A tree was eligible without a scene collider. The game queried its own terrain list using negative infinity and a zero vector. | Emit the same tree with a second plausible match, missing component, bad range or changed aim. Check socket identity and reject ambiguous targets. | `./Build.ps1 -Suite Hooks` |
+| A trigger volume intercepted the Guest’s linecast 1.052 m before a visible socket on a tipped truck. The walking player still saw a gold circle. | Hit the same trigger twice with and without a solid wall behind it. Require a fresh socket on the correct body for E and Q. | `./Build.ps1 -Suite Hooks` |
+| During the first pull, the simulated body led the displayed socket by 46.7 mm. The two stock endpoints and player stayed identical. | Reproduce the phase difference. Keep one cable ID, then actually move the slot or replace the player and reject the old input. Check the displayed, physical and local coordinates independently on both clients. | `./Build.ps1 -Suite Hooks` and `./live/Local/Proof/Test-RollSetup.ps1` |
 | On the measured portable point the hook hit was about 0.943 m above the registered rigidbody root. The native target endpoint was body-local. | Separate the collider, registered body and hook under a transform. Change one end, replace the registered object or present a different body at the same spot. | `./Build.ps1 -Suite Winch` |
 | Stock and walking placement both left the item equipped. Cancel spent nothing. Confirm consumed one use, created one anchor and left no spare. | Replay the actions in order. Change the item, owner, position, cost or registry record. Omit the cancel, duplicate a commit and check against both roles. | `./live/Local/Proof/Test-Route.ps1` |
 | An already populated input packet could change even when its setter returned false. Local detachment on a guest could also be predicted for just one tick. | Read back the same packet, require one release edge, preserve unrelated buttons, replace the cable mid-press and replay the rollback. | `./Build.ps1 -Suite Callbacks` and `./Build.ps1 -Suite Winch` |

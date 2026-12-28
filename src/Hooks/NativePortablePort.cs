@@ -70,6 +70,20 @@ public sealed class NativePortablePort : IPortablePort
         Live.Same(winch, Live.Get(menu, "localPlayerCarWinchSystem")) &&
         Live.Same(input, Live.Get(menu, "localPlayerVehicleInput"));
 
+    // Ctrl+P reaches this adapter without going through the walking wheel.
+    // The stock parent disables pointer interaction even on available items.
+    // Match the individual selector and list before and after native open.
+    private static bool ToolsAvailable(object? menu, object? item)
+    {
+        if (!Live.Alive(item) || !Live.Same(item, Live.Get(menu, "toolsMenuItem")) ||
+            Live.Get(Live.Get(item, "gameObject"), "activeSelf") is not true) return false;
+        var selector = Live.Get(item, "selector");
+        if (!Live.Alive(selector) || Live.Get(selector, "interactable") is not true) return false;
+        foreach (var listed in Live.Elements(Live.Get(menu, "radialMenuItemsTransforms"), 16))
+            if (Live.Same(listed, item)) return true;
+        return false;
+    }
+
     public bool OpenTools(Truck home)
     {
         var player = LocalPlayer(home);
@@ -90,6 +104,8 @@ public sealed class NativePortablePort : IPortablePort
         }
 
         if (current == null) return false;
+        var item = Live.Get(current, "toolsMenuItem");
+        if (!ToolsAvailable(current, item)) return false;
         // The registered radial behaviour is disabled while closed. Open it
         // normally, then let the game own selection, preview, confirm and cancel.
         try
@@ -97,7 +113,8 @@ public sealed class NativePortablePort : IPortablePort
             if (!Live.Invoke(current, "OpenRadialMenu", out _) ||
                 Live.Get(current, "isOpen") is not true || Live.Get(current, "isActiveAndEnabled") is not true ||
                 !Live.Same(player, LocalPlayer(home)) || !Live.Same(winch, Live.VehicleWinch(crew.FindTruck(home))) ||
-                !Live.Same(input, Live.Get(winch, "vehicleInput")) || !Bound(current, winch, input)) return false;
+                !Live.Same(input, Live.Get(winch, "vehicleInput")) || !Bound(current, winch, input) ||
+                !ToolsAvailable(current, item)) return false;
             return Live.Invoke(current, "PerformToolsMenuAction", out _);
         }
         finally

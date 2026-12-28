@@ -39,6 +39,7 @@ public sealed class FieldMod : MelonMod
     private FieldPanes panes;
     private FieldProof proof;
     private FieldCheck check;
+    private bool rollTarget;
     private StockExercise stock;
     private StockTrace trace;
     private string FileFor(string suffix) => Path.Combine(run, name + suffix);
@@ -65,6 +66,7 @@ public sealed class FieldMod : MelonMod
     {
         if (quitting) return;
         quitting = true;
+        if (controls) TrailPilot.Stop();
         if (stock?.RecordingPush == true) VehicleActionTrial.Stop();
         Note("Leaving private test: " + why);
         Application.Quit();
@@ -92,11 +94,16 @@ public sealed class FieldMod : MelonMod
             // pair exercises the same fixed walker keys without patching Active.
             exercise = controls || mode is "Rescue" or "Exercise" or "RescueGround";
             supervised = File.Exists(Path.Combine(run, "watch"));
+            rollTarget = host && supervised && controls && File.Exists(Path.Combine(run,"roll-target"));
             if (mode == "Verify" && supervised) ViewTrial.WatchCursor(HarmonyInstance);
             if (controls && !supervised) throw new InvalidOperationException("Controls requires a supervised run.");
             panes = new FieldPanes(host, Note, exercise || single);
             if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance, mode == "RescueGround");
             if (controls) VehicleActionTrial.Watch(HarmonyInstance,trace);
+            if (controls) RoofTrial.Configure(run);
+            if (supervised && (controls || single || mode == "Live") && File.Exists(Path.Combine(run,"trail")))
+                ChallengeTrial.Watch(HarmonyInstance, row => File.AppendAllText(FileFor(".trail.ndjson"),row+"\n"),
+                    controls && File.Exists(Path.Combine(run,"trailfinish")));
             proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace, controls);
             if (controls && supervised && File.Exists(Path.Combine(run,"pair-shove"))) proof.PushDirectory=run;
             if (controls && supervised && File.Exists(Path.Combine(run,"kit"))) proof.Loadout=new FieldLoadout(run,name);
@@ -219,6 +226,8 @@ public sealed class FieldMod : MelonMod
             // Both drivers queue whole Unity keyboard snapshots. Give R/T edges
             // one input update before allowing movement to queue another snapshot.
             if (controls && check?.MotorEdgeQueued != true) TraverseTrial.Tick(FileFor(".traverse"), allowed);
+            if (controls && supervised) TrailPilot.Tick(FileFor(".traildrive"),allowed);
+            if (controls && host && supervised && rollTarget) RollSetup.Tick(run,allowed);
             if (controls) TowTrial.Tick(FileFor(".tow"), allowed);
             if (controls) MapZoomTrial.Tick(FileFor(".zoom"), allowed);
             bool hostReady = host || File.Exists(Path.Combine(run, "Host.open"));
@@ -247,6 +256,7 @@ public sealed class FieldMod : MelonMod
     public override void OnApplicationQuit()
     {
         if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
+        if (controls) TrailPilot.Stop();
         if (controls) TowTrial.Dispose();
         if (controls) TraverseTrial.Stop();
         check?.Dispose();

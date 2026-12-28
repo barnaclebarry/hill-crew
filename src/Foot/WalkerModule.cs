@@ -44,7 +44,7 @@ namespace HillCrew.Foot
         private readonly Dictionary<(Truck, int), SeatPose> seats = new();
         private readonly FootMotor motor = new();
         private readonly IFootGround configured;
-        private IFootGround ground;
+        private IFootGround ground,trail;
         private IWalkingInput input;
         private IFootPort port;
         private ICrew crew;
@@ -76,13 +76,23 @@ namespace HillCrew.Foot
                 else ground = new FlatGround();
             }
             port = ground as IFootPort;
+            trail=ground;
+            if (port is UnityFootPort unity)
+            {
+                unity.Tracked=trucks;
+                trail=new WalkTerrain(unity);
+            }
+            motor.Moved=bus.Emit;
+            motor.Released=bus.Emit;
             input = services?.GetService(typeof(IWalkingInput)) as IWalkingInput ?? port;
             subscriptions.Add(bus.On<Reset>(_ => Clear()));
             subscriptions.Add(bus.On<TruckView>(Track));
+            subscriptions.Add(bus.On<TruckLost>(lost => Forget(lost.Truck)));
             subscriptions.Add(bus.On<SeatPose>(PlaceSeat));
             subscriptions.Add(bus.On<CrewState>(UpdateState));
             subscriptions.Add(bus.On<MemberLeft>(left =>
             {
+                Forget(left.Home);
                 if (!actors.TryGetValue(left.Player, out var actor) || actor.State.Home != left.Home) return;
                 if (bodyOwner == left.Player) ReleaseBody();
                 Hide(actor);
@@ -112,7 +122,7 @@ namespace HillCrew.Foot
                 actor.State.Mode!=Mode.Walking || crew.Current.NowMs<pendingUntil) return;
             try
             {
-                if (!motor.Toggle(ground,port))
+                if (!motor.Toggle(trail,port))
                 {
                     Notify(motor.Pose.Crouched ? "Not enough headroom to stand." : "Wait for stable footing.");
                     return;
@@ -135,6 +145,42 @@ namespace HillCrew.Foot
         }
 
         public bool Grounded => bodyOwner.HasValue && motor.Grounded;
+        public bool ResolveSupport(RideContact contact,out Vec world,out Vec normal,out Vec velocity)
+        {
+            world=normal=velocity=default;
+            if (trail is not IRideGround deck || !trucks.ContainsKey(contact.Truck) ||
+                !DeckPoint.Plausible(contact) || !deck.Locate(contact,out var point) ||
+                point.Contact.Truck!=contact.Truck || !FootMath.Valid(point.World) ||
+                !ExitSolver.Walkable(new Floor(point.World.Y,point.Normal.Y)) ||
+                !(FootMath.DistanceSquared(point.Velocity,default)<=10000)) return false;
+            world=point.World;
+            normal=point.Normal;
+            velocity=point.Velocity;
+            return true;
+        }
+
+        public bool TryWaterSurface(Vec near,out float y)
+        {
+            y=0;
+            if (ground is not IWaterSurface water || !FootMath.Valid(near) ||
+                !water.TryWaterSurface(near,out var level) || !float.IsFinite(level)) return false;
+            y=level;
+            return true;
+        }
+        private long nextShoreCheck;
+        private bool shore;
+        public bool CanClimbShore
+        {
+            get
+            {
+                if (!bodyOwner.HasValue || suspended || motor.Pose.Water!=WaterMotion.Swimming) return false;
+                if (crew.Current.NowMs<nextShoreCheck) return shore;
+                nextShoreCheck=crew.Current.NowMs+150;
+                var pose=motor.Pose;
+                var forward=FootMath.Offset(default,view?.Yaw ?? pose.Yaw,0,0,1);
+                return shore=motor.Shore(trail,pose.Position,forward,pose.Carrying,out _,out _);
+            }
+        }
         public ISurfaceProbe Surfaces => port as ISurfaceProbe;
         public TraversalSample Traversal => bodyOwner.HasValue ? motor.Traversal : default;
         public Func<CrewState,Func<Intent?>,bool> PrepareExit { get; set; }
@@ -173,6 +219,12 @@ namespace HillCrew.Foot
             return rig != null;
         }
 
+        private void Forget(Truck key)
+        {
+            trucks.Remove(key);
+            if (motor.Pose.Support!=default && motor.Pose.Support.Truck==key) motor.LoseDeck();
+        }
+
         private void Track(TruckView view)
         {
             if (view.Truck.Generation == 0) return;
@@ -180,7 +232,7 @@ namespace HillCrew.Foot
             foreach (var key in trucks.Keys)
                 if (key.NetworkId == view.Truck.NetworkId && key != view.Truck)
                 {
-                    trucks.Remove(key);
+                    Forget(key);
                     for (int seat=0; seat<=3; seat++) seats.Remove((key,seat));
                 }
             trucks[view.Truck]=view;
@@ -230,7 +282,7 @@ namespace HillCrew.Foot
                 actor.State.Mode != Mode.Walking) return;
             try
             {
-                if (actor.Remote.Accept(pose,crew.Current.NowMs,ground))
+                if (actor.Remote.Accept(pose,crew.Current.NowMs,trail))
                 {
                     actor.LastPose=crew.Current.NowMs;
                     actor.WalkFeet=pose.Position;
@@ -443,7 +495,7 @@ namespace HillCrew.Foot
                         }
                         Prepare(actor.Rig,pose,motor.Grounded,motor.Traversal.Climb,motor.Brace);
                         actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,
-                            !motor.Grounded && motor.Traversal.Phase!=TraversalPhase.Mantle);
+                            !motor.Grounded && pose.Water!=WaterMotion.Swimming && motor.Traversal.Phase!=TraversalPhase.Mantle);
                         crew.Emit(new LocalPose(pose));
                         crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + (pose.Crouched ? 1.06f : 1.55f) }, pose.Yaw));
                     }
@@ -467,9 +519,9 @@ namespace HillCrew.Foot
                     // The ordered host decision also arrives in a late join snapshot.
                     // A delayed or lost motion sample must never undo pickup or cancel.
                     var brace=actor.Remote.Brace(pose.Position,frame.NowMs);
-                    bool airborne=actor.Remote.Airborne(frame.NowMs) && brace.Mantle==0;
+                    bool airborne=pose.Water!=WaterMotion.Swimming && actor.Remote.Airborne(frame.NowMs) && brace.Mantle==0;
                     pose=pose with { Carrying=actor.Hook.HasValue };
-                    Prepare(actor.Rig,pose,!airborne,actor.Remote.Climb,brace);
+                    Prepare(actor.Rig,pose,!airborne && pose.Water!=WaterMotion.Swimming,actor.Remote.Climb,brace);
                     actor.Rig.Walk(pose,frame.DeltaSeconds,actor.Remote.Travel,airborne);
                 }
                 Show(actor);
@@ -483,7 +535,7 @@ namespace HillCrew.Foot
             if (SetFooting==null && SetContacts==null) return;
             try
             {
-                var contact=brace.Mantle>0 ? brace : grounded ? FootingSample.For(ground,pose,climb) : default;
+                var contact=brace.Mantle>0 ? brace : grounded ? FootingSample.For(trail,pose,climb) : default;
                 if (SetContacts!=null) SetContacts(rig,contact);
                 else SetFooting(rig,contact.LeftRise,contact.RightRise,contact.Climb);
             }
@@ -509,6 +561,23 @@ namespace HillCrew.Foot
             }
         }
 
+        public void FixedSupport()
+        {
+            if (bodyOwner is not int player || motor.Pose.Support==default ||
+                !actors.TryGetValue(player,out var actor) || actor.State.Mode!=Mode.Walking) return;
+            try
+            {
+                motor.Follow(trail,port,true);
+                actor.WalkFeet=motor.Pose.Position;
+            }
+            catch (Exception error)
+            {
+                ReleaseBody();
+                actor.RetryBody=crew.Current.NowMs+250;
+                Report(error);
+            }
+        }
+
         private Pose Advance(Actor actor,Frame frame)
         {
             var state=actor.State;
@@ -518,7 +587,8 @@ namespace HillCrew.Foot
                 float yaw;
                 if (actor.Started)
                 {
-                    if (!FootMotor.TrySupport(ground,feet,motor.Traversal.LastSafeFeet,out feet,ExitSolver.BodyHeight(actor.Crouched)))
+                    if (!motor.RecoverWater(ground,feet) &&
+                        !FootMotor.TrySupport(ground,feet,motor.Traversal.LastSafeFeet,out feet,ExitSolver.BodyHeight(actor.Crouched)))
                         throw new InvalidOperationException("Waiting for clear footing. Ctrl+Home returns to your truck.");
                     yaw=motor.Pose.Yaw;
                 }
@@ -552,7 +622,7 @@ namespace HillCrew.Foot
                 axes=axes with { Sprint=axes.Sprint && !blockSprint, Jump=axes.Jump && !blockJump };
             }
             float? facing=view is { } v && (v.FirstPerson || v.Steer) ? v.Yaw : null;
-            return motor.Step(frame.DeltaSeconds,axes,actor.Hook.HasValue,ground,port,facing);
+            return motor.Step(frame.DeltaSeconds,axes,actor.Hook.HasValue,trail,port,facing);
         }
 
         private void Report(Exception error)
@@ -574,6 +644,9 @@ namespace HillCrew.Foot
         {
             if (!bodyOwner.HasValue) return;
             bodyOwner=null;
+            motor.LoseDeck();
+            nextShoreCheck=0;
+            shore=false;
             try { port?.SetBody(false,default); }
             catch (Exception error) { Report(error); }
         }
@@ -600,7 +673,10 @@ namespace HillCrew.Foot
             if (ownsPort) port?.Dispose();
             ownsPort=false;
             suspended=false;
-            ground=null;
+            if (port is UnityFootPort unity) unity.Tracked=null;
+            motor.Moved=null;
+            motor.Released=null;
+            ground=trail=null;
             port=null;
             input=null;
             crew=null;

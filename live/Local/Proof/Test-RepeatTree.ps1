@@ -3,6 +3,11 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Rescue.ps1"
 . "$PSScriptRoot/PickerTrial.ps1"
 . "$PSScriptRoot/RepeatTree.ps1"
+. "$PSScriptRoot/../../../tools/Parallel/Candidate.ps1"
+. "$PSScriptRoot/../../../tools/Parallel/FieldCases.ps1"
+$flags=& "$PSScriptRoot/../../../tools/Test-FieldCases.ps1" -Case TreeReuse|ConvertFrom-Json -AsHashtable
+if (!$flags.'TreeReuse-Host'.RepeatTree -or !$flags.'TreeReuse-Guest'.Standing -or
+    $flags.'TreeReuse-Guest'.Trial -cne 'Picker') {throw 'Wrong field route.'}
 $checks=0
 foreach ($role in 'Host','Guest') {
     $friend=if ($role -ceq 'Host') {'Guest'} else {'Host'}
@@ -19,6 +24,28 @@ foreach ($role in 'Host','Guest') {
     $next.cable=2
     $next.sequence=4
     $next.end.z+=.001
+    # Reduce the December 28 two-walker trip to the counters the closed-run reader needs.
+    $hands=@{samples=220;hook=0;drawing=3;neutral=56;pressedIn=13;pressedOut=8;release=3;squeezes=3
+        stowed=15;reeling=10;payingOut=4;stalled=7;peakSagM=0;maxRigMm=.03;maxContactMm=.04;maxPinMm=0;peakRiseMm=0}
+    $repeat=Measure-RepeatTree $first $next $role
+    $repeat.hands=$hands.Clone()
+    $r=@{revision='a'*40;plugin='b'*64;status='PASS';steamBuild='27598189';gameBuild='26.12.22_4754739';seconds=134
+        loopback=$true;crew=$true;input=$true;area='R1A1_Valley';dynamicBodies=2;savesAndMods='unchanged'
+        cloudCacheChanges=0;screenSettingsVerified=$true;screenSettingsRestored=0;exitCodes=@{Host=0;Guest=0}
+        controls=@{driver=$role;walker=$friend;status='PASS';trial='Picker';truck=$first.truck;winch=$first};reuse=$repeat;hands=$hands}
+    $json=$r|ConvertTo-Json -Compress -Depth 11
+    $result=Get-CrewFieldProof TreeReuse $role ($json|ConvertFrom-Json) $r.revision $r.plugin
+    if ($result.peakSecond -ne 25000) { throw 'Missing second load.' }
+    $checks++
+    foreach ($change in @(
+        { $b.reuse.hands.reeling=0 }, { $b.hands.payingOut=0 }, { $b.exitCodes.Guest=2 },
+        { $b.reuse.generation++ }, { $b.reuse.gapM=.3 }, { $b.reuse.next.end.z+=.5 }, { $b.reuse.first=$role }
+    )) {
+        $b=$json|ConvertFrom-Json
+        & $change
+        try { $null=Get-CrewFieldProof TreeReuse $role $b $r.revision $r.plugin } catch { $checks++;continue }
+        throw "Wrong closed trip accepted $change"
+    }
     foreach ($point in 'Standing','Stump') {
         $first.point=$next.point=$point
         $r=Measure-RepeatTree $first $next $role

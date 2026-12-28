@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <LangVersion>10</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DefineConstants>$(DefineConstants);HILL_STUDIO</DefineConstants>
+    <UseAppHost>false</UseAppHost>
+    <Source>../../../src</Source>
+    <LampKitPath Condition="'$(LampKitPath)'==''">$(Source)/Effects/LampKit.cs</LampKitPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs;../../../tools/Character/ProofFrame.cs" />
+    <Compile Include="$(Source)/Shared/CrewV1.cs;$(Source)/Foot/**/*.cs;$(Source)/Host/Live.cs" />
+    <Compile Include="$(Source)/Hands/RecoveryKit.cs;$(Source)/Hands/GearMesh.cs;$(Source)/Hands/HandMotion.cs" />
+    <Compile Include="$(LampKitPath);$(Source)/Hooks/HookPoints.cs;$(Source)/Hands/CableDrape.cs" />
+  </ItemGroup>
+</Project>

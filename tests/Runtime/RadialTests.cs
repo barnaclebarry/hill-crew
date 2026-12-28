@@ -145,6 +145,23 @@ internal static partial class Program
                 menu.SelectAudioEmitter.Played.Count==0,"the stock icon follows input without invoking an emitter");
             Application.isFocused=false; Release(); Application.isFocused=true; Frame();
             Assert(Closed() && menu.Music==0,"focus loss cannot send a hovered action");
+            foreach(bool removed in new[]{false,true})
+            {
+                Hold(); K.rightArrowKey.isPressed=true; Frame();
+                try
+                {
+                    if(removed) K.added=false;
+                    else K.enabled=false;
+                    Frame();
+                    Assert(Session.Paused && !Session.Picker.Open && group.alpha==0 && menu.Opens==0,
+                        "a missing input device cancels the displayed choice without interpreting Q-up");
+                }
+                finally { K.added=K.enabled=true; }
+                Frame(); Frame();
+                Assert(Closed() && menu.Opens==0,"restoring the keyboard with Q still held does not reopen the wheel");
+                Release();
+                Assert(Closed() && menu.Music==0,"a late release cannot dispatch the interrupted menu");
+            }
             Hold(); K.rightArrowKey.isPressed=true; Frame();
             K.xKey.isPressed=true; Frame();
             K.xKey.isPressed=false; Frame();

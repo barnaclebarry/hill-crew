@@ -43,10 +43,14 @@ internal static class TowTrial
             if (t == null) continue;
             var point = Live.Component(t, typeof(CarWinchPoint)) as CarWinchPoint;
             var col = Live.Component(t, typeof(Collider)) as Collider;
+            // During a roll the displayed body can be a simulation step behind.
+            // Read the slot in its own frame, independently of the cable bits.
+            var mount = system.carRigidbody.transform.InverseTransformPoint(t.position);
             observations.Add(new
             {
                 index = i + 1, position = At(t.position),
                 local = At(VehicleWinchSystem.ToLocal(system.carRigidbody, t.position)),
+                mount = At(mount), bodyPoint = At(VehicleWinchSystem.ToWorld(system.carRigidbody, mount)),
                 markerOwner = point == null ? 0 : point.OwningPlayerId.RawEncoded,
                 markerId = point?.PlayerNetworkObject?.Id.Raw ?? 0,
                 collider = col != null, sameBody = col != null && col.attachedRigidbody == system.carRigidbody,
@@ -77,9 +81,12 @@ internal static class TowTrial
             return new
             {
                 slots = Slots(winch), distance = Vector3.Distance(nearPoint, farPoint), origin = At(nearPoint), end = At(farPoint),
+                nearView = At(winch.carRigidbody.transform.TransformPoint(new Vector3(local.x, local.y, local.z))),
+                farView = At(other.carRigidbody.transform.TransformPoint(new Vector3(end.x, end.y, end.z))),
                 player = winch.WinchedCarPlayerRef.RawEncoded, farId = far.Object.Id.Raw,
                 farPlayer = far.Object.InputAuthority.RawEncoded,
-                farAttached = other.HasOtherWinchesAttached, disabled = winch.WinchPointsDisabled,
+                farAttached = other.HasOtherWinchesAttached, disabled = (bool)winch.WinchPointsDisabled,
+                up=winch.carRigidbody.transform.up.y, spin=winch.carRigidbody.angularVelocity.magnitude,
                 maxRange = winch.MaxWinchRange, minLength = winch.minRopeLength
             };
         }

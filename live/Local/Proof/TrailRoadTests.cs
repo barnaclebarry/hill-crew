@@ -1,0 +1,249 @@
+using System;
+using System.IO;
+
+namespace HillCrew.Local;
+
+internal sealed partial class TrailRoad
+{
+    internal static TrailRoad Replay(byte[] data)
+    {
+        if(data==null || data.Length>250000) throw new InvalidDataException();
+        using var input=new BinaryReader(new MemoryStream(data));
+        if(input.ReadInt32()!=0x31524348) throw new InvalidDataException();
+        float length=input.ReadSingle(), heading=input.ReadSingle();
+        int bend=input.ReadInt32(), width=input.ReadInt32(), rows=input.ReadInt32();
+        bool reached=input.ReadBoolean();
+        int missing=input.ReadInt32(), steep=input.ReadInt32(), clear=input.ReadInt32();
+        if(width!=Near && width!=Wide) throw new InvalidDataException();
+        var road=new TrailRoad(length,0,heading,bend,width,false);
+        if(rows<0 || rows>road.Rows || reached!=(rows==road.Rows)) throw new InvalidDataException();
+        var lane=new int[rows+1];
+        for(int i=0;i<=rows;i++) lane[i]=input.ReadSByte();
+        var tiles=new Tile[rows+(reached ? 0 : 1),road.Count];
+        for(int r=0;r<tiles.GetLength(0);r++)
+            for(int c=0;c<road.Count;c++)
+                tiles[r,c]=new(input.ReadSingle(),input.ReadSingle());
+        if(input.BaseStream.Position!=data.Length) throw new InvalidDataException();
+        while(!road.Finished)
+        {
+            if(road.Row>=tiles.GetLength(0)) throw new InvalidDataException("Route exceeded measured rows.");
+            road.Sample((_,across)=>tiles[road.Row,width+(int)MathF.Round(across/Spacing)]);
+        }
+        if(road.Missing!=missing || road.Steep!=steep || road.ClearAtEnd!=clear ||
+            road.Row!=rows || road.Reached!=reached || !lane.AsSpan().SequenceEqual(road.Lane))
+            throw new InvalidDataException("Different terrain classification or lane.");
+        return road;
+    }
+}
+
+public static class TrailRoadTests
+{
+    // Only compiled by the offline checks. Use a closed private survey.
+    public static string Replay(byte[] survey)
+    {
+        var road=TrailRoad.Replay(survey);
+        return $"Rows {road.Row}/{road.Rows}, reached {road.Reached}, clear {road.ClearAtEnd}, " +
+            $"missing {road.Missing}, steep {road.Steep}, lateral {road.Across(road.Row*road.Step):F1} m";
+    }
+
+    public static int Check()
+    {
+        int checks=0;
+        void Check(bool valid)
+        {
+            if(!valid) throw new InvalidOperationException("Trail road check "+checks);
+            checks++;
+        }
+        void RoundTrip(TrailRoad original)
+        {
+            using var stream=new MemoryStream();
+            using(var writer=new BinaryWriter(stream)) original.Write(writer);
+            var bytes=stream.ToArray();
+            var replay=TrailRoad.Replay(bytes);
+            Check(replay.OriginY==0 && replay.Width==original.Width && replay.Row==original.Row);
+            foreach(int i in new[]{0,25,37})
+            {
+                bytes[i]^=1;
+                try {TrailRoad.Replay(bytes);Check(false);} catch(InvalidDataException){Check(true);}
+                bytes[i]^=1;
+            }
+            try {TrailRoad.Replay(bytes[..^1]);Check(false);} catch(EndOfStreamException){Check(true);}
+        }
+        // First signed attempt ran out of lanes at row 66 of 121. Waiting
+        // until 24 m before the break left a 43-degree entry and just six
+        // rows before another stop. The extended ground here is synthetic.
+        foreach(int side in new[]{1,-1})
+        {
+            // Measured descent. At the start of the turn velocity and
+            // heading diverged by roughly 50 degrees. Map cross grade
+            // alone looked acceptable for a truck turning across it.
+            const float run=3.486f;
+            var bank=TrailRoad.Bank(run,-side*3.4f,MathF.Sqrt(run*run+3.4f*3.4f),-1.14f,-side*.25f);
+            Check(bank>.56f && bank<.60f);
+            Check(MathF.Abs(TrailRoad.Bank(run,0,run,-1.14f,-side*.25f)-.25f)<.001f);
+            // Project the bank onto synthetic ground. A diagonal launch
+            // cuts across it, but a straight descent is feasible slowly.
+            TrailRoad.Tile Downhill(float along,float cross)=>new(-.54f*along-.25f*side*cross,.86f);
+            var diagonal=new TrailRoad(140,0,-1f*side);
+            while(!diagonal.Finished) diagonal.Sample(Downhill);
+            Check(!diagonal.Reached && diagonal.Row==0 && diagonal.Banked>0);
+            var straight=new TrailRoad(140,0,0);
+            while(!straight.Finished) straight.Sample(Downhill);
+            Check(straight.Reached && straight.Descending(3) && straight.Descending(130));
+            var shoulder=new TrailRoad(140,0,0);
+            while(!shoulder.Finished) shoulder.Sample((along,cross)=>
+                new(-.37f*Math.Clamp(along-35,0,14),along>35 && along<=49 ? .938f : 1));
+            Check(shoulder.Reached && !shoulder.Descending(24) && shoulder.Descending(27) &&
+                shoulder.Descending(50) && !shoulder.Descending(52));
+            int calls=0;
+            bool blocked=false;
+            TrailRoad.Tile Survey(float along,float cross)
+            {
+                calls++;
+                if (along>106 && along<120 && side*cross<38) return new(0,.675f);
+                if (along>233 && along<246 && (blocked || side*cross<70)) return default;
+                return new(0,1);
+            }
+            var sector=new TrailRoad(422.77f,0,.194f*side,record:true);
+            while(!sector.Finished) sector.Sample(Survey);
+            RoundTrip(sector);
+            Check(!sector.Reached && sector.Row==66 && sector.ClearAtEnd==0 &&
+                sector.ResurveyLead>72 && sector.ResurveyLead<90);
+            foreach(bool barrier in new[]{false,true})
+            {
+                blocked=barrier;
+                var wide=sector.Wider();
+                Check(wide!=null && wide.Width>sector.Width);
+                int frames=0,peak=0;
+                while(!wide.Finished && ++frames<500)
+                {
+                    calls=0;
+                    wide.Sample(Survey);
+                    peak=Math.Max(peak,calls);
+                }
+                Check(wide.Finished && wide.Wider()==null && peak==65);
+                RoundTrip(wide);
+                if (barrier) Check(!wide.Reached && wide.Row==66 && wide.ClearAtEnd==0);
+                else Check(wide.Reached && wide.Across(235)*side>70 && wide.Across(430)==0);
+            }
+            var trapped=new TrailRoad(216.29f,0,.93f*side);
+            while(!trapped.Finished) trapped.Sample((p,q)=>p<24 ? new(0,1) : default);
+            Check(trapped.Row==6 && !trapped.Reached && trapped.Wider()==null);
+        }
+        // The signed survey found 47.55 degrees at 112.5 m on the direct
+        // 422.77 m chord. Only the added side lanes are synthetic here.
+        foreach(int side in new[]{1,-1})
+        {
+            var road=new TrailRoad(422.77283f,162.07637f,.194f*side,record:true);
+            for(int i=0;i<160 && !road.Finished;i++) road.Sample((along,cross)=>
+            {
+                bool cliff=along>106 && along<120 && cross*side<5;
+                return new TrailRoad.Tile(162.07637f-along*.132f,cliff ? .675f : .99f);
+            });
+            Check(road.Reached && road.Finished && road.Row==road.Rows && road.Steep>0);
+            RoundTrip(road);
+            Check(road.Across(0)==0 && road.Across(430)==0);
+            Check(road.Across(112.5f)*side>=6.69f);
+            // The old corner began its turn at 94 m and cut inside the
+            // measured strip at the last row. Retain the extra row at both
+            // ends when there is clear ground for an earlier approach.
+            Check(road.Across(105)*side>=8.4f && road.Across(122)*side>=8.4f);
+            for(int i=2;i<road.Lane.Length;i++)
+                Check(Math.Abs(road.Lane[i]-road.Lane[i-1])<=2 &&
+                    Math.Abs(road.Lane[i]-2*road.Lane[i-1]+road.Lane[i-2])<=1);
+
+            var bend=new TrailRoad(66,2,0,side);
+            while(!bend.Finished) bend.Sample((a,b)=>new(2,1));
+            Check(bend.Reached && bend.Lane[^1]==0 && bend.Lane[^2]==-side);
+            var edge=new TrailRoad(66,2,0,side);
+            while(!edge.Finished)
+                edge.Sample((a,b)=>Math.Abs(b)<=TrailRoad.Spacing ? new(2,1) : default);
+            Check(edge.Reached && edge.Lane[^1]==0 && edge.Lane[^2]==0);
+        }
+        // Same number of gates as the measured course. Vary the relative
+        // ordering of initial activation and the first actual checkpoint.
+        foreach(int initial in new[]{0,1,2})
+        {
+            var route=new TrailLegs(11,5,0);
+            route.Observe("Start",10,11,initial,0,5,5);
+            Check(route.Next(2000,3,1)==TrailLegs.Command.Drive);
+            Check(route.Next(3000,1,2)==TrailLegs.Command.Hold);
+            Check(route.Next(3100,1,.5f)==TrailLegs.Command.Advance && route.Leg==1);
+            if(initial<2) route.Observe("Waypoint",10,11,2,1000,42,3);
+            Check(route.Confirmed==0 && route.Next(3500,40,3)==TrailLegs.Command.Drive);
+            for(int i=1;i<=9;i++)
+            {
+                route.Observe("Waypoint",10,11,i+2,16000*i,4,46);
+                Check(route.Next(20000*i,4,2)==TrailLegs.Command.Drive);
+                Check(route.Next(20000*i+900,1,.9f)==TrailLegs.Command.Advance &&
+                    route.Confirmed==i && route.Leg==i+1);
+            }
+            Check(route.Next(201000,1,1)==TrailLegs.Command.Hold && !route.Finished);
+            route.Observe("Finish",10,11,11,180000,2,40);
+            Check(route.Next(201100,1,.3f)==TrailLegs.Command.Stop && route.Finished && route.Issue=="");
+        }
+        foreach(string fault in new[]{"object","attempt","identity","distant","skip","duplicate","abort",
+            "regression","stuck","overrun","late","finish","other start","expired"})
+        {
+            var route=new TrailLegs(3,5,0);
+            route.Observe("Start",5,3,1,0,5,5);
+            Check(route.Next(50,1,1)==TrailLegs.Command.Advance);
+            switch(fault)
+            {
+                case "object": route.Observe("Waypoint",5,4,3,900,1,40); break;
+                case "attempt": route.Observe("Waypoint",2,3,3,900,1,40); break;
+                case "identity": route.Observe("Waypoint",0,3,3,900,1,40); break;
+                case "distant": route.Observe("Waypoint",5,3,3,900,11,40); break;
+                case "skip": route.Observe("Waypoint",5,3,4,900,1,40); break;
+                case "duplicate": route.Observe("Waypoint",5,3,1,900,1,40); break;
+                case "abort": route.Observe("Abandon",5,3,1,900,1,40); break;
+                case "regression": route.Observe("Waypoint",5,3,0,900,1,40); break;
+                case "stuck": route.Next(90051,45,0); break;
+                case "overrun": route.Next(100,1,1); route.Next(500,10,4); break;
+                case "late": route.Next(100,1,1); route.Next(4601,1,0); break;
+                case "finish": route.Observe("Finish",5,3,1,900,1,40); break;
+                case "other start": route.Observe("Start",6,3,1,0,1,40); break;
+                case "expired": route.Next(49,1,1); break;
+            }
+            Check(route.Issue!="" && route.Next(600,1,.7f)==TrailLegs.Command.Stop && !route.Finished);
+        }
+        var absent=new TrailLegs(3,5,0);
+        Check(absent.Next(50,1,0)==TrailLegs.Command.Hold && absent.Next(4551,1,0)==TrailLegs.Command.Stop &&
+            absent.Issue=="MissingStart");
+        var stalled=new TrailLegs(3,5,0);
+        stalled.Observe("Start",4,3,1,0,2,2);
+        stalled.Next(50,1,.5f);
+        stalled.Observe("Waypoint",4,3,3,17000,3,42);
+        stalled.Next(18000,1,.5f);
+        Check(stalled.Next(26000,1,.5f)==TrailLegs.Command.Hold &&
+            stalled.Next(30501,1,0)==TrailLegs.Command.Stop && stalled.Issue=="MissingFinish" && !stalled.Finished);
+        foreach(var failure in new[]{new TrailRoad.Tile(1,.5f),new TrailRoad.Tile(1,float.NaN),
+            new TrailRoad.Tile(float.NaN,1),new TrailRoad.Tile(5,1),default})
+        {
+            var road=new TrailRoad(140,1,0);
+            while(!road.Finished) road.Sample((along,cross)=>along>=70 ? failure : new(1,1));
+            Check(!road.Reached && road.Row==19);
+        }
+        // A narrow gap visible only on the centre ray must be rejected.
+        var slot=new TrailRoad(105,5,0);
+        while(!slot.Finished) slot.Sample((a,d)=>a<41 || d==0 ? new(5,1) : default);
+        Check(!slot.Reached && slot.Row<13);
+        var narrow=new TrailRoad(105,5,0);
+        while(!narrow.Finished) narrow.Sample((a,d)=>Math.Abs(d)<=TrailRoad.Spacing ? new(5,1) : default);
+        Check(narrow.Reached && narrow.Across(47)==0);
+        Check(TrailRoad.Controls(.2f,0,3,5,false)==5);
+        Check(TrailRoad.Controls(-.2f,0,3,5,false)==3);
+        Check(TrailRoad.Controls(.2f,.5f,3,5,false)==1);
+        Check(TrailRoad.Controls(.2f,0,5,5,false)==4);
+        Check(TrailRoad.Controls(-.2f,0,8,5,false)==10);
+        Check(TrailRoad.Controls(.2f,0,3,5,true)==8);
+        Check(TrailRoad.Controls(.2f,0,.4f,5,true)==0);
+        foreach(var speed in new[]{-1f,float.NaN,21f})
+        {
+            bool threw=false;
+            try {TrailRoad.Controls(0,0,speed,5,false);} catch(ArgumentOutOfRangeException){threw=true;}
+            Check(threw);
+        }
+        return checks;
+    }
+}

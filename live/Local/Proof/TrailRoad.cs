@@ -1,0 +1,229 @@
+using System;
+using System.IO;
+
+namespace HillCrew.Local;
+
+// Driver guidance for an explicit field experiment. Grid coordinates are
+// metres along and across the chord to the real gate. Sampling never moves
+// the car. Success is determined separately from the native trail events.
+internal sealed partial class TrailRoad
+{
+    internal readonly record struct Tile(float Y,float Up);
+    internal const float Spacing=1.7f;
+    private const int Near=32, Wide=96, Turn=2, Choices=2*Turn+1;
+    internal int Width {get;}
+    private int Count=>2*Width+1;
+    private readonly float[,] cost,next;
+    private readonly sbyte[,,] via;
+    private readonly bool[,,] slow;
+    private bool[] caution;
+    private readonly Tile[,] capture;
+    private Tile[] row,prior;
+    private int columnCursor,lastColumn,lastTurn=Turn;
+    private readonly int exit;
+    private readonly float entry,distance;
+    internal int Rows {get;}
+    internal int Row {get;private set;}
+    internal float Step {get;}
+    internal float OriginY {get;}
+    internal bool Finished {get;private set;}
+    internal bool Reached {get;private set;}
+    internal int[] Lane {get;private set;}
+    internal int Missing {get;private set;}
+    internal int Steep {get;private set;}
+    internal int Banked {get;private set;}
+
+    internal TrailRoad(float distance,float y,float lateralPerMetre,int exitTurn=0,bool record=false)
+        : this(distance,y,lateralPerMetre,exitTurn,Near,record) {}
+
+    private TrailRoad(float distance,float y,float lateralPerMetre,int exitTurn,int width,bool record)
+    {
+        if (distance is not (>=10 and <=540) || !float.IsFinite(y) || !float.IsFinite(lateralPerMetre) ||
+            exitTurn is <-1 or >1)
+            throw new ArgumentOutOfRangeException();
+        Width=lastColumn=width;
+        this.distance=distance;
+        entry=lateralPerMetre;
+        exit=exitTurn;
+        cost=new float[Count,Choices];
+        next=new float[Count,Choices];
+        row=new Tile[Count];
+        prior=new Tile[Count];
+        Rows=(int)MathF.Ceiling(distance/3.5f);
+        if (record) capture=new Tile[Rows,Count];
+        Step=distance/Rows;
+        OriginY=y;
+        via=new sbyte[Rows+1,Count,Choices];
+        slow=new bool[Rows+1,Count,Choices];
+        prior[Width]=new(y,1);
+        for(int c=0;c<Count;c++)
+            for(int h=0;h<Choices;h++) cost[c,h]=float.PositiveInfinity;
+        int start=Turn+(int)MathF.Round(Math.Clamp(lateralPerMetre*Step/Spacing,-Turn,Turn));
+        cost[Width,start]=0;
+    }
+
+    // Reprobe both flanks before committing to the last surviving lane.
+    // Widen only once and only if a truck could reach the added columns.
+    internal TrailRoad Wider() => Finished && !Reached && Width==Near && 2*(Row+1)+1>Near
+        ? new TrailRoad(distance,OriginY,entry,exit,Wide,capture!=null) : null;
+    internal float ResurveyLead=>Math.Clamp(Row*Step*.34f,24,90);
+    internal int ClearAtEnd {get;private set;}
+
+    // A three-column strip samples centre and both margins. Reject tall
+    // side obstacles, excessive bank, steep ground, water and sharp turns.
+    private static bool Ground(Tile t)=>float.IsFinite(t.Y) && t.Up is >=.805f and <=1.001f;
+    private static bool Clear(Tile[] lane,int x)=>x>0 && x<lane.Length-1 &&
+        Ground(lane[x-1]) && Ground(lane[x]) && Ground(lane[x+1]);
+
+    // Side slope relative to the truck, not the original survey axes.
+    // Use the lane change in height and the two flank heights to resolve
+    // the local grade along the perpendicular to the proposed segment.
+    internal static float Bank(float along,float across,float length,float rise,float flankSlope)=>
+        MathF.Abs((flankSlope*length*length-rise*across)/(along*length));
+
+    internal void Sample(Func<float,float,Tile> probe)
+    {
+        if (Finished) return;
+        int limit=Math.Min(Width,2*(Row+1)+1);
+        int budget=2*Near+1;
+        for(int c=columnCursor;c<Count;c++)
+        {
+            for(int h=0;h<Choices;h++) next[c,h]=float.PositiveInfinity;
+            if (Math.Abs(c-Width)>limit) {row[c]=default;continue;}
+            if (budget--==0) {columnCursor=c;return;}
+            var tile=row[c]=probe((Row+1)*Step,(c-Width)*Spacing);
+            if (capture!=null && tile.Up!=0) capture[Row,c]=new(tile.Y-OriginY,tile.Up);
+            if (tile.Up==0) Missing++;
+            else if (!Ground(tile)) Steep++;
+        }
+        columnCursor=0;
+        ClearAtEnd=0;
+        float best=float.PositiveInfinity;
+        int column=0,turn=0;
+        bool goal=Row+1==Rows;
+        for(int c=1;c<Count-1;c++)
+        {
+            var t=row[c];
+            if (!Ground(t) || !Ground(row[c-1]) || !Ground(row[c+1])) continue;
+            float cross=MathF.Max(MathF.Abs(row[c-1].Y-t.Y),MathF.Abs(row[c+1].Y-t.Y));
+            if (cross>.75f) continue;
+            ClearAtEnd++;
+            for(int h=0;h<Choices;h++)
+            {
+                int delta=h-Turn, old=c-delta;
+                if (old<1 || old>=Count-1) continue;
+                float dy=t.Y-prior[old].Y;
+                float m=MathF.Sqrt(Step*Step+Spacing*Spacing*delta*delta);
+                if (MathF.Abs(dy)>m*.62f) continue;
+                float slope=(row[c+1].Y-row[c-1].Y)/(2*Spacing);
+                float bank=Bank(Step,delta*Spacing,m,dy,slope);
+                // The steep bank on the measured approach reached .59
+                // across the turning truck despite a .25 map cross grade.
+                if (bank>.41f) {Banked++;continue;}
+                slow[Row+1,c,h]=dy<-.285f*m || bank>.30f && dy<-.19f*m;
+                // A real truck rounds the corner between rows. Prefer a
+                // margin one row before a cliff and keep it past the far
+                // edge, without rejecting the only measured narrow pass.
+                float excess=MathF.Max(0,bank-.19f);
+                float margin=140*excess*excess;
+                if (Row>1 && (!Clear(prior,c) || !Clear(row,old))) margin+=6;
+                if (!Clear(row,c-1) || !Clear(row,c+1)) margin+=2;
+                if (Row>1 && (!Clear(prior,c-1) || !Clear(prior,c+1) ||
+                    !Clear(row,old-1) || !Clear(row,old+1))) margin+=2;
+                for(int k=Math.Max(h-1,0);k<=Math.Min(h+1,Choices-1);k++)
+                {
+                    float value=cost[old,k]+margin+m+14*(1-t.Up)+cross*cross*6+1.2f*MathF.Abs(dy)
+                        +MathF.Abs(c-Width)*.025f+Math.Abs(h-k)*3.1f;
+                    if (!(value<next[c,h])) continue;
+                    next[c,h]=value;
+                    via[Row+1,c,h]=(sbyte)k;
+                    // Incomplete sectors may only guide a short approach.
+                    // They can never be reported as reaching the gate.
+                    if (goal && c!=Width) continue;
+                    float score=value+MathF.Abs(c-Width)*Spacing;
+                    // A bend is easier to negotiate when the last clear
+                    // segment approaches the new heading. Never add a lane.
+                    if(goal && exit!=0) score+=14*Math.Abs(delta-exit);
+                    if (!(score<best)) continue;
+                    best=score;column=c;turn=h;
+                }
+            }
+        }
+        if (float.IsFinite(best))
+        {
+            lastColumn=column;lastTurn=turn;
+            Row++;
+            Array.Copy(next,cost,next.Length);
+            (row,prior)=(prior,row);
+            if (!goal) return;
+            Reached=true;
+        }
+        Finished=true;
+        Lane=new int[Row+1];
+        caution=new bool[Row+1];
+        for(int i=Row;i>0;i--)
+        {
+            Lane[i]=lastColumn-Width;
+            caution[i]=slow[i,lastColumn,lastTurn];
+            int previous=via[i,lastColumn,lastTurn];
+            lastColumn-=lastTurn-Turn;
+            lastTurn=previous;
+        }
+    }
+
+    // A brake pulse on the approach leaves the tyres available to steer
+    // on the descent. Keep the lower target until the rear wheels clear.
+    internal bool Descending(float along)
+    {
+        if (!Finished || !float.IsFinite(along)) throw new InvalidOperationException();
+        int end=Math.Min(Row,(int)MathF.Ceiling((along+9)/Step));
+        for(int i=Math.Max(1,(int)MathF.Ceiling((along-2)/Step));i<=end;i++)
+            if (caution[i]) return true;
+        return false;
+    }
+
+    // A private, origin-free survey for reproducing the exact lane choice
+    // in TrailRoadTests. Includes the first impassable row when blocked.
+    // No input replay or file reader is part of the in-game pilot.
+    internal void Write(BinaryWriter output)
+    {
+        if (!Finished || capture==null) throw new InvalidOperationException();
+        output.Write(0x31524348); // HCR1
+        output.Write(distance);
+        output.Write(entry);
+        output.Write(exit);
+        output.Write(Width);
+        output.Write(Row);
+        output.Write(Reached);
+        output.Write(Missing);
+        output.Write(Steep);
+        output.Write(ClearAtEnd);
+        foreach (int column in Lane) output.Write((sbyte)column);
+        for(int r=0;r<Row+(Reached ? 0 : 1);r++)
+            for(int c=0;c<Count;c++)
+            {
+                output.Write(capture[r,c].Y);
+                output.Write(capture[r,c].Up);
+            }
+    }
+
+    internal float Across(float distance)
+    {
+        if (!Finished || !float.IsFinite(distance)) throw new InvalidOperationException();
+        float i=Math.Clamp(distance/Step,0,Row);
+        int a=(int)i;
+        return Spacing*(Lane[a]+(Lane[Math.Min(a+1,Row)]-Lane[a])*(i-a));
+    }
+
+    // Signed radians toward the aim point, measured yaw rate about world up.
+    // Keep steering while coasting. A brake request never reverses a crawl.
+    internal static int Controls(float error,float yawRate,float speed,float limit,bool halt)
+    {
+        if (!float.IsFinite(error) || !float.IsFinite(yawRate) || speed is not (>=0 and <=20) ||
+            limit is not (>=1 and <=8)) throw new ArgumentOutOfRangeException();
+        if (halt) return speed>1.1f ? 8 : 0;
+        float turn=error-.37f*yawRate;
+        int steering=turn>.087f ? 4 : turn<-.087f ? 2 : 0;
+        return steering | (speed>limit+1.6f ? 8 : speed<limit ? 1 : 0);
+    }
+}

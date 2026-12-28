@@ -31,7 +31,9 @@ internal static partial class Program
             TestHost();
             MoreTests();
             ContextChecks();
+            WaterControlsTests();
             OverlayChecks();
+            ChallengeTests();
             MarkerChecks();
             Console.WriteLine($"PASS {_passed} offline checks. Modules present: " +
                 string.Join(", ", CrewHost.Discover().Select(x => x.Name)));

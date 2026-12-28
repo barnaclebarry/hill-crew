@@ -30,19 +30,24 @@ namespace UnityEngine
         public static float? WallZ;
         public static float? Ceiling;
         public static bool Obstacle,Submerged,MovingFloor;
+        public static object Support;
         public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit,
             float distance, int mask, QueryTriggerInteraction triggers)
         {
             bool river=mask==16 && triggers==QueryTriggerInteraction.Collide;
             var point=new Vector3(origin.x,river ? Depth : GroundHeight(),origin.z);
-            hit=new RaycastHit(point,new Vector3(0,1,0),MovingFloor ? new object() : null);
+            hit=new RaycastHit(point,new Vector3(0,1,0),MovingFloor ? new object() : river ? null : Support);
+            if (!river && Bank!=null) { hit=Bank(origin); point=hit.point; }
             return (river ? Depth>0 : triggers==QueryTriggerInteraction.Ignore && (mask&20)==0) &&
                 direction.y==-1 && origin.y-point.y>=0 && origin.y-point.y<distance;
         }
         public static bool CheckCapsule(Vector3 from,Vector3 to,float radius,int mask,QueryTriggerInteraction triggers)
             => mask==16 ? Submerged : Obstacle || from.y<radius || to.y<from.y || to.y+radius>Ceiling ||
+                OverlapBank?.Invoke(from,radius)==true ||
                 (WallZ is float z && (mask&1)!=0 && triggers==QueryTriggerInteraction.Ignore &&
                     from.z+radius>=z && from.z-radius<=z+.4f);
+        public static Func<Vector3,RaycastHit> Bank;
+        public static Func<Vector3,float,bool> OverlapBank;
     }
     public class Object
     {
@@ -225,8 +230,60 @@ namespace HillCrew.Foot.Tests
 
     public static partial class Program
     {
+        private sealed class DeckBody : UnityEngine.Object
+        {
+            public Vector3 position = new(2,-1,4);
+            public Quaternion rotation = new(0,.70710678f,0,.70710678f);
+            public Vector3 GetPointVelocity(Vector3 at) => new(2,0,position.x-at.x);
+        }
+
+        private static void ProjectionTests()
+        {
+            var bus=new Bus();
+            var body=new DeckBody();
+            var truck=new {cachedRigidbody=body};
+            bus.Lookup=id=>id==T1 ? truck : null;
+            using var port=new UnityFootPort(bus);
+            using var walker=new WalkerModule(port);
+            walker.Bind(bus);
+            var at=new Vec(3,0,4);
+            Physics.Support=body;
+            try
+            {
+                Test(!port.TryDeck(at,out _),"untracked debris cannot support a walking actor");
+                bus.Emit(View with {Position=new Vec(2,-1,4)});
+                Test(port.TryDeck(at,out var hit) && hit.Contact.Truck==T1 &&
+                    Near(hit.Contact.LocalPoint.Z,1) && Near(hit.Contact.LocalPoint.Y,1) &&
+                    Near(hit.Contact.LocalPoint.X,0),"deck point in rotated rigidbody metres");
+                Test(!port.TryFloor(at,out _) && port.WalkFloor(at,1.94f,out _),
+                    "walkable bed never becomes a vehicle exit");
+                var c=hit.Contact;
+                Test(walker.ResolveSupport(c,out var p,out var n,out var v) &&
+                    FootMath.DistanceSquared(p,at)<.0001f && n.Y>.999f && Near(v.Z,-1),
+                    "world reconstruction uses the native angular point velocity");
+                Test(!walker.ResolveSupport(c with {LocalPoint=new Vec(0,1.09f,1)},out _,out _,out _) &&
+                    !walker.ResolveSupport(c with {LocalPoint=new Vec(0,1,6)},out _,out _,out _) &&
+                    !walker.ResolveSupport(c with {LocalNormal=default},out _,out _,out _),
+                    "forged height, excessive offset and empty normal rejected");
+                Physics.Support=new object();
+                Test(!walker.ResolveSupport(c,out _,out _,out _),"surface must match the tagged truck");
+                Physics.Support=body;
+                body.rotation=new Quaternion(1,0,0,0);
+                Test(!walker.ResolveSupport(c,out _,out _,out _),"rolled truck cannot carry the walker");
+                body.rotation=new Quaternion(0,.70710678f,0,.70710678f);
+                bus.Emit(View with {Truck=T1 with {Generation=2}});
+                Test(!walker.ResolveSupport(c,out _,out _,out _) && !port.TryDeck(at,out _),
+                    "replacement generation cannot retain the old contact");
+                bus.Emit(View);
+                bus.Emit(new TruckLost(T1));
+                Test(!walker.ResolveSupport(c,out _,out _,out _),"lost truck invalidates support before the next body lookup");
+            }
+            finally { Physics.Support=null; }
+        }
+
         private static void AdapterTests()
         {
+            ProjectionTests();
             CharacterChecks();
             var bus=new Bus();
             bus.SetPlayer(0,true);

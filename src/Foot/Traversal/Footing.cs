@@ -3,7 +3,7 @@ using HillCrew.V1;
 
 namespace HillCrew.Foot;
 
-public enum TraversalPhase { Grounded, Scramble, Mantle, Airborne, Waiting, Falling, Hanging }
+public enum TraversalPhase { Grounded, Scramble, Mantle, Airborne, Waiting, Falling, Hanging, Swimming }
 
 public readonly record struct TraversalSample(TraversalPhase Phase, Vec LastSafeFeet,
     float SlopeDegrees, float Rise, float Progress, string Reason)
@@ -40,6 +40,22 @@ internal static class Trail
         f.NormalY>=MinUp && f.NormalY<=1.001f && f.WaterDepth>=0 && f.WaterDepth<=ExitSolver.MaxWaterDepth;
     internal static float Angle(Floor f) => MathF.Acos(Math.Clamp(f.NormalY,0,1))*180/MathF.PI;
 
+    // Wading can use a real submerged bed. Match each ray against its own
+    // waterline, including the downhill toes around a supported centre.
+    // This is for foot contact only. Vehicle exits keep the raw depth.
+    internal static Floor ForWalker(Floor floor,float? surface) =>
+        floor.WaterDepth is >ExitSolver.MaxWaterDepth and <=FootMotor.EnterDepth+ExitSolver.MaxStep &&
+        surface is float level && MathF.Abs(level-floor.Height-floor.WaterDepth)<=.10f
+            ? floor with { WaterDepth=0 } : floor;
+
+    private static bool Probe(IFootGround ground,Vec at,out Floor floor)
+    {
+        if (!ground.TryFloor(at,out floor)) return false;
+        if (floor.WaterDepth>ExitSolver.MaxWaterDepth && ground is IWaterSurface water &&
+            water.TryWaterSurface(at,out var level)) floor=ForWalker(floor,level);
+        return Supports(floor);
+    }
+
     // A broad, continuous bank can support a foot even past the exit threshold.
     // A vertical edge or a single steep ray surrounded by holes cannot.
     internal static bool Bank(IFootGround ground, Vec at, Floor center)
@@ -50,7 +66,7 @@ internal static class Trail
         {
             var p=at with { X=at.X+(i==0 ? span : i==1 ? -span : 0),
                 Z=at.Z+(i==2 ? span : i==3 ? -span : 0), Y=center.Height };
-            if (!ground.TryFloor(p,out var edge) || !Supports(edge)) return false;
+            if (!Probe(ground,p,out var edge)) return false;
             float difference=MathF.Abs(edge.Height-center.Height);
             if (difference>span*1.31f+.01f) return false;
             relief=MathF.Max(relief,difference);
@@ -71,7 +87,7 @@ internal static class Trail
         float length=MathF.Sqrt(x*x+z*z);
         if (!Supports(under) || length<.00001f) return false;
         var p=feet with { X=feet.X+x*span/length,Z=feet.Z+z*span/length };
-        if (!ground.TryFloor(p,out var high) || ExitSolver.Walkable(high) || !Supports(high) ||
+        if (!Probe(ground,p,out var high) || ExitSolver.Walkable(high) ||
             high.NormalY>=under.NormalY ||
             high.Height-under.Height is <.025f or >.21f || !Bank(ground,p,high)) return false;
         contact=high;

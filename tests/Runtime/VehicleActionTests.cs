@@ -421,6 +421,14 @@ internal static partial class VehicleActionTests
             new Vec(0,1,0),new Vec(0,0,-1));
         panels.Trucks[Target]=panel.Vehicle;
         var port=new NativeShove(bus,panels,_=>pose,profile);
+        var supported=pose with { Support=new RideContact(Target,new Vec(0,0,-1.55f),new Vec(0,1,0)) };
+        Check(!port.Resolve(panel,supported,true,out _) && !port.Resolve(panel,supported,false,out _),
+            "a rider cannot push the same rigidbody through their own boots");
+        Check(!port.Resolve(panel,pose with { Water=WaterMotion.Swimming },true,out _),
+            "a swimmer has no standing brace");
+        Check(port.Resolve(panel,supported with { Support=supported.Support with {Truck=new Truck(12,1)} },false,out _) &&
+            port.Resolve(panel,pose with { Water=WaterMotion.Wading },true,out _),
+            "another platform or shallow footing still permits panel contact");
         truck.Object.HasStateAuthority=false;
         Check(!port.Resolve(panel,pose,true,out _),"remote input owner cannot apply physics");
         truck.Object.HasStateAuthority=true;

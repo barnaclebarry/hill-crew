@@ -1,0 +1,157 @@
+#Requires -Version 7.2
+. "$PSScriptRoot/TrailProgress.ps1"
+
+function Test-TrailSeats($Pair,$Course,$Players) {
+    $driver=$Course.driver
+    $rider=$Course.other
+    if ($driver -cnotin 'Host','Guest' -or $rider -cnotin 'Host','Guest' -or $driver -ceq $rider -or
+        $Pair[$driver].mode -cne 'Driving' -or $Pair[$rider].mode -cne 'Riding' -or
+        $Pair[$driver].trail.seat -ne 0 -or $Pair[$rider].trail.seat -ne 1) { return $false }
+    foreach ($role in $driver,$rider) {
+        $v=$Pair[$role]
+        if (!$v -or $v.me -ne $Players[$role] -or $v.paused -isnot [bool] -or $v.paused -or
+            $v.current -ne $Course.truck -or $v.trail.truck -ne $Course.truck -or
+            $v.trail.generation -ne $Course.generation -or $v.trail.watching -isnot [bool] -or !$v.trail.watching -or
+            $v.state -cne 'StateGame' -or $v.crew -isnot [bool] -or !$v.crew) { return $false }
+    }
+    return $true
+}
+
+function Test-TrailReceipt($Pair,$Course,$Players) {
+    if (!(Test-TrailSeats $Pair $Course $Players)) {return $false}
+    $p=$Pair[$Course.driver].trail.pilot
+    $c=$p.course
+    $r=$Pair[$Course.other].trail
+    foreach ($flag in $p.released,$c.start,$c.second,$c.checkpoint,$r.caption,$r.member) {
+        if ($flag -isnot [bool] -or !$flag) {return $false}
+    }
+    if ($p.reason -cne '' -or $c.issue -cne '' -or $p.held -ne 0 -or !(Test-TrailUInt $p.edges) -or
+        $c.stage -cne 'Stopped' -or !(Test-TrailUInt $c.attempt) -or $c.id -ne $Course.trail -or
+        !(Test-TrailUInt $r.firstSequence) -or !(Test-TrailUInt $r.checkpoint) -or
+        $r.checkpoint -le $r.firstSequence -or $r.first -ne $c.attempt -or
+        $r.firstIndex -ne $c.index -or $r.notice.trail -ne $c.id -or $r.notice.attempt -ne $c.attempt -or
+        $r.notice.truck -ne $Course.truck -or $r.notice.generation -ne $Course.generation -or
+        $r.notice.driver -ne $Players[$Course.driver] -or $r.notice.index -le $c.index -or
+        $r.notice.count -ne $Course.count -or $r.snapshot -isnot [bool] -or $r.snapshot) { return $false }
+    return $true
+}
+
+function Test-TrailItinerary($Pair,$Course) {
+    if (!(Test-TrailUInt $Course.count) -or $Course.count -lt 3 -or $Course.count -gt 48 -or
+        $Course.waypoints.Count -ne $Course.count -or $Course.radius -lt 1 -or $Course.radius -gt 8) {
+        return $false
+    }
+    foreach ($role in $Course.driver,$Course.other) {
+        $entries=@($Pair[$role].trail.survey.entries | Where-Object trail -eq $Course.trail)
+        if ($entries.Count -ne 1 -or $entries[0].route.Count -ne $Course.count -or $entries[0].axis -ne 1 -or
+            $entries[0].inside -ne $false -or $entries[0].active -ne $false) { return $false }
+        $leg=$entries[0].route
+        for ($i=0;$i -lt $Course.count;$i++) {
+            if ((Get-TrailGap $leg[$i] $Course.waypoints[$i]) -gt .25) { return $false }
+            if (!$i) { continue }
+            $d=Get-FieldDistanceM $leg[$i] $leg[$i-1]
+            if ($d -lt 12 -or $d -gt 150) { return $false }
+        }
+    }
+    return $true
+}
+
+function Test-TrailFinishReceipt($Pair,$Course,$Players,$Initial) {
+    if (!(Test-TrailReceipt $Pair $Course $Players)) {return $false}
+    $p=$Pair[$Course.driver].trail.pilot.course
+    $r=$Pair[$Course.other].trail
+    $s=$r.session
+    $a=$Initial[$Course.other].trail.session
+    if ($p.full -isnot [bool] -or !$p.full -or $p.terminal -isnot [bool] -or !$p.terminal -or
+        !(Test-TrailUInt $p.leg) -or $p.leg -ne $Course.count-1 -or !(Test-TrailUInt $p.confirmed) -or
+        $p.confirmed -ne $Course.count-2 -or !(Test-TrailUInt $p.latest) -or $p.latest -ne $r.notice.index -or
+        $p.latest -lt $Course.count-1 -or $r.notice.step -cne 'Finish' -or !(Test-TrailUInt $r.notice.elapsedMs) -or
+        $s.counted -isnot [bool] -or !$s.counted -or !(Test-TrailUInt $a.count $true) -or
+        !(Test-TrailUInt $s.count) -or $s.count -ne $a.count+1 -or $s.player -ne $Players[$Course.other] -or
+        $s.seat -ne $r.seat -or !(Test-TrailUInt $s.home) -or $s.home -ne $a.home -or
+        !(Test-TrailUInt $s.generation) -or $s.generation -ne $a.generation -or $s.home -eq $Course.truck -or
+        $s.first -ne $r.firstSequence -or $s.origin -ne $s.first -or $s.checkpoint -ne $r.checkpoint -or
+        !(Test-TrailUInt $s.finish) -or $s.finish -ne $r.sequence -or $s.finish -le $r.checkpoint -or
+        !(Test-TrailUInt $s.peakGapMs $true) -or $s.peakGapMs -gt 3500 -or
+        !(Test-TrailUInt $s.updates) -or $s.updates -lt $Course.count) {return $false}
+    return $true
+}
+
+function Invoke-TrailDrive([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[ValidateSet('Host','Guest')]$Driver) {
+    $id=Split-Path -Leaf $Dir
+    if ($id -cnotmatch '^[a-f0-9]{32}$' -or $Walker -ceq $Driver -or [IO.File]::Exists("$Dir/stop") -or
+        [IO.File]::ReadAllText("$Dir/traildrive").Trim() -cne $Driver -or
+        [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls' -or
+        ![IO.File]::Exists("$Dir/trail") -or ![IO.File]::Exists("$Dir/live")) {throw 'Missing paired trail drive markers.'}
+    $initial=Wait-FieldFact $Dir 'parked, seated pair watching the same stock trail' {param($s)
+        $s[$Driver].mode -ceq 'Driving' -and $s[$Walker].mode -ceq 'Riding' -and
+        $s[$Driver].trail.survey.ready -and $s[$Walker].trail.survey.ready -and (Test-FieldParked $s)
+    } 12
+    $course=Get-PairedTrailCourse $initial $Driver
+    $players=@{Host=$initial.Host.me;Guest=$initial.Guest.me}
+    if (!(Test-TrailSeats $initial $course $players) -or $course.count -lt 2 -or
+        $course.gap -lt 10 -or $course.gap -gt 540 -or $course.forward -lt .58*$course.gap) {
+        throw 'No eligible paired approach in bounds.'
+    }
+    $full=[IO.File]::Exists("$Dir/trailfinish")
+    if ($full -and ([IO.File]::ReadAllText("$Dir/trailfinish") -cne $Driver -or
+        !(Test-TrailItinerary $initial $course) -or !(Test-TrailUInt $initial[$Walker].trail.session.count $true))) {
+        throw 'Missing both matching full routes and a passenger baseline.'
+    }
+    $limit=if ($full) {480} else {200}
+    $path="$Dir/$Driver.traildrive"
+    if ([IO.File]::Exists($path) -or [IO.File]::Exists("$path.closed")) {throw 'One drive per session.'}
+    $scope=if ($full) {'finish|'} else {''}
+    $token="$id|$Driver|$($players[$Driver])|$($players[$Walker])|$($course.truck)|$($course.generation)|$scope$($course.trail)"
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    $quiet=0
+    $finished=$null
+    [IO.File]::WriteAllText("$path.open",$token)
+    [IO.File]::Move("$path.open",$path)
+    try {
+        while ($timer.Elapsed.TotalSeconds -lt $limit) {
+            if ([IO.File]::Exists("$Dir/stop")) {throw 'Trail drive stopped.'}
+            $s=Get-FieldPair $Dir
+            $ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            if (!$s -or !(Test-TrailSeats $s $course $players) -or
+                [math]::Abs($ms-$s.Host.atMs) -gt 1000 -or [math]::Abs($ms-$s.Guest.atMs) -gt 1000) {
+                throw 'Lost fresh paired seats on trail.'
+            }
+            $p=$s[$Driver].trail.pilot
+            if ($p.reason) {throw "Trail drive stopped at $($p.course.stage) with $($p.reason) and $($p.course.remaining) m left."}
+            if ($full -and !$finished -and (Test-TrailFinishReceipt $s $course $players $initial)) {
+                $finished=$s[$Walker]
+            }
+            if ($finished) {
+                $v=$s[$Walker]
+                if ($v.pid -ne $finished.pid -or $v.run -cne $finished.run -or $v.atMs-$finished.atMs -gt 6500 -or
+                    $p.released -ne $true -or $p.held -ne 0 -or $p.course.stage -cne 'Stopped' -or
+                    $v.trail.session.count -ne $finished.trail.session.count -or
+                    ($v.trail.notice -and $v.trail.sequence -ne $finished.trail.sequence)) {
+                    throw 'Changed passenger finish or missing sustained session banner.'
+                }
+                if (Test-TrailRetention $finished.trail $v.trail) {
+                    return [ordered]@{status='PASS';scope='full trail and passenger session finish';credit='UNVERIFIED'
+                        driver=$Driver;walker=$Walker;trail=$course.trail;truck=$course.truck;generation=$course.generation
+                        elapsed=$timer.Elapsed.TotalSeconds;pilot=$p;sequence=$finished.trail.sequence
+                        session=$finished.trail.session;banner=$v.trail.session.banner}
+                }
+            }
+            if (!$full -and (Test-TrailReceipt $s $course $players)) {
+                return [ordered]@{status='PASS';scope='paired gate and first checkpoint';credit='UNVERIFIED';
+                    driver=$Driver;walker=$Walker;trail=$course.trail;truck=$course.truck;generation=$course.generation;
+                    elapsed=$timer.Elapsed.TotalSeconds;pilot=$p;sequence=$s[$Walker].trail.checkpoint}
+            }
+            if ($p.released -and !$finished) {
+                if (!$quiet) { $quiet=$ms }
+                if ($ms-$quiet -gt 3500) {throw 'Missing the expected live passenger evidence after release.'}
+            }
+            [IO.File]::SetLastWriteTimeUtc("$Dir/watch",[DateTime]::UtcNow)
+            [IO.File]::SetLastWriteTimeUtc($path,[DateTime]::UtcNow)
+            Start-Sleep -Milliseconds 70
+        }
+        throw 'Trail drive timed out before the required paired result.'
+    } finally {
+        if ([IO.File]::Exists($path)) {[IO.File]::Move($path,"$path.closed")}
+    }
+}

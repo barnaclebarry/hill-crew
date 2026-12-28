@@ -1,0 +1,269 @@
+using System;
+using HillCrew.Foot;
+using HillCrew.Host;
+using HillCrew.V1;
+using Il2Cpp;
+using UnityEngine;
+using static HillCrew.Local.FieldSurvey;
+
+namespace HillCrew.Local;
+
+// Passive dry survey and steering suggestion. The route comes from loaded
+// floor and the installed trigger. No transform or vehicle writes.
+internal sealed class TrailCourse
+{
+    private readonly ChallengeTrail trail;
+    private readonly Vector3 gate,next;
+    private readonly Rigidbody driver;
+    private readonly TrailLegs legs;
+    private readonly Vector3[] points;
+    private readonly WalkerModule walker;
+    private readonly Action<int,TrailRoad> report;
+    private readonly int mask;
+    private Vector3 origin,ahead,right,goal,aim;
+    private TrailRoad road;
+    private long lastAdvance,arrived;
+    private long missing=-1;
+    private float initial,remaining,best,speed,error,peak;
+    private int surveys,probes,firstMissing,widened;
+    private bool start,second,checkpoint,descent;
+    private uint attempt;
+    private int index;
+    internal bool Done {get;private set;}
+    internal uint Id {get;}
+    internal string Issue {get;private set;}="";
+    private static Vector3 Flat(Vector3 p)=>new(p.x,0,p.z);
+    private static float Gap(Vector3 a,Vector3 b)=>Flat(a-b).magnitude;
+
+    internal TrailCourse(WalkerModule port,Rigidbody body,uint id,bool full=false,Action<int,TrailRoad> report=null)
+    {
+        walker=port;
+        this.report=report;
+        Id=id;
+        int water=LayerMask.NameToLayer("Water");
+        mask=~((1<<2)|(water<0 ? 0 : 1<<water));
+        var all=Resources.FindObjectsOfTypeAll<ChallengeTrail>();
+        for(int i=0;i<Math.Min(256,all?.Length ?? 0);i++)
+        {
+            var t=all[i];
+            if (t==null || !t.gameObject.scene.isLoaded || !t.isActiveAndEnabled || !t.IsInitialized ||
+                t.DataId!=id || t.triggerCollider==null || !t.triggerCollider.enabled ||
+                !t.triggerCollider.gameObject.activeInHierarchy || !t.triggerCollider.isTrigger) continue;
+            if (trail!=null || t.confirmedInside || t.waypoints==null || t.waypoints.Count is <2 or >4096 ||
+                t.waypoints[0]==null || t.waypoints[1]==null) throw new InvalidOperationException("Gate");
+            trail=t;
+            gate=t.triggerCollider.transform.TransformPoint(t.triggerCollider.center);
+            next=t.waypoints[1].position;
+            if (Gap(gate,t.waypoints[0].position)>.5f || Gap(next,gate) is not (>=12 and <=90))
+                throw new InvalidOperationException("Waypoint");
+        }
+        if (trail==null || ChallengeTrail.ActiveTrail!=null || walker==null ||
+            body.linearVelocity.magnitude>.12f) throw new InvalidOperationException("Initial");
+        if(full)
+        {
+            driver=body;
+            var c=trail.triggerCollider;
+            var scale=c.transform.lossyScale;
+            if(c.direction!=1) throw new InvalidOperationException("VerticalGate");
+            float radius=c.radius*MathF.Max(MathF.Abs(scale.x),MathF.Abs(scale.z));
+            legs=new(trail.waypoints.Count,radius,Environment.TickCount64);
+            points=new Vector3[legs.Count];
+            points[0]=gate;
+            for(int i=1;i<points.Length;i++)
+            {
+                if(trail.waypoints[i]==null) throw new InvalidOperationException("UnloadedWaypoint");
+                var p=points[i]=trail.waypoints[i].position;
+                if(!float.IsFinite(p.y) || Gap(p,points[i-1]) is not (>=12 and <=150))
+                    throw new InvalidOperationException("WaypointSpacing");
+            }
+        }
+        initial=Gap(body.position,gate);
+        Begin(body,gate);
+    }
+
+    private void Begin(Rigidbody body,Vector3 target)
+    {
+        if (++surveys>10+2*(legs?.Leg ?? 0)) {Issue="SurveyLimit";return;}
+        goal=target;
+        origin=body.position;
+        ahead=Flat(goal-origin).normalized;
+        right=new(ahead.z,0,-ahead.x);
+        Vector3 car=Flat(body.rotation*Vector3.forward).normalized;
+        float forward=Vector3.Dot(car,ahead);
+        if (!(forward>.58f)) {Issue="NoForwardApproach";return;}
+        best=remaining=Gap(origin,goal);
+        if (remaining<10) {Issue="ShortApproach";return;}
+        int exit=0;
+        if(legs!=null && legs.Leg+1<points.Length)
+        {
+            var future=Flat(points[legs.Leg+1]-goal).normalized;
+            float bend=Vector3.Dot(future,right);
+            if(MathF.Abs(bend)>.34f) exit=Math.Sign(bend);
+        }
+        road=new(remaining,origin.y,Vector3.Dot(car,right)/forward,exit,record:report!=null);
+        descent=false;
+        arrived=0;
+        lastAdvance=Environment.TickCount64;
+    }
+
+    // At most 65 cells per update. Dynamic objects and steep or water-covered
+    // ground remain blocked. The first column can see the driver's own bumper.
+    private TrailRoad.Tile Probe(float along,float across)
+    {
+        probes++;
+        Vector3 p=origin+ahead*along+right*across;
+        p.y=MathF.Max(origin.y,goal.y)+55;
+        if (!Physics.Raycast(p,Vector3.down,out var hit,MathF.Abs(goal.y-origin.y)+110,mask,
+            QueryTriggerInteraction.Ignore) || hit.rigidbody!=null || hit.collider==null) return default;
+        var q=hit.point;
+        if (hit.normal.y<.805f) return new(q.y,hit.normal.y);
+        if (walker.TryWaterSurface(new Vec(q.x,q.y,q.z),out float y) && y-q.y>.08f ||
+            Physics.CheckSphere(q+Vector3.up*1.38f,.94f,mask,QueryTriggerInteraction.Ignore)) return default;
+        return new(q.y,hit.normal.y);
+    }
+
+    // Only the mod's original local observer can promote the drive. Reaching
+    // the trigger's coordinates never starts a run or passes a checkpoint.
+    internal void Heard(TrailSignal value)
+    {
+        if(value.Trail!=Id) {Issue="OtherTrail";return;}
+        if(legs!=null)
+        {
+            var position=driver.position;
+            legs.Observe(value.Step.ToString(),value.Attempt,value.Count,value.Index,value.ElapsedMs,
+                Vector3.Distance(position,points[legs.Leg]),Vector3.Distance(position,points[Math.Max(0,legs.Leg-1)]));
+            if(legs.Issue.Length>0) { Issue=legs.Issue;return; }
+            if(value.Step==TrailStep.Start) {start=true;attempt=value.Attempt;index=value.Index;}
+            checkpoint=legs.Confirmed>0;
+            return;
+        }
+        if(value.Step==TrailStep.Start && !start && value.Attempt>0)
+        {
+            start=true;attempt=value.Attempt;index=value.Index;
+        }
+        else if(value.Step==TrailStep.Waypoint && start && value.Attempt==attempt && value.Index>index)
+            checkpoint=true;
+        else if(value.Step!=TrailStep.Progress) Issue="TrailChanged";
+    }
+
+    internal int Read(Rigidbody body)
+    {
+        if (Issue.Length>0 || Done) return 0;
+        if (legs?.Finished!=true && (trail==null || !trail.isActiveAndEnabled || trail.DataId!=Id))
+        {Issue="Unloaded";return 0;}
+        var now=Environment.TickCount64;
+        Vector3 position=body.position,velocity=body.linearVelocity;
+        speed=Flat(velocity).magnitude;
+        peak=MathF.Max(peak,speed);
+        var facing=Flat(body.rotation*Vector3.forward).normalized;
+        if (speed is not (>=0 and <=14) || (body.rotation*Vector3.up).y<.61f)
+        {Issue="UnsafePose";return 0;}
+        // Use S only while already moving forward. Never request reverse.
+        int Halt()=>Vector3.Dot(facing,velocity)>1.1f ? 8 : 0;
+        if (legs!=null)
+        {
+            if (!Live.Same(driver,body)) {Issue="ChangedBody";return 0;}
+            if (!legs.Finished)
+            {
+                if (trail.waypoints?.Count!=points.Length || trail.waypoints[legs.Leg]==null ||
+                    Gap(trail.waypoints[legs.Leg].position,points[legs.Leg])>.5f)
+                {Issue="ChangedGate";return 0;}
+                if (start && !Live.Same(ChallengeTrail.ActiveTrail,trail))
+                {
+                    // ActiveTrail can clear just before the delayed stock
+                    // completion callback. Hold the car and wait briefly.
+                    if(missing<0) missing=now;
+                    if(now-missing>3000 || ChallengeTrail.ActiveTrail!=null) Issue="Inactive";
+                    return Halt();
+                }
+                missing=-1;
+            }
+            switch (legs.Next(now,Gap(position,goal),speed))
+            {
+                case TrailLegs.Command.Stop:
+                    if (legs.Issue.Length>0) Issue=legs.Issue;
+                    else if (legs.Finished && speed<1.1f) Done=true;
+                    return Halt();
+                case TrailLegs.Command.Hold: return Halt();
+                case TrailLegs.Command.Advance:
+                    second=true;
+                    Begin(body,points[legs.Leg]);
+                    return Halt();
+            }
+        }
+        else if (checkpoint)
+        {
+            if (speed<1.1f) Done=true;
+            return Halt();
+        }
+        if (legs==null && start && !second)
+        {
+            second=true;
+            Begin(body,next);
+            if (Issue.Length>0) return 0;
+        }
+        if (!road.Finished)
+        {
+            road.Sample(Probe);
+            if (road.Finished)
+            {
+                report?.Invoke(surveys,road);
+                if (!road.Reached)
+                {
+                    firstMissing=road.Row+1;
+                    if (road.Wider() is TrailRoad wide)
+                    {
+                        road=wide;
+                        widened++;
+                        return Halt();
+                    }
+                    if (road.Row*road.Step<60) Issue="NoDryApproach";
+                }
+                lastAdvance=now;
+            }
+            return Halt();
+        }
+        remaining=Gap(position,goal);
+        if (remaining<best-.45f) {lastAdvance=now;best=remaining;}
+        if (legs==null && remaining<(second ? 1.75f : 2.25f))
+        {
+            if (arrived==0) arrived=now;
+            if (now-arrived>4500) Issue=second ? "MissingCheckpoint" : "MissingStart";
+            return Halt();
+        }
+        if (now-lastAdvance>7500) {Issue="NoProgress";return 0;}
+        float along=Vector3.Dot(position-origin,ahead);
+        float offset=Vector3.Dot(position-origin,right)-road.Across(along);
+        if (MathF.Abs(offset)>5 || along< -3 || along>road.Step*road.Row+2.5f)
+        {Issue="OffLane";return 0;}
+        if (!road.Reached && road.Step*road.Row-along<road.ResurveyLead)
+        {
+            if (speed<1.2f) Begin(body,goal);
+            return Halt();
+        }
+        // Aim 5-9 metres ahead and damp the actual yaw rate. The field trial
+        // keeps a conservative speed on bends, near triggers and downhill.
+        float look=Math.Clamp(4.5f+.68f*speed,5,9);
+        float mark=Math.Clamp(along+look,0,road.Row*road.Step);
+        aim=origin+ahead*mark+right*road.Across(mark);
+        var target=Flat(aim-position).normalized;
+        error=MathF.Atan2(target.x*facing.z-target.z*facing.x,Vector3.Dot(facing,target));
+        if (!(MathF.Abs(error)<1.45f)) {Issue="Heading";return 0;}
+        descent=road.Descending(along);
+        float limit=remaining<10 || descent ? 2.25f : MathF.Abs(error)>.27f || velocity.y< -1.7f ? 3.7f : 5.75f;
+        int keys=TrailRoad.Controls(error,body.angularVelocity.y,speed,limit,false);
+        return (keys&8)!=0 && Halt()==0 ? keys&~8 : keys;
+    }
+
+    internal object Sample()=>new
+    {
+        id=Id, initial, gate=At(gate), target=At(goal), aim=At(aim), next=At(next),
+        stage=Done ? "Stopped" : (legs?.Finished ?? checkpoint) ? "Braking" : road?.Finished!=true ? "Survey" :
+            second ? "Checkpoint" : "Gate",
+        full=legs!=null,leg=legs?.Leg,confirmed=legs?.Confirmed,terminal=legs?.Finished,latest=legs?.Index,
+        remaining, best, speed, peak, error, start, second, attempt, index, checkpoint, surveys, probes,
+        row=road?.Row, rows=road?.Rows, firstMissing, mapped=road?.Reached, widened,
+        halfWidth=road?.Width*TrailRoad.Spacing,clearLanes=road?.ClearAtEnd,lead=road?.ResurveyLead,
+        missing=road?.Missing, steep=road?.Steep, banked=road?.Banked, descent, issue=Issue
+    };
+}

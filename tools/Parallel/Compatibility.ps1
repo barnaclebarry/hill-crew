@@ -39,6 +39,19 @@ function Get-CrewCompatibility {
     }
 }
 
+# Only call with the manifest returned by Test-Release.ps1. It validates the
+# package DLL against the digest-indexed public records before this selection.
+function Test-CrewPackagePair($Manifest) {
+    if ($Manifest.targetSteamBuild -isnot [string] -or
+        $Manifest.targetSteamBuild -cnotmatch '\A[1-9][0-9]{0,14}\z' -or
+        $Manifest.testedGameBuilds -isnot [array]) { return $false }
+    $found=@($Manifest.testedGameBuilds | Where-Object {
+        $_.steamBuild -is [string] -and $_.steamBuild -ceq $Manifest.targetSteamBuild -and
+        $_.platform -ceq 'Windows x64' -and $_.scopes -is [array] -and 'local-pair' -cin $_.scopes
+    })
+    return ($found.Count -eq 1)
+}
+
 function Format-CrewCompatibility {
     [CmdletBinding()]
     param([AllowEmptyCollection()][object[]]$Tested=@())

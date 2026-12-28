@@ -17,6 +17,7 @@ internal static partial class Program
     {
         foreach (int driver in new[] { 1, 2 })
         foreach (bool manual in new[] { false, true })
+        foreach (bool shiftedSlot in new[] { false, true })
         {
             int walker = 3-driver;
             var local = new Vec(-.875f,.438f,0);
@@ -103,8 +104,20 @@ internal static partial class Program
                     CheckFace(shell, .72f, false);
                     CheckFace(wall, .01f, false);
                     CheckFace(shell, .12f, true);
+                    // Emerald Lake 27598189, truck on its side. A remote
+                    // BushesCollisionDetector trigger hit 1.052 m before
+                    // socket 4. Repeat the test with a wall hiding behind it.
+                    var foliage = new Collider { isTrigger=true };
+                    Physics.Solid=null;
+                    CheckFace(foliage, 1.052f, true);
+                    Physics.Solid=new RaycastHit(wall,new(end.x-.58f,end.y,end.z));
+                    CheckFace(foliage, 1.052f, false);
+                    Physics.Solid=new RaycastHit(shell,new(end.x-.52f,end.y,end.z));
+                    CheckFace(foliage, 1.052f, false);
+                    Physics.Solid=new RaycastHit(shell,new(end.x-.11f,end.y,end.z));
+                    CheckFace(foliage, 1.052f, true);
                 }
-                finally { Physics.Contact=null; }
+                finally { Physics.Contact=null; Physics.Solid=null; }
             }
             if (!manual)
             {
@@ -197,10 +210,23 @@ internal static partial class Program
             rig.RopeLength -= .41f;
             Check(port.TryRead(T1,out var moved) && cable.Cable == moved.Cable && Matches(moved.Cable),
                 "same cable after realignment and a shorter rope");
-            if (manual) finish.Marker = null;
+            // Steam 27598189. On the first stroke during a side roll the
+            // source owner read a 46.7 mm difference in the physics frame
+            // while the rendered socket stayed on the same local mount.
+            finish.position = point.Position = new(2.1285068f,.4845831f,.9990911f);
+            far.carRigidbody.Display = new Transform { position = new(3.0035f,.0466f,.99909f) };
+            Check(port.TryRead(T1,out var rolling) && moved.Cable == rolling.Cable && Matches(rolling.Cable),
+                "tipped truck keeps the loaded cable despite a physics vs display phase difference");
+            if (shiftedSlot)
+            {
+                // The physics-space offset is zero here, but the slot has
+                // actually moved relative to its parent. Reject that change.
+                finish.position = point.Position = new(2.125f,.438f,1);
+            }
+            else if (manual) finish.Marker = null;
             else rig.WinchedCarPlayerRef = new(driver);
             Check(port.TryRead(T1,out var stale) && stale.Cable != moved.Cable && !Matches(stale.Cable) &&
-                !port.TryDetach(T1,moved.Cable),"missing mount or replaced player revokes the old stroke and release");
+                !port.TryDetach(T1,moved.Cable),"shifted socket, missing mount or replaced player revokes the old stroke and release");
         }
     }
 }

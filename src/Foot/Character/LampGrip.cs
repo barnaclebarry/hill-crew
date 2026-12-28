@@ -12,7 +12,7 @@ public sealed partial class HumanRig
     private Link torch;
     internal RigContact LampDisplay => torch.Contact;
     internal RigContact LeftThumbPad { get; private set; }
-    internal float LampDock => MathF.Max(PushWeight, MountWeight);
+    internal float LampDock => MathF.Max(FloatWeight, MathF.Max(PushWeight, MountWeight));
     private float LampHand => Seated ? 0 : lampDraw * (1 - LampDock);
     internal const float Travel = .003f;
     internal static Vector3 Switch(float press) => new(.004f, .026f - Travel * press, .054f);
@@ -56,7 +56,9 @@ public sealed partial class HumanRig
         // The jacket clip leaves both palms free on a bank or pushing a
         // truck. Release back into the same glove without creating a copy.
         float dock = LampDock;
-        torch = new(Vector3.Lerp(at, chest.Point(-.125f, .098f, .207f), dock),
+        var mount = Vector3.Lerp(chest.Point(-.125f, .098f, .207f),
+            Bone(Joint.Neck).Point(-.159f, .047f, .048f), FloatWeight);
+        torch = new(Vector3.Lerp(at, mount, dock),
             Quaternion.Slerp(rotation, AimLamp(beam), dock));
     }
 

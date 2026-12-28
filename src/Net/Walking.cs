@@ -25,11 +25,11 @@ internal sealed partial class CrewAuthority
             !Finite(pose.Position) || !float.IsFinite(pose.Yaw) || !float.IsFinite(pose.SpeedMps) ||
             pose.SpeedMps is < 0 or > 15 || !travel.TryGetValue(player,out var last)) return false;
         float remaining = Math.Min(18,last.budget + (time-last.time)*.012f);
-        var a = m.Position;
         var b = pose.Position;
-        float x = a.X-b.X, y = a.Y-b.Y, z = a.Z-b.Z;
-        remaining -= MathF.Sqrt(x*x + y*y + z*z);
+        if(!TerrainDistance(m,pose,time-last.time,out var distance,out var speed,out var swim)) return false;
+        remaining -= distance;
         if (remaining < 0) return false;
+        CommitTerrain(pose,speed,swim);
         travel[player] = (time,remaining);
         members[player] = m with { Position = b };
         if (carries.TryGetValue(player,out var carry) &&

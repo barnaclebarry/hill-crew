@@ -11,6 +11,7 @@
 . "$PSScriptRoot/RadioTrial.ps1"
 . "$PSScriptRoot/WheelScreens.ps1"
 . "$PSScriptRoot/PushTrial.ps1"
+. "$PSScriptRoot/TrailDrive.ps1"
 
 function Test-ControlMount($View,[string]$Mode,[bool]$Hood) {
     if (!$View -or $Mode -cnotin 'Driving','Riding' -or $View.mode -cne $Mode -or $View.paused -ne $false -or
@@ -377,6 +378,11 @@ function Invoke-FieldControls([string]$Dir,[ValidateSet('Host','Guest')][string]
             if ([IO.File]::Exists("$Dir/radio")) {
                 $stage='one real passenger Music selection and paired stock readback'
                 $report.radio=Invoke-RadioTrial -Dir $Dir -Walker $walker -Driver $Driver
+            }
+            if ([IO.File]::Exists("$Dir/traildrive")) {
+                $stage='driver and passenger cross a stock challenge gate'
+                $report.trailDrive=Invoke-TrailDrive -Dir $Dir -Walker $walker -Driver $Driver
+                Save-RescueCheckpoint $Dir 'controls-trail-drive' $report.trailDrive
             }
             if ([IO.File]::Exists("$Dir/map-drive")) {
                 $stage='tracking a moving truck in the passenger inset'

@@ -33,6 +33,28 @@ internal static partial class Program
         menu.tutorialRestrictsMenuToWinch = true;
         Check(!port.OpenTools(T2), "tutorial restrictions preserved");
         menu.tutorialRestrictsMenuToWinch = false;
+        foreach (var change in new Action<RadialMenu>[] {
+            m => m.toolsMenuItem.selector.interactable = false,
+            m => m.toolsMenuItem.Visible = false,
+            m => m.Listed = false
+        })
+        {
+            var unavailable = new RadialMenu(vehicle);
+            Resources.Menus = new[] { unavailable };
+            change(unavailable);
+            Check(!port.OpenTools(T2) && unavailable.Trace == "" && states.Top is StateGame,
+                "unavailable Tools sector cannot be invoked by the inventory shortcut");
+            var changed = new RadialMenu(vehicle);
+            changed.OnOpen = () => change(changed);
+            Resources.Menus = new[] { changed };
+            Check(!port.OpenTools(T2) && changed.Trace == "open close(false) " && states.Top is StateGame,
+                "losing Tools on native open closes without submitting the disabled item");
+        }
+        var replaced = new RadialMenu(vehicle);
+        replaced.OnOpen = () => replaced.toolsMenuItem = new();
+        Resources.Menus = new[] { replaced };
+        Check(!port.OpenTools(T2) && replaced.Trace == "open close(false) " && states.Top is StateGame,
+            "an equivalent replacement is not the selected Tools item");
         Resources.Menus = new[] { menu, new RadialMenu(vehicle) };
         Check(!port.OpenTools(T2) && menu.Opens == 0, "ambiguous radial menu rejected");
         Resources.Menus = new[] { new RadialMenu(vehicle) { firstTimeRegistered = false },
@@ -188,7 +210,20 @@ namespace Il2Cpp
         public bool isActiveAndEnabled => isOpen && EnableOnOpen;
         public bool isOpen { get; set; }
         public bool tutorialRestrictsMenuToWinch { get; set; }
-        public object toolsMenuItem { get; } = new();
+        public sealed class ToolItem
+        {
+            public sealed class Selector
+            {
+                public bool interactable = true;
+                public bool IsInteractable() => false; // Stock parent disables pointer controls.
+            }
+            public bool Visible = true;
+            public object gameObject => new { activeSelf = Visible };
+            public Selector selector { get; } = new();
+        }
+        public bool Listed = true;
+        public ToolItem toolsMenuItem { get; set; } = new();
+        public ToolItem[] radialMenuItemsTransforms => new[] { Listed ? toolsMenuItem : new ToolItem() };
         public ToolPlayer localPlayerVehicleInput { get; set; }
         public ToolWinch localPlayerCarWinchSystem { get; }
         public RadialMenu(ToolVehicle vehicle)
