@@ -168,6 +168,22 @@ namespace HillCrew.Tests
             Check(session.Offered==null,"a competing actual occupant removes the stale E prompt");
             bus.Emit(new TruckLost(second));
             Check(session.SeatStatus(second)=="","losing the observed truck removes its HUD label");
+            bus.Emit(new CrewState(1,Mode.Driving,truck,truck,0,default));
+            bus.Emit(new ExitCheck(truck,0,false,default));
+            session.PreviewEmergencyExit=()=>new Vec(2,0,0);
+            session.TryEmergencyExit=()=>throw new Exception("drawing a preview attempted to exit");
+            foreach(bool visible in new[]{true,false})
+            {
+                Camera.main.Door=visible;
+                GUI.Boxes.Clear();
+                GUI.Labels.Clear();
+                Live.Call(overlay,"Draw",new[]{session.ExitPrompt},session);
+                var label=GUI.Labels.Single(l=>l.Text.StartsWith("SAFE EXIT"));
+                Check(Shown("Hold E for safe exit") && label.Text==(visible?"SAFE EXIT":"SAFE EXIT / behind") &&
+                    GUI.Labels.Any(l=>l.Text=="+")==visible && GUI.Boxes.Where(b=>b!=label.Box).All(b=>!b.Overlaps(label.Box)),
+                    visible ? "the safe exterior point is marked separately from its hold prompt" :
+                        "an exit behind the car gives a direction without a false on-screen target");
+            }
         }
     }
 }

@@ -128,5 +128,113 @@ internal static partial class Program
         menu.Cycle(-1);
         Check(!menu.Open && menu.Index<0 && menu.Point==null && menu.Socket==null,"empty picker stays closed");
         PickerChecks();
+        EmergencyChecks();
+    }
+
+    private static void EmergencyChecks()
+    {
+        var settings=CrewSettings.Parse("{\"Controls\":{\"Use\":\"Z\"}}");
+        bool held=false;
+        using var session=new GameSession(settings,new GameWorld(),_=>true,key=>held && key=="zKey",_=>{});
+        Live.Set(session,"world",new World(null,1,true,true));
+        Live.Call(session,"Begin",0L,1);
+        var bus=session.Host.Bus;
+        var cab=new Truck(1,1);
+        var driver=new CrewState(1,Mode.Driving,cab,cab,0,default);
+        bus.Emit(new TruckView(cab,1,default,0));
+        bus.Emit(driver);
+        bus.Emit(new ExitCheck(cab,0,false,default));
+        var original=new Vec(0,.1f,-2);
+        Vec? preview=original;
+        int attempts=0;
+        session.PreviewEmergencyExit=()=>preview;
+        session.TryEmergencyExit=()=>++attempts==1;
+        Live.Call(session,"Resume");
+        long now=0;
+        void Step(int ms,bool pressed)
+        {
+            held=pressed;
+            now+=ms;
+            Live.Set(session,"last",now);
+            Live.Call(session,"BeforeFrame",true);
+            Live.Call(session,"AfterFrame",true);
+        }
+        Step(20,false);
+        Check(session.EmergencySpot==original && session.UsePrompt=="Hold Z for safe exit",
+            "blocked driver sees the actual alternate point and remapped Use");
+        Step(20,true);
+        Step(500,true);
+        Check(session.ExitPrompt.EndsWith("50%") && attempts==0,"half a hold previews progress only");
+        Step(499,true);
+        Step(20,false);
+        Check(attempts==0,"release just short of one second cancels the fallback");
+        Step(20,true);
+        Step(500,true);
+        preview=original with { X=.21f };
+        Step(500,true);
+        preview=original;
+        Step(1500,true);
+        Check(attempts==0,"a changed point cannot inherit an old press, even if it comes back");
+        Step(20,false);
+        Step(20,true);
+        Step(550,true);
+        Live.Call(session,"Pause",false);
+        Step(20,true);
+        Live.Call(session,"Resume");
+        Step(1500,true);
+        Check(attempts==0,"holding through loss and return of gameplay focus stays cancelled");
+        Step(20,false);
+        Step(20,true);
+        Step(999,true);
+        Check(attempts==0,"no early exit");
+        Step(1,true);
+        Step(1500,true);
+        Check(attempts==1,"a full hold requests one fresh physical exit check");
+        Step(250,false);
+        Step(20,true);
+        Step(1000,true);
+        Step(1000,true);
+        Check(attempts==2,"a failed final recheck waits for a new press");
+        Step(20,false);
+        Step(20,true);
+        preview=null;
+        Step(1000,true);
+        Check(attempts==2 && session.ExitPrompt.Contains("recover"),"no fallback at a wholly blocked truck");
+        preview=new Vec(float.NaN,0,0);
+        Check(!session.EmergencySpot.HasValue,"reject nonfinite exit previews");
+        preview=original;
+        Step(20,false);
+        Step(20,true);
+        Step(490,true);
+        bus.Emit(new CrewState(1,Mode.Walking,cab,cab,-1,original));
+        bus.Emit(driver);
+        bus.Emit(new ExitCheck(cab,0,false,default));
+        Step(1100,true);
+        Check(attempts==2,"a state change cancels an unfinished hold even on the same truck");
+        bus.Emit(new ExitCheck(cab,0,true,original));
+        Step(20,false);
+        Check(!session.EmergencySpot.HasValue && session.UsePrompt=="Z   get out",
+            "a normal exit takes precedence over an old emergency preview");
+        var other=new Truck(2,1);
+        bus.Emit(new TruckView(other,2,default,0));
+        bus.Emit(driver with {Player=2,Current=other,Home=other});
+        bus.Emit(driver with {Mode=Mode.Riding,Current=other,Seat=1});
+        bus.Emit(new ExitCheck(other,1,false,default));
+        Step(20,false);
+        Step(20,true);
+        Step(500,true);
+        session.Picker.Begin();
+        Step(600,true);
+        Check(!session.Picker.Open && attempts==2,"a submenu cancels the passenger hold");
+        Step(20,false);
+        Step(20,true);
+        Step(1000,true);
+        Check(attempts==3,"the occupied passenger seat uses the same deliberate hold");
+        Step(20,false);
+        Step(20,true);
+        Step(500,true);
+        bus.Emit(new TruckLost(other));
+        Step(600,true);
+        Check(!session.EmergencySpot.HasValue && attempts==3,"a disappearing occupied truck cannot use its old preview");
     }
 }

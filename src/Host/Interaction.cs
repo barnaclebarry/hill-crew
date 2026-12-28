@@ -12,6 +12,33 @@ public sealed partial class GameSession
     private readonly Dictionary<Truck,int> drivers=new();
     private Intent? pendingSeat;
     private long seatDeadline;
+    private readonly record struct ExitHold(Truck Truck, int Seat, Vec Ground, long Start);
+    private ExitHold? exitHold;
+    public Func<Vec?> PreviewEmergencyExit { get; set; }
+    public Func<bool> TryEmergencyExit { get; set; }
+    public Vec? EmergencySpot
+    {
+        get
+        {
+            if(paused || DisposedOrAway() || Picker.Open || hooks.PortableUiActive ||
+                !buttons.Bound(LocalButton.Use) || self is not { Mode:Mode.Driving or Mode.Riding } actor ||
+                !drivers.ContainsKey(actor.Current) || seats.CanExit!=false || TryEmergencyExit==null ||
+                pendingSeat.HasValue && last<seatDeadline || PreviewEmergencyExit?.Invoke() is not Vec point ||
+                !float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z)) return null;
+            return point;
+        }
+    }
+    public string ExitPrompt
+    {
+        get
+        {
+            string use=Control(LocalButton.Use);
+            if(seats?.CanExit!=false) return $"{use}   get out";
+            if(!EmergencySpot.HasValue) return "No safe exit. Reposition or recover the truck.";
+            string progress=exitHold is ExitHold hold ? $"  {Math.Clamp((last-hold.Start)/10,0,100)}%" : "";
+            return $"Hold {use} for safe exit{progress}";
+        }
+    }
     private DoorTag? nearbyDoor;
     public string TruckLabel(Truck truck) =>
         drivers.TryGetValue(truck,out int id) ? $"P{id}" : $"Truck {truck.NetworkId}";
@@ -71,6 +98,7 @@ public sealed partial class GameSession
         void Lost(Truck truck)
         {
             drivers.Remove(truck);
+            if(exitHold?.Truck==truck) exitHold=null;
             if(pendingSeat?.Truck==truck) pendingSeat=null;
             if(nearbyDoor?.Truck==truck) nearbyDoor=null;
         }
@@ -211,7 +239,12 @@ public sealed partial class GameSession
         var choice=previous.Value;
         if(choice.Kind==ActionKind.Exit)
         {
-            // The walking module also checks parking speed and the door surface.
+            if(EmergencySpot is Vec spot)
+            {
+                exitHold=new ExitHold(actor.Current,actor.Seat,spot,last);
+                return;
+            }
+            // Ordinary E stays on the usual speed and door check.
             Pulse(ActionKind.Exit);
         }
         else if(choice.Kind==ActionKind.Board ? !seats.UseDoor(choice) : !hooks.Use(choice))
@@ -224,6 +257,22 @@ public sealed partial class GameSession
         displayed=null;
         afterUse=last+180;
         nextOffer=0;
+    }
+
+    private void HoldExit(CrewState actor)
+    {
+        if(exitHold is not ExitHold hold) return;
+        if(!buttons.Down(LocalButton.Use) || hold.Truck!=actor.Current || hold.Seat!=actor.Seat ||
+            EmergencySpot is not Vec ground || InteractionTarget.Distance(hold.Ground,ground)>.2f)
+        {
+            exitHold=null;
+            return;
+        }
+        if(last-hold.Start<1000) return;
+        // Consume the edge before calling the movement module. It rechecks
+        // current support and clearance and can synchronously change seats.
+        exitHold=null;
+        if(!TryEmergencyExit()) Inform("Exit changed. Check the marked spot and try again.");
     }
 
     private void ReleaseLine()
@@ -280,6 +329,7 @@ public sealed partial class GameSession
 
     private void CloseMenu()
     {
+        exitHold=null;
         Picker.Close(hooks);
         if(hovering && !paused) walker?.Resume();
         hovering=false;
@@ -390,12 +440,14 @@ public sealed partial class GameSession
         placementPress=false;
         if(!connected || paused || hooks.PortableUiActive || self is not CrewState actor)
         {
+            exitHold=null;
             displayed=null;
             router.Suspend();
             return;
         }
         if(Picker.Open)
         {
+            exitHold=null;
             MenuFrame();
             return;
         }
@@ -406,7 +458,11 @@ public sealed partial class GameSession
             if(buttons.Press(LocalButton.Cancel)) { ReleaseLine(); return; }
         }
         if(buttons.Press(LocalButton.Use)) Use(actor);
-        else displayed=buttons.Bound(LocalButton.Use) ? LookForUse(actor,false) : null;
+        else
+        {
+            displayed=buttons.Bound(LocalButton.Use) ? LookForUse(actor,false) : null;
+            HoldExit(actor);
+        }
         router.Sample(true,key);
     }
 
@@ -424,9 +480,9 @@ public sealed partial class GameSession
         get
         {
             if(displayed is not Intent choice || !buttons.Bound(LocalButton.Use)) return "";
+            if(choice.Kind==ActionKind.Exit) return ExitPrompt;
             string action=choice.Kind switch
             {
-                ActionKind.Exit => seats.CanExit==false ? "" : "get out",
                 ActionKind.Board => choice.Seat==0 ? "drive" : Cab(choice.Truck)?.DriverAway==true ?
                     $"take {TruckLabel(choice.Truck)} passenger seat" : $"ride with {TruckLabel(choice.Truck)}",
                 ActionKind.TakeHook => $"take {TruckLabel(choice.Truck)} hook {choice.Target.Socket}",

@@ -116,16 +116,32 @@ internal sealed class UnityOverlay : IDisposable
 
     private bool Door(GameSession session,float width,float height)
     {
-        if(session.DoorLabel is not { } label) return false;
+        var tag=session.DoorLabel;
+        var spot=session.EmergencySpot;
+        if(!tag.HasValue && !spot.HasValue) return false;
         var camera=Live.Get(Live.TypeOf("UnityEngine.Camera"),"main");
-        if(!Project(camera,label.Point,width,height,out var point)) return false;
-        float size=(label.Text.Length*.62f+2)*priorFont;
+        var location=spot??tag.Value.Point;
+        string text=tag?.Text??"SAFE EXIT";
+        if(!Project(camera,location,width,height,out var point))
+        {
+            if(!spot.HasValue || !float.IsFinite(point.X) || !float.IsFinite(point.Y)) return false;
+            float edge=Math.Clamp(height*34f/1080f,16,56)*.65f;
+            text+=point.Z<=0 ? " / behind" : point.X<edge ? " / left" :
+                point.X>width-edge ? " / right" : point.Y<edge ? " / below" : " / above";
+        }
+        else if(spot.HasValue)
+        {
+            float r=priorFont+2;
+            Write(Area(Math.Clamp(point.X-r,0,width-2*r),Math.Clamp(height-point.Y-r,0,height-2*r),2*r,2*r),"+",ready);
+        }
+        float size=(text.Length*.62f+2)*priorFont;
         if(size>width || 9*priorFont>height) return false;
         // Follow the projected handle horizontally and keep the label on
         // its side of the reticle in the gap between the two HUD panels.
         float x=Math.Clamp(point.X,size/2,width-size/2);
         float y=height/2+(point.Y>=height/2 ? -3 : 3)*priorFont;
-        Tile(x,y,size,label.Text,false);
+        if(spot.HasValue && Math.Abs(y-height+point.Y)<3*priorFont) y=height-y;
+        Tile(x,y,size,text,false);
         return true;
     }
 
@@ -215,7 +231,7 @@ internal sealed class UnityOverlay : IDisposable
 
     public void Draw(IReadOnlyList<string> lines, GameSession session = null)
     {
-        if (!Available || lines.Count == 0 && session?.ShowCrosshair != true) return;
+        if (!Available || lines.Count == 0 && session?.ShowCrosshair != true && session?.EmergencySpot==null) return;
         var evt = Live.Get(Live.Get(events, "current"), "type");
         // Unity declares Repaint and repaint with the same value. Enum.ToString can choose either.
         if (evt != null && !string.Equals(evt.ToString(), "Repaint", StringComparison.OrdinalIgnoreCase)) return;
