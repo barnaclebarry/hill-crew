@@ -49,6 +49,8 @@ To finish an interrupted set on the same commit, repeat its command with `-Plugi
 
 Use `./tools/Parallel/Test-FieldCases.ps1` without a game to check the selector, evidence rejection and role reversal. The moving map, joint push and roof cases use small values from the signed trials.
 
+For a closed **Controls Full** run, use `./tools/Measure-FieldAudio.ps1 -Run $id`. It joins the same foot and door events by player, sequence and contact type. It counts playback only if both games report a matching unpaused FMOD channel with advancing playback, positive audibility and no virtualization. No desktop or microphone audio is recorded. This verifies mixer activity. Speaker output and sound quality still need a listening check.
+
 For a closer look at a completed **Roof** or **Swim** trip, copy the replay command printed above its final result. The same command accepts multiple private run IDs.
 
 ```powershell

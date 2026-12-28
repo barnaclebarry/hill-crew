@@ -75,4 +75,40 @@ foreach ($driver in 'Guest','Host') {
         }
     }
 }
-"PASS $tests paired feature record checks"
+. "$PSScriptRoot/Mixer.ps1"
+# First contact on gravel on the measured passenger route. FMOD's onset can
+# still read zero on the first poll. Only a later advancing channel counts.
+$onset=@{Channel=977;Gain=.314;Spatial=1;Playing=$true;Paused=$false;Listeners=1;Route='bus:/SFX'
+    Origin=@{X=-.1;Y=0;Z=-.1}}
+$e=@{ground='Gravel';ms=57565;landing=$false;audio=$onset}
+$sample=@{stage='fmod';ms=57582;atPlay=$onset;current=@{elapsedMs=11;audibility=.312;playing=$true;virtualized=$false}}
+if (!(Test-CrewMixerContact $e $sample step)) {throw 'Lost an active footfall.'}
+$tests++
+foreach ($change in @(
+    {$s.current.elapsedMs=0},{$s.current.elapsedMs=236},{$s.current.playing=$false},
+    {$s.current.playing='true'},{$s.current.virtualized=$true},{$s.current.audibility=0},
+    {$s.current.audibility=[double]::NaN},{$s.current.audibility='0.312'},
+    {$s.atPlay.Channel++},{$s.atPlay.Origin.X++},{$s.atPlay.Gain=.8},
+    {$s.atPlay.Route='bus:/Other'},{$s.atPlay.Paused=$true},{$s.ms=57560},
+    {$s.ms=58990},{$s.stage='idle'},{$s.current=$null}
+)) {
+    $s=$sample|ConvertTo-Json -Depth 5|ConvertFrom-Json -AsHashtable
+    & $change
+    if (Test-CrewMixerContact $e $s step) { throw "Counted stale or silent playback $change" }
+    $tests++
+}
+$row=@{kind='Gravel/False/True';cue='step';playing=$true;event=$e}
+$a=@{process=1;events=@{'step/2/6'=$row;'step/2/7'=$row}}
+$b=@{process=2;events=@{'step/2/6'=$row;'step/2/7'=$row.Clone()}}
+if ((Measure-CrewMixer $a $b).bothPlaying -ne 2) {throw 'Lost a matching pair.'}
+$b.events['step/2/7'].playing=$false
+$r=Measure-CrewMixer $a $b
+if ($r.bothPlaying -ne 1 -or $r.matching -ne 2) {throw 'Single listener counted twice.'}
+$b.events['step/2/7'].kind='Grass/False/True'
+if ((Measure-CrewMixer $a $b).matching -ne 1) {throw 'Mismatched surface.'}
+$b.process=1
+$rejected=$false
+try {$null=Measure-CrewMixer $a $b} catch {$rejected=$true}
+if (!$rejected) {throw 'Duplicate process counted twice.'}
+$tests+=4
+"PASS $tests paired feature record and mixer checks"
