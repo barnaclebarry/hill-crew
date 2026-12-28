@@ -171,6 +171,8 @@ public sealed partial class GameSession : IDisposable
         walker.PrepareExit = seats.PrepareExit;
         host.Module<NetworkModule>().ValidateExit = walker.ValidateExit;
         walker.Notice = Inform;
+        PreviewEmergencyExit = () => walker.EmergencyGround;
+        TryEmergencyExit = walker.EmergencyExit;
         winch = host.Module<WinchModule>();
         hooks = host.Module<HookModule>();
         hooks.SetUseKey(buttons.Bound(LocalButton.Use) ? ControlRouter.KeyName(settings.Controls["Use"]) : null,
@@ -395,7 +397,7 @@ public sealed partial class GameSession : IDisposable
             if (releaseWalkKeys) lines.Add("Release WASD to resume driving");
             var seatsLabel = SeatStatus(actor.Current);
             if (seatsLabel.Length > 0) lines.Add(seatsLabel);
-            string door = seats.CanExit is false ? "Stop and check door clearance" : $"{use} get out";
+            string door = ExitPrompt;
             lines.Add($"{door}     {viewKey} hood / exterior");
         }
         if (attached)
