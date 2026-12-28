@@ -23,6 +23,16 @@ internal static partial class Program
         Frame(); Frame();
     }
 
+    private static void ChooseWinch()
+    {
+        K.qKey.isPressed=true;
+        Frame();
+        K.wKey.isPressed=true;
+        Frame();
+        K.wKey.isPressed=K.qKey.isPressed=false;
+        Frame(); Frame();
+    }
+
     private static void SeatedWheel(SeatModule seat)
     {
         // Both stock Q routes keep Driving current and active underneath the
@@ -72,7 +82,7 @@ internal static partial class Program
         {
             anchor.Position=new Vector3(-8,1,.5f);
             Settle();
-            Plain(K.qKey);
+            ChooseWinch();
             Plain(K.eKey);
             Assert(Session.Picker.Point is { Ref:1 } selected && selected.Target.World.X==-8,
                 "Q can display a stock anchor well beyond hand reach");
@@ -150,9 +160,19 @@ internal static partial class Program
         Assert(!Session.FirstPerson && seat.SuppressDriving,"B toggles the local follow camera on foot");
         Plain(K.bKey);
         Assert(Session.FirstPerson,"second B restores the eye view");
+        Plain(K.qKey);
+        Assert(!picker.Open && !hooks.SelectedSocket.HasValue && Session.FirstPerson,
+            "tap Q at rest cancels without opening a hidden list");
+        K.wKey.isPressed=true;
+        K.qKey.isPressed=true;
+        Settle(4);
+        K.qKey.isPressed=false;
+        Frame();
+        Assert(!picker.Open && !hooks.PortableUiActive,"holding W before Q is movement, not a Winch choice");
+        K.wKey.isPressed=false;
         K.qKey.isPressed=true;
         Frame();
-        Assert(picker.Page==PickerPage.Radial && picker.Sector==WheelItem.Winch &&
+        Assert(picker.Page==PickerPage.Radial && picker.Sector==WheelItem.Neutral &&
             GUI.Text.Any(x=>x.Contains("WINCH")) && GUI.Text.Any(x=>x.Contains("TOOLS")),
             "the held Q wheel renders both winch and tools");
         K.dKey.isPressed=true;
@@ -165,10 +185,10 @@ internal static partial class Program
         Settle();
         Assert(!picker.Open && !hooks.PortableUiActive && winch.Clips==0,
             "cancel before releasing Q opens no native screen and sends no clip");
-        Plain(K.qKey);
+        ChooseWinch();
         Assert(picker.Page==PickerPage.Sockets && picker.Socket?.Index==1 &&
             !Session.Offered.HasValue,
-            "tapping Q offers the actual mounted socket and hides the physical prompt");
+            "choosing Winch offers the actual mounted socket and hides the physical prompt");
         Plain(K.eKey);
         Assert(picker.Page==PickerPage.Points && picker.Point?.Target.Kind==TargetKind.World &&
             hooks.SelectedSocket?.Index==1,"E selects the displayed truck and lists the stock collider endpoint");
@@ -183,7 +203,7 @@ internal static partial class Program
             seat.SuppressDriving,"focus loss cancels the selected truck and inhibits held E on return");
         K.eKey.isPressed=false;
         Frame();
-        Plain(K.qKey);
+        ChooseWinch();
         Plain(K.eKey);
         Plain(K.qKey);
         Assert(!picker.Open && !hooks.SelectedSocket.HasValue && winch.Clips==0,
@@ -248,7 +268,7 @@ internal static partial class Program
 
             // Q keeps its directional cue and keyboard selection behind the
             // camera. E confirms the menu item rather than the physical offer.
-            Plain(K.qKey);
+            ChooseWinch();
             Assert(picker.Page==PickerPage.Sockets && picker.Socket?.Index==1 && !Session.Offered.HasValue &&
                 GUI.Text.Any(t=>t.Contains("behind")),"Q still labels a socket behind the player");
             Plain(K.eKey);

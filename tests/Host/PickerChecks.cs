@@ -64,6 +64,11 @@ internal static partial class Program
         }
 
         menu.BeginSockets(hooks);
+        Check(Refresh() && menu.ConfirmSocket(hooks) && !Refresh() && !menu.Open &&
+            !hooks.SelectedSocket.HasValue,"an empty target page cannot trap the walking controls");
+        menu.Close(hooks);
+        Check(!menu.ConfirmPoint(hooks) && sent.Count==0,"duplicate close and stale confirm stay cancelled");
+        menu.BeginSockets(hooks);
         Check(Refresh(),"open the moving truck's socket list");
         menu.Cycle(1);
         for(int i=1;i<=3;i++)

@@ -14,7 +14,8 @@ public sealed partial class GameSession
         drivers.TryGetValue(truck,out int id) ? $"P{id}" : $"Truck {truck.NetworkId}";
     private readonly ContextInput buttons;
     private Vec? feet;
-    private bool placementPress,hovering, nextHeld, previousHeld, mouseHeld, radialKeyHeld;
+    private bool placementPress,hovering, nextHeld, previousHeld, mouseHeld;
+    private int radialKeys;
     private bool holdingReel,holdingPay;
     private long afterUse, nextOffer;
     private Intent? displayed;
@@ -75,7 +76,8 @@ public sealed partial class GameSession
         nextOffer=0;
         afterUse=0;
         buttons.Reset();
-        hovering=nextHeld=previousHeld=mouseHeld=radialKeyHeld=false;
+        hovering=nextHeld=previousHeld=mouseHeld=false;
+        radialKeys=0;
     }
 
     private void EndLevers()
@@ -192,7 +194,7 @@ public sealed partial class GameSession
                 walker.Suspend();
                 hovering=true;
                 displayed=null;
-                radialKeyHeld=key("wKey") || key("dKey") || key("aKey") || key("sKey");
+                radialKeys=Directions();
                 mouseHeld=Live.Get(Live.Get(Mouse,"leftButton"),"isPressed") is true;
                 Picker.Begin();
             }
@@ -213,8 +215,14 @@ public sealed partial class GameSession
         hovering=false;
         nextOffer=0;
         displayed=null;
-        buttons.Reset();
+        buttons.ConsumeHeld();
     }
+
+    private int Directions() =>
+        (key("upArrowKey") || key("wKey") ? 1 : 0) |
+        (key("rightArrowKey") || key("dKey") ? 2 : 0) |
+        (key("downArrowKey") || key("sKey") ? 4 : 0) |
+        (key("leftArrowKey") || key("aKey") ? 8 : 0);
 
     private static bool Edge(bool current,ref bool prior)
     {
@@ -231,6 +239,8 @@ public sealed partial class GameSession
 
     private void OpenWinch()
     {
+        nextHeld=key("rightArrowKey") || key("dKey") || key("tabKey");
+        previousHeld=key("leftArrowKey") || key("aKey");
         Picker.BeginSockets(hooks);
         Picker.Refresh(hooks,last,feet??default,default,false);
         if(hooks.Carrying && Picker.Count==1 && Picker.ConfirmSocket(hooks)) return;
@@ -246,18 +256,21 @@ public sealed partial class GameSession
         var mouse=Mouse;
         bool click=Edge(Live.Get(Live.Get(mouse,"leftButton"),"isPressed") is true,ref mouseHeld);
         bool confirm=buttons.Press(LocalButton.Use) || click;
-        if(buttons.Press(LocalButton.Cancel)) {CloseMenu();return;}
+        if(buttons.Press(LocalButton.Cancel) || key("leftCtrlKey") || key("rightCtrlKey"))
+        {CloseMenu();return;}
         if(Picker.Page==PickerPage.Radial)
         {
-            bool keyHeld=key("wKey") || key("dKey") || key("aKey") || key("sKey");
+            // Motion from turning the camera in the opening frame and walk
+            // keys held before Q belong to gameplay, not to a choice.
+            if(buttons.Press(LocalButton.Menu)) return;
+            int down=Directions();
+            WheelItem? sector=(down & ~radialKeys) switch
+            {
+                1=>WheelItem.Winch, 2=>WheelItem.Tools, 4=>WheelItem.Release, 8=>WheelItem.Back,
+                0=>null, _=>WheelItem.Neutral
+            };
+            radialKeys=down;
             var delta=Live.Get(mouse,"delta");
-            WheelItem? sector=key("rightArrowKey") ? WheelItem.Tools :
-                key("leftArrowKey") ? WheelItem.Back : key("downArrowKey") ? WheelItem.Release :
-                key("upArrowKey") ? WheelItem.Winch : null;
-            if(!radialKeyHeld && keyHeld)
-                sector=key("dKey") ? WheelItem.Tools : key("sKey") ? WheelItem.Release :
-                       key("aKey") ? WheelItem.Back : WheelItem.Winch;
-            radialKeyHeld=keyHeld;
             Picker.Aim(Axis(delta,"x"),Axis(delta,"y"),sector);
             if(!buttons.Release(LocalButton.Menu) && !confirm) return;
             var selected=Picker.Sector;

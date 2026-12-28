@@ -47,6 +47,14 @@ public sealed class ContextInput
         active = false;
     }
 
+    // Consume keys already down when the menu closes while allowing a new
+    // press next frame. Reset() instead waits for a clean sample on refocus.
+    public void ConsumeHeld()
+    {
+        inhibited |= held;
+        before = held = 0;
+    }
+
     public void Sample(bool allow, Func<string,bool> pressed)
     {
         if (!allow) { Reset(); return; }
