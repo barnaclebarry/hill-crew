@@ -34,6 +34,80 @@ internal static class ViewTrial
     private static readonly Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit> sideHits = new(64L);
     private static object Runtime(GameSession session) => Live.Get(session.Host.Module<SeatModule>(), "runtime");
 
+    // Verify only. Observe both ends of the native Cinemachine pass, plus
+    // intervening writes (even a hide/show pair leaves a counter change).
+    // The regular Controls lab consumes synthetic mouse deltas, so its input
+    // is deliberately excluded from this independent foreground check.
+    internal static bool WatchingCursor { get; private set; }
+    private static int locks, shows, warps, beforeFrame=-1;
+    private static CursorState before;
+    private static readonly StringBuilder cursorFrames = new();
+    private static bool cursorFault;
+    private readonly record struct CursorState(string mode, bool visible, int locks, int shows, int warps);
+    private static CursorState PointerState() =>
+        new(UnityEngine.Cursor.lockState.ToString(), UnityEngine.Cursor.visible, locks, shows, warps);
+    private static void CountLock() => System.Threading.Interlocked.Increment(ref locks);
+    private static void CountShow() => System.Threading.Interlocked.Increment(ref shows);
+    private static void CountWarp() => System.Threading.Interlocked.Increment(ref warps);
+
+    internal static void WatchCursor(HarmonyLib.Harmony harmony)
+    {
+        if (WatchingCursor) return;
+        void Watch(Type owner, string method, string prefix, string postfix = null)
+        {
+            var target = HarmonyLib.AccessTools.Method(owner, method) ??
+                throw new MissingMethodException(owner.Name, method);
+            harmony.Patch(target, prefix: new HarmonyLib.HarmonyMethod(typeof(ViewTrial), prefix),
+                postfix: postfix == null ? null : new HarmonyLib.HarmonyMethod(typeof(ViewTrial), postfix));
+        }
+        Watch(typeof(UnityEngine.Cursor), "set_lockState", nameof(CountLock));
+        Watch(typeof(UnityEngine.Cursor), "set_visible", nameof(CountShow));
+        Watch(typeof(Mouse), "WarpCursorPosition", nameof(CountWarp));
+        Watch(typeof(Il2Cpp.CinemachineManualUpdateDriver), "LateUpdate", nameof(BeforeCamera), nameof(AfterCamera));
+        WatchingCursor = true;
+    }
+
+    private static void BeforeCamera()
+    {
+        if (!WatchingCursor) return;
+        try { beforeFrame = Time.frameCount; before = PointerState(); }
+        catch { cursorFault = true; }
+    }
+
+    private static void AfterCamera()
+    {
+        if (!WatchingCursor) return;
+        try
+        {
+            var session = Session;
+            if (session?.Host?.Complete != true || session.Solo || Live.Get(session, "self") is not CrewState self ||
+                Live.Get(session, "active") is not Delegate read ||
+                Live.Get(read.Target, "Foreground") is not Func<bool> foreground) return;
+            if (cursorFrames.Length > 128 * 1024 || beforeFrame != Time.frameCount)
+            { cursorFault = true; return; }
+            var mouse = Mouse.current;
+            var delta = mouse?.delta?.ReadValue() ?? Vector2.zero;
+            cursorFrames.Append(JsonSerializer.Serialize(new {
+                frame = beforeFrame, pid = Environment.ProcessId, host = session.Host.Bus.Current.IsHost,
+                mode = self.Mode.ToString(), scripted = session.Scripted, focus = Application.isFocused && foreground(),
+                paused = session.Paused, eye = session.FirstPerson, reticle = session.ShowCrosshair,
+                owned = Live.Get(Runtime(session), "cursor") != null,
+                mouse = mouse != null && mouse.added && mouse.enabled, moved = delta.x != 0 || delta.y != 0,
+                page = session.Picker.Page.ToString(), before, after = PointerState()
+            })).Append('\n');
+        }
+        catch { cursorFault = true; }
+    }
+
+    internal static string CursorFrames()
+    {
+        if (cursorFault) throw new InvalidOperationException("Foreground cursor probe lost an observation.");
+        if (cursorFrames.Length == 0) return null;
+        var rows = cursorFrames.ToString();
+        cursorFrames.Clear();
+        return rows;
+    }
+
     internal static object Sample(FusionPlayer local)
     {
         if (local?.Object == null || !local.Object.IsValid || !local.Object.HasInputAuthority) return null;

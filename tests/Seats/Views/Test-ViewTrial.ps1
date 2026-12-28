@@ -36,6 +36,52 @@ foreach ($side in -1,1) {
 $dir=Join-Path $PSScriptRoot "../../../artifacts/view-fixtures/$([guid]::NewGuid().ToString('N'))"
 [void][IO.Directory]::CreateDirectory($dir)
 $trace=Join-Path $dir 'synthetic.ndjson'
+function Write-CursorCase([string]$Role,[scriptblock]$Inject={}) {
+    $rows=@(foreach ($frame in 1..7) {
+        $idle=$frame -le 2
+        $sample=@{mode=$(if ($idle){'None'}else{'Locked'});visible=$idle;locks=[int]!$idle;shows=[int]!$idle;warps=0}
+        [pscustomobject]@{
+            frame=$frame; host=$Role -ceq 'Host'; pid=$(if ($Role -ceq 'Host'){12}else{13})
+            scripted=$false; focus=!$idle;paused=$idle;mouse=!$idle;eye=!$idle;reticle=!$idle
+            owned=!$idle;page='Closed';mode=$(if ($idle){'Driving'}else{'Walking'})
+            moved=$frame -eq 5;before=$sample.Clone();after=$sample.Clone()
+        }
+    })
+    & $Inject $rows
+    [IO.File]::WriteAllLines("$dir/$Role.cursor.ndjson",[string[]]@(
+        $rows | ForEach-Object { ConvertTo-Json $_ -Compress -Depth 5 }
+    ))
+}
+Write-CursorCase Guest
+Write-CursorCase Host
+$set=Test-CursorTrace -Dir $dir
+foreach ($role in 'Host','Guest') {
+    if ($set[$role].walkingFrames -ne 4 -or $set[$role].pausedFrames -ne 1 -or $set[$role].mouseDeltaFrames -ne 1) {
+        throw "Wrong $role focus observations."
+    }
+    foreach ($change in @(
+        {param($r) $r[4].scripted=$true},
+        {param($r) $r[4].mouse=$false},
+        {param($r) $r[4].before.visible=$true},
+        {param($r) $r[4].after.mode='None'},
+        {param($r) $r[4].after.warps++},
+        {param($r) $r[4].after.shows+=2},
+        {param($r) $r[4].before.locks++},
+        {param($r) $r[4].reticle=$false},
+        {param($r) $r[1].owned=$true},
+        {param($r) $r[4].before.shows='1'},
+        {param($r) foreach($s in $r){$s.focus=$false}},
+        {param($r) foreach($s in $r){$s.frame=1}},
+        {param($r) foreach($s in $r){$s.pid=25-$s.pid}}
+    )) {
+        Write-CursorCase $role $change
+        $rejected=$false
+        try {$null=Test-CursorTrace -Dir $dir} catch {$rejected=$true}
+        if (!$rejected) { throw "Accepted invalid $role cursor signal $change" }
+    }
+    Write-CursorCase $role
+}
+Write-Output 'PASS paired foreground eye capture, paused release and invalid cursor traces.'
 function New-ViewRows([string]$Step,[int]$Seat) {
     $walk=$Seat -eq -1
     $sign=if ($Seat -eq 1) { 1 } else { -1 }
