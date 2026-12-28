@@ -158,11 +158,11 @@ public sealed partial class HumanRig
         if(mantle>0 && (!right || (!Carrying && meter==0))) BracePalm(s,ref grip,ref rotation);
         var physical=grip;
         var physicalRotation=rotation;
-        if(right && Carrying && carryDisplay.HasValue)
+        if(right && Carrying && eyeWeight>0)
         {
-            float weight=Smooth(hold)*(1-attempt);
-            grip=Vector3.Lerp(grip,V(carryDisplay.Value),weight);
-            rotation=Quaternion.Slerp(rotation,root.Q*Turn(carryPitch)*Turn(-19,10,7),weight);
+            float weight=Smooth(hold)*Smooth(eyeWeight)*(1-attempt);
+            grip=Vector3.Lerp(grip,root.Point(localCarry),weight);
+            rotation=Quaternion.Slerp(rotation,root.Q*Turn(localPitch)*Turn(-19,10,7),weight);
         }
         if(meter>0)
         {
@@ -170,7 +170,7 @@ public sealed partial class HumanRig
             grip=Vector3.Lerp(grip,ctr.Point(DeviceGrip),meter);
             rotation=Quaternion.Slerp(rotation,ctr.Q,meter);
         }
-        // Rotate the palm about the shank independently of the hook. With a
+        // Rotate the palm about the pull loop independently of the hook. With a
         // device the index follows its back edge, thumb on the near face.
         var fist=Turn(roll:-58*Smooth(hold)*(1-attempt));
         var palm=rotation*Quaternion.Slerp(fist,Turn(-113,-9),meter);
@@ -194,7 +194,7 @@ public sealed partial class HumanRig
         {
             var shown=Put(Joint.Grip,new(wrist+local,rotation));
             var physicalOffset=Vector3.Transform(gripOffset,physicalRotation*fist);
-            Grip=carryDisplay.HasValue && Carrying || meter>0?
+            Grip=eyeWeight>0 && Carrying || meter>0?
                 new RigContact(Game(Limit(shoulder.P,physical-physicalOffset,.589f)+physicalOffset),physicalRotation):
                 shown.Contact;
         }
@@ -229,7 +229,7 @@ public sealed partial class HumanRig
             var lengths=Lengths(finger);
             int first=(int)Digit(s,finger);
             var origin=wrist.Point(DigitRoot(s,finger));
-            // Separate arcs for each digit around the round shaft. The smaller
+            // Separate arcs for each digit around the folded tape. The smaller
             // fingers need a shallower curl to clear the near side of the grip.
             float firstCurve=finger switch { 1=>34, 2=>45, 3=>39, _=>27 };
             float nextCurve=finger switch { 1=>110, 2=>127, 3=>117, _=>91 };
@@ -250,8 +250,8 @@ public sealed partial class HumanRig
                     Quaternion.Slerp(wrist.Q*Turn(-18,0,-s*angle),
                         Aim(Vector3.Transform(new Vector3(s*x,y,z),wrist.Q),wrist.Q),hold);
                 start=Oppose(24,-.93f,-.28f,.16f);
-                mid=Oppose(41,-.37f,-.86f,.34f);
-                tip=Oppose(50,.07f,-.90f,-.4f);
+                mid=Oppose(41,-.27f,-.86f,.34f);
+                tip=Oppose(50,.16f,-.90f,-.4f);
             }
             Vector3 next=origin+Vector3.Transform(-Vector3.UnitY*lengths.X,start);
             Vector3 last=next+Vector3.Transform(-Vector3.UnitY*lengths.Y,mid);

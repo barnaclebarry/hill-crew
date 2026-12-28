@@ -58,6 +58,7 @@ function Measure-HandsTrial {
         [Parameter(Mandatory)][object[]]$Rows,
         [switch]$RequireHook, [switch]$RequireIn, [switch]$RequireOut,
         [switch]$RequireRelease, [switch]$RequireMotor, [switch]$RequireNeutral,
+        [switch]$RequireGate,
         # For prior trace analysis only. Legacy runs never earn a two-contact squeeze.
         [switch]$LegacyTrigger
     )
@@ -149,6 +150,7 @@ function Measure-HandsTrial {
             ($next.hands.inMm+$next.hands.outMm) -lt .05
     }
     $count = $hook = $draw = $neutral = $pull = $pay = $trigger = $gone = $inMotor = $outMotor = $stalled = 0
+    $gateSamples = $openGate = 0
     $worstRig = $worstButton = $worstLine = $maxSag = $maxRise = 0.0
     $initial = $prior = $null
     $seatEdges = $keyEdges = $squeezes = $toolsEdges = 0
@@ -207,6 +209,22 @@ function Measure-HandsTrial {
             if (!$h.loose -or !$h.lineDrawn -or $h.knots -ne 13 -or $h.phase -cne 'Hook' -or
                 !(Test-HandsNumber $h.sag) -or $h.sag -lt 0 -or $h.sag -gt 1.2) {
                 throw "Missing hook or cable at $($h.frame)."
+            }
+            $hasGate = if ($h -is [Collections.IDictionary]) { $h.Contains('gateTravel') } else {
+                $null -ne $h.PSObject.Properties['gateTravel']
+            }
+            if ($hasGate -or $RequireGate) {
+                # Verify the rendered hinge and actual angular travel in
+                # addition to the request made by the animation.
+                if (!$hasGate -or $h.gateDrawn -isnot [bool] -or !$h.gateDrawn -or
+                    !(Test-HandsNumber $h.hingeMm) -or $h.hingeMm -lt 0 -or $h.hingeMm -gt 2 -or
+                    !(Test-HandsNumber $h.gateTravel) -or $h.gateTravel -lt 0 -or $h.gateTravel -gt 1 -or
+                    !(Test-HandsNumber $h.gateDegrees) -or
+                    [Math]::Abs($h.gateDegrees - $h.gateTravel * 0.93 * 180 / [Math]::PI) -gt 0.1) {
+                    throw "Unpinned, hidden or stuck hook latch at $($h.frame)."
+                }
+                ++$gateSamples
+                if ($shown -and $h.gateTravel -ge .9) { ++$openGate }
             }
             # Check every carried sample, even when the hook leaves the
             # frame. The two endpoints alone cannot detect an upward loop.
@@ -285,6 +303,7 @@ function Measure-HandsTrial {
     }
     if (!$count) { throw 'No active walking samples.' }
     if ($RequireHook -and !$hook) { throw 'No first-person hook pinned to the cable.' }
+    if ($RequireGate -and !$openGate) { throw 'No open first-person hook latch.' }
     if ($RequireNeutral -and !$neutral) { throw 'No attached remote at rest.' }
     if ($RequireIn -and !$pull) { throw 'No visible thumb contact on IN.' }
     if ($RequireOut -and !$pay) { throw 'No visible thumb contact on OUT.' }
@@ -302,6 +321,10 @@ function Measure-HandsTrial {
         maxRigMm=$worstRig; maxContactMm=$worstButton; maxPinMm=$worstLine
     }
     if (!$LegacyTrigger) { $result | Add-Member -NotePropertyName peakRiseMm -NotePropertyValue $maxRise }
+    if ($gateSamples) {
+        $result | Add-Member -NotePropertyName gateSamples -NotePropertyValue $gateSamples
+        $result | Add-Member -NotePropertyName openGate -NotePropertyValue $openGate
+    }
     if ($toolsEdges) { $result | Add-Member -NotePropertyName toolsTransitions -NotePropertyValue $toolsEdges }
     $result
 }

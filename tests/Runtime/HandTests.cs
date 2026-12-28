@@ -29,6 +29,7 @@ internal static class HandTests
             Drape(fps, Check);
             Pickup(fps, Check);
             LowHands(fps, Check);
+            Strap(fps, Check);
             HandPose Step(int ms = 1, bool paused = false, float pitch = 0, int player = 7)
             {
                 HandPose value = default;
@@ -214,6 +215,43 @@ internal static class HandTests
         check(probes < 220, "stationary support queries are amortized");
         drape.Update(hint, new(18, .55f, 0), 1100, points, null);
         check(drape.Sag < .001f && points[6] == new Vec(9, .55f, 0), "no slack beyond native range");
+    }
+
+    private static void Strap(int fps, Action<bool, string> check)
+    {
+        var motion = new HandMotion();
+        var source = new HookSocket(new Truck(13, 1), 1, new(-.5f, .68f, 1), 10);
+        var drape = new CableDrape();
+        var cable = new Vec[CableDrape.Count];
+        float first = 0, last = 0, opened = 0, drift = 0;
+        bool continuous = true, returned = false;
+        for (int i = 0; i < fps; i++)
+        {
+            float t = i / (float)fps;
+            var actor = new Pose(3, new(t, 0, 0), 180 * t, 1.25f, true) { Crouched = t > .4f };
+            var p = motion.Sample(actor, 85 * t, true, 1f / fps, false, Panel.Off,
+                Direction.Neutral, Direction.Neutral, false, 1000 * i / fps, nearAnchor: t is > .25f and < .65f);
+            if (i == 0) first = p.Swing;
+            last = p.Swing;
+            opened = MathF.Max(opened, p.GateTravel);
+            returned |= opened == 1 && p.GateTravel == 0;
+            var glove = Quaternion.CreateFromYawPitchRoll(t * MathF.PI, t * 1.48f, .09f);
+            var rotation = HandSpace.HookRotation(glove, p);
+            var point = p.CarryDisplay.Value;
+            var eye = HandSpace.Game(HandSpace.Point(point) + Vector3.Transform(HandSpace.Swivel, rotation));
+            var hint = new HookLine(new Hand(actor.Player, point), source, default, HookProblem.NoAnchor);
+            drape.Update(hint, eye, i * 1000 / fps, cable, null);
+            continuous &= cable[0] == source.World && cable[^1] == eye && p.Raised == 0;
+            var expected = HandSpace.Point(point) + Vector3.Transform(new Vector3(-.168f, -.019f, 0), rotation);
+            drift = MathF.Max(drift, Vector3.Distance(HandSpace.Point(cable[^1]), expected));
+        }
+        check(continuous && drift < .00001f && first < -.07f && MathF.Abs(last) < .095f,
+            "the hanging hook settles without leaving a gap at the rope eye");
+        check(returned, "the spring gate opens fully over a valid target and returns when clear");
+        motion.ReleaseHook();
+        var reset = motion.Sample(new Pose(3, default, 0, 0, true), 0, true, 0, false, Panel.Off,
+            Direction.Neutral, Direction.Neutral, false, 1000);
+        check(reset.Swing < -.15f && reset.GateTravel == 0, "immediate re-grab starts with a fresh closed latch");
     }
 
     private static void LowHands(int fps, Action<bool, string> check)

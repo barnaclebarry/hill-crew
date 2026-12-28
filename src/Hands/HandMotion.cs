@@ -11,13 +11,24 @@ public enum Gesture { Idle, Hook, Drawing, Aiming, Pressing, Held, Returning, St
 /// <summary>World-space IK inputs before the arm solve. Travel values are fractions of full stroke.</summary>
 public readonly record struct HandPose(Vec? CarryDisplay, float Raised, Vec Center, Quaternion Rotation,
     Vec ThumbPad, Vec IndexPad, float InTravel, float OutTravel, float ReleaseTravel,
-    Gesture Phase, Panel Lamp, Direction Motor);
+    Gesture Phase, Panel Lamp, Direction Motor)
+{
+    // Angular travel of the strap in the closed glove and spring latch
+    // fraction. Both are visual and never participate in hit testing.
+    public float Swing { get; init; } = 0;
+    public float GateTravel { get; init; } = 0;
+}
 
 internal static class HandSpace
 {
     internal const float Stroke = .004f;
     internal static readonly Vector3 Grip = new(.040f, -.013f, .008f);
-    internal static readonly Vector3 Swivel = new(0, -.013f, -.102f);
+    internal static readonly Vector3 Swivel = new(-.168f, -.019f, 0);
+    internal static readonly Vector3 Hinge = new(-.086f, -.064f, 0);
+    internal static Quaternion HookRotation(Quaternion grip, HandPose pose) =>
+        grip * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, pose.Swing);
+    internal static Quaternion GateRotation(HandPose pose) =>
+        Quaternion.CreateFromAxisAngle(Vector3.UnitZ, .93f * pose.GateTravel);
     internal static Vector3 Point(Vec p) => new(p.X, p.Y, p.Z);
     internal static Vec Game(Vector3 v) => new(v.X, v.Y, v.Z);
     internal static Vector3 Thumb(Direction button, float travel) =>
@@ -29,8 +40,9 @@ internal static class HandSpace
 /// <summary>Reach, press, hold and withdraw. No physical keys, network or Unity dependencies.</summary>
 internal sealed class HandMotion
 {
-    private float raise, press, trigger, stance;
-    private bool initialized;
+    private float raise, press, trigger, stance, stanceFrom, stanceTime, gate, heldFor;
+    private bool initialized, crouched, eyeMode;
+    private float viewAngle, previousView, viewTime;
     private Direction aimed;
     private Vector3 thumb = Rest;
     private Vector3 destination = Rest;
@@ -41,13 +53,23 @@ internal sealed class HandMotion
     private static float Toward(float value, bool on, float step) =>
         Math.Clamp(value + (on ? step : -step), 0, 1);
 
+    internal void ReleaseHook() => gate = heldFor = 0;
+
     internal HandPose Sample(Pose actor, float pitch, bool eye, float dt,
-        bool remote, Panel lamp, Direction button, Direction motor, bool release, long now, float? eyeAdvance = null)
+        bool remote, Panel lamp, Direction button, Direction motor, bool release, long now, float? eyeAdvance = null,
+        bool nearAnchor = false)
     {
-        stance = !initialized ? (actor.Crouched ? 1 : 0) :
-            Toward(stance, actor.Crouched, Math.Clamp(dt, 0, .1f) / .22f);
+        if (!initialized) { stanceTime = .22f; viewTime = .12f; }
+        else if (crouched != actor.Crouched) { stanceFrom = stance; stanceTime = 0; }
+        if (initialized && eyeMode != eye) { previousView = viewAngle; viewTime = 0; }
+        eyeMode = eye;
+        crouched = actor.Crouched;
         initialized = true;
+        stanceTime = Math.Min(.22f, stanceTime + Math.Clamp(dt, 0, .1f));
+        stance = stanceFrom + ((crouched ? 1 : 0) - stanceFrom) * Ease(stanceTime / .22f);
         dt = Math.Clamp(dt, 0, .075f);
+        heldFor = actor.Carrying ? MathF.Min(heldFor + dt, 1) : 0;
+        gate = actor.Carrying ? Toward(gate, nearAnchor, dt / (nearAnchor ? .14f : .078f)) : 0;
         raise = actor.Carrying ? 0 : Toward(raise, remote, dt / (remote ? .295f : .23f));
         if (raise == 0)
         {
@@ -87,11 +109,16 @@ internal sealed class HandMotion
         // Pitch down positively. Use the same stance and collision-limited
         // eye as the camera, while leaving the physical reach to the rig.
         float angle = eye ? Math.Clamp(pitch, -82f, 85f) : 0;
+        viewTime = Math.Min(.12f, viewTime + dt);
+        viewAngle = previousView + (angle - previousView) * Ease(viewTime / .12f);
+        // The rig blends the carried hook separately. The remote and all
+        // its fingertips move as a unit about the eye through a B toggle.
+        if (!actor.Carrying) angle = viewAngle;
         const float rad = MathF.PI / 180;
         var look = Quaternion.CreateFromYawPitchRoll(actor.Yaw * rad, angle * rad, 0);
         float desired = .255f * Ease(Math.Clamp((angle - 24) / 48, 0, 1));
         float advance = eyeAdvance is float z && float.IsFinite(z) ? Math.Clamp(z, 0, desired) : desired;
-        var eyes = HandSpace.Point(actor.Position) + Vector3.UnitY * (1.55f - .49f * Ease(stance)) +
+        var eyes = HandSpace.Point(actor.Position) + Vector3.UnitY * (1.55f - .49f * stance) +
             Vector3.Transform(new Vector3(0, 0, advance), Quaternion.CreateFromAxisAngle(Vector3.UnitY, actor.Yaw * rad));
         float shorten = Math.Clamp(-angle / 70f, 0, 1);
         float pace = Math.Clamp(actor.SpeedMps / 4, 0, 1);
@@ -102,7 +129,7 @@ internal sealed class HandMotion
             -.108f - 1.6f * sway + (aimed == Direction.In ? .013f : -.013f) * down);
         Vec Pad(Vector3 deck) => HandSpace.Game(center + Vector3.Transform(deck, rotation));
         Vec? display = actor.Carrying && eye ? HandSpace.Game(eyes + Vector3.Transform(
-            new Vector3(.186f + sway, -.169f + sway, .468f) * (1 - shorten * .29f), look)) : null;
+            new Vector3(.213f + sway, -.058f + sway, .465f) * (1 - shorten * .29f), look)) : null;
         var phase = actor.Carrying ? Gesture.Hook : raise == 0 ? Gesture.Idle : !remote ? Gesture.Stowing :
             raise < 1 ? Gesture.Drawing : press == 1 || trigger == 1 ? Gesture.Held :
             press > 0 || trigger > 0 ? (contact || release ? Gesture.Pressing : Gesture.Returning) :
@@ -110,6 +137,13 @@ internal sealed class HandMotion
         var index = HandSpace.Index(rear) + Vector3.UnitZ * (.006f * (1 - rear));
         return new(display, weight, HandSpace.Game(center), rotation,
             Pad(thumb + Vector3.UnitZ * ((down + rear) * HandSpace.Stroke - lift)), Pad(index),
-            aimed == Direction.In ? down : 0, aimed == Direction.Out ? down : 0, rear, phase, lamp, motor);
+            aimed == Direction.In ? down : 0, aimed == Direction.Out ? down : 0, rear, phase, lamp, motor)
+        {
+            // The weighted end trails a pickup and settles on a short strap.
+            // The pivot remains centred on the folded fabric in the palm.
+            Swing = actor.Carrying ? -.22f * MathF.Cos(heldFor * 18) * MathF.Exp(-6 * heldFor) +
+                9 * sway + .045f * stance : 0,
+            GateTravel = Ease(gate)
+        };
     }
 }

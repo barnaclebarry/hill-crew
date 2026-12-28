@@ -4,7 +4,7 @@ using System.Numerics;
 
 namespace HillCrew.Hands;
 
-internal enum GearPart { Hook, Case, In, Out, Trigger, Latch, Pilot }
+internal enum GearPart { Hook, Case, In, Out, Trigger, Latch, Pilot, Gate }
 
 internal static class RecoveryKit
 {
@@ -19,6 +19,7 @@ internal static class RecoveryKit
         switch (part)
         {
             case GearPart.Hook: Hook(m); break;
+            case GearPart.Gate: Gate(m); break;
             case GearPart.Case: Case(m); break;
             case GearPart.In: Key(m, true); break;
             case GearPart.Out: Key(m, false); break;
@@ -41,41 +42,73 @@ internal static class RecoveryKit
 
     private static void Hook(GearMesh m)
     {
-        static Vector3 Shaft(float z) => new(0, 0, z);
-        // Sliding sleeve, forged shoulder, retaining split and crimped swivel.
-        m.Sweep(Iron, Vector3.UnitY, 10, (Shaft(-76), 12), (Shaft(-63), 15),
-            (Shaft(53), 13), (Shaft(63), 16), (Shaft(66), 12));
-        m.Rod(Rubber, Shaft(-54), Shaft(54), 14.5f, 10);
-        for (int z = -50; z < 53; z += 10) m.Rod(Rib, Shaft(z - 1), Shaft(z + 1), 15.1f, 10);
-        m.Sweep(Scarlet, Vector3.UnitY, 12, (Shaft(-71), 14), (Shaft(-68), 19),
-            (Shaft(-54), 19), (Shaft(-52), 15));
-        m.Rod(Brass, Shaft(-66), Shaft(-61), 19.6f, 12);
-        m.Rod(Seal, Shaft(-59), Shaft(-57), 19.3f, 12);
-        m.Rod(Steel, Shaft(-79), Shaft(-71), 14, 12);
-        m.Rod(Edge, Shaft(-74), Shaft(-72), 14.4f, 12);
-        m.Rod(Scarlet, Shaft(52), Shaft(63), 18, 12);
-        m.Rod(Brass, Shaft(56), Shaft(59), 18.5f, 12);
-        var swivel = HandSpace.Swivel * 1000;
-        m.Sweep(Iron, Vector3.UnitX, 10, (Shaft(-78), 11), (new(0, -2, -85), 12),
-            (new(0, -8, -96), 10.5f));
-        m.Rod(Seal, swivel, new(0, -7.6f, -95.6f), 10, 10);
-        m.Rod(Steel, new(-13, -2, -84), new(13, -2, -84), 5);
-        m.Rod(Brass, new(-14, -2, -84), new(-12, -2, -84), 3.5f);
+        // A folded, edge-stitched pull loop. Only cloth goes through the
+        // glove. Its two ends flatten beside the cheeks of the forging.
+        const uint Enamel = 0xE66527, Rim = 0xFF9844, Shadow = 0xA53C1B;
+        const uint Cord = 0xD66F33, Canvas = 0xE2A946;
+        m.Webbing(Canvas, 0x8D5631, 0xFFEABC,
+            (new(-86, -30, -26), 12, 3), (new(-73, -26, -31), 12, 3),
+            (new(-43, -14, -51), 12, 3), (new(-20, -6, -62), 12, 4),
+            (new(-6, -1, -61), 12, 5), (new(0, 0, -52), 13, 7),
+            (new(0, 0, -37), 13, 9), (new(0, 0, 37), 13, 9),
+            (new(0, 0, 52), 13, 7), (new(-6, -1, 61), 12, 5),
+            (new(-20, -6, 62), 12, 4), (new(-43, -14, 51), 12, 3),
+            (new(-73, -26, 31), 12, 3), (new(-86, -30, 26), 12, 3));
 
-        // Wide, tapering bow and spring-loaded gate. The bend climbs above the
-        // knuckles and returns toward the thumb for a readable first-person silhouette.
-        var axis = Vector3.Normalize(new Vector3(-.23f, .44f, 1));
-        m.Sweep(Scarlet, axis, 12, (new(0, 0, 60), 13), (new(0, 3, 75), 16),
-            (new(-2, 14, 86), 17), (new(-10, 34, 90), 15), (new(-14, 55, 89), 14),
-            (new(-22, 74, 84), 15), (new(-37, 86, 77), 16), (new(-57, 89, 70), 16),
-            (new(-75, 83, 66), 14), (new(-88, 68, 65), 12), (new(-91, 51, 66), 9),
-            (new(-86, 39, 67), 6.5f), (new(-79, 31, 67), 2.4f));
-        m.Sweep(Steel, Vector3.UnitZ, 7, (new(-10, 22, 80), 6), (new(-32, 28, 73), 6),
-            (new(-51, 32, 69), 5), (new(-82, 35, 67), 3.8f));
-        m.Rod(Edge, new(-32, 29, 67.4f), new(-77, 35, 63.15f), 1.1f, 6);
-        m.Rod(Iron, new(-15, 24, 68), new(-15, 24, 101), 7, 10);
-        m.Rod(Brass, new(-15, 24, 66), new(-15, 24, 69), 5, 6);
-        m.Rod(Seal, new(-15, 24, 65), new(-15, 24, 67), 2, 6);
+        // The cable continues through a short swage and round the steel
+        // thimble. The line endpoint sits inside the mouth of the swage.
+        var eye = HandSpace.Swivel * 1000;
+        m.Sweep(Seal, Vector3.UnitZ, 10, (eye, 8.5f), (new(-159, -20, 0), 9),
+            (new(-146, -21, 0), 9));
+        m.Sweep(Steel, Vector3.UnitZ, 10, (new(-153, -20, 0), 9), (new(-150, -20, 0), 11.5f),
+            (new(-134, -22, 0), 11.5f), (new(-131, -22, 0), 9));
+        m.Rod(Iron, new(-144, -21, 0), new(-141, -21.4f, 0), 11.65f, 10);
+        m.Sweep(Edge, Vector3.UnitZ, 10, (new(-133, -21, 0), 4), (new(-106, -15, 0), 5),
+            (new(-87, -15, 0), 5.5f), (new(-75, -20, 0), 5), (new(-71, -30, 0), 5),
+            (new(-75, -41, 0), 5), (new(-85, -45, 0), 5), (new(-105, -39, 0), 5),
+            (new(-132, -25, 0), 4));
+        m.Sweep(Cord, Vector3.UnitZ, 10, (new(-134, -17, 0), 6), (new(-106, -7.5f, 0), 6.6f),
+            (new(-86, -7, 0), 7), (new(-69, -14, 0), 7), (new(-63, -31, 0), 7),
+            (new(-70, -47, 0), 7), (new(-85, -52, 0), 7), (new(-107, -46, 0), 7),
+            (new(-134, -27, 0), 6));
+
+        // Broad shoulders, deep lower bowl and a tapered, slightly set-in
+        // tip. The open throat is wider than the neck at the hinge.
+        m.Sweep(Enamel, Vector3.UnitZ, 10, (new(-83, -49, 0), 15), (new(-76, -63, 0), 18),
+            (new(-68, -80, 0), 14), (new(-65, -99, 0), 14), (new(-69, -114, 0), 16),
+            (new(-82, -126, 0), 17), (new(-99, -130, 0), 16), (new(-115, -125, 0), 15),
+            (new(-128, -115, 0), 13), (new(-136, -99, 0), 11), (new(-138, -85, 0), 9),
+            (new(-136, -77, 0), 7), (new(-131, -70, 0), 3.5f));
+        for (int s = -1; s <= 1; s += 2)
+        {
+            float front = s < 0 ? -24 : 9;
+            m.Slab(Enamel, -85, -40, front, front + 15, 32, 52, 14, 2.5f, Rim);
+            m.Rod(Shadow, new(-85, -30, 23 * s), new(-85, -30, 27 * s), 14, 12);
+            m.Rod(Iron, new(-85, -30, 27 * s), new(-85, -30, 31 * s), 11.5f, 12);
+            m.Rod(Steel, new(-85, -30, 31 * s), new(-85, -30, 33 * s), 9, 8);
+            m.Rod(Edge, new(-85, -30, 33 * s), new(-85, -30, 34 * s), 5.5f, 6);
+            m.Sweep(Rim, Vector3.UnitZ, 7, (new(-67, -101, 13 * s), 1.3f),
+                (new(-72, -114, 15 * s), 1.6f), (new(-83, -126, 16 * s), 1.6f),
+                (new(-101, -129, 15 * s), 1.7f), (new(-115, -124, 14 * s), 1.6f),
+                (new(-128, -113, 12 * s), 1.3f));
+        }
+        m.Rod(Steel, new(-85, -30, -26), new(-85, -30, 26), 9, 10);
+        var pivot = HandSpace.Hinge * 1000;
+        m.Rod(Iron, pivot - Vector3.UnitZ * 22, pivot + Vector3.UnitZ * 22, 7, 12);
+        m.Rod(Brass, pivot - Vector3.UnitZ * 23, pivot + Vector3.UnitZ * 23, 4, 8);
+    }
+
+    private static void Gate(GearMesh m)
+    {
+        // Built in the hinge frame. The two folded edges rotate together.
+        m.Sweep(Steel, Vector3.UnitZ, 8, (new(0, 0, 0), 6), (new(-15, -3, 0), 5.4f),
+            (new(-36, -8, 0), 4.8f), (new(-47, -11, 0), 3.4f));
+        for (int s = -1; s <= 1; s += 2)
+        {
+            m.Rod(Edge, new(-10, -1, 4 * s), new(-44, -9.5f, 3 * s), 1.25f, 6);
+            m.Rod(Iron, new(-10, -5, 4 * s), new(-44, -13, 3 * s), 1.1f, 6);
+            m.Rod(Steel, new(0, 0, 16 * s), new(0, 0, 20 * s), 8.8f, 10);
+        }
     }
 
     private static void Case(GearMesh m)

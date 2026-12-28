@@ -18,6 +18,7 @@ internal static class CharacterTrial
     private readonly record struct Bake(int Frame,float Glove,float Boot);
     private static readonly Dictionary<(int Player,string Phase),Bake> bakes=new();
     private static readonly HashSet<string> pictures=new(StringComparer.Ordinal);
+    private static readonly HashSet<string> requested=new(StringComparer.Ordinal);
     private static string pending;
     private static double changed;
 
@@ -130,7 +131,9 @@ internal static class CharacterTrial
             return new
             {
                 frame=Time.frameCount,player,stage,first=Live.Get(model,"EyeView") is true,
-                seated=human.Seated,mask,shadowMask,shadowsOnly,healthy,vertices,faces,joints=bones.Length,driftMm=error,
+                seated=human.Seated,crouched=human.Crouched,crouch=MathF.Round(human.Crouch,3),
+                leftSoleY=human.LeftBoot.World.Y,rightSoleY=human.RightBoot.World.Y,
+                mask,shadowMask,shadowsOnly,healthy,vertices,faces,joints=bones.Length,driftMm=error,
                 strideMm=(int)Math.Round(1000*stride),sleeveMm=(int)Math.Round(1000*sleeve),
                 bakeFrame=inspected.Frame,gloveMm=inspected.Glove,bootMm=inspected.Boot
             };
@@ -138,8 +141,40 @@ internal static class CharacterTrial
         catch(Exception) { return null; }
     }
 
-    // At most nine private game screenshots per process, with no file reads
-    // between changes of stage. Capture only from the active Controls route.
+    // Only the supervised Controls route may request an additional frame.
+    // The bounded list cannot be used to name an arbitrary output file.
+    internal static bool Shot(string request,GameSession active,string stage)
+    {
+        if(stage is not ("BeforeQ" or "QOpen" or "QSockets" or "QPoints" or "QTools" or "QClosed" or
+            "BFirst" or "BThird" or "Low" or "LowHook" or "LowRemote" or "Crouch" or "CrouchHook" or
+            "CrouchRemote" or "CrouchBlocked" or "Rising" or "Jump" or "Reach" or "Gate" or "Clip" or
+            "Cancel" or "Regrab" or "PartnerHook" or "PartnerCrouch" or "PartnerSeat" or "PartnerSun" or
+            "PartnerNight" or "Seat" or "FailedExit" or "Reboard")) return false;
+        try
+        {
+            if(active?.Host?.Complete!=true || active.Paused || !active.Scripted) return false;
+            if(requested.Contains(stage)) return true;
+            if(!Save(request,stage)) return false;
+            requested.Add(stage);
+            return true;
+        }
+        catch(Exception) { return false; }
+    }
+
+    private static bool Save(string request,string stage)
+    {
+        if(Path.GetFileName(request) is not ("Host.view" or "Guest.view")) return false;
+        var run=Path.GetDirectoryName(request);
+        var watch=Path.Combine(run,"watch");
+        if(!File.Exists(Path.Combine(run,"live")) || File.Exists(Path.Combine(run,"stop")) ||
+            !File.Exists(watch) || (DateTime.UtcNow-File.GetLastWriteTimeUtc(watch)).TotalSeconds is <0 or >60 ||
+            File.ReadAllText(Path.Combine(run,"mode.txt")).Trim()!="Controls") return false;
+        string file=Path.ChangeExtension(request,".character."+stage+".png");
+        if(!File.Exists(file)) ScreenCapture.CaptureScreenshot(file);
+        return true;
+    }
+
+    // At most nine automatic captures, without polling files between poses.
     internal static void Capture(string request,GameSession active)
     {
         try
@@ -160,15 +195,8 @@ internal static class CharacterTrial
                 "Third"=>.39, "Hook"=>.16, "Remote"=>.14, "Reach"=>.036,
                 "Air"=>.17, "Walk" or "Sprint"=>.072, _=>.12
             };
-            if(now-changed<settle || !pictures.Add(stage) ||
-                Path.GetFileName(request) is not ("Host.view" or "Guest.view")) return;
-            var run=Path.GetDirectoryName(request);
-            var watch=Path.Combine(run,"watch");
-            if(!File.Exists(Path.Combine(run,"live")) || File.Exists(Path.Combine(run,"stop")) ||
-                !File.Exists(watch) || (DateTime.UtcNow-File.GetLastWriteTimeUtc(watch)).TotalSeconds is <0 or >60 ||
-                File.ReadAllText(Path.Combine(run,"mode.txt")).Trim()!="Controls") return;
-            string file=Path.ChangeExtension(request,".character."+stage+".png");
-            if(!File.Exists(file)) ScreenCapture.CaptureScreenshot(file);
+            if(now-changed<settle || !pictures.Add(stage) || requested.Contains(stage)) return;
+            Save(request,stage);
         }
         catch(Exception) { /* Optional pictures never interrupt a running trial. */ }
     }

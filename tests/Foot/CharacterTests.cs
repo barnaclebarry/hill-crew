@@ -247,6 +247,12 @@ public static partial class Program
             Test(!actor.Crouched && actor.Crouch==0,"sitting releases foot plants and crouch");
             actor.Walk(low,dt);
             Test(actor.Crouch==1 && !actor.Seated,"exit starts at the approved height");
+            actor.Walk(high,.1f);
+            float interrupted=actor.Crouch;
+            actor.Walk(low,.1f);
+            float t=.1f/.22f;
+            Test(MathF.Abs(actor.Crouch-interrupted-(1-interrupted)*t*t*(3-2*t))<.00001f,
+                "an interrupted stance starts from its current camera height");
 
             foreach(var direction in new[]{Vector3.UnitZ,-Vector3.UnitZ,Vector3.UnitX,-Vector3.UnitX,
                 Vector3.Normalize(Vector3.UnitX+Vector3.UnitZ),Vector3.Zero})
@@ -365,19 +371,19 @@ public static partial class Program
                 MathF.Abs(rig.LeftBoot.World.Y-7)<.007f,$"uneven footing at {fps}");
             var levelGrip=rig.Grip;
             var points=rig.Joints;
-            var shank=points[(int)Joint.Grip];
+            var strap=points[(int)Joint.Grip];
             bool wrapped=true;
             for(int f=1;f<=4;f++)
             {
                 int digit=(int)Digit(1,f);
-                var palm=shank.Local(points[digit].P);
-                var knuckle=shank.Local(points[digit+1].P);
-                var far=shank.Local(points[digit+2].P);
+                var palm=strap.Local(points[digit].P);
+                var knuckle=strap.Local(points[digit+1].P);
+                var far=strap.Local(points[digit+2].P);
                 float radius=new Vector2(knuckle.X,knuckle.Y).Length();
                 wrapped &= radius is >.018f and <.04f && Vector3.Distance(palm,far)>.044f &&
                     MathF.Abs(far.Z-palm.Z)<.001f;
             }
-            Test(wrapped,$"all four fingers curl around the hook shank at {fps}");
+            Test(wrapped,$"all four fingers curl around the folded pull strap at {fps}");
             foreach(float pitch in new[]{-74f,68f})
             {
                 rig.SetCarryDisplay(shown,pitch);
@@ -388,6 +394,18 @@ public static partial class Program
                     $"pitch {pitch} affects displayed hook only at {fps}");
             }
             rig.SetCarryDisplay(null);
+            var oldEye=V(rig.CarryDisplay.World);
+            rig.Walk(carry,dt);
+            var returning=V(rig.CarryDisplay.World);
+            Test(Vector3.Distance(returning,oldEye)>.0001f && Vector3.Distance(returning,V(rig.Hand))>.05f,
+                $"changing to the follow camera eases the hook toward the world hand at {fps}");
+            for(int i=0;i<fps/3;i++)
+            {
+                rig.Walk(carry,dt);
+                normal.Walk(carry,dt);
+            }
+            Test(Distance(rig.Hand,rig.CarryDisplay.World)<.001f && Distance(rig.Hand,normal.Hand)<.001f,
+                $"follow camera returns to the unmodified interaction hand at {fps}");
             rig.SetFooting(0,0,0);
             var motion=level with { SpeedMps=2.15f };
             Vector3 last=default;

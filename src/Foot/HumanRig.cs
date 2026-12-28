@@ -19,7 +19,7 @@ public sealed partial class HumanRig
     private int sampleCount;
     private float clock,phase,gait,lift,carried,reaching,entry,exit,turn,landing,brace;
     private float groundL,groundR,climb,leftRise,rightRise;
-    private float lastYaw,stepTurn,pivotPhase,stance;
+    private float lastYaw,stepTurn,pivotPhase,stanceTime,stanceFrom;
     private LowSteps shuffle;
     private bool started;
     private Vector3 move=Vector3.UnitZ;
@@ -27,7 +27,8 @@ public sealed partial class HumanRig
     private float mantle,height,heading;
     private RigContact device;
     private Vec thumb,index;
-    private float raised,carryPitch;
+    private float raised,carryPitch,localPitch,eyeWeight;
+    private Vector3 localCarry;
 
     public HumanRig(int player)
     {
@@ -61,7 +62,7 @@ public sealed partial class HumanRig
     public void SetCarryDisplay(Vec? world,float pitch=0)
     {
         carryDisplay=world is Vec p && FootMath.Valid(p)?p:null;
-        carryPitch=carryDisplay.HasValue && float.IsFinite(pitch)?Math.Clamp(pitch,-82,82):0;
+        carryPitch=carryDisplay.HasValue && float.IsFinite(pitch)?Math.Clamp(pitch,-82,85):0;
     }
 
     // A remote frame is centered on its casing, with +Y up and +Z away from
@@ -100,12 +101,13 @@ public sealed partial class HumanRig
     {
         float dt=FootMath.Delta(elapsed);
         bool grounded=started && !Seated && !Airborne;
-        Crouched=pose.Crouched;
         // The accepted pose owns the stance. A new or returning actor
         // starts at the received height, including a stationary late join.
-        stance=!started || Seated ? (Crouched?1:0) :
-            Math.Clamp(stance+(Crouched?dt:-dt)/.22f,0,1);
-        Crouch=Smooth(stance);
+        if(!started || Seated) stanceTime=.22f;
+        else if(Crouched!=pose.Crouched) { stanceFrom=Crouch; stanceTime=0; }
+        Crouched=pose.Crouched;
+        stanceTime=MathF.Min(.22f,stanceTime+dt);
+        Crouch=stanceFrom+((Crouched?1:0)-stanceFrom)*Smooth(stanceTime/.22f);
         if(Seated) { exit=1; turn=gait=0; }
         if(Airborne && !airborne) landing=1;
         Seated=false;
@@ -140,6 +142,15 @@ public sealed partial class HumanRig
         groundR=Ease(groundR,airborne?0:rightRise,23,dt);
         brace=Ease(brace,airborne || mantle>0?0:climb,11,dt);
         var root=new Link(V(pose.Position),facing);
+        // B changes the viewer, not the equipment or the player's reach.
+        // Keep the prior eye contact in body space while the hand returns
+        // to the regular pose, including when walking or turning.
+        if(carryDisplay is Vec display)
+        {
+            localCarry=root.Local(V(display));
+            localPitch=carryPitch;
+        }
+        eyeWeight=Carrying?Math.Clamp(eyeWeight+(carryDisplay.HasValue?dt:-dt)/.12f,0,1):0;
         float step=MountWeight;
         var body=step>0?new Link(root.P,Quaternion.Slerp(facing,Turn(yaw:heading),step)):root;
         var left=Foot(-1,phase,run,span);
@@ -190,7 +201,8 @@ public sealed partial class HumanRig
         clock+=dt;
         entry=MathF.Max(0,entry-dt*3.2f);
         turn=brace=gait=carried=lift=reaching=raised=0;
-        stance=Crouch=0;
+        stanceTime=stanceFrom=Crouch=0;
+        eyeWeight=0;
         Crouched=false;
         shuffle=default;
         groundL=groundR=climb=leftRise=rightRise=0;
