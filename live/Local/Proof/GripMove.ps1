@@ -187,6 +187,47 @@ function Test-GripMoveFixtures($Start,$Finish,$Walker,$Driver) {
     $proof=Measure-GripTrial $a $b $Walker $Driver -Moving
     if ($proof.peers[$Walker].doorHeldM -lt .17) {throw 'Door evidence did not rotate with the vehicle.'}
     $count++
+    # Replay the measured starter's 1.01 degree pitch and 9.95 degree
+    # cross-slope, then reverse both slopes. Rotate the original world
+    # observations independently of Get-CabinPoint and preserve local grips.
+    foreach ($sign in 1,-1) {
+        $a=$initial|ConvertFrom-Json -AsHashtable
+        $b=$json|ConvertFrom-Json -AsHashtable
+        $right=[Numerics.Vector3]::new(.984737,(.17283835*$sign),.02049438)
+        $front=[Numerics.Vector3]::new(-.0239117,(.017712682*$sign),.99955714)
+        $up=[Numerics.Vector3]::Cross($front,$right)
+        foreach ($side in $Walker,$Driver) {
+            foreach ($point in $a[$side].cars[0],$b[$side].cars[0],$a[$side].grip.feet,$b[$side].grip.feet,
+                $b[$side].grip.travel.feet,$b[$side].grip.travel.point,$b[$side].grip.anchor) {
+                $v=$right*[float]$point.x+$up*[float]$point.y+$front*[float]$point.z
+                $point.x,$point.y,$point.z=[double]$v.X,[double]$v.Y,[double]$v.Z
+            }
+            foreach ($car in $a[$side].cars[0],$b[$side].cars[0]) {
+                $car.stock.right=@{x=[double]$right.X;y=[double]$right.Y;z=[double]$right.Z}
+                $car.stock.facing=@{x=[double]$front.X;y=[double]$front.Y;z=[double]$front.Z}
+            }
+        }
+        $a[$Walker].grip.point=$b[$Walker].grip.anchor
+        $proof=Measure-GripTrial $a $b $Walker $Driver -Moving
+        foreach ($side in $Walker,$Driver) {
+            $motion=$proof.peers[$side]
+            if ([math]::Abs($motion.doorHeldM-.18) -gt .00001 -or
+                [math]::Abs($motion.truckM-2.1) -gt .00001 -or $motion.feetM -ne 0) {
+                throw 'Pitch or roll changed the measured door or standing position.'
+            }
+        }
+        $count++
+        # Agreement between peers cannot replace the 120 mm foot-root
+        # limit at the farthest measured grip.
+        foreach ($axis in 'y','z') {
+            $bad=$b|ConvertTo-Json -Depth 10 -Compress|ConvertFrom-Json -AsHashtable
+            foreach ($side in $Walker,$Driver) { $bad[$side].grip.travel.feet[$axis]+=.121 }
+            $rejected=$false
+            try { $null=Measure-GripTrial $a $bad $Walker $Driver -Moving } catch { $rejected=$true }
+            if (!$rejected) { throw "Accepted shared $axis foot motion on a moving slope." }
+            $count++
+        }
+    }
     foreach ($failure in @(
         { $b[$Walker].grip.travel.driveAt=1540 },
         { $b[$Walker].grip.travel.throttleAt=1610 },

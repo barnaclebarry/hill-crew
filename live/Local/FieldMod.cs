@@ -189,10 +189,12 @@ public sealed class FieldMod : MelonMod
                 }
                 else panes.Tick();
             }
-            if (now >= next)
+            bool due=now>=next;
+            if (due || selected && PassengerBrakeTrial.ConfirmationChanged(now))
             {
                 bool tracking = controls && File.Exists(FileFor(".track"));
-                next = now + (PassengerBrakeTrial.Tracking ? 27 : tracking ? 44 : trace != null && stock == null ? 80 : 250);
+                // An extra confirmed tick never replaces a scheduled observation.
+                if (due) next = now + (PassengerBrakeTrial.Tracking ? 27 : tracking ? 44 : trace != null && stock == null ? 80 : 250);
                 if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
                     File.Exists(FileFor(".stop")) || now > stopAt) { Stop("end of run"); return; }
                 if (supervised && DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(run, "watch")) > TimeSpan.FromSeconds(60))

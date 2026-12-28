@@ -32,6 +32,32 @@ internal static class PassengerBrakeTrial
     internal static bool Tracking => Enabled && convoy && Environment.TickCount64<sampleUntil;
     private static bool Enabled => append!=null && Environment.CurrentManagedThreadId==thread;
 
+    private static WeakReference<CrewBus> releasing;
+    private static uint epoch;
+    private static long watchUntil;
+    private static Truck watched;
+    private static int sampledTick;
+
+    // At 43 FPS a 27 ms interval skips alternate frames. Between full samples
+    // watch only the releasing rider's truck for a new Fusion confirmation.
+    // Never inspect the bit to decide whether to take an observation.
+    internal static bool ConfirmationChanged(long now)
+    {
+        if (!convoy || !Enabled || now>watchUntil || releasing==null ||
+            !releasing.TryGetTarget(out var bus) || bus.Current.Epoch!=epoch) return false;
+        try
+        {
+            if (bus.FindTruck(watched) is not VehicleBase car || car==null) return false;
+            var player=car.CachedFusionPlayer;
+            var obj=player?.Object;
+            return obj!=null && obj.IsValid && obj.Id.Raw==watched.NetworkId &&
+                !obj.HasInputAuthority && !obj.HasStateAuthority && obj.Runner!=null &&
+                obj.Runner.IsRunning && !obj.Runner.IsResimulation &&
+                player.lastConfirmedInputTick!=sampledTick;
+        }
+        catch (Exception) { return false; }
+    }
+
     internal static void Watch(HarmonyLib.Harmony harmony,Action<string> save,bool fleet=false)
     {
         if (append!=null || sequence!=0 || save==null) return;
@@ -101,7 +127,17 @@ internal static class PassengerBrakeTrial
     {
         internal Listener(CrewBus bus)
         {
-            bus.On<BrakeHold>(h=>Notice("request",bus.Current.Me,h));
+            bus.On<BrakeHold>(h=>
+            {
+                if (convoy && Enabled && !h.Held)
+                {
+                    releasing=new(bus);
+                    epoch=bus.Current.Epoch;
+                    watched=h.Truck;
+                    watchUntil=Environment.TickCount64+500;
+                }
+                Notice("request",bus.Current.Me,h);
+            });
             bus.On<BrakeState>(s=>Notice("accepted",s.Player,s.Value));
         }
 
@@ -142,6 +178,8 @@ internal static class PassengerBrakeTrial
             bool current=local || stateAuthority;
             var frameInput=player.CurrentFrameInput;
             var confirmed=player.lastConfirmedInput;
+            var confirmedTick=player.lastConfirmedInputTick;
+            if (convoy && !current) sampledTick=confirmedTick;
             var data=current ? frameInput : confirmed;
             var input=(Live.VehicleWinch(car) as VehicleWinchSystem)?.vehicleInput;
             var keyboard=Live.Get(Live.TypeOf("UnityEngine.InputSystem.Keyboard") ??
@@ -150,8 +188,8 @@ internal static class PassengerBrakeTrial
             {
                 frame=Time.frameCount, me=me.Player, seat=me.Seat,truck=target.NetworkId,generation=target.Generation,
                 driver=obj.InputAuthority.RawEncoded, local, stateAuthority, speed=body.linearVelocity.magnitude,
-                inputTick=current ? player.FrameInputTick : player.lastConfirmedInputTick,
-                frameTick=player.FrameInputTick,confirmedTick=player.lastConfirmedInputTick,
+                inputTick=current ? player.FrameInputTick : confirmedTick,
+                frameTick=player.FrameInputTick,confirmedTick,
                 frameBrake=Parking(frameInput),confirmedBrake=Parking(confirmed),
                 parking=Parking(data), throttle=data.Throttle, pedal=data.Brake,
                 gas=local && GameInput.IsReady && GameInput.PlayerInputActions.m_Driving_Throttle.IsPressed(),

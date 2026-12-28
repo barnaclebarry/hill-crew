@@ -357,6 +357,31 @@ foreach ($size in 4,2) {
     Assert-Convoy ((Test-PassengerBrakeTrace $late Fourth Third -Fleet).peers.Fourth.clearMs -eq 450) 'same sequence within deadline'
     $rows[17].brake.physicalHandbrake=1L
     Assert-Convoy ($null -eq (Get-ConvoyBrakeTiming $late Fourth Third).Fourth.physical) 'no release timing after reapply'
+    # At 43 fps the regular samples skipped a frame between +404 and
+    # +455 ms. A physical clear at +314 earns no confirmation by itself.
+    $gap=New-DriveRecords $p $size '' Brake
+    $rows=$gap.Fourth.frames
+    $offsets=268,314,356,404,455,660,790
+    for ($i=12;$i -lt $rows.Count;$i++) {
+        $r=$rows[$i]
+        $r.atMs=10001100+$offsets[$i-12]
+        $r.brake.physicalHandbrake=[long]($i -eq 12)
+        $r.brake.frameBrake=($i -eq 12)
+        $r.brake.frameTick=if ($i -eq 12) {4246} elseif ($i -lt 16) {4252} else {4259}
+        $r.brake.parking=$r.brake.confirmedBrake=($i -lt 16)
+        $r.brake.inputTick=$r.brake.confirmedTick=if ($i -eq 12) {4240} elseif ($i -lt 16) {4246} else {4252}
+    }
+    Reject-Convoy {Measure-FleetIsolation $p $gap Fourth Third -Brake} 'no interpolation across an unmeasured frame'
+    # Only an additional full, timely, fresh observation may fill that gap.
+    $extra=$rows[16]|ConvertTo-Json -Depth 15 -Compress|ConvertFrom-Json -AsHashtable
+    $extra.atMs=10001530
+    $gap.Fourth.frames=@($rows[0..15]) + @($extra) + @($rows[16..18])
+    Assert-Convoy ((Measure-FleetIsolation $p $gap Fourth Third -Brake).peers.Fourth.clearMs -eq 430) 'observed early confirmation'
+    $extra.brake.inputTick=$extra.brake.confirmedTick=4246
+    Reject-Convoy {Measure-FleetIsolation $p $gap Fourth Third -Brake} 'old confirmation tick cannot earn release'
+    $extra.brake.inputTick=$extra.brake.confirmedTick=4252
+    $extra.brake.parking=$extra.brake.confirmedBrake=$true
+    Reject-Convoy {Measure-FleetIsolation $p $gap Fourth Third -Brake} 'new tick still held does not earn release'
     $proof=Measure-FleetIsolation $p $music Fourth Third -Confirmed $confirmed
     Assert-Convoy ($proof.nativeReadbacks -eq 2 -and $proof.menuFrames -eq 7 -and $proof.heldMs -eq 700) 'Music isolated'
     Reject-Convoy {Test-PassengerBrakeTrace $g Fourth Third} 'pair scope preserved'
