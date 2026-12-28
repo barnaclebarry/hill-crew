@@ -46,7 +46,8 @@ internal static class MotionTrial
         foreach (var item in upper)
         {
             if (item is not Renderer part || part==null || !part.gameObject.activeInHierarchy) return null;
-            if (!part.enabled) hidden++;
+            if (part.enabled && part.shadowCastingMode==UnityEngine.Rendering.ShadowCastingMode.ShadowsOnly) hidden++;
+            else if (!part.enabled) return null;
         }
         var p=controller.transform.position;
         return new

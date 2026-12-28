@@ -92,6 +92,7 @@ function New-ControlTracks($Pair) {
         $stage=if ($lift -gt 0) { 'Air' } elseif ($sprint) { 'Sprint' } elseif ($forward) { 'Walk' } else { 'Idle' }
         $leg=if ($i%2) { 1 } else { -1 }
         $skin=@{player=$walker.me;frame=$m.frame;stage=$stage;healthy=$true;mask=14;first=$true
+            shadowMask=15;shadowsOnly=1;seated=$false
             vertices=17300;faces=24288;joints=55;driftMm=.1;gloveMm=5.4;bootMm=.3
             strideMm=195*$leg;sleeveMm=-105*$leg;bakeFrame=@{Idle=300;Walk=315;Sprint=354;Air=408}[$stage]}
         $local+=$common+@{me=$walker.me;pid=$walker.pid;mode='Walking';motion=$m;character=$skin;people=@($hips,$parked)}

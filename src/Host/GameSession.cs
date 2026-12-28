@@ -167,6 +167,8 @@ public sealed partial class GameSession : IDisposable
         walker.SetContacts = static (rig,f) =>
             rig.SetFooting(f.LeftRise,f.RightRise,f.Climb,f.Mantle,f.Height,f.Heading,f.Lip);
         seats = host.Module<SeatModule>();
+        walker.PrepareExit = seats.PrepareExit;
+        walker.Notice = Inform;
         winch = host.Module<WinchModule>();
         hooks = host.Module<HookModule>();
         hooks.SetUseKey(buttons.Bound(LocalButton.Use) ? ControlRouter.KeyName(settings.Controls["Use"]) : null,
@@ -416,7 +418,7 @@ public sealed partial class GameSession : IDisposable
             lines.Add($"Build {CrewMod.ReleaseVersion}    Use the same Hill Crew version on both PCs");
 #endif
             lines.Add($"{use} {(walking ? "board or handle a hook" : "get out")}     {Key(ActionKind.ReturnHome)} recover");
-            lines.Add(walking ? $"Tap {menu} for winch     Hold {menu} + D for tools on foot" :
+            lines.Add(walking ? $"Hold {menu} + W for winch     {menu} + D for tools     Center to cancel" :
                 "Driver's winch & tools     Stock radial menu (default Q)");
             lines.Add("Third person     Left drag orbit     Right drag steer     Scroll zoom");
             lines.Add("Hood     Turn toward either side and look down");

@@ -306,7 +306,7 @@ internal static partial class Program
             bus.Emit(new WinchReadback(other,7,true,5,0,false,false));
             Tap(K.f9Key);
             Assert(Session.Detailed && GUI.Text.Any(s => s.Contains("P2 cable")) &&
-                GUI.Text.Any(s => s.Contains("Tap Q")) && GUI.Text.Any(s => s.Contains("R reel") && s.Contains("T pay out")) &&
+                GUI.Text.Any(s => s.Contains("Hold Q + W")) && GUI.Text.Any(s => s.Contains("R reel") && s.Contains("T pay out")) &&
                 GUI.Text.Any(s => s.Contains("X drop hook")) && !GUI.Text.Any(s => s.Contains("detach")),
                 "F9 offers X only to drop the carried hook when another cable is attached");
             Plain(K.xKey);

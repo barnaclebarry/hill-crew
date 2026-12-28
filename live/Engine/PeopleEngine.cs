@@ -233,8 +233,10 @@ public sealed class PeopleEngine : IEngineCase
             var mesh = Live.Get(renderer,"sharedMesh");
             var hit = Live.Component(go,Unity("Collider"));
             var visible = Live.Get(renderer,"enabled");
-            bool hide = eye && i == 0;
-            if (visible is not bool enabled || enabled == hide)
+            var shadow=Live.Get(renderer,"shadowCastingMode")?.ToString();
+            bool headOnly = eye && i == 0;
+            if (visible is not bool enabled || enabled == sitting ||
+                (!sitting && (shadow==null || shadow=="Off" || (shadow=="ShadowsOnly")!=headOnly)))
             {
                 fault = $"Eye mask actor={player} skin={i} enabled={Flag(visible)}";
                 throw new InvalidOperationException();

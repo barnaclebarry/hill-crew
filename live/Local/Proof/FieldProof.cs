@@ -86,6 +86,7 @@ internal sealed class FieldProof : IDisposable
         public float y { get; init; }
         public float z { get; init; }
         public bool mesh { get; set; }
+        public bool hiddenInSeat { get; set; }
         public bool visible { get; set; }
         public bool outsideFrame { get; set; }
         public bool drawnLayer { get; set; }
@@ -446,9 +447,15 @@ internal sealed class FieldProof : IDisposable
                 Live.Get(models[car.owner], "Skins") is not object[] skins || skins.Length != 4 ||
                 pieces[0] is not Transform piece || piece == null || !piece.gameObject.activeInHierarchy) continue;
             var render = skins[1] as Renderer;
-            if (render == null || !render.enabled) continue;
+            if (render == null) continue;
+            bool seatedHidden = human.Seated;
+            foreach (var item in skins)
+                if (item is not Renderer layer || layer == null || layer.enabled || !layer.gameObject.activeInHierarchy)
+                    seatedHidden = false;
+            if (human.Seated ? !seatedHidden : !render.enabled) continue;
             person.mesh = true;
-            person.visible = render.isVisible;
+            person.hiddenInSeat = seatedHidden;
+            person.visible = !seatedHidden && render.isVisible;
             if (camera != null)
             {
                 // Hood and eye views can legitimately put our own hips and

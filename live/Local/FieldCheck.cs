@@ -165,6 +165,7 @@ internal sealed class FieldCheck : IDisposable
                 "walk-right" or "step-right" => "dKey",
                 "use" when controls => "eKey",
                 "menu" when controls => "qKey",
+                "winch-menu" when controls => "wKey",
                 "tools" when controls => "dKey",
                 "view" when controls => "bKey",
                 "sprint" or "stride" when controls => "wKey",
@@ -212,7 +213,7 @@ internal sealed class FieldCheck : IDisposable
             else key = new UnityKey(keyboard, field);
             string chord = action switch
             {
-                "tools" => "qKey",
+                "tools" or "winch-menu" => "qKey",
                 "sprint" => "leftShiftKey",
                 // Verify is the foreground switch check. Exercise plain E there with
                 // the real focus guard. Cabin and rescue still cover legacy Ctrl+E.

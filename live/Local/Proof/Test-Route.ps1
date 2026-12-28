@@ -10,7 +10,7 @@ $dir=Join-Path ([IO.Path]::GetTempPath()) ('crew-route-'+[guid]::NewGuid().ToStr
 [void][IO.Directory]::CreateDirectory($dir)
 function New-TestSide([bool]$Server) {
     $people=foreach ($owner in 2,3) {
-        @{owner=$owner;mesh=$true;visible=$true;drawnLayer=$true;supported=$true
+        @{owner=$owner;mesh=$true;visible=$false;hiddenInSeat=$true;drawnLayer=$true;supported=$true
           seated=$true;carrying=$false;x=5*($owner-2);y=1;z=0}
     }
     $cars=foreach ($owner in 2,3) { @{owner=$owner;id=$owner+500;x=5*($owner-2);y=0;z=0;speed=0} }
@@ -182,7 +182,9 @@ try {
     Assert-Route (!(Test-FieldRigs $p)) 'duplicate driver'
     $p.Guest.people[1].owner=3
     $p.Guest.mode='Walking'
-    foreach ($side in $p.Guest,$p.Host) { $side.people[1].seated=$false }
+    foreach ($side in $p.Guest,$p.Host) {
+        $side.people[1].seated=$false; $side.people[1].hiddenInSeat=$false; $side.people[1].visible=$true
+    }
     Assert-Route (Test-FieldActor $p Walking) 'guest on foot'
     Assert-Route (Test-FieldSelection $p Guest $true) 'only the selected player exited'
     $p.Host.people[1].visible=$false
@@ -200,6 +202,7 @@ try {
     Assert-Route (Test-FieldActor $p Walking $true) 'hook in both views'
     foreach ($side in $p.Guest,$p.Host) {
         $side.people[1].seated=$true; $side.people[1].carrying=$false; $side.people[1].x=0.8
+        $side.people[1].visible=$false; $side.people[1].hiddenInSeat=$true
     }
     $p.Guest.mode='Riding'
     Assert-Route (!(Test-FieldActor $p Riding)) 'wrong truck'

@@ -152,9 +152,9 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
         [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return',
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
             'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own',
-            'use','menu','tools','view','sprint','stride','jump','next','drop','pay')][string]$Action) {
+            'use','menu','winch-menu','tools','view','sprint','stride','jump','next','drop','pay')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
-    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','tools','view','sprint','stride','jump','next','drop','pay') {
+    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','winch-menu','tools','view','sprint','stride','jump','next','drop','pay') {
         throw 'Contextual controls require the supervised Controls exercise.'
     }
     $tools=$Action -cin 'choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own'
