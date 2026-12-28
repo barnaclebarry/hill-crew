@@ -116,6 +116,8 @@ internal sealed class FieldProof : IDisposable
         public int samples { get; set; }
         public bool motor { get; set; }
         public string inputMap { get; set; } = "";
+        public string nativeTopMap { get; set; } = "";
+        public bool? orbitMapActive { get; set; }
         public bool paused { get; set; } = true;
         public bool relaying { get; set; }
         public bool peerWindow { get; set; }
@@ -348,6 +350,18 @@ internal sealed class FieldProof : IDisposable
         s.inputMap = Asset(active.InputMap?.Invoke());
         s.paused = active.Paused;
         s.relaying = foreground != null && Live.Get(active, "relaying") is true;
+        if (scripted && foreground != null && s.focus && !s.paused)
+        {
+            // InputMap was sampled before seat transitions. Read the native
+            // stack independently now, without replacing that earlier label.
+            try
+            {
+                var maps = GameInput.GetActiveMaps();
+                if (maps != null && maps.Length > 0) s.nativeTopMap = Asset(maps[0].ToString());
+                s.orbitMapActive = GameInput.IsMapActive(GameInput.Map.UIWithCameraZoomAndOrbit);
+            }
+            catch (Exception e) { Report("foreground maps", e); }
+        }
         if (foreground != null && s.paused)
         {
             // The visible "No focus" label masks Unity's top map. Preserve the
