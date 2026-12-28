@@ -69,6 +69,7 @@ $fixtures = [ordered]@{
     Character = 'tests/Foot/CharacterChecks.ps1'
     Hands = 'tests/Runtime/Test-Hands.ps1'
     FieldDigest = 'tools/Parallel/Test-Field.ps1'
+    FieldReceipts = 'tools/Parallel/Test-FieldReceipts.ps1'
     Evidence = 'live/Evidence/Test.ps1'
     Lab      = 'live/Lab/Test.ps1'
 }

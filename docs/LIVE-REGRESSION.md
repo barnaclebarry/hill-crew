@@ -4,6 +4,8 @@ Start with a question the game can answer. For example, when a player cancels pl
 
 ## Check the release package
 
+Use `./tools/Test-FieldReceipts.ps1 -Directory artifacts/candidates/<id>` to recheck a finished baseline without relaunching a game. It compares all 18 final route reports with their original local verdicts. It checks distinct trip IDs, builds, exits, the display and the changes recorded for saves, slot 5, installed mods and Steam Cloud. Append `-Run $first,$second` with extra trip IDs for the same plugin and game. That adds aggregate client counts and times. Inspect each route’s feature measurements separately. Keep the original closed trip folders on the test PC until review is complete.
+
 After reviewing the signed-in trips, run `./tools/Record-TestedBuild.ps1 -Directory artifacts/candidates/<id>` and commit the small build record. Use `./tools/Test-Candidate.ps1 -RunLab -RequireTestedPair -Json` on the proposed release commit. This checks that the packaged DLL matches a reviewed local pair on the target Steam build. Plain `-RunLab` also works on a new build before the first signed-in run.
 
 Read `matchesReviewedPair` for that package check. The separate `matchesRecordedPlugin` compares the DLL to the older replay fixtures in `live/Evidence/recorded`. A lab run alone leaves `signedIn` at `UNRUN`. Only a new game run can measure a new route.

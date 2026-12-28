@@ -17,11 +17,9 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $directory=(Resolve-Path -LiteralPath $Directory).Path
 $summary=Get-Content -LiteralPath "$directory/tested-build.json" -Raw|ConvertFrom-Json -AsHashtable
-$logs=@('Field','Climb-Host')
-foreach ($kind in 'TowE','TowQ','Traverse','Controls-Full','Controls-Picker','Drive','Anchor') {
-    foreach ($driver in 'Host','Guest') { $logs+="$kind-$driver" }
-}
-$logs+=@('Repair-Host','Repair-Guest')
+$proof=& "$PSScriptRoot/Test-FieldReceipts.ps1" -Directory $directory
+if ($proof.status -cne 'PASS' -or $proof.baseline -ne 18) {throw 'Review the closed trips before recording a release.'}
+$logs=@(Get-CrewReleaseRoutes)
 $reports=foreach ($route in $logs) {
     $last=Get-Content -LiteralPath "$directory/$route.log" -Tail 1
     $r=$last|ConvertFrom-Json -AsHashtable -Depth 80

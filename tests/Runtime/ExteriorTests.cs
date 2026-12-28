@@ -3,6 +3,7 @@ using HillCrew.Foot;
 using HillCrew.Host;
 using HillCrew.V1;
 using UnityEngine;
+using V=System.Numerics.Vector3;
 
 namespace Il2Cpp
 {
@@ -45,7 +46,7 @@ internal static class ExteriorTests
         passed=0;
         try
         {
-            foreach (int me in new[]{1,2}) { Pickup(me); Grip(me); }
+            foreach (int me in new[]{1,2}) { Pickup(me); BankedPickup(me); Grip(me); }
         }
         finally { Physics.Exterior=null; }
         return passed;
@@ -97,6 +98,84 @@ internal static class ExteriorTests
         cargo=false;
         bus.Forget(truck);
         Check(!walker.IsBed(floor),"anchor cannot outlast vehicle");
+    }
+
+    private static void BankedPickup(int me)
+    {
+        using var bus=new CrewBus(new Frame(1,me,me==1,0,.02f));
+        var truck=new Truck((uint)(30+me),1);
+        var vehicle=new Vehicle();
+        vehicle.Bed(true);
+        bus.Track(truck,vehicle);
+        using var port=new UnityFootPort(bus);
+        using var walker=new WalkerModule(port);
+        walker.Bind(bus);
+        // Turn the body independently of the last TruckView. Build the test
+        // planes analytically so the expected hits don't reuse the adapter.
+        bus.Emit(new TruckView(truck,me,new Vec(3,.2f,10),0));
+        const float pitch=.20f,roll=.12f;
+        float cp=MathF.Cos(pitch),sp=MathF.Sin(pitch),cr=MathF.Cos(roll),sr=MathF.Sin(roll);
+        var right=new V(sp*sr,cp*sr,-cr);
+        var up=new V(sp*cr,cp*cr,sr);
+        var rear=new V(-cp,sp,0);
+        var body=vehicle.cachedRigidbody;
+        var q=System.Numerics.Quaternion.CreateFromYawPitchRoll(MathF.PI/2,pitch,roll);
+        body.rotation=new Quaternion(q.X,q.Y,q.Z,q.W);
+        body.Velocity=new Vector3(.30f,.02f,-.50f);
+        static V Read(Vector3 p) => new(p.x,p.y,p.z);
+        static Vector3 Write(V p) => new(p.X,p.Y,p.Z);
+        var rack=new {transform=new {name="Roof_Rack"}};
+        bool foreignBoot=false,foreignRail=false,foreignPalm=false;
+        Physics.Exterior=(origin,direction,length)=>
+        {
+            var o=Read(origin)-Read(body.position);
+            var d=Read(direction);
+            float side=V.Dot(o,right),aft=V.Dot(o,rear);
+            RaycastHit? Plane(V normal,float level,bool other,object part=null)
+            {
+                float t=(level-V.Dot(o,normal))/V.Dot(d,normal);
+                return t>=0 && t<=length ? new RaycastHit(Write(Read(origin)+d*t),Write(normal),
+                    other ? new object() : body,part) : null;
+            }
+            if (V.Dot(d,up)<-.999f) return Plane(up,.65f,foreignBoot && side>.1f && aft>1.2f);
+            if (V.Dot(d,right)<-.999f) return Plane(right,-.8f,foreignRail);
+            if (V.Dot(d,right)>.999f) return Plane(-right,-.8f,false);
+            if (V.Dot(d,rear)>.999f) return Plane(-rear,-2.2f,false);
+            if (V.Dot(d,rear)<-.999f) return Plane(rear,2.2f,foreignPalm && side>.08f,rack);
+            return null;
+        };
+        var bed=new RideContact(truck,new Vec(0,.65f,-.72f),new Vec(0,1,0));
+        var hold=new GripContact(truck,GripPart.RoofRack,new Vec(0,1.45f,-2.2f),new Vec(0,0,-1));
+        Check(walker.IsBed(bed),"rotated floor, rails and tailgate are measured in truck space");
+        foreignBoot=true;
+        Check(!walker.IsBed(bed),"a single boot on another truck cannot complete the floor");
+        foreignBoot=false;
+        foreignRail=true;
+        Check(!walker.IsBed(bed),"nearby cargo cannot substitute for a missing rail");
+        foreignRail=false;
+        var obstruction=Physics.OverlapBank;
+        try
+        {
+            Physics.OverlapBank=(from,radius)=>V.Dot(Read(from)-Read(body.position),rear)>1.20f;
+            Check(!walker.IsBed(bed),"clear pads cannot seat a rider with cargo across the shins");
+        }
+        finally { Physics.OverlapBank=obstruction; }
+        body.position=new Vector3(4,.3f,8);
+        var expected=Read(body.position)+up*1.45f+rear*2.2f;
+        Check(walker.IsBed(bed) && walker.ResolveGrip(hold,out var at,out var n,out var speed) &&
+            V.Distance(expected,new V(at.X,at.Y,at.Z))<.001f && V.Distance(rear,new V(n.X,n.Y,n.Z))<.001f &&
+            speed==new Vec(.30f,.02f,-.50f),"the same moved pickup supports both boot pads and the rack");
+        foreignPalm=true;
+        Check(!walker.ResolveGrip(hold,out _,out _,out _),"one foreign palm invalidates a matching center hit");
+        foreignPalm=false;
+        var replacement=truck with {Generation=2};
+        bus.Forget(truck);
+        bus.Track(replacement,vehicle);
+        bus.Emit(new TruckView(replacement,me,new Vec(4,.3f,8),90));
+        Check(!walker.IsBed(bed) && !walker.ResolveGrip(hold,out _,out _,out _) &&
+            walker.IsBed(bed with {Truck=replacement}) &&
+            walker.ResolveGrip(hold with {Truck=replacement},out _,out _,out _),
+            "a reused body and network id still require a fresh generation");
     }
 
     private static void Grip(int me)
