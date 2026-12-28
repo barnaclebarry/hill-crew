@@ -166,8 +166,7 @@ internal static class ViewTrial
             // Measure the residual from the intended look-down eye, using the
             // rendered ray and an independent sweep rather than mod telemetry.
             float pitch = -MathF.Asin(Math.Clamp(ray.y, -1, 1)) * (180 / MathF.PI);
-            float t = Math.Clamp((pitch - 24) / 48, 0, 1);
-            float shift = .255f * t * t * (3 - 2 * t);
+            float shift = FirstPersonEye.Forward(pitch);
             var forward = new Vector3(ray.x, 0, ray.z).normalized;
             if (shift > 0 && Physics.SphereCast(eye, .075f, forward, out var stop, shift, mask, ignore))
                 shift = Math.Clamp(stop.distance - .025f, 0, shift);

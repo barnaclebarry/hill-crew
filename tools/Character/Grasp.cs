@@ -155,8 +155,7 @@ internal sealed partial class Preview
                 rig.Walk(actor,1/60f);
             }
             var grip=new Link(V(rig.CarryDisplay.World),rig.CarryDisplay.Rotation);
-            float lean=Math.Clamp((pitch-24)/48,0,1);
-            var camera=new Preview(1440,810,new(0,1.55f,.255f*lean*lean*(3-2*lean)),1.75f,
+            var camera=new Preview(1440,810,new(0,1.55f,FirstPersonEye.Forward(pitch)),1.75f,
                 Vector3.Transform(-Vector3.UnitZ,Turn(pitch)),true);
             camera.Draw(mesh,rig,Study.Trail,true);
             camera.DrawTool(grip,actor.Carrying,pose);
