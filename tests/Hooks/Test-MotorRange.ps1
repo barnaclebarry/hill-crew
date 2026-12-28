@@ -58,6 +58,25 @@ if ((Measure-MotorRange @edge).neutralBeforeReleaseMs -ne 565) {
     throw 'Missing observed R-up after the far stop.'
 }
 $checks=0
+# Guest's lastConfirmedInput still reported pull 202 ms after cutoff,
+# although the drum was already still. The next sample cleared it 97 ms
+# later. Host stayed clear. Repeat with only the input bit sticking.
+$lag=New-MotorReplay
+$cut=$lag.events[13].atMs
+$lag.peer[40].atMs=$cut+202
+$lag.peer[41].atMs=$cut+299
+$lag.peer[43].atMs=$cut+451
+$lag.peer[40].stock.pull=$true
+$settled=Measure-MotorRange @lag
+if ($settled.status -cne 'PASS' -or $settled.peer.neutralSamples -ne 58) {
+    throw 'Guest input did not settle before the neutral window.'
+}
+foreach ($i in 41..43) { $lag.peer[$i].stock.pull=$true }
+try { $null=Measure-MotorRange @lag; throw 'Accepted a stale Guest pull after 450 ms.' }
+catch {
+    if ($_.Exception.Message -cne 'Stroke or drum motion before a fresh press.') { throw }
+    $checks++
+}
 foreach ($change in @(
     {$case.events=@($case.events | Where-Object { $_ -ne $case.events[3] })},
     {$case.events[3].atMs=$case.events[2].atMs+8182},
