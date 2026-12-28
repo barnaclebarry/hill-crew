@@ -5,6 +5,11 @@ using System.Collections.Generic;
 using System.Linq;
 using HillCrew.V1;
 
+namespace UnityEngine.Rendering
+{
+    public enum ShadowCastingMode { Off, On, TwoSided, ShadowsOnly }
+}
+
 namespace UnityEngine
 {
     public enum PrimitiveType { Cube, Sphere }
@@ -103,6 +108,7 @@ namespace UnityEngine
     }
     public class SkinnedMeshRenderer : Renderer
     {
+        public Rendering.ShadowCastingMode shadowCastingMode = Rendering.ShadowCastingMode.On;
         public Transform rootBone;
         public Transform[] bones { get; set; }
         public bool updateWhenOffscreen;
@@ -211,6 +217,7 @@ namespace HillCrew.Foot.Tests
 {
     using UnityEngine;
     using UnityEngine.InputSystem;
+    using UnityEngine.Rendering;
 
     public static partial class Program
     {
@@ -320,8 +327,9 @@ namespace HillCrew.Foot.Tests
             Test(GameObject.All.Count==allocated,"render reuse");
             bool Visible(GameObject obj) => ((Renderer)obj.GetComponent(typeof(Renderer))).enabled;
             module.SetView(0,true,false);
-            Test(children.Count(Visible)==3 && !Visible(children[1]) && Visible(children.Last()),
-                "hide only the head and torso immediately");
+            Test(children.All(Visible) && skins[1].shadowCastingMode==ShadowCastingMode.ShadowsOnly &&
+                skins.Where((skin,i)=>i!=1).All(skin=>skin.shadowCastingMode==ShadowCastingMode.On),
+                "in first person the head casts shadows while the torso, legs and arms remain visible");
             bus.Tick(50);
             Test(bus.Last<LocalPose>().Value.Yaw==0 && bus.Last<LocalPose>().Value.Position.X>Check().Ground.X,
                 "first-person strafe follows explicit look heading");
@@ -334,12 +342,14 @@ namespace HillCrew.Foot.Tests
             Test(Near(bus.Last<LocalPose>().Value.Position.X-start.X,.025f*2.15f),"scaled simulation clock");
             Time.deltaTime=null;
             module.SetView(90,false,false);
-            Test(children.All(Visible),"restore all renderers on toggle");
+            Test(children.All(Visible) && skins.All(s=>s.shadowCastingMode==ShadowCastingMode.On),
+                "restore all renderers and shadows on toggle");
             module.SetView(0,true,false);
             bus.Emit(state with {Player=3,Mode=Mode.Walking,Seat=-1,Position=default});
             bus.Tick();
             var peer=GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.3");
-            Test(peer.transform.Children.All(Visible),"local eye view leaves remote head and torso visible");
+            Test(peer.transform.Children.All(c=>Visible(c) && Skin(c).shadowCastingMode==ShadowCastingMode.On),
+                "local eye view leaves remote head and torso visible");
             bus.Emit(state);
             Test(!body.active && body.Dead && root.Dead && material.Dead && atlas.Dead &&
                 bones.All(b=>b.owner.Dead),"boarding clears skeleton, material and palette");
@@ -348,8 +358,8 @@ namespace HillCrew.Foot.Tests
                 !peerCoat.Dead && peerCoat.mainTexture.Palette[0,0]!=atlas.Palette[0,0],
                 "same mesh set, distinct jacket and independent lifetime");
             bus.Tick();
-            Test(GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0").transform.Children.All(Visible),
-                "boarding restores full rig");
+            Test(GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0").transform.Children.All(c=>!Visible(c)),
+                "boarding hides all four sections and their shadows");
             module.Dispose();
             Test(GameObject.All.All(o=>o==vehicle || o.Dead) && meshes.All(m=>m.Dead) &&
                 peerCoat.Dead && peerCoat.mainTexture.Dead,"no remaining character resources");
