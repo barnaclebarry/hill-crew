@@ -121,9 +121,9 @@ public sealed class PeopleEngine : IEngineCase
             // Map production diagnostics to a fixed vocabulary. Never echo exception text.
             portFault = message switch
             {
-                "Walking surface lost. Returning home." => "surface",
+                "Footing blocked. Move to clear ground or use Ctrl+Home." => "surface",
                 "Controller moved outside walking bounds." => "bounds",
-                "Approved ground is unavailable here. Returning home." => "exit",
+                "Waiting for the approved exit to clear. Ctrl+Home returns to your truck." => "exit",
                 "Missing Unity binding for CharacterController.Move" => "move",
                 "Missing Unity binding for controller position" => "position",
                 _ => "other"
@@ -468,6 +468,50 @@ public sealed class PeopleEngine : IEngineCase
         return true;
     }
 
+    private bool CrouchCourse()
+    {
+        // Walk back under the middle beam, away from the previous toe test.
+        // Side bays check both limits without changing the actor's position.
+        int n=++sample;
+        var middle=takeoff with { Z=takeoff.Z-1.30f };
+        var low=middle with { X=middle.X-2.40f };
+        var high=middle with { X=middle.X+2.40f };
+        if (n==1)
+        {
+            void Beam(string name,Vec at,float height) =>
+                Create(name,at with { Y=at.Y+height+.06f },new Vec(2,.12f,1.40f));
+            Beam("Low",low,1.18f);
+            Beam("Crawl",middle,1.50f);
+            Beam("Clear",high,1.95f);
+        }
+        if (n==4)
+        {
+            fault="Crouch bay clearance";
+            bool Fits(Vec at,float height) => port.CanStand(at,ExitSolver.Radius,height);
+            Check(!Fits(low,1.27f) && !Fits(low,1.82f) && Fits(middle,1.27f) &&
+                !Fits(middle,1.82f) && Fits(high,1.27f) && Fits(high,1.82f));
+            bus.Emit(new CrouchToggle());
+        }
+        if (n==21 || n==41) bus.Emit(new CrouchToggle());
+        course.Axes=new WalkAxes(0,n is >=4 and <=19 ? -1 : n is >=24 and <=39 ? 1 : 0,0,
+            Sprint:n==21,Jump:n==21);
+        var actual=Walk();
+        var controller=Live.Get(port,"controller");
+        fault=$"Crouch n={n} dz={Millimetres(actual.Z-takeoff.Z)}";
+        Check(ReferenceEquals(controller,jumpController) && walker.Grounded);
+        if (n is >=4 and <=40) Check(pose.Value.Crouched);
+        if (n is >=20 and <=23) Check(actual.Z-takeoff.Z is < -.85f and > -1.15f && pose.Value.SpeedMps<.05f);
+        float height=pose.Value.Crouched ? 1.27f : 1.82f;
+        Check(Live.Get(controller,"height") is float h && MathF.Abs(h-height)<.002f &&
+            Live.Get(controller,"radius") is float radius && MathF.Abs(radius-.30f)<.002f &&
+            Live.TryPosition(Live.Get(controller,"center"),out var center) &&
+            MathF.Abs(center.Y-height/2)<.002f);
+        if (n<47) return false;
+        Near(actual,takeoff,.05f);
+        Check(!pose.Value.Crouched && !recovery);
+        return true;
+    }
+
     private void TestEyes()
     {
         const int peer = 19;
@@ -556,8 +600,9 @@ public sealed class PeopleEngine : IEngineCase
             }
             if (next == 6)
             {
+                if (!CrouchCourse()) return false;
                 TestEyes();
-                Pass("Only local head and jacket hidden, glove and remote rig enabled, follow restored");
+                Pass("Three clearances, crouch, blocked stand and rise. Local head shadow only, jacket and peer visible");
                 var before = Sit(false);
                 var after = Sit(true);
                 Check(Vector3.Distance(V(before),V(after)) > 2);
