@@ -12,6 +12,10 @@ internal sealed class TrailLegs
     internal int Confirmed { get; private set; }
     internal int Index { get; private set; }
     internal bool Finished { get; private set; }
+    internal int FirstIndex { get; private set; }
+    internal bool Reached { get; private set; }
+    internal bool Started { get; private set; }
+    internal float? FirstMarker { get; private set; }
     internal string Issue { get; private set; }="";
     private readonly float contact;
     private uint attempt;
@@ -19,14 +23,34 @@ internal sealed class TrailLegs
     private bool authorized;
     private long atGate=-1,departed;
 
-    internal TrailLegs(int count,float radius,long now)
+    private readonly bool shortRun;
+
+    internal TrailLegs(int count,float radius,long now,bool shortRun=false)
     {
-        if(count is <3 or >48 || radius is not (>=1 and <=8)) throw new ArgumentOutOfRangeException();
+        if(count<(shortRun ? 2 : 3) || count>(shortRun ? 4096 : 48) || radius is not (>=1 and <=8))
+            throw new ArgumentOutOfRangeException();
+        this.shortRun=shortRun;
         Count=count;
         // Trigger radius plus at most 3 m to the vehicle's nose. Body
         // travel to the gate centre is checked separately on the approach.
         contact=radius+3;
         departed=now;
+    }
+
+    // Independent stock callbacks. Activation of the starting marker can
+    // lead the mission event or arrive just after it. Neither represents
+    // reaching the next marker, even if the active index has advanced.
+    internal void Witness(string action,float gate,float next)
+    {
+        if(Issue.Length!=0 || Finished || !float.IsFinite(gate) || !float.IsFinite(next) ||
+            gate<0 || next<0) return;
+        if(Leg==0 && gate<=contact)
+        {
+            if(action=="reached") Reached=true;
+            if(action=="start") Started=true;
+        }
+        if(Leg==1 && action=="checkpoint" && Reached && Started && gate>contact && next<=contact)
+            FirstMarker??=next;
     }
 
     internal void Observe(string step,uint number,int count,int index,int ms,float here,float previous)
@@ -55,15 +79,16 @@ internal sealed class TrailLegs
             }
             else if(here>contact || index<Leg+1 || authorized)
             { Issue="DistantWaypoint";return; }
-            else if(Leg<Count-1)
+            else if(Leg<Count-1 || shortRun)
             {
+                if(Leg==1) FirstIndex=index;
                 authorized=true;
                 Confirmed++;
             }
         }
         else if(step=="Finish")
         {
-            if(Leg!=Count-1 || Confirmed!=Count-2 || here>contact || ms<=0 ||
+            if(shortRun || Leg!=Count-1 || Confirmed!=Count-2 || here>contact || ms<=0 ||
                 index!=Index || index<Count-1)
             { Issue="UnexpectedFinish";return; }
             Finished=true;
@@ -78,7 +103,7 @@ internal sealed class TrailLegs
         if(!float.IsFinite(gap) || gap<0 || speed is not (>=0 and <=14) || now<departed)
             Issue="InvalidMotion";
         else if(now-departed>(Leg==0 ? 200000 : 90000)) Issue="LegTimeout";
-        else if(Finished) return Command.Stop;
+        else if(Finished || shortRun && Confirmed>0) return Command.Stop;
         else if(atGate<0 && gap>=(Leg==0 ? 2.25f : 1.75f)) return Command.Drive;
         else
         {

@@ -22,11 +22,14 @@ function Test-TrailReceipt($Pair,$Course,$Players) {
     $p=$Pair[$Course.driver].trail.pilot
     $c=$p.course
     $r=$Pair[$Course.other].trail
-    foreach ($flag in $p.released,$c.start,$c.second,$c.checkpoint,$r.caption,$r.member) {
+    foreach ($flag in $p.released,$c.start,$c.second,$c.checkpoint,$r.caption,$r.member,$c.reached,$c.started) {
         if ($flag -isnot [bool] -or !$flag) {return $false}
     }
     if ($p.reason -cne '' -or $c.issue -cne '' -or $p.held -ne 0 -or !(Test-TrailUInt $p.edges) -or
         $c.stage -cne 'Stopped' -or !(Test-TrailUInt $c.attempt) -or $c.id -ne $Course.trail -or
+        !(Test-TrailNumber $c.firstMarker) -or $c.firstMarker -lt 0 -or $c.firstMarker -gt $Course.radius+3 -or
+        !(Test-TrailUInt $c.firstIndex) -or $c.firstIndex -le $c.index -or $c.firstIndex -gt 3 -or
+        !(Test-TrailUInt $r.notice.index) -or $r.notice.index -lt $c.firstIndex -or
         !(Test-TrailUInt $r.firstSequence) -or !(Test-TrailUInt $r.checkpoint) -or
         $r.checkpoint -le $r.firstSequence -or $r.first -ne $c.attempt -or
         $r.firstIndex -ne $c.index -or $r.notice.trail -ne $c.id -or $r.notice.attempt -ne $c.attempt -or

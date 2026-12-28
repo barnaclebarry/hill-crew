@@ -16,11 +16,12 @@ internal static class ChallengeTrial
 {
     private const int Limit = 512;
     private static readonly ConditionalWeakTable<CrewBus, Listener> listening = new();
-    private static Action<string> write;
+    private static Action<string> write,departures;
     private static string run, role;
     private static int count, thread;
 
-    internal static void Watch(HarmonyLib.Harmony harmony, Action<string> append, bool finish=false)
+    internal static void Watch(HarmonyLib.Harmony harmony, Action<string> append, bool finish=false,
+        Action<string> archive=null)
     {
         if (write != null || count != 0 || append == null) return;
         run = Environment.GetEnvironmentVariable("HILL_FIELD_RUN");
@@ -28,6 +29,7 @@ internal static class ChallengeTrial
         if (!Guid.TryParseExact(run,"N",out _) || role is not ("Host" or "Guest")) return;
         thread = Environment.CurrentManagedThreadId;
         write = append;
+        departures=archive;
         Observe(typeof(ChallengeTrail),"OnReached",nameof(Reached));
         Observe(typeof(ChallengeTrail),"ActivateWaypoint",nameof(Waypoint));
         Observe(typeof(ChallengeTrail),"ResetTrail",nameof(ResetTrail));
@@ -52,6 +54,14 @@ internal static class ChallengeTrial
     }
 
     private static bool Enabled => write != null && Environment.CurrentManagedThreadId == thread;
+    internal static void Departures(object data)
+    {
+        if (!Enabled || departures==null) return;
+        var send=departures;
+        departures=null;
+        try {send(JsonSerializer.Serialize(new {run,role,pid=Environment.ProcessId,data}));}
+        catch(Exception) {Row("fault",new {action="departures"});}
+    }
     private static void Row(string action,object data)
     {
         if (!Enabled || count >= Limit) return;
@@ -106,6 +116,7 @@ internal static class ChallengeTrial
         try
         {
             if (Live.Project(candidate,typeof(ChallengeTrail)) is not ChallengeTrail target || target==null) return;
+            if(action is "reached" or "start" or "checkpoint") TrailPilot.Witness(target,action);
             var data=target.objectiveData;
             Row(action,new
             {

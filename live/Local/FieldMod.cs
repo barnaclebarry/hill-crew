@@ -103,7 +103,8 @@ public sealed class FieldMod : MelonMod
             if (controls) RoofTrial.Configure(run);
             if (supervised && (controls || single || mode == "Live") && File.Exists(Path.Combine(run,"trail")))
                 ChallengeTrial.Watch(HarmonyInstance, row => File.AppendAllText(FileFor(".trail.ndjson"),row+"\n"),
-                    controls && File.Exists(Path.Combine(run,"trailfinish")));
+                    controls && File.Exists(Path.Combine(run,"trailfinish")),
+                    controls ? row => Write(".departures.json",row) : null);
             proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace, controls);
             if (controls && supervised && File.Exists(Path.Combine(run,"pair-shove"))) proof.PushDirectory=run;
             if (controls && supervised && File.Exists(Path.Combine(run,"kit"))) proof.Loadout=new FieldLoadout(run,name);

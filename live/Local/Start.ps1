@@ -507,6 +507,9 @@ try {
                 $result.seconds=[int]$started.Elapsed.TotalSeconds
                 $summary=$result | ConvertTo-Json -Depth 12 -Compress
                 [IO.File]::WriteAllText("$run/verdict.json",$summary)
+                if (!$deployed -and $Terrain -cin 'Roof','Swim' -and $result.status -ceq 'PASS') {
+                    Write-Host "Replay the closed terrain visuals with ./tools/Measure-TerrainVisuals.ps1 -Run $(Split-Path -Leaf $run)"
+                }
                 Write-Output $summary
             }
         }

@@ -181,7 +181,8 @@ function Test-TrailRole($Driver,$Rider) {
         }
         foreach ($view in $pair.Values) { $view.state='StateGame';$view.paused=$false }
         $pair[$Driver].trail.pilot=@{released=$true;reason='';held=0;edges=88;
-            course=@{start=$true;second=$true;checkpoint=$true;stage='Stopped';attempt=4;id=84;index=1;issue=''}}
+            course=@{start=$true;second=$true;checkpoint=$true;stage='Stopped';attempt=4;id=84;index=1;issue='';
+                reached=$true;started=$true;firstMarker=4.25;firstIndex=2}}
         $pair[$Rider].trail=@{member=$true;watching=$true;seat=1;truck=15;generation=1;caption=$true;
             first=4;firstSequence=10;firstIndex=1;checkpoint=12;notice=$next;snapshot=$false}
         $players=@{};$players[$Driver]=2;$players[$Rider]=3
@@ -212,6 +213,9 @@ function Test-TrailRole($Driver,$Rider) {
         }
         foreach ($edit in @({$pilot.released=$false},{$pilot.held=1},{$pilot.edges=0},{$pilot.reason='NoProgress'},
             {$pilot.course.issue='Unloaded'},{$pilot.course.start=$false},{$pilot.course.second=$false},
+            {$pilot.course.reached='true'},{$pilot.course.reached=$false},{$pilot.course.started=$false},
+            {$pilot.course.firstMarker=$null},{$pilot.course.firstMarker='4'},{$pilot.course.firstMarker=-1},
+            {$pilot.course.firstMarker=6.01},{$pilot.course.firstIndex=1},{$pilot.course.firstIndex=3},
             {$pilot.course.checkpoint=$false},{$pilot.course.attempt=5},{$r.firstSequence=0},{$r.checkpoint=10},
             {$r.member=$false},{$r.snapshot=$true},{$r.notice.trail=87},{$r.notice.driver=3},{$r.notice.index=1},
             {$r.notice.generation=4},{$r.seat=2},{$fresh[$Driver].paused=$true},{$fresh[$Rider].mode='Walking'})) {

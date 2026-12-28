@@ -45,7 +45,15 @@ For a release, pass `-Plugin` with the SHA-256 of the DLL from the reviewed pack
 * **Trail** requires a real gate and the first paired checkpoint. **TrailFinish** continues through the native finish. The driver’s progress and the passenger’s notifications must agree. The passenger must keep exactly one session credit after the banner fades. Personal rewards remain a separate check on eligible profiles.
 * **RollHand** and **RollQ** use Guest as the winch truck. A single test impulse tips the host truck before the operator exits. Both game clients must report that truck on its side or roof at the first loaded connection. The rest uses the usual E or Q route, native winch motor and a sustained release.
 
-Run `./tools/Parallel/Test-FieldCases.ps1` without a game to check the selector, evidence rejection and role reversal. This fixture uses small values from the moving map, joint push and roof trials. The swim and trail cases exercise the expected report format.
+Use `./tools/Parallel/Test-FieldCases.ps1` without a game to check the selector, evidence rejection and role reversal. The moving map, joint push and roof cases use small values from the signed trials.
+
+For a closer look at a completed **Roof** or **Swim** trip, copy the replay command printed above its final result. The same command accepts multiple private run IDs.
+
+```powershell
+./tools/Measure-TerrainVisuals.ps1 -Run $swimId,$roofId
+```
+
+The replay reads both stopped recordings. It checks the rider’s body and shadow meshes, then reports camera clearance, strokes and particles in water or foot placement on a moving truck. The visual sample covers all supported movement, including the landing after a jump. It can span more frames than the timed driving leg. A rendered mesh outside the camera frame can still pass its pose check. Keep the raw traces, identifiers and game captures on the test PC.
 
 ## Choose the smallest useful test
 

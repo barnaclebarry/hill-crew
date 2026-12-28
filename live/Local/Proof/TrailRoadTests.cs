@@ -194,6 +194,28 @@ public static class TrailRoadTests
         // ordering of initial activation and the first actual checkpoint.
         foreach(int initial in new[]{0,1,2})
         {
+            var checkOnly=new TrailLegs(11,5,0,true);
+            checkOnly.Witness("reached",13,54);
+            checkOnly.Witness("start",11,52);
+            checkOnly.Witness("checkpoint",2,44);
+            Check(!checkOnly.Reached && !checkOnly.Started && checkOnly.FirstMarker==null);
+            checkOnly.Witness("start",6,48);
+            checkOnly.Observe("Start",3,11,initial,0,6,6);
+            checkOnly.Witness("reached",6,48);
+            Check(checkOnly.Reached && checkOnly.Started);
+            Check(checkOnly.Next(1000,1,.7f)==TrailLegs.Command.Advance && checkOnly.Leg==1);
+            if(initial<2) checkOnly.Observe("Waypoint",3,11,2,1100,47,1);
+            checkOnly.Witness("checkpoint",1,47);
+            Check(checkOnly.Next(1200,47,1)==TrailLegs.Command.Drive && checkOnly.FirstMarker==null &&
+                checkOnly.Confirmed==0 && checkOnly.FirstIndex==0);
+            checkOnly.Witness("checkpoint",40,9);
+            checkOnly.Witness("checkpoint",6,7);
+            checkOnly.Witness("activate",42,7);
+            Check(checkOnly.FirstMarker==null);
+            checkOnly.Witness("checkpoint",44,6);
+            checkOnly.Observe("Waypoint",3,11,3,8300,6,44);
+            Check(checkOnly.FirstMarker==6 && checkOnly.FirstIndex==3 && checkOnly.Confirmed==1 &&
+                checkOnly.Next(8400,5,1)==TrailLegs.Command.Stop && !checkOnly.Finished && checkOnly.Issue=="");
             var route=new TrailLegs(11,5,0);
             route.Observe("Start",10,11,initial,0,5,5);
             Check(route.Next(2000,3,1)==TrailLegs.Command.Drive);

@@ -22,10 +22,11 @@ internal sealed class TrailCourse
     private readonly int mask;
     private Vector3 origin,ahead,right,goal,aim;
     private TrailRoad road;
-    private long lastAdvance,arrived;
+    private long lastAdvance;
     private long missing=-1;
     private float initial,remaining,best,speed,error,peak;
     private int surveys,probes,firstMissing,widened;
+    private readonly bool full;
     private bool start,second,checkpoint,descent;
     private uint attempt;
     private int index;
@@ -59,23 +60,21 @@ internal sealed class TrailCourse
         }
         if (trail==null || ChallengeTrail.ActiveTrail!=null || walker==null ||
             body.linearVelocity.magnitude>.12f) throw new InvalidOperationException("Initial");
-        if(full)
+        this.full=full;
+        driver=body;
+        var c=trail.triggerCollider;
+        var scale=c.transform.lossyScale;
+        if(c.direction!=1) throw new InvalidOperationException("VerticalGate");
+        float radius=c.radius*MathF.Max(MathF.Abs(scale.x),MathF.Abs(scale.z));
+        legs=new(trail.waypoints.Count,radius,Environment.TickCount64,!full);
+        points=new Vector3[full ? legs.Count : 2];
+        points[0]=gate;
+        for(int i=1;i<points.Length;i++)
         {
-            driver=body;
-            var c=trail.triggerCollider;
-            var scale=c.transform.lossyScale;
-            if(c.direction!=1) throw new InvalidOperationException("VerticalGate");
-            float radius=c.radius*MathF.Max(MathF.Abs(scale.x),MathF.Abs(scale.z));
-            legs=new(trail.waypoints.Count,radius,Environment.TickCount64);
-            points=new Vector3[legs.Count];
-            points[0]=gate;
-            for(int i=1;i<points.Length;i++)
-            {
-                if(trail.waypoints[i]==null) throw new InvalidOperationException("UnloadedWaypoint");
-                var p=points[i]=trail.waypoints[i].position;
-                if(!float.IsFinite(p.y) || Gap(p,points[i-1]) is not (>=12 and <=150))
-                    throw new InvalidOperationException("WaypointSpacing");
-            }
+            if(trail.waypoints[i]==null) throw new InvalidOperationException("UnloadedWaypoint");
+            var p=points[i]=trail.waypoints[i].position;
+            if(!float.IsFinite(p.y) || Gap(p,points[i-1]) is not (>=12 and <=150))
+                throw new InvalidOperationException("WaypointSpacing");
         }
         initial=Gap(body.position,gate);
         Begin(body,gate);
@@ -83,7 +82,7 @@ internal sealed class TrailCourse
 
     private void Begin(Rigidbody body,Vector3 target)
     {
-        if (++surveys>10+2*(legs?.Leg ?? 0)) {Issue="SurveyLimit";return;}
+        if (++surveys>10+2*legs.Leg) {Issue="SurveyLimit";return;}
         goal=target;
         origin=body.position;
         ahead=Flat(goal-origin).normalized;
@@ -94,7 +93,7 @@ internal sealed class TrailCourse
         best=remaining=Gap(origin,goal);
         if (remaining<10) {Issue="ShortApproach";return;}
         int exit=0;
-        if(legs!=null && legs.Leg+1<points.Length)
+        if(full && legs.Leg+1<points.Length)
         {
             var future=Flat(points[legs.Leg+1]-goal).normalized;
             float bend=Vector3.Dot(future,right);
@@ -102,7 +101,6 @@ internal sealed class TrailCourse
         }
         road=new(remaining,origin.y,Vector3.Dot(car,right)/forward,exit,record:report!=null);
         descent=false;
-        arrived=0;
         lastAdvance=Environment.TickCount64;
     }
 
@@ -122,34 +120,30 @@ internal sealed class TrailCourse
         return new(q.y,hit.normal.y);
     }
 
+    internal void Witness(ChallengeTrail source,string action)
+    {
+        if(!Live.Same(source,trail) || driver==null || Issue.Length>0) return;
+        var position=driver.position;
+        legs.Witness(action,Vector3.Distance(position,gate),Vector3.Distance(position,next));
+    }
+
     // Only the mod's original local observer can promote the drive. Reaching
     // the trigger's coordinates never starts a run or passes a checkpoint.
     internal void Heard(TrailSignal value)
     {
         if(value.Trail!=Id) {Issue="OtherTrail";return;}
-        if(legs!=null)
-        {
-            var position=driver.position;
-            legs.Observe(value.Step.ToString(),value.Attempt,value.Count,value.Index,value.ElapsedMs,
-                Vector3.Distance(position,points[legs.Leg]),Vector3.Distance(position,points[Math.Max(0,legs.Leg-1)]));
-            if(legs.Issue.Length>0) { Issue=legs.Issue;return; }
-            if(value.Step==TrailStep.Start) {start=true;attempt=value.Attempt;index=value.Index;}
-            checkpoint=legs.Confirmed>0;
-            return;
-        }
-        if(value.Step==TrailStep.Start && !start && value.Attempt>0)
-        {
-            start=true;attempt=value.Attempt;index=value.Index;
-        }
-        else if(value.Step==TrailStep.Waypoint && start && value.Attempt==attempt && value.Index>index)
-            checkpoint=true;
-        else if(value.Step!=TrailStep.Progress) Issue="TrailChanged";
+        var position=driver.position;
+        legs.Observe(value.Step.ToString(),value.Attempt,value.Count,value.Index,value.ElapsedMs,
+            Vector3.Distance(position,points[legs.Leg]),Vector3.Distance(position,points[Math.Max(0,legs.Leg-1)]));
+        if(legs.Issue.Length>0) { Issue=legs.Issue;return; }
+        if(value.Step==TrailStep.Start) {start=true;attempt=value.Attempt;index=value.Index;}
+        checkpoint=legs.Confirmed>0;
     }
 
     internal int Read(Rigidbody body)
     {
         if (Issue.Length>0 || Done) return 0;
-        if (legs?.Finished!=true && (trail==null || !trail.isActiveAndEnabled || trail.DataId!=Id))
+        if (!legs.Finished && (trail==null || !trail.isActiveAndEnabled || trail.DataId!=Id))
         {Issue="Unloaded";return 0;}
         var now=Environment.TickCount64;
         Vector3 position=body.position,velocity=body.linearVelocity;
@@ -160,47 +154,33 @@ internal sealed class TrailCourse
         {Issue="UnsafePose";return 0;}
         // Use S only while already moving forward. Never request reverse.
         int Halt()=>Vector3.Dot(facing,velocity)>1.1f ? 8 : 0;
-        if (legs!=null)
+        if (!Live.Same(driver,body)) {Issue="ChangedBody";return 0;}
+        if (!legs.Finished)
         {
-            if (!Live.Same(driver,body)) {Issue="ChangedBody";return 0;}
-            if (!legs.Finished)
+            if (trail.waypoints?.Count!=legs.Count || trail.waypoints[legs.Leg]==null ||
+                Gap(trail.waypoints[legs.Leg].position,points[legs.Leg])>.5f)
+            {Issue="ChangedGate";return 0;}
+            if (start && !Live.Same(ChallengeTrail.ActiveTrail,trail))
             {
-                if (trail.waypoints?.Count!=points.Length || trail.waypoints[legs.Leg]==null ||
-                    Gap(trail.waypoints[legs.Leg].position,points[legs.Leg])>.5f)
-                {Issue="ChangedGate";return 0;}
-                if (start && !Live.Same(ChallengeTrail.ActiveTrail,trail))
-                {
-                    // ActiveTrail can clear just before the delayed stock
-                    // completion callback. Hold the car and wait briefly.
-                    if(missing<0) missing=now;
-                    if(now-missing>3000 || ChallengeTrail.ActiveTrail!=null) Issue="Inactive";
-                    return Halt();
-                }
-                missing=-1;
+                // ActiveTrail can clear just before the delayed stock
+                // completion callback. Hold the car and wait briefly.
+                if(missing<0) missing=now;
+                if(now-missing>3000 || ChallengeTrail.ActiveTrail!=null) Issue="Inactive";
+                return Halt();
             }
-            switch (legs.Next(now,Gap(position,goal),speed))
-            {
-                case TrailLegs.Command.Stop:
-                    if (legs.Issue.Length>0) Issue=legs.Issue;
-                    else if (legs.Finished && speed<1.1f) Done=true;
-                    return Halt();
-                case TrailLegs.Command.Hold: return Halt();
-                case TrailLegs.Command.Advance:
-                    second=true;
-                    Begin(body,points[legs.Leg]);
-                    return Halt();
-            }
+            missing=-1;
         }
-        else if (checkpoint)
+        switch (legs.Next(now,Gap(position,goal),speed))
         {
-            if (speed<1.1f) Done=true;
-            return Halt();
-        }
-        if (legs==null && start && !second)
-        {
-            second=true;
-            Begin(body,next);
-            if (Issue.Length>0) return 0;
+            case TrailLegs.Command.Stop:
+                if (legs.Issue.Length>0) Issue=legs.Issue;
+                else if ((legs.Finished || !full && checkpoint) && speed<1.1f) Done=true;
+                return Halt();
+            case TrailLegs.Command.Hold: return Halt();
+            case TrailLegs.Command.Advance:
+                second=true;
+                Begin(body,points[legs.Leg]);
+                return Halt();
         }
         if (!road.Finished)
         {
@@ -235,12 +215,6 @@ internal sealed class TrailCourse
         }
         remaining=Gap(position,goal);
         if (remaining<best-.45f) {lastAdvance=now;best=remaining;}
-        if (legs==null && remaining<(second ? 1.75f : 2.25f))
-        {
-            if (arrived==0) arrived=now;
-            if (now-arrived>4500) Issue=second ? "MissingCheckpoint" : "MissingStart";
-            return Halt();
-        }
         if (now-lastAdvance>7500) {Issue="NoProgress";return 0;}
         float along=Vector3.Dot(position-origin,ahead);
         float offset=Vector3.Dot(position-origin,right)-road.Across(along);
@@ -269,9 +243,10 @@ internal sealed class TrailCourse
     internal object Sample()=>new
     {
         id=Id, initial, gate=At(gate), target=At(goal), aim=At(aim), next=At(next),
-        stage=Done ? "Stopped" : (legs?.Finished ?? checkpoint) ? "Braking" : road?.Finished!=true ? "Survey" :
+        stage=Done ? "Stopped" : (legs.Finished || !full && checkpoint) ? "Braking" : road?.Finished!=true ? "Survey" :
             second ? "Checkpoint" : "Gate",
-        full=legs!=null,leg=legs?.Leg,confirmed=legs?.Confirmed,terminal=legs?.Finished,latest=legs?.Index,
+        full,leg=legs.Leg,confirmed=legs.Confirmed,terminal=legs.Finished,latest=legs.Index,
+        reached=legs.Reached,started=legs.Started,firstMarker=legs.FirstMarker,firstIndex=legs.FirstIndex,
         remaining, best, speed, peak, error, start, second, attempt, index, checkpoint, surveys, probes,
         row=road?.Row, rows=road?.Rows, firstMissing, mapped=road?.Reached, widened,
         halfWidth=road?.Width*road?.Grid,spacing=road?.Grid,fitted=road?.Fitted,

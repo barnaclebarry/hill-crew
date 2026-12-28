@@ -110,7 +110,6 @@ internal sealed class TrailSurvey
         return new
         {
             trail=t.DataId, ready=gate.Ready, initialized=t.IsInitialized, enabled=t.isActiveAndEnabled,
-            restarts=detail ? RestartBays(gate) : null,
             trigger=c!=null && c.isTrigger, live=c!=null && c.enabled && c.gameObject.activeInHierarchy,
             inside=t.confirmedInside, radius,height,axis, gate=At(gate.Center), gap=gate.Distance,
             forward=Vector3.Dot(delta,ahead), right=Vector3.Dot(delta,new Vector3(ahead.z,0,-ahead.x)),
@@ -123,13 +122,16 @@ internal sealed class TrailSurvey
 
     // Read existing approach bays only. No activation, reservation, restart,
     // spawn or objective operation belongs to this observer.
-    private static object RestartBays(Gate gate)
+    private static object RestartBays(Gate gate,out object details)
     {
+        details=null;
         try
         {
             var bays=gate.Trail.restartSpawnPoints;
             if (bays==null || bays.Count>16) return null;
             var result=new List<object>();
+            int free=0;
+            float? nearest=null;
             for (int i=0;i<bays.Count;i++)
             {
                 var bay=bays[i];
@@ -138,12 +140,19 @@ internal sealed class TrailSurvey
                 var facing=Flat(bay.transform.forward).normalized;
                 var front=bay.FrontTransform;
                 var nose=front==null ? default : Flat(front.position-bay.transform.position);
-                result.Add(new {bay=i,enabled=bay.isActiveAndEnabled,occupied=bay.IsOccupied,reserved=bay.IsInUseForSpawn,
+                bool enabled=bay.isActiveAndEnabled,occupied=bay.IsOccupied,reserved=bay.IsInUseForSpawn;
+                if (enabled && !occupied && !reserved)
+                {
+                    free++;
+                    nearest=MathF.Min(nearest ?? float.MaxValue,delta.magnitude);
+                }
+                result.Add(new {bay=i,enabled,occupied,reserved,
                     radius=bay.colliderRadius,remaining=delta.magnitude,forward=Vector3.Dot(facing,delta),
                     right=Vector3.Dot(new Vector3(facing.z,0,-facing.x),delta),nose=nose.magnitude,
                     alignment=Vector3.Dot(facing,nose.normalized),height=bay.transform.position.y-gate.Center.y});
             }
-            return new {total=bays.Count,items=result};
+            details=result;
+            return new {total=bays.Count,free,nearest};
         }
         catch (Exception) {return null;}
     }
@@ -209,10 +218,19 @@ internal sealed class TrailSurvey
             try { entries.Add(Describe(g,origin,ahead,g==goal)); }
             catch (Exception) {rejected++;}
         }
+        object departures=null,restarts=null;
+        var truckSize=TruckSize(body);
+        if(goal!=null)
+        {
+            departures=Departures(goal.Center,origin,out var sites);
+            restarts=RestartBays(goal,out var bays);
+            if(samples>=2)
+                ChallengeTrial.Departures(new {trail=goal.Trail.DataId,truck=home.NetworkId,
+                    generation=home.Generation,truckSize,departures,sites,restarts,bays});
+        }
         return new {ready=goal!=null, samples, origin=At(origin), forward=At(ahead), total, loaded=gates.Count,
             capped=total>256,rejected, entries, nearest=goal?.Trail.DataId,
-            departures=goal==null ? null : Departures(goal.Center,origin),
-            truckSize=TruckSize(body),
+            departures,restarts,truckSize,
             line=goal==null ? null : Line(origin,goal)};
     }
 
@@ -228,10 +246,11 @@ internal sealed class TrailSurvey
 
     // Passive candidates only. A free bay and the location's stock flag
     // cannot establish final map eligibility. Never request or reserve one.
-    private static object Departures(Vector3 goal,Vector3 origin)
+    private static object Departures(Vector3 goal,Vector3 origin,out object details)
     {
         var options=new List<object>();
-        int rejected=0;
+        int rejected=0,sitesSeen=0,eligible=0,free=0;
+        float? nearest=null;
         try
         {
             var sites=Resources.FindObjectsOfTypeAll<SpawnablePointOfInterest>();
@@ -248,6 +267,8 @@ internal sealed class TrailSurvey
                     if (kind=="") continue;
                     var points=site.spawnPoints;
                     bool allowed=site.CanSpawnAtLocation;
+                    sitesSeen++;
+                    if(allowed) eligible++;
                     for (int j=0;j<Math.Min(points?.Count ?? 0,16) && options.Count<96;j++)
                     {
                         var bay=points[j];
@@ -255,8 +276,14 @@ internal sealed class TrailSurvey
                         var p=bay.transform.position;
                         var delta=Flat(goal-p);
                         var facing=Flat(bay.transform.forward).normalized;
-                        options.Add(new {kind,allowed,site=site.DataId,bay=j,occupied=bay.IsOccupied,
-                            reserved=bay.IsInUseForSpawn,from=Flat(p-origin).magnitude,remaining=delta.magnitude,
+                        bool occupied=bay.IsOccupied,reserved=bay.IsInUseForSpawn;
+                        if(allowed && !occupied && !reserved)
+                        {
+                            free++;
+                            nearest=MathF.Min(nearest ?? float.MaxValue,delta.magnitude);
+                        }
+                        options.Add(new {kind,allowed,site=site.DataId,bay=j,occupied,
+                            reserved,from=Flat(p-origin).magnitude,remaining=delta.magnitude,
                             forward=Vector3.Dot(facing,delta)});
                     }
                 }
@@ -264,6 +291,7 @@ internal sealed class TrailSurvey
             }
         }
         catch (Exception) {rejected++;}
-        return new {options,rejected};
+        details=options;
+        return new {sitesSeen,total=options.Count,eligible,free,nearest,rejected};
     }
 }
