@@ -207,12 +207,117 @@ public static partial class Program
         }
     }
 
+    private static void CrouchChecks()
+    {
+        var cap=new TrailMesh(new HumanRig(0).Jacket).Skins[(int)Garment.Head].Data;
+        var low=new Pose(0,default,0,0,false){ Crouched=true };
+        var high=low with { Crouched=false };
+        foreach(int fps in new[]{30,60,120})
+        {
+            float dt=1f/fps;
+            var actor=new HumanRig(0);
+            actor.Walk(low,dt);
+            // The movement module reports the last accepted pose again when
+            // a roof prevents standing. No toggle/input changes the rig.
+            bool settled=actor.Crouched && actor.Crouch==1;
+            for(int i=0;i<fps;i++)
+            {
+                actor.Walk(low,dt);
+                settled &= actor.Crouch==1 && MathF.Abs(actor.Joints[(int)Joint.EyeR].P.Y-1.06f)<.025f;
+            }
+            Test(settled,$"low late join and rejected stand at {fps} Hz");
+            foreach(bool down in new[]{false,true})
+            {
+                bool smooth=true;
+                var previous=actor.Crouch;
+                for(int i=1;i<=MathF.Ceiling(.22f*fps);i++)
+                {
+                    actor.Walk(down?low:high,dt);
+                    smooth &= (down?actor.Crouch>previous:actor.Crouch<previous) &&
+                        MathF.Abs(actor.Crouch-previous)<=1.5f*dt/.22f &&
+                        MathF.Abs(actor.LeftBoot.World.Y)+MathF.Abs(actor.RightBoot.World.Y)<.0001f;
+                    previous=actor.Crouch;
+                }
+                Test(smooth && actor.Crouch==(down?1:0),$"planted .22 s stance change down={down} at {fps} Hz");
+            }
+            actor.Walk(low with { Position=new(50,0,-50) },dt);
+            Test(MathF.Abs(actor.LeftBoot.World.X-50)<.2f && MathF.Abs(actor.RightBoot.World.Z+50)<.2f,
+                "large network corrections discard old foot plants");
+            actor.Sit(new SeatPose(T1,1,default,default),dt);
+            Test(!actor.Crouched && actor.Crouch==0,"sitting releases foot plants and crouch");
+            actor.Walk(low,dt);
+            Test(actor.Crouch==1 && !actor.Seated,"exit starts at the approved height");
+
+            foreach(var direction in new[]{Vector3.UnitZ,-Vector3.UnitZ,Vector3.UnitX,-Vector3.UnitX,
+                Vector3.Normalize(Vector3.UnitX+Vector3.UnitZ),Vector3.Zero})
+            {
+                var rig=new HumanRig(0);
+                Vector3 pos=default,l=default,r=default;
+                float top=0,gap=1,drift=0,flight=0,leftLift=0,rightLift=0;
+                for(int i=0;i<fps*2;i++)
+                {
+                    float speed=direction==Vector3.Zero || (i>fps && i<fps*1.25f)?0:1.25f;
+                    pos+=direction*(speed*dt);
+                    float yaw=direction==Vector3.Zero?i*dt*120:0;
+                    rig.Walk(low with { Position=Game(pos),SpeedMps=speed,Yaw=yaw,Carrying=i>fps },
+                        dt,Game(direction),false);
+                    if(i%(fps/10)==0)
+                    {
+                        foreach(var v in cap)
+                        {
+                            int a=(int)v.W.A,b=(int)v.W.B;
+                            var p=Vector3.Lerp(rig.Joints[a].Point(v.P-Bind[a]),rig.Joints[b].Point(v.P-Bind[b]),v.W.Blend);
+                            top=MathF.Max(top,p.Y);
+                        }
+                    }
+                    var nextL=V(rig.LeftBoot.World);
+                    var nextR=V(rig.RightBoot.World);
+                    if(i>0 && l.Y<.00001f && nextL.Y<.00001f) drift=MathF.Max(drift,Vector3.Distance(l,nextL));
+                    if(i>0 && r.Y<.00001f && nextR.Y<.00001f) drift=MathF.Max(drift,Vector3.Distance(r,nextR));
+                    l=nextL; r=nextR;
+                    gap=MathF.Min(gap,Vector3.Distance(l,r));
+                    flight=MathF.Max(flight,MathF.Abs(MathF.Min(l.Y,r.Y)));
+                    leftLift=MathF.Max(leftLift,l.Y);
+                    rightLift=MathF.Max(rightLift,r.Y);
+                }
+                Test(top is >1.2f and <1.27f && gap>.156f && drift<.001f &&
+                    flight<.0001f && MathF.Min(leftLift,rightLift)>.02f,
+                    $"low steps {direction} at {fps} Hz, crown {top:F4}, boot gap {gap:F3}, slide {drift:F5} m");
+            }
+            foreach(var direction in new[]{Vector3.UnitZ,Vector3.UnitX})
+            {
+                var rig=new HumanRig(0);
+                Vector3 pos=default,l=default,r=default;
+                float gap=1,slide=0;
+                for(int i=0;i<fps*3;i++)
+                {
+                    bool down=i*dt is >=.34f and <=2.42f;
+                    float speed=down?1.25f:2.15f;
+                    pos+=direction*(speed*dt);
+                    rig.Walk(low with { Position=Game(pos),Crouched=down,SpeedMps=speed },dt,Game(direction),false);
+                    var nextL=V(rig.LeftBoot.World);
+                    var nextR=V(rig.RightBoot.World);
+                    if(i*dt>.25f)
+                    {
+                        if(l.Y+nextL.Y<.0001f) slide=MathF.Max(slide,Vector3.Distance(l,nextL));
+                        if(r.Y+nextR.Y<.0001f) slide=MathF.Max(slide,Vector3.Distance(r,nextR));
+                        gap=MathF.Min(gap,Vector3.Distance(nextL,nextR));
+                    }
+                    l=nextL; r=nextR;
+                }
+                Test(gap>.156f && slide<.002f && rig.Crouch==0,
+                    $"moving stance transfer {direction} at {fps} Hz, boot gap {gap:F3}, slide {slide:F5} m");
+            }
+        }
+    }
+
     private static void CharacterChecks()
     {
         MeshChecks();
         VisibilityChecks();
         StrideChecks();
         MountChecks();
+        CrouchChecks();
         static float Distance(Vec a,Vec b)=>Vector3.Distance(V(a),V(b));
         static bool Finite(Link link) =>
             FootMath.Valid(Game(link.P)) && MathF.Abs(link.Q.LengthSquared()-1)<.0002f;

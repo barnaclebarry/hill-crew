@@ -29,7 +29,8 @@ internal static class HandSpace
 /// <summary>Reach, press, hold and withdraw. No physical keys, network or Unity dependencies.</summary>
 internal sealed class HandMotion
 {
-    private float raise, press, trigger;
+    private float raise, press, trigger, stance;
+    private bool initialized;
     private Direction aimed;
     private Vector3 thumb = Rest;
     private Vector3 destination = Rest;
@@ -41,8 +42,11 @@ internal sealed class HandMotion
         Math.Clamp(value + (on ? step : -step), 0, 1);
 
     internal HandPose Sample(Pose actor, float pitch, bool eye, float dt,
-        bool remote, Panel lamp, Direction button, Direction motor, bool release, long now)
+        bool remote, Panel lamp, Direction button, Direction motor, bool release, long now, float? eyeAdvance = null)
     {
+        stance = !initialized ? (actor.Crouched ? 1 : 0) :
+            Toward(stance, actor.Crouched, Math.Clamp(dt, 0, .1f) / .22f);
+        initialized = true;
         dt = Math.Clamp(dt, 0, .075f);
         raise = actor.Carrying ? 0 : Toward(raise, remote, dt / (remote ? .295f : .23f));
         if (raise == 0)
@@ -80,12 +84,15 @@ internal sealed class HandMotion
         float down = Ease(press), rear = Ease(trigger);
         if (press > 0 || trigger > 0) thumb = aim;
 
-        // Unity's first-person camera is 1.55 m above the feet and pitches down positively.
-        // Keep the grip within the arm solve even near the pitch stops.
-        float angle = eye ? Math.Clamp(pitch, -82f, 82f) : 0;
+        // Pitch down positively. Use the same stance and collision-limited
+        // eye as the camera, while leaving the physical reach to the rig.
+        float angle = eye ? Math.Clamp(pitch, -82f, 85f) : 0;
         const float rad = MathF.PI / 180;
         var look = Quaternion.CreateFromYawPitchRoll(actor.Yaw * rad, angle * rad, 0);
-        var eyes = HandSpace.Point(actor.Position) + Vector3.UnitY * 1.55f;
+        float desired = .255f * Ease(Math.Clamp((angle - 24) / 48, 0, 1));
+        float advance = eyeAdvance is float z && float.IsFinite(z) ? Math.Clamp(z, 0, desired) : desired;
+        var eyes = HandSpace.Point(actor.Position) + Vector3.UnitY * (1.55f - .49f * Ease(stance)) +
+            Vector3.Transform(new Vector3(0, 0, advance), Quaternion.CreateFromAxisAngle(Vector3.UnitY, actor.Yaw * rad));
         float shorten = Math.Clamp(-angle / 70f, 0, 1);
         float pace = Math.Clamp(actor.SpeedMps / 4, 0, 1);
         float sway = (.002f + pace * .006f) * MathF.Sin((now % 10000) * MathF.PI * .0028f);

@@ -47,8 +47,10 @@ internal sealed partial class TrailMesh
             Panel(IndigoDark,thigh,P(x+.086f*s,.714f,0),new(.137f,.141f,.032f),-3,s*90,2);
             Panel(IndigoLight,thigh,P(x+.097f*s,.755f,0),new(.142f,.041f,.021f),0,s*90,-2);
             Bud(Brass,thigh,P(x+.108f*s,.752f,0),new(.004f,.006f,.006f),steps:8);
-            Piping(IndigoLight,knee,.0038f,new(x+.070f*s,.261f,.006f),
-                new(x+.069f*s,.354f,-.004f),new(x+.065f*s,.433f,.005f));
+            // Follow the same ankle fold as the trouser when kneeling.
+            var tape=new Vector3[]{new(x+.070f*s,.261f,.006f),
+                new(x+.069f*s,.354f,-.004f),new(x+.065f*s,.433f,.005f)};
+            Braid(IndigoLight,knee,6,tape,_=>.0038f,i=>Weight(tape[i]));
             Boot(s);
         }
     }

@@ -19,7 +19,8 @@ public sealed partial class HumanRig
     private int sampleCount;
     private float clock,phase,gait,lift,carried,reaching,entry,exit,turn,landing,brace;
     private float groundL,groundR,climb,leftRise,rightRise;
-    private float lastYaw,stepTurn,pivotPhase;
+    private float lastYaw,stepTurn,pivotPhase,stance;
+    private LowSteps shuffle;
     private bool started;
     private Vector3 move=Vector3.UnitZ;
     private Vec? target,carryDisplay,lip;
@@ -40,6 +41,8 @@ public sealed partial class HumanRig
     public bool Seated { get; private set; }
     public bool Carrying { get; private set; }
     public bool Airborne { get; private set; }
+    public bool Crouched { get; private set; }
+    public float Crouch { get; private set; }
     public ReadOnlySpan<Piece> Pieces=>pieces.AsSpan(0,sampleCount);
     internal ReadOnlySpan<Link> Joints=>bones;
     public Vec Hand=>Grip.World;
@@ -96,6 +99,13 @@ public sealed partial class HumanRig
     internal void Walk(Pose pose,float elapsed,Vec travel,bool airborne)
     {
         float dt=FootMath.Delta(elapsed);
+        bool grounded=started && !Seated && !Airborne;
+        Crouched=pose.Crouched;
+        // The accepted pose owns the stance. A new or returning actor
+        // starts at the received height, including a stationary late join.
+        stance=!started || Seated ? (Crouched?1:0) :
+            Math.Clamp(stance+(Crouched?dt:-dt)/.22f,0,1);
+        Crouch=Smooth(stance);
         if(Seated) { exit=1; turn=gait=0; }
         if(Airborne && !airborne) landing=1;
         Seated=false;
@@ -119,7 +129,9 @@ public sealed partial class HumanRig
         stepTurn=Ease(stepTurn,pivoting?Math.Clamp(angle/(dt*52),-1,1):0,18,dt);
         if(pivoting) pivotPhase=(pivotPhase+MathF.Abs(angle)/84)%1;
         float side=move.X*move.X;
-        float span=(1.24f+run*.89f)*(1-side*.15f);
+        float span=(1.24f+run*.89f)*(1-side*.15f)*(Crouched?1-Crouch*(.34f+side*.16f):1);
+        if(!Crouched && shuffle.Active && speed>.04f)
+            shuffle.BeginRise(facing,V(pose.Position),move,speed*dt,span,run,ref phase);
         if(!airborne && mantle==0) phase=(phase+speed*dt/span)%1;
         gait=Ease(gait,airborne || mantle>0?0:MathF.Min(1,speed/.75f),23,dt);
         lift=Ease(lift,airborne?1:0,26,dt);
@@ -132,6 +144,10 @@ public sealed partial class HumanRig
         var body=step>0?new Link(root.P,Quaternion.Slerp(facing,Turn(yaw:heading),step)):root;
         var left=Foot(-1,phase,run,span);
         var right=Foot(1,(phase+.5f)%1,run,span);
+        if((Crouched || shuffle.Active) && !airborne && step==0)
+            shuffle.Step(body,move,speed,dt,Crouched,groundL,groundR,grounded,
+                Bone(Joint.AnkleL),Bone(Joint.AnkleR),ref left,ref right);
+        else shuffle=default;
         if(step>0)
         {
             left=MountFoot(-1,body,left);
@@ -141,14 +157,15 @@ public sealed partial class HumanRig
         float bend=target.HasValue?Math.Clamp((root.P.Y+1.2f-target.Value.Y)*17,-8,18):0;
         float tilt=move.Z*gait*(5+9*run)+14*brace+7*exit+5*landing+focus*(5+bend)+
             step*(29-16*Smooth((mantle-.25f)/.45f));
+        tilt+=Crouch*(31-.72f*tilt);
         float period=phase*MathF.Tau;
         float sway=.0125f*MathF.Sin(period)*gait;
         float roll=-MathF.Sin(period)*3*gait+turn*3-move.X*5*gait;
         float cycle=Curves.Heave((phase*2)%1);
         float bob=(cycle*(.016f+run*.016f)-.012f)*gait-.029f*lift-.049f*landing-.045f*exit-.034f*brace;
-        float hipY=.925f+MathF.Min(MathF.Min(groundL,groundR),0)*.55f+bob-
+        float hipY=.925f-.450f*Crouch+MathF.Min(MathF.Min(groundL,groundR),0)*.55f+bob*(1-.58f*Crouch)-
             step*(.132f+.091f*height);
-        float forward=step*.142f;
+        float forward=step*.142f-.145f*Crouch;
         float HeightCap(Link foot,int s)
         {
             float dx=sway+s*.099f-foot.P.X, dz=foot.P.Z-forward;
@@ -173,6 +190,9 @@ public sealed partial class HumanRig
         clock+=dt;
         entry=MathF.Max(0,entry-dt*3.2f);
         turn=brace=gait=carried=lift=reaching=raised=0;
+        stance=Crouch=0;
+        Crouched=false;
+        shuffle=default;
         groundL=groundR=climb=leftRise=rightRise=0;
         stepTurn=pivotPhase=mantle=height=heading=0;
         target=carryDisplay=lip=null;

@@ -28,6 +28,7 @@ internal static class HandTests
             using var motors = bus.On<DriveWinch>(_ => ++drives);
             Drape(fps, Check);
             Pickup(fps, Check);
+            LowHands(fps, Check);
             HandPose Step(int ms = 1, bool paused = false, float pitch = 0, int player = 7)
             {
                 HandPose value = default;
@@ -213,6 +214,38 @@ internal static class HandTests
         check(probes < 220, "stationary support queries are amortized");
         drape.Update(hint, new(18, .55f, 0), 1100, points, null);
         check(drape.Sag < .001f && points[6] == new Vec(9, .55f, 0), "no slack beyond native range");
+    }
+
+    private static void LowHands(int fps, Action<bool, string> check)
+    {
+        var actor = new Pose(4, default, 0, 0, false);
+        float dt = 1f / fps;
+        foreach (bool hook in new[] { true, false })
+        {
+            var motion = new HandMotion();
+            var reference = new HandMotion();
+            var wall = new HandMotion();
+            bool aligned = true;
+            for (int i = 0; i < fps * 2; i++)
+            {
+                bool low = i >= fps / 2 && i < 3 * fps / 2;
+                HandPose Sample(HandMotion device, bool crouched, float? forward = null) =>
+                    device.Sample(actor with { Carrying = hook, Crouched = crouched }, 85, true, dt,
+                        !hook, Panel.In, Direction.In, Direction.In, false, i * 1000 / fps, forward);
+                static Vector3 Point(HandPose p) => HandSpace.Point(p.CarryDisplay ?? p.Center);
+                var normal = Sample(reference, false);
+                var held = Sample(motion, low);
+                var clipped = Sample(wall, low, .043f);
+                var offset = Point(normal) - Point(held);
+                var delta = Point(held) - Point(clipped);
+                float phase = i < fps / 2 ? 0 : low ? Math.Min(1, (i - fps / 2 + 1) * dt / .22f)
+                    : Math.Max(0, 1 - (i - 3 * fps / 2 + 1) * dt / .22f);
+                aligned &= Vector3.Distance(offset, Vector3.UnitY * (.49f * phase * phase * (3 - 2 * phase))) < .0001f &&
+                    Vector3.Distance(delta, Vector3.UnitZ * (.255f - .043f)) < .0001f &&
+                    held.Phase == normal.Phase && held.InTravel == normal.InTravel;
+            }
+            check(aligned, $"low look follows eye height and collision-limited advance, hook={hook}");
+        }
     }
 
     private static void Pickup(int fps, Action<bool, string> check)

@@ -72,7 +72,7 @@ public sealed partial class HumanRig
     private void Leg(int s,Link pelvis,Link foot)
     {
         var start=pelvis.Point(s*.099f,-.004f,0);
-        var pole=Vector3.Transform(new Vector3(.18f*s+move.X*.32f*gait,0,1),pelvis.Q);
+        var pole=Vector3.Transform(new Vector3((.18f+.12f*Crouch)*s+move.X*(.32f-.24f*Crouch)*gait,0,1),pelvis.Q);
         // Relax at rest. Reserve the last few centimetres of extension for
         // a long stride so the knees never lock at the ends of a step.
         float extension=Math.Clamp(Vector3.Distance(start,foot.P)-.822f,0,.031f)*.5f;
@@ -93,7 +93,7 @@ public sealed partial class HumanRig
             lean*.55f+.54f*inhale,twist*.66f,roll*.45f));
         float focus=Curves.Reach(reaching);
         // The upper torso leads a turn, then the eyes settle on the task.
-        float pitch=-lean*.67f+focus*13+carried*4+remote*7;
+        float pitch=-lean*(.67f+.25f*Crouch)+focus*13+carried*4+remote*7;
         float yaw=-twist*.74f+turning*16+MathF.Sin(age*1.11f)*1.65f+focus*9;
         var neck=Put(Joint.Neck,chest.At(0,.220f,0,pitch*.37f,yaw*.35f,-roll*.28f));
         var head=Put(Joint.Head,neck.At(0,.143f,.018f,pitch*.63f,yaw*.65f,-roll*.51f+1.05f*inhale));
@@ -119,13 +119,21 @@ public sealed partial class HumanRig
         float hold=right?carried:0;
         float attempt=right?Curves.Reach(reaching):0;
         float motion=Curves.Sleeve((phase+(right?.5f:0))%1)*-gait*move.Z;
-        var swing=shoulder.At(0,0,0,-(-5+motion*(25+19*run)+brace*25+lift*(s<0?17:-9)),0,
-            s*(6+5*brace+lift*16)-move.X*6*gait);
-        var pivot=swing.At(0,-.302f,0,-19-run*45-lift*28-brace*21);
+        var swing=shoulder.At(0,0,0,-(-5+motion*(25+19*run-14*Crouch)+brace*25+lift*(s<0?17:-9)+27*Crouch),0,
+            s*(6+5*brace+lift*16+6*Crouch)-move.X*6*gait);
+        var pivot=swing.At(0,-.302f,0,-19-run*45-lift*28-brace*21-44*Crouch);
         var w=pivot.At(0,-.288f,0,5);
         var rotation=w.Q;
         var gripOffset=new Vector3(-s*.036f,-.069f,0);
         var idle=w.Point(gripOffset);
+        if(Crouch>0)
+        {
+            // Counterbalance with the forearms clear of the bent knees.
+            var bracePalm=root.At(s*.302f-move.X*gait*.032f,.562f+.027f*motion,
+                .423f+.057f*motion,-66, -s*14,s*14);
+            idle=Vector3.Lerp(idle,bracePalm.P,Crouch);
+            rotation=Quaternion.Slerp(rotation,bracePalm.Q,Crouch);
+        }
         Vector3 grip=idle;
         if(Seated)
         {
@@ -136,13 +144,13 @@ public sealed partial class HumanRig
         }
         else if(right)
         {
-            var held=root.At(.244f,1.164f+.009f*MathF.Cos(period*2)*gait,.454f,-19,10,7);
+            var held=root.At(.244f,1.164f-.49f*Crouch+.009f*MathF.Cos(period*2)*gait,.454f,-19,10,7);
             float blend=Smooth(hold);
             rotation=Quaternion.Slerp(rotation,held.Q,blend);
             grip=Vector3.Lerp(idle,held.P,blend);
             if(attempt>0)
             {
-                Vector3 tip=target.HasValue?V(target.Value):root.Point(.231f,1.157f,.594f);
+                Vector3 tip=target.HasValue?V(target.Value):root.Point(.231f,1.157f-.49f*Crouch,.594f);
                 grip=Vector3.Lerp(grip,Limit(shoulder.P,tip,.618f),attempt);
                 rotation=Quaternion.Slerp(rotation,root.Q,attempt*.8f);
             }
@@ -170,7 +178,7 @@ public sealed partial class HumanRig
         var local=Vector3.Transform(socket,rotation);
         var desired=grip-local;
         var wrist=Limit(shoulder.P,desired,.589f);
-        var pole=Vector3.Transform(new Vector3(s*.34f,-.89f,-.51f),chest.Q);
+        var pole=Vector3.Transform(new Vector3(s*(.34f+.87f*Crouch),-.89f,-.51f),chest.Q);
         var elbow=Bend(shoulder.P,wrist,pole,.302f,.288f);
         var upper=Aim(elbow-shoulder.P,chest.Q);
         var lower=Aim(wrist-elbow,chest.Q);

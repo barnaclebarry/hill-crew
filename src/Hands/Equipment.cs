@@ -176,7 +176,7 @@ public sealed partial class Equipment : IDisposable
     }
 
     /// <summary>Call once before walking the local or replicated character.</summary>
-    public HandPose Prepare(Pose actor, bool eye, float pitch, bool paused)
+    public HandPose Prepare(Pose actor, bool eye, float pitch, bool paused, float? eyeAdvance = null)
     {
         if (disposed || seated.Contains(actor.Player)) return default;
         var a = Get(actor.Player);
@@ -203,7 +203,7 @@ public sealed partial class Equipment : IDisposable
             r.Value.Stalled ? Panel.Stalled : r.Value.Slipping ? Panel.Slipping :
             motor == Direction.In ? Panel.In : motor == Direction.Out ? Panel.Out : Panel.Ready;
         a.Pose = a.Motion.Sample(actor with { Carrying = a.Carrying }, pitch, eye, dt,
-            !paused && (ready || releasing), panel, a.Button, motor, releasing, Now);
+            !paused && (ready || releasing), panel, a.Button, motor, releasing, Now, eyeAdvance);
         return a.Pose;
     }
 
