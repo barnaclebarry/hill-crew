@@ -1,23 +1,34 @@
 #Requires -Version 7.2
 # Read a whole sample from one version of the atomically replaced file.
-function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string]$Role) {
+function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string]$Role,[switch]$ReportReadRace) {
     $path=Join-Path $Directory "$Role.json"
-    if (![IO.File]::Exists($path)) { return }
+    if (!$ReportReadRace -and ![IO.File]::Exists($path)) { return }
     $stream=$reader=$null
+    $reading=$true
     try {
         $stream=[IO.File]::Open($path,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        $reading=$false
         # Controls can include native point candidates. Bound even a supervised survey.
         if ($stream.Length -gt 131072 -or ($stream.Length -gt 16384 -and
             (![IO.File]::Exists("$Directory/mode.txt") -or [IO.File]::ReadAllText("$Directory/mode.txt").Trim() -cne 'Controls'))) { return }
+        $reading=$true
         $reader=[IO.StreamReader]::new($stream)
-        $row=$reader.ReadToEnd() | ConvertFrom-Json -AsHashtable -Depth 8
+        $json=$reader.ReadToEnd()
+        $reading=$false
+        $row=$json | ConvertFrom-Json -AsHashtable -Depth 8
         if ($row -isnot [Collections.IDictionary] -or $row.atMs -isnot [long] -or $row.pid -isnot [long] -or
             $row.pid -lt 1 -or $row.host -isnot [bool] -or $row.host -ne ($Role -eq 'Host') -or
             $row.run -cne (Split-Path -Leaf $Directory)) { return }
         $age=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$row.atMs
         if ($age -lt -1000 -or $age -gt 5000 -or $row.pid -ne [int][IO.File]::ReadAllText("$Directory/$Role.pid")) { return }
         return $row
-    } catch [IO.IOException], [ArgumentException], [FormatException], [System.Management.Automation.PSInvalidCastException] { return }
+    } catch [IO.IOException] {
+        # Snapshot open/read only. A missing PID or mode file, malformed
+        # JSON, stale timestamp or wrong identity must still stop the trial.
+        if ($reading -and $ReportReadRace -and
+            ($_.Exception.GetBaseException().HResult -band 65535) -in 2,32,33) { throw }
+        return
+    } catch [ArgumentException], [FormatException], [System.Management.Automation.PSInvalidCastException] { return }
     finally { if ($reader){$reader.Dispose()};if ($stream){$stream.Dispose()} }
 }
 
@@ -35,9 +46,20 @@ function Test-FieldRepairArm([string]$Directory,[string]$Role) {
         [IO.File]::ReadAllText("$Directory/repair") -ceq "$run|$Role")
 }
 
-function Get-FieldPair([string]$Directory,[string]$ToolUser='') {
-    $a=Get-FieldSample $Directory Host
-    $b=Get-FieldSample $Directory Guest
+function Get-FieldPair([string]$Directory,[string]$ToolUser='',[switch]$RetryReadRace) {
+    # A long trail drive can coincide with a Windows file replacement.
+    # Discard both copies and read a whole current pair on every attempt.
+    for ($attempt=1;$attempt -le 3;$attempt++) {
+        try {
+            $a=Get-FieldSample $Directory Host -ReportReadRace:$RetryReadRace
+            if (!$a) { return }
+            $b=Get-FieldSample $Directory Guest -ReportReadRace:$RetryReadRace
+            break
+        } catch [IO.IOException] {
+            if (!$RetryReadRace -or $attempt -eq 3 -or [IO.File]::Exists("$Directory/stop")) { return }
+            Start-Sleep -Milliseconds 10
+        }
+    }
     if (!$a -or !$b -or [math]::Abs($a.atMs-$b.atMs) -gt 1500 -or
         !$a.server -or $b.server -or $a.gameMode -cne 'Host' -or $b.gameMode -cne 'Client' -or
         $a.me -eq $b.me -or $a.pid -eq $b.pid) { return }

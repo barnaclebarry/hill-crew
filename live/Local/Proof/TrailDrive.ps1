@@ -17,6 +17,19 @@ function Test-TrailSeats($Pair,$Course,$Players) {
     return $true
 }
 
+function Get-TrailPair($Dir,$Course,$Players) {
+    if ([IO.File]::Exists("$Dir/stop")) {throw 'Trail drive stopped.'}
+    $pair=Get-FieldPair $Dir -RetryReadRace
+    $ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if ([IO.File]::Exists("$Dir/stop")) {throw 'Trail drive stopped.'}
+    if (!$pair) {throw 'Missing or invalid paired snapshots on trail.'}
+    if (!(Test-TrailSeats $pair $Course $Players)) {throw 'Lost paired seats on trail.'}
+    if ([math]::Abs($ms-$pair.Host.atMs) -gt 1000 -or [math]::Abs($ms-$pair.Guest.atMs) -gt 1000) {
+        throw 'Lost fresh paired snapshots on trail.'
+    }
+    $pair
+}
+
 function Test-TrailReceipt($Pair,$Course,$Players) {
     if (!(Test-TrailSeats $Pair $Course $Players)) {return $false}
     $p=$Pair[$Course.driver].trail.pilot
@@ -113,13 +126,8 @@ function Invoke-TrailDrive([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[Va
     [IO.File]::Move("$path.open",$path)
     try {
         while ($timer.Elapsed.TotalSeconds -lt $limit) {
-            if ([IO.File]::Exists("$Dir/stop")) {throw 'Trail drive stopped.'}
-            $s=Get-FieldPair $Dir
+            $s=Get-TrailPair $Dir $course $players
             $ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-            if (!$s -or !(Test-TrailSeats $s $course $players) -or
-                [math]::Abs($ms-$s.Host.atMs) -gt 1000 -or [math]::Abs($ms-$s.Guest.atMs) -gt 1000) {
-                throw 'Lost fresh paired seats on trail.'
-            }
             $p=$s[$Driver].trail.pilot
             if ($p.reason) {throw "Trail drive stopped at $($p.course.stage) with $($p.reason) and $($p.course.remaining) m left."}
             if ($full -and !$finished -and (Test-TrailFinishReceipt $s $course $players $initial)) {

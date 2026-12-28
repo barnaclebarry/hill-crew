@@ -305,6 +305,77 @@ function Test-TrailRole($Driver,$Rider) {
         [IO.Directory]::Delete($dir)
     }
 }
+function Test-TrailReadRace {
+    . "$PSScriptRoot/../Monitor.ps1"
+    $run=[guid]::NewGuid().ToString('N')
+    $dir=Join-Path ([IO.Path]::GetTempPath()) $run
+    $null=[IO.Directory]::CreateDirectory($dir)
+    $course=@{driver='Host';other='Guest';truck=15;generation=1}
+    $players=@{Host=2;Guest=3}
+    $watch=@{waits=0;restoreAt=1}
+    function Write-TestPair {
+        foreach ($role in 'Host','Guest') {
+            $driver=$role -eq 'Host'
+            $row=@{run=$run;pid=1000+$players[$role];me=$players[$role];atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                tick=1+$watch.waits;host=$driver;server=$driver;gameMode=if ($driver){'Host'}else{'Client'}
+                running=$true;spawned=$true;inField=$true;both=$true;crew=$true;motor=$true;samples=30;state='StateGame'
+                area='R1A1_Valley';trucks=2;actors=2;hud=$true;mode=if ($driver){'Driving'}else{'Riding'}
+                current=15;paused=$false;trail=@{seat=[int](!$driver);truck=15;generation=1;watching=$true}}
+            [IO.File]::WriteAllText("$dir/$role.pid",[string]$row.pid)
+            [IO.File]::WriteAllText("$dir/$role.json",($row|ConvertTo-Json -Depth 6 -Compress))
+        }
+    }
+    # Release a real file lock or replace a missing snapshot at an exact retry.
+    function Start-Sleep([int]$Milliseconds) {
+        Assert-Trail ($Milliseconds -eq 10) 'bounded retry'
+        $watch.waits++
+        if ($watch.waits -eq $watch.restoreAt) {
+            if ($watch.stream) {$watch.stream.Dispose()}
+            Write-TestPair
+            if ($watch.swap) {
+                $changed=[IO.File]::ReadAllText("$dir/Host.json")|ConvertFrom-Json -AsHashtable
+                $changed.trail.seat=1
+                [IO.File]::WriteAllText("$dir/Host.json",($changed|ConvertTo-Json -Depth 6 -Compress))
+            }
+        }
+    }
+    try {
+        Write-TestPair
+        $watch.stream=[IO.File]::Open("$dir/Guest.json",'Open','Read','None')
+        Assert-Trail (!(Get-FieldPair $dir) -and $watch.waits -eq 0) 'other routes do not retry'
+        $p=Get-TrailPair $dir $course $players
+        Assert-Trail ($watch.waits -eq 1 -and $p.Host.tick -eq 2 -and $p.Guest.tick -eq 2) 'discard stale first half'
+        $watch.waits=0;$watch.restoreAt=2
+        [IO.File]::Delete("$dir/Host.json")
+        $p=Get-TrailPair $dir $course $players
+        Assert-Trail ($watch.waits -eq 2 -and $p.Host.tick -eq 3 -and $p.Guest.tick -eq 3) 'last permitted retry'
+        $watch.waits=0;$watch.restoreAt=1;$watch.swap=$true
+        [IO.File]::Delete("$dir/Guest.json")
+        $denied=$false
+        try {$null=Get-TrailPair $dir $course $players} catch {$denied=$_.Exception.Message -ceq 'Lost paired seats on trail.'}
+        Assert-Trail ($denied -and $watch.waits -eq 1) 'seat changed on first client during second client replacement'
+        $watch.restoreAt=0
+        foreach ($edit in @({$g.pid++},{$g.run='other'},{$g.paused=$true},{$g.trail.seat=0},{$g.trail.generation++},
+            {$g.me=4},{$g.atMs-=1150},{$g.state='Paused'}, {[IO.File]::Delete("$dir/Guest.pid")},
+            {$case.json='{bad'},{$case.missing=$true},{[IO.File]::WriteAllText("$dir/stop",'')})) {
+            $watch.waits=0
+            Write-TestPair
+            $case=@{}
+            $g=[IO.File]::ReadAllText("$dir/Guest.json")|ConvertFrom-Json -AsHashtable
+            & $edit
+            if ($case.missing) {[IO.File]::Delete("$dir/Guest.json")}
+            else {[IO.File]::WriteAllText("$dir/Guest.json",($case.json ?? ($g|ConvertTo-Json -Depth 6 -Compress)))}
+            $denied=$false
+            try {$null=Get-TrailPair $dir $course $players} catch {$denied=$true}
+            Assert-Trail ($denied -and $watch.waits -eq (2*[int]$case.missing)) $edit
+        }
+    } finally {
+        if ($watch.stream) {$watch.stream.Dispose()}
+        foreach ($name in 'stop','Host.pid','Guest.pid','Host.json','Guest.json') {[IO.File]::Delete("$dir/$name")}
+        [IO.Directory]::Delete($dir)
+    }
+}
+Test-TrailReadRace
 Test-TrailRole Host Guest
 Test-TrailRole Guest Host
 if (!('HillCrew.Local.TrailRoadTests' -as [type])) {
