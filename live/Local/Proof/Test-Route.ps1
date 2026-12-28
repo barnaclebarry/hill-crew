@@ -261,6 +261,28 @@ try {
         $prior=@{samples=10}
         Assert-Route (Test-RescueFocusSample $foreground $plan $walker $null) 'focused walking window'
         Assert-Route (Test-RescueFocusSample $background $plan $driver $prior) 'background driver receives fresh samples'
+        # Before pickup, Walking briefly retained the Driving map on exit.
+        # Between strides the focused walker paused and the driver lost relay
+        # for one sample. Both recovered before anyone touched the hook.
+        # Replay each interruption inside a loaded stroke. Recovery cannot
+        # make the bad sample valid, even when input counts keep advancing.
+        $staleMap=$foreground.Clone(); $staleMap.inputMap='Driving'
+        $pausedWalker=$foreground.Clone(); $pausedWalker.paused=$true
+        $lostRelay=$background.Clone(); $lostRelay.samples=12; $lostRelay.relaying=$false
+        $restored=$background.Clone(); $restored.samples=13
+        foreach ($stroke in @(
+            @{role=$walker;fault='stale map';views=@($foreground,$staleMap,$foreground)}
+            @{role=$walker;fault='pause';views=@($foreground,$pausedWalker,$foreground)}
+            @{role=$driver;fault='lost relay';views=@($background,$lostRelay,$restored)}
+        )) {
+            $previous=$null
+            $valid=foreach ($view in $stroke.views) {
+                Test-RescueFocusSample $view $plan $stroke.role $previous
+                $previous=$view
+            }
+            Assert-Route ($valid.Count -eq 3 -and $valid[0] -and !$valid[1] -and $valid[2]) `
+                "$($stroke.role) loaded stroke rejects transient $($stroke.fault)"
+        }
         foreach ($change in @({$sample.focus=$true},{$sample.relaying=$false},{$sample.inputMap='Driving'},
             {$sample.samples=10},{$sample.paused=$false},{$sample.mode='Riding'})) {
             $sample=$background.Clone()
