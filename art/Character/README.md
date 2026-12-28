@@ -34,11 +34,11 @@ The jacket color changes by player. A bright fleece collar, rust and petrol fabr
 | 39–53 | Right digits | Identical order, with independent thumb and index pad targets |
 | 54 | Displayed grip | Hook socket or controller grip including first-person orientation |
 
-`HumanRig.Grip` is the authoritative interaction contact. Only `CarryDisplay` takes the camera correction. The device follows that solved socket throughout draw and stow. The thumb and index finger follow the moving button surfaces. The hook shank runs down local +Z. A planted step travels backward at measured movement speed, allowing the actor to advance while the support boot stays in place. The short sprint flight belongs to the animation. The terrain motor alone decides whether a player is airborne. A ledge uses its probed lip and actual traversal progress for the leading boot and bracing palm, including a retreat and a one-handed lift.
+`HumanRig.Grip` is the authoritative interaction contact. Only `CarryDisplay` takes the camera correction. The device follows that solved socket throughout draw and stow. The thumb and index finger follow the moving button surfaces. The hook shank runs down local +Z. During a steady stride the support foot moves back relative to the body at the measured movement speed. A boot can slide briefly when the player starts or stops. The [boot contact report](../../tests/Foot/README.md#optional-boot-measurements) measures this on a level floor. The short sprint flight belongs to the animation. The terrain motor alone decides whether a player is airborne. A ledge uses its probed lip and actual traversal progress for the leading boot and bracing palm, including a retreat and a one-handed lift.
 
 ## Repeat the checks
 
-Run these from the repository root with PowerShell 7.2 or newer.
+Use PowerShell 7.2 or newer at the repository root. On a fresh machine, run `./tools/Prepare-Build.ps1 -Sdk` once to prepare the .NET 6 SDK.
 
 ```powershell
 ./Build.ps1 -Suite Foot
@@ -48,6 +48,6 @@ Run these from the repository root with PowerShell 7.2 or newer.
 
 The fast checks vary movement direction, rate and step speed. They reject stale samples, invisible sleeves, broken contacts, changing topology, missing motion and unexpected material or shader state. With the gear sources available the standalone check exercises 10,080 steady grip and button samples at 30, 60 and 120 Hz, five pitch positions and three yaw headings. Its leather compression test uses the central shank and case volumes. The small button bevels and outer hook details still need visual inspection.
 
-The optional render writes local PNGs under `artifacts/studio`. Review `studies.png`, `angles.png`, `steps.png`, `grasp.png`, `eyes.png` and `pitch.png` together. The steps sheet runs from level walk to sprint, bank, ledge, equipment and seat poses. `-Frames` also writes 120-frame silent motion sequences per comparison style. The software renderer uses weighted geometry from source. It does not launch Unity or provide a live pass.
+The optional render writes local PNGs under `artifacts/studio`. Review `studies.png`, `angles.png`, `steps.png`, `grasp.png`, `eyes.png` and `pitch.png` together. The steps sheet runs from level walk to sprint, bank, ledge, equipment and seat poses. `-Frames` writes 120 stills each for Trail and Natural. The still comparison also includes Miniature. The software renderer uses weighted geometry from source. It does not launch Unity or provide a live pass.
 
 The coordinator's supervised Controls route samples [CharacterTrial](../../live/Local/Proof/CharacterTrial.cs) in a running field client. It inspects the active shaders, textures, root and visible sections, compares the pelvis and grip transforms and measures Unity's baked skin against both glove pads and toe references once per observed phase. Bounded private game screenshots are optional review evidence. The [movement scorer](../../live/Local/Proof/CharacterTrial.ps1) uses the same run, player, controller frames and interval as the capsule trial. The field candidate must repeat this on each applicable role. Never publish the private captures or substitute playback of a previous run.

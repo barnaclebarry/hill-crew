@@ -76,6 +76,6 @@ With the game closed, edit `UserData/HillCrew.json`. Set `ShowHints` to false fo
 }
 ```
 
-Choose distinct single keys. `Help` and `Keys` also accept Ctrl combinations. An older plain-key binding wins conflicts. Check the panel for rebind warnings. Avoid the game's **F** and **V** shortcuts. Legacy shortcuts include **Ctrl+E** to exit, **Ctrl+J** to board, **Ctrl+G** to take a hook, **Ctrl+C** to clip, **Ctrl+B** to cancel and **Ctrl+P** for Tools.
+Use distinct single keys within `Controls`. In `Help` and `Keys`, each base key must be unique across both groups, even for Ctrl combinations. A plain shortcut in either group takes priority over the same key in `Controls`. Open the panel with F9 or your saved `Help` shortcut to check for conflicts. Avoid the game's **F** and **V** shortcuts. Legacy shortcuts include **Ctrl+E** to exit, **Ctrl+J** to board, **Ctrl+G** to take a hook, **Ctrl+C** to clip, **Ctrl+B** to drop a loose hook and **Ctrl+P** for Tools.
 
 **For a specific ZIP**, prepare a clean test copy with MelonLoader 0.7.3 x64, run the game once and close it. For co-op put the Windows build 2 framework DLL, license and notice in `UserLibs` on both PCs as `JoofOTHFramework.dll`, `JoofOTHFramework.LICENSE.txt` and `JoofOTHFramework.NOTICE.txt`. From the desired Hill Crew ZIP, copy `Mods/HillCrew.dll` and `UserData/HillCrew.json` to matching folders under the game root. Keep an existing custom configuration.
