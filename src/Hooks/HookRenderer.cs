@@ -109,6 +109,13 @@ internal sealed class HookRenderer
     private int ground;
     private bool probesUnavailable;
     private Func<Vec, float?>? floor;
+
+    // Match the walker ground probe. A truck's body can sit inside the sag
+    // even when the entire deck is below the line between the two pins.
+    internal static float? FloorHeight(object? hit) =>
+        hit != null && !Live.Alive(Live.Get(hit, "rigidbody")) && Live.TryPosition(Live.Get(hit, "point"), out var point)
+            ? point.Y : null;
+
     private float? Floor(Vec p)
     {
         if (probesUnavailable || physics == null || hit == null) return null;
@@ -122,8 +129,8 @@ internal sealed class HookRenderer
             }
             object?[] args = { Live.Vector(p with { Y = p.Y + .74f }), Live.Vector(new Vec(0, -1, 0)),
                 Activator.CreateInstance(hit), 1.55f, ground, ignore };
-            if (Live.Invoke(physics, "Raycast", out var result, args) && result is true &&
-                Live.TryPosition(Live.Get(args[2], "point"), out var point)) return point.Y;
+            if (Live.Invoke(physics, "Raycast", out var result, args) && result is true)
+                return FloorHeight(args[2]);
         }
         catch (Exception) { probesUnavailable = true; }
         return null;

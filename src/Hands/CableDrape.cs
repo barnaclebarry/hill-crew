@@ -65,16 +65,30 @@ internal sealed class CableDrape
                 }
                 p = target + offset;
             }
+            // A loose span hangs below the chord between its two pins. Lowering the
+            // grip can leave both the spring and a cached contact above that span.
+            float chord = a.Y + t * (b.Y - a.Y);
+            if (p.Y > chord)
+            {
+                p.Y = chord;
+                v.Y = MathF.Min(0, v.Y);
+            }
             ref var support = ref floor[i];
-            if (probe != null && (reset || now >= support.Until || Vector3.DistanceSquared(p, support.At) > .04f))
-                support = (p, probe(HandSpace.Game(p)), now + 65 + i * 5);
+            if (probe != null && (reset || now >= support.Until || support.Y > chord ||
+                Vector3.DistanceSquared(p, support.At) > .04f))
+            {
+                // The downward ray can start over the truck deck. Cache a miss for
+                // hits above the chord so raising the hand can't revive a deck hit.
+                float? hit = probe(HandSpace.Game(p));
+                support = (p, hit <= chord ? hit : null, now + 65 + i * 5);
+            }
             if (probe != null && support.Y is float height && p.Y < height + Radius)
             {
-                p.Y = height + Radius;
+                p.Y = MathF.Min(chord, height + Radius);
                 v.Y = MathF.Max(0, v.Y);
                 ++Supported;
             }
-            Sag = MathF.Max(Sag, a.Y + t * (b.Y - a.Y) - p.Y);
+            Sag = MathF.Max(Sag, chord - p.Y);
             path[i] = HandSpace.Game(p);
         }
     }

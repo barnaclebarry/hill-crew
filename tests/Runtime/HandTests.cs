@@ -27,6 +27,7 @@ internal static class HandTests
             using var watch = bus.On<Intent>(_ => ++intents);
             using var motors = bus.On<DriveWinch>(_ => ++drives);
             Drape(fps, Check);
+            Pickup(fps, Check);
             HandPose Step(int ms = 1, bool paused = false, float pitch = 0, int player = 7)
             {
                 HandPose value = default;
@@ -212,5 +213,60 @@ internal static class HandTests
         check(probes < 220, "stationary support queries are amortized");
         drape.Update(hint, new(18, .55f, 0), 1100, points, null);
         check(drape.Sag < .001f && points[6] == new Vec(9, .55f, 0), "no slack beyond native range");
+    }
+
+    private static void Pickup(int fps, Action<bool, string> check)
+    {
+        // Rear pickup showed 9.6 / 10 m left at reach, then 9.3 m. Model a tailgate
+        // within the downward probe's reach on only part of that short span.
+        var socket = new HookSocket(new Truck(7, 3), 2, new(0, .54f, 0), 10);
+        var eye = new Vec(.36f, .71f, .04f);
+        var hint = new HookLine(new Hand(8, eye), socket, default, HookProblem.NoAnchor);
+        var points = new Vec[CableDrape.Count];
+        var free = new Vec[CableDrape.Count];
+        var drape = new CableDrape();
+        int step = 1000 / fps;
+        hint.Sample(free);
+        drape.Update(hint, eye, 0, points, p => p.X < .21f ? .99f : null);
+        check(points.AsSpan().SequenceEqual(free) && drape.Supported == 0,
+            $"vehicle above pickup cannot lift cable (first sample {points[1].Y:F3} m, free {free[1].Y:F3} m)");
+        void CheckSpan(Vec end)
+        {
+            check(points[0] == socket.World && points[^1] == end, "both pickup pins stay exact");
+            float rise = 0;
+            for (int i = 1; i < points.Length - 1; ++i)
+            {
+                float t = i / (points.Length - 1f);
+                float chord = socket.World.Y + t * (end.Y - socket.World.Y);
+                rise = MathF.Max(rise, points[i].Y - chord);
+            }
+            check(rise <= .00001f, $"no fold above moving pins (peak rise {rise:F4} m)");
+        }
+        eye = new(.68f, .39f, .04f);
+        drape.Update(hint, eye, step, points, null);
+        CheckSpan(eye);
+
+        // A cached ground hit can cross above the span before its timeout, even
+        // when neither pin has moved far enough to force a new spatial query.
+        eye = new(.4f, .54f, 0);
+        var point = new { x = .2f, y = .523f, z = 0f };
+        var shelf = HookRenderer.FloorHeight(new { point, rigidbody = (object)null! });
+        check(shelf == point.y && HookRenderer.FloorHeight(new { point, rigidbody = new object() }) == null,
+            "inside the sag the cable distinguishes static ground from a truck body");
+        drape.Update(hint, eye, 500, points, p => p.X is > .17f and < .23f ? shelf : null);
+        check(drape.Supported > 0 && MathF.Abs(points[6].Y - .5315f) < .00001f,
+            "a low shelf still carries the loose pickup with cable clearance");
+        eye = eye with { Y = .46f };
+        drape.Update(hint, eye, 500 + step, points, _ => .511f);
+        CheckSpan(eye);
+        check(drape.Supported == 0, "lowering grip discards stale shelf and rejects higher hits");
+        eye = eye with { Y = .54f };
+        drape.Update(hint, eye, 500 + 2 * step, points, _ => null);
+        check(drape.Supported == 0 && points[6].Y < .5195f, "raising grip cannot revive rejected contact");
+
+        drape.Update(hint, eye, 900, points, _ => .539f);
+        CheckSpan(eye);
+        check(drape.Supported == points.Length - 2 && drape.Sag == 0,
+            "flush ground fills the sag without lifting the cable by its radius");
     }
 }
