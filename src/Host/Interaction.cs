@@ -17,6 +17,7 @@ public sealed partial class GameSession
     private bool placementPress,hovering, nextHeld, previousHeld, mouseHeld;
     private int radialKeys;
     private bool holdingReel,holdingPay;
+    private bool crouched;
     private long afterUse, nextOffer;
     private Intent? displayed;
     private bool offeredCarry;
@@ -35,6 +36,7 @@ public sealed partial class GameSession
     }
     public bool Scripted { get; set; }
     public bool FirstPerson => self?.Mode==Mode.Walking && view?.FirstPerson==true;
+    public bool Crouched => self?.Mode==Mode.Walking && crouched;
     public string Control(LocalButton b) => buttons.Bound(b) ? settings.Controls[b.ToString()] : "(rebind "+b+")";
     public bool ShowCrosshair => !paused && !DisposedOrAway() && self?.Mode==Mode.Walking &&
         !hooks.PortableUiActive && Picker.Page!=PickerPage.Radial;
@@ -42,14 +44,20 @@ public sealed partial class GameSession
 
     public void RenderCamera()
     {
-        if(!DisposedOrAway()) host.Bus.Emit(new RenderView());
+        if(!DisposedOrAway()) host.Bus.Emit(new RenderView { Crouched=Crouched });
     }
 
     private void ConnectContext(CrewBus bus)
     {
         bus.On<TruckView>(v=>drivers[v.Truck]=v.Driver);
         bus.On<TruckLost>(e=>drivers.Remove(e.Truck));
-        bus.On<LocalPose>(p=>{if (p.Value.Player==world.Me) feet=p.Value.Position;});
+        bus.On<StanceChanged>(p=>{if(p.Player==world.Me) SetStance(p.Crouched);});
+        bus.On<LocalPose>(p=>
+        {
+            if(p.Value.Player!=world.Me) return;
+            feet=p.Value.Position;
+            SetStance(p.Value.Crouched);
+        });
         bus.On<LocalView>(v=>
         {
             view=v;
@@ -63,6 +71,15 @@ public sealed partial class GameSession
         });
     }
 
+    private void SetStance(bool lowered)
+    {
+        if(crouched==lowered) return;
+        crouched=lowered;
+        nextOffer=0;
+        displayed=null;
+        ClearRings();
+    }
+
     private void ClearInteraction()
     {
         CloseMenu();
@@ -72,6 +89,7 @@ public sealed partial class GameSession
         placementPress=false;
         displayed=null;
         feet=null;
+        crouched=false;
         view=null;
         nextOffer=0;
         afterUse=0;
@@ -99,12 +117,14 @@ public sealed partial class GameSession
         Dispatch(new Input(action,false));
     }
 
+    internal Vec InteractionEye(Vec floor) => floor with { Y=floor.Y+(Crouched ? 1.06f : 1.55f) };
+
     private bool CanSee(Intent candidate)
     {
         if (candidate.Kind is ActionKind.TakeHook or ActionKind.Clip &&
             !UnityOverlay.CanAim(candidate.Target.World)) return false;
         if(!feet.HasValue) return true;
-        var from=feet.Value with {Y=feet.Value.Y+1.45f};
+        var from=InteractionEye(feet.Value);
         if (candidate.Kind==ActionKind.TakeHook || candidate.Target.Kind==TargetKind.Vehicle)
             return RingClear(from,candidate);
         return InteractionTarget.Clear(from,candidate,host.Bus.FindTruck(candidate.Truck));
@@ -200,6 +220,8 @@ public sealed partial class GameSession
             }
         }
         if(hovering && !Picker.Open) CloseMenu();
+        if(focus && walking && !tools && !Picker.Open && buttons.Press(LocalButton.Crouch))
+            host.Bus.Emit(new CrouchToggle());
         walker.SetModifiers(focus && !Picker.Open && buttons.Down(LocalButton.Sprint),
             focus && !Picker.Open && buttons.Down(LocalButton.Jump));
         host.Bus.Emit(new ViewInput(focus && Picker.Page!=PickerPage.Radial,tools || paused && !background,
@@ -243,7 +265,7 @@ public sealed partial class GameSession
         nextHeld=key("rightArrowKey") || key("dKey") || key("tabKey");
         previousHeld=key("leftArrowKey") || key("aKey");
         Picker.BeginSockets(hooks);
-        Picker.Refresh(hooks,last,feet??default,default,false);
+        Picker.Refresh(hooks,last,InteractionEye(feet??default),default,false);
         if(hooks.Carrying && Picker.Count==1 && Picker.ConfirmSocket(hooks)) return;
         if(Picker.Count==0)
         {
@@ -296,7 +318,7 @@ public sealed partial class GameSession
             return;
         }
         bool look=InteractionTarget.Look(out var from,out var direction);
-        if(!Picker.Refresh(hooks,last,look ? from : feet??default,direction,look))
+        if(!Picker.Refresh(hooks,last,look ? from : InteractionEye(feet??default),direction,look))
         {
             Inform("Selection changed. Open the winch menu again.");
             CloseMenu(); return;

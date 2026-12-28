@@ -7,7 +7,7 @@ namespace HillCrew.Host;
 
 // All inputs here are local UI / movement intents. Only the resolved interaction
 // or a held lever ever crosses the crew protocol.
-public enum LocalButton { Use, Menu, View, Sprint, Jump, Reel, Pay, Cancel }
+public enum LocalButton { Use, Menu, View, Sprint, Jump, Reel, Pay, Cancel, Crouch }
 
 public sealed class ContextInput
 {
@@ -34,8 +34,11 @@ public sealed class ContextInput
                 name.Trim().StartsWith("Ctrl+", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Choose a single key for Controls." + action);
             var field = ControlRouter.KeyName(name);
-            if (!seen.Add(field)) throw new InvalidDataException("Duplicate key in Controls for " + action);
-            if (legacy.Contains(field)) aliases.Add(action);
+            bool duplicate = !seen.Add(field);
+            // A pre-crouch map may already use plain C for a different action.
+            if (duplicate && !(button == LocalButton.Crouch && settings.InheritedCrouch))
+                throw new InvalidDataException("Duplicate key in Controls for " + action);
+            if (duplicate || legacy.Contains(field)) aliases.Add(action);
             else fields[(int)button] = field;
         }
         Conflicts = string.Join(", ", aliases);

@@ -105,6 +105,9 @@ internal static partial class Program
         var hooks = Session.Host.Module<HookModule>();
         var winch = Local.vehicleBase.winch;
         var picker = Session.Picker;
+        int toggles=0, legacyClips=0;
+        using var stanceWatch=Session.Host.Bus.On<CrouchToggle>(_=>++toggles);
+        using var clipWatch=Session.Host.Bus.On<Input>(i=>{if(i.Kind==ActionKind.Clip && i.Held) ++legacyClips;});
         void Settle(int n=12) { for(int i=0; i<n; i++) {Frame();Sample(Local);} }
         Settle();
         Assert(Session.Offered?.Kind==ActionKind.Exit && Session.UsePrompt=="E   get out",
@@ -125,6 +128,8 @@ internal static partial class Program
         Frame();
         Plain(K.qKey);
         Assert(!picker.Open && !seat.SuppressDriving,"driver Q stays with the game");
+        Plain(K.cKey);
+        Assert(toggles==0 && !Session.Crouched,"seated C cannot request a crouch");
         SeatedWheel(seat);
         K.eKey.isPressed=true;
         Settle(15);
@@ -156,6 +161,37 @@ internal static partial class Program
         Assert(!walker.Grounded,"a fresh Space tap between updates starts a jump after reconnect");
         Settle(36);
         Assert(walker.Grounded,"one tap lands without another jump");
+        K.leftCtrlKey.isPressed=K.cKey.isPressed=true;
+        Frame();
+        K.leftCtrlKey.isPressed=false;
+        Frame();
+        K.cKey.isPressed=false;
+        Frame();
+        Assert(legacyClips==1 && toggles==0,"Ctrl+C remains Clip even if Ctrl comes up first");
+        K.cKey.isPressed=true;
+        Settle(4);
+        K.cKey.isPressed=false;
+        Frame();
+        Assert(toggles==1,"a long C press emits one crouch request");
+        Plain(K.cKey);
+        Assert(toggles==2,"a new C press can ask to stand");
+        Application.isFocused=false;
+        Frame();
+        K.cKey.isPressed=Application.isFocused=true;
+        Settle(4);
+        K.cKey.isPressed=false;
+        Frame();
+        Assert(toggles==2,"a held C cannot rearm across focus loss");
+        var crew=Session.Host.Bus;
+        var mine=crew.Current.Me;
+        var low=new Intent(ActionKind.TakeHook,default,Target:new Target(1,TargetKind.None,new Vec(0,1.06f,1)));
+        var high=low with {Target=new Target(2,TargetKind.None,new Vec(0,1.55f,1))};
+        Intent? Aim() => InteractionTarget.Pick(new[]{high,low},Session.InteractionEye(default),new Vec(0,0,1),default,true);
+        crew.Emit(new StanceChanged(mine,true));
+        crew.Emit(new StanceChanged(mine+1,false));
+        Assert(Session.Crouched && Aim()==low,"only the local accepted crouch lowers physical hook aim");
+        crew.Emit(new StanceChanged(mine,false));
+        Assert(!Session.Crouched && Aim()==high,"accepted standing restores the higher interaction ray");
         Plain(K.bKey);
         Assert(!Session.FirstPerson && seat.SuppressDriving,"B toggles the local follow camera on foot");
         Plain(K.bKey);
@@ -175,6 +211,8 @@ internal static partial class Program
         Assert(picker.Page==PickerPage.Radial && picker.Sector==WheelItem.Neutral &&
             GUI.Text.Any(x=>x.Contains("WINCH")) && GUI.Text.Any(x=>x.Contains("TOOLS")),
             "the held Q wheel renders both winch and tools");
+        Plain(K.cKey);
+        Assert(toggles==2 && picker.Page==PickerPage.Radial,"Q owns the visible wheel through a C press");
         K.dKey.isPressed=true;
         Frame();
         Assert(picker.Sector==WheelItem.Tools,"a direction after Q selects Tools");
@@ -192,6 +230,8 @@ internal static partial class Program
         Plain(K.eKey);
         Assert(picker.Page==PickerPage.Points && picker.Point?.Target.Kind==TargetKind.World &&
             hooks.SelectedSocket?.Index==1,"E selects the displayed truck and lists the stock collider endpoint");
+        Plain(K.cKey);
+        Assert(toggles==2 && picker.Page==PickerPage.Points,"a list never toggles crouch");
         Plain(K.tabKey);
         Assert(picker.Point.HasValue && winch.Clips==0,"cycling the endpoint cannot activate it");
         Application.isFocused=false;

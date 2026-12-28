@@ -68,6 +68,19 @@ internal static partial class Program
             !hooks.SelectedSocket.HasValue,"an empty target page cannot trap the walking controls");
         menu.Close(hooks);
         Check(!menu.ConfirmPoint(hooks) && sent.Count==0,"duplicate close and stale confirm stay cancelled");
+        var standing=new HookAnchor(TargetKind.Tree,new Vec(0,1.55f,1));
+        var low=new HookAnchor(TargetKind.Tree,new Vec(0,1.06f,1));
+        port.Points.Add(standing);
+        port.Points.Add(low);
+        menu.BeginSockets(hooks);
+        var ahead=new Vec(0,0,1);
+        eye=new Vec(0,1.55f,0);
+        Check(Refresh() && menu.ConfirmSocket(hooks) && Refresh(ahead) &&
+            menu.Point?.Target.World==standing.World,"standing Q aim selects the raised point");
+        eye=new Vec(0,1.06f,0);
+        Check(Refresh(ahead) && menu.Point?.Target.World==low.World,"lower Q aim selects the lower point");
+        menu.Close(hooks);
+        eye=new Vec(0,1,0);
         menu.BeginSockets(hooks);
         Check(Refresh(),"open the moving truck's socket list");
         menu.Cycle(1);

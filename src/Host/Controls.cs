@@ -19,8 +19,9 @@ public sealed class CrewSettings
     internal static Dictionary<string, string> DefaultControls() => new()
     {
         ["Use"]="E", ["Menu"]="Q", ["View"]="B", ["Sprint"]="LeftShift",
-        ["Jump"]="Space", ["Reel"]="R", ["Pay"]="T", ["Cancel"]="X"
+        ["Jump"]="Space", ["Reel"]="R", ["Pay"]="T", ["Cancel"]="X", ["Crouch"]="C"
     };
+    internal bool InheritedCrouch { get; private set; }
     public Dictionary<string, string> Keys { get; set; } = new()
     {
         ["Exit"] = "Ctrl+E", ["Board"] = "Ctrl+J", ["ReturnHome"] = "Ctrl+Home",
@@ -64,6 +65,7 @@ public sealed class CrewSettings
         }
         settings.Keys = defaults;
         if (settings.Controls == null) throw new InvalidDataException("Missing Controls.");
+        settings.InheritedCrouch = !settings.Controls.ContainsKey("Crouch");
         var local = DefaultControls();
         foreach (var pair in settings.Controls)
         {

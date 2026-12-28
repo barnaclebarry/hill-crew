@@ -92,7 +92,8 @@ internal sealed partial class UnitySeatPort
             // Local UI uses relative deltas, so an eye -> wheel -> picker
             // transition need not release and reacquire a centered pointer.
             Grab(capture && !paused && (walk.Grab || input.Radial || input.Focused && input.Picking));
-            bus.Emit(walk.Heading);
+            var origin = new Vector3(eye.X, eye.Y, eye.Z);
+            bus.Emit(walk.Heading with { EyeAdvance = walk.Advance(origin, EyeClearance) });
         }
         else
         {
@@ -106,17 +107,21 @@ internal sealed partial class UnitySeatPort
         if (paused) RestoreLens();
     }
 
-    private float Clearance(Vector3 start, Vector3 direction, float length)
+    private float Clearance(Vector3 start, Vector3 direction, float length) =>
+        Clearance(start, direction, length, .18f);
+    private float EyeClearance(Vector3 start, Vector3 direction, float length) =>
+        Clearance(start, direction, length, .075f);
+    private float Clearance(Vector3 start, Vector3 direction, float length, float radius)
     {
         if (physics == null || hitType == null || query == null) return 0;
-        object[] args = { Live.Vector(ToVec(start)), .18f, Live.Vector(ToVec(direction)),
+        object[] args = { Live.Vector(ToVec(start)), radius, Live.Vector(ToVec(direction)),
             Activator.CreateInstance(hitType)!, length, ~(1 << 2), Enum.Parse(query, "Ignore") };
         // The walker alone lives on Ignore Raycast. Include other trucks and solid scenery.
         if (!Live.Invoke(physics, "SphereCast", out var found, args)) return 0;
         return found is false ? length : MathF.Max(0, (Live.Get(args[3], "distance") as float? ?? 0) - .025f);
     }
 
-    private void Render(RenderView _)
+    private void Render(RenderView state)
     {
         if (paused || (!followingWalker && mount == null)) return;
         var camera = Live.Get(cameraType, "main");
@@ -140,7 +145,7 @@ internal sealed partial class UnitySeatPort
             return;
         }
         SaveLens(camera!);
-        var pose = walk.Place(eye, seconds, Clearance);
+        var pose = walk.Place(eye, seconds, Clearance, state.Crouched, EyeClearance);
         SetPose(ReadTransform(camera), ToVec(pose.Position), new Vec(pose.Pitch, pose.Yaw, 0));
         if (fov > 0) Live.Set(camera, "fieldOfView", 68f);
         if (near > 0) Live.Set(camera, "nearClipPlane", .045f);

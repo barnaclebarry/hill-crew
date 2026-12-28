@@ -191,11 +191,67 @@ internal static partial class Spec
         }
     }
 
+    private static void StanceViews(int rate)
+    {
+        const float up=1.55f, down=1.06f;
+        float dt=1f/rate;
+        var high = new Vec(2,up,3);
+        var low = high with { Y=down };
+        static float Open(V _, V __, float length) => length;
+        var view = new WalkingView();
+        view.Exit(90);
+        view.Read(Play, default);
+        view.Place(high,dt,Open);
+        var first = view.Place(low,dt,Open,true);
+        Check(first.Position.Y<up && first.Position.Y>1.48f &&
+            view.Place(low,0,Open,true)==first,"lowering blends once even on a repeated final render");
+        float prior=first.Position.Y;
+        for(int i=1;i<MathF.Ceiling(.22f*rate)+1;i++)
+        {
+            var frame=view.Place(low,dt,Open,true);
+            Check(frame.Position.Y<=prior && frame.Yaw==90 && frame.Pitch==0,
+                "changing height preserves aim and settles monotonically");
+            prior=frame.Position.Y;
+        }
+        Check(MathF.Abs(prior-down)<.0001f,"accepted crouch lowers eye by 49 cm");
+        // Rejected stand has no accepted stance change. Motion still follows
+        // terrain and leaves both the camera and current aim under control.
+        var step=view.Place(low with { Y=down+.14f },dt,Open,true);
+        Check(MathF.Abs(step.Position.Y-down-.14f)<.0001f && step.Yaw==90,
+            "blocked stand cannot raise or freeze a mobile crouch");
+        view.Read(Play,new Pointer(0,-600,0,false,false));
+        var tilt=view.Place(low,dt,Open,true);
+        Check(MathF.Abs(tilt.Position.X-2.255f)<.0001f && tilt.Yaw==90 && tilt.Pitch>80,
+            "looking down clears the jacket in the direction of the current aim");
+        var stopped=view.Place(low,dt,(_,_,_)=>.08f,true);
+        Check(MathF.Abs(stopped.Position.X-2.08f)<.0001f && stopped.Yaw==tilt.Yaw && stopped.Pitch==tilt.Pitch,
+            "a close wall limits only the eye advance");
+        var halfway=view.Place(high,.11f,Open);
+        Check(MathF.Abs(halfway.Position.Y-(up+down)/2)<.0001f && halfway.Pitch==tilt.Pitch,
+            "standing blends for 220 ms without changing pitch");
+        var reverse=view.Place(low,0,Open,true);
+        Check(reverse==halfway,"rapid reversal starts at the actual blended height");
+        var safe=view.Place(low,dt,Open,true,(_,_,_)=>0);
+        Check(safe.Position.Y==down && safe.Position.X==low.X,"a low ceiling limits residual head and forward motion");
+        view.Exit(0);
+        Check(view.Place(low,dt,Open,true).Position.Y==down,"late crouch attachment snaps to the accepted eyes");
+        view.Read(Play with {Toggle=true},default);
+        for(int i=0;i<rate;i++) view.Place(low,dt,Open,true);
+        var thirdLow=view.Place(low,dt,Open,true);
+        var rising=view.Place(high,dt,Open);
+        for(int i=0;i<rate;i++) view.Place(high,dt,Open);
+        var thirdHigh=view.Place(high,dt,Open);
+        Check(rising.Position.Y>thirdLow.Position.Y && rising.Position.Y<thirdHigh.Position.Y &&
+            MathF.Abs(thirdHigh.Position.Y-thirdLow.Position.Y-(up-down))<.002f &&
+            thirdHigh.Yaw==thirdLow.Yaw,"follow pivot rises smoothly through the same height change");
+    }
+
     private static void ViewTests()
     {
         foreach (int rate in new[] { 30, 60, 120 })
         {
             FollowAdapter(rate);
+            StanceViews(rate);
             float dt = 1f / rate;
             var view = new WalkingView();
             view.Exit(17);

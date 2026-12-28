@@ -161,6 +161,18 @@ internal static class ViewTrial
             }
         }
         var eye = Live.Get(runtime, "eye") is Vec p ? new Vector3(p.X, p.Y, p.Z) : from;
+        if (state.Mode == Mode.Walking && Live.Get(walk, "FirstPerson") is true && ray.y < 0)
+        {
+            // Measure the residual from the intended look-down eye, using the
+            // rendered ray and an independent sweep rather than mod telemetry.
+            float pitch = -MathF.Asin(Math.Clamp(ray.y, -1, 1)) * (180 / MathF.PI);
+            float t = Math.Clamp((pitch - 24) / 48, 0, 1);
+            float shift = .255f * t * t * (3 - 2 * t);
+            var forward = new Vector3(ray.x, 0, ray.z).normalized;
+            if (shift > 0 && Physics.SphereCast(eye, .075f, forward, out var stop, shift, mask, ignore))
+                shift = Math.Clamp(stop.distance - .025f, 0, shift);
+            eye += forward * shift;
+        }
         var motor = Live.Get(session.Host.Module<WalkerModule>(), "motor");
         var delta = Mouse.current?.delta?.ReadValue() ?? Vector2.zero;
         var keys = Keyboard.current;

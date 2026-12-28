@@ -21,6 +21,8 @@ internal sealed class WalkingView
     private Vector3 pivot;
     private bool fresh, picking, waitLeft;
     private float length;
+    private bool placed;
+    private float stance, origin, target, transition;
     public float Distance { get; private set; } = 4.25f;
     public float Yaw { get; private set; }
     public float Pitch { get; private set; }
@@ -34,6 +36,8 @@ internal sealed class WalkingView
         Pitch = 0;
         Yaw = truckYaw;
         fresh = Grab = picking = waitLeft = false;
+        placed = false;
+        length = 0;
         Heading = new(Yaw, true, true);
     }
 
@@ -70,12 +74,41 @@ internal sealed class WalkingView
         Heading = new(Yaw, FirstPerson, Grab && (FirstPerson || pointer.Right), Pitch);
     }
 
-    public ViewPose Place(Vec eye, float seconds, Func<Vector3, Vector3, float, float> clearance)
+    private static float Smooth(float fraction)
     {
-        var point = new Vector3(eye.X, eye.Y, eye.Z);
-        if (FirstPerson) return new(point, Yaw, Pitch);
-        point.Y -= .15f;
+        float t = Math.Clamp(fraction, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    private Vector3 Forward => Vector3.Transform(Vector3.UnitZ,
+        Quaternion.CreateFromAxisAngle(Vector3.UnitY, Yaw * (MathF.PI / 180)));
+
+    // Slide forward when looking over the jacket. The angle and reticle
+    // remain under mouse control, even if a nearby wall shortens the slide.
+    public float Advance(Vector3 point, Func<Vector3, Vector3, float, float> clearance)
+    {
+        float desired = FirstPerson ? .255f * Smooth((Pitch - 24) / 48) : 0;
+        return desired > 0 ? Math.Clamp(clearance(point, Forward, desired), 0, desired) : 0;
+    }
+
+    public ViewPose Place(Vec eye, float seconds, Func<Vector3, Vector3, float, float> clearance,
+        bool crouched = false, Func<Vector3, Vector3, float, float>? headroom = null)
+    {
         float dt = Math.Clamp(seconds, 0, .15f);
+        // CameraTarget is the accepted eye at the current feet. Smooth only
+        // the change in height, leaving terrain motion and jumping untouched.
+        float next = crouched ? 1 : 0;
+        if (!placed) { stance = origin = target = next; placed = true; }
+        if (target != next) { origin = stance; target = next; transition = 0; }
+        transition = Math.Min(.22f, transition + dt);
+        stance = origin + (target - origin) * Smooth(transition / .22f);
+        var point = new Vector3(eye.X, eye.Y, eye.Z);
+        float rise = (target - stance) * (1.55f - 1.06f);
+        headroom ??= clearance;
+        if (rise > 0) rise = Math.Clamp(headroom(point, Vector3.UnitY, rise), 0, rise);
+        point.Y += rise;
+        if (FirstPerson) return new(point + Forward * Advance(point, headroom), Yaw, Pitch);
+        point.Y -= .15f;
         // Follow a moving pivot. Cast from the *actual* upper body to the desired eye,
         // so a smoothed pivot can never drift through a corner and bypass a wall.
         pivot = length == 0 || Vector3.DistanceSquared(pivot, point) > 4 ? point :

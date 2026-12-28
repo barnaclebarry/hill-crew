@@ -12,7 +12,8 @@ internal static partial class Program
     private static void ContextChecks()
     {
         var stock = CrewSettings.Read(AppContext.BaseDirectory);
-        Check(stock.Controls.Count == 8 && stock.Controls["Use"] == "E" && stock.Controls["Menu"] == "Q" &&
+        Check(stock.Controls.Count == 9 && stock.Controls["Use"] == "E" && stock.Controls["Menu"] == "Q" &&
+            stock.Controls["Crouch"] == "C" && stock.Keys["Clip"] == "Ctrl+C" &&
             stock.Controls["View"] == "B" && stock.Controls["Sprint"] == "LeftShift" &&
             stock.Controls["Jump"] == "Space" && stock.Controls["Reel"] == "R" &&
             stock.Controls["Pay"] == "T" && stock.Controls["Cancel"] == "X",
@@ -32,7 +33,7 @@ internal static partial class Program
         {
             (LocalButton.Use,"eKey"), (LocalButton.Menu,"qKey"), (LocalButton.View,"bKey"),
             (LocalButton.Sprint,"leftShiftKey"), (LocalButton.Jump,"spaceKey"), (LocalButton.Reel,"rKey"),
-            (LocalButton.Pay,"tKey"), (LocalButton.Cancel,"xKey")
+            (LocalButton.Pay,"tKey"), (LocalButton.Cancel,"xKey"), (LocalButton.Crouch,"cKey")
         })
         {
             buttons.Reset();
@@ -67,6 +68,19 @@ internal static partial class Program
         Check(!buttons.Bound(LocalButton.Use) && buttons.Conflicts == "Use" &&
             !buttons.Press(LocalButton.Use) && buttons.Press(LocalButton.Menu) &&
             custom.Keys["Board"]=="e","a plain custom legacy key wins once without breaking other controls");
+        buttons = new ContextInput(CrewSettings.Parse("{\"Controls\":{\"Menu\":\"C\"}}"));
+        Frame();
+        Frame("cKey");
+        Check(buttons.Press(LocalButton.Menu) && !buttons.Bound(LocalButton.Crouch) &&
+            buttons.Conflicts=="Crouch","an older remap keeps plain C and hints that crouch needs a new key");
+        buttons = new ContextInput(CrewSettings.Parse("{\"Controls\":{\"Crouch\":\"Z\"}}"));
+        Frame();
+        Frame("cKey");
+        Check(!buttons.Down(LocalButton.Crouch),"remapping crouch frees C");
+        Frame("zKey");
+        Check(buttons.Press(LocalButton.Crouch),"remapped crouch toggles on a single fresh press");
+        Expect<InvalidDataException>(()=>new ContextInput(CrewSettings.Parse(
+            "{\"Controls\":{\"Menu\":\"C\",\"Crouch\":\"C\"}}")));
         foreach (var bad in new[]{"null","{\"View\":\"Shift\"}","{\"Use\":\"Ctrl+E\"}",
             "{\"Jump\":\"T\"}","{\"Use\":\"unknown\"}","{\"Strafe\":\"Z\"}","{\"Use\":null}"})
             Expect<InvalidDataException>(()=>new ContextInput(CrewSettings.Parse("{\"Controls\":"+bad+"}")));
