@@ -243,7 +243,10 @@ $record=[Action[string]]{ param($name) $images.Add($name) }
 $request="$dir/Guest.view"
 function Test-PrivatePickerGuard {
     $probe=[HillCrew.Local.ViewPickerFrames]::new()
-    $probe.Observe($request,'Radial',$record)
+    $probe.Wheel($request,10,$true,$true,$record)
+    $probe.Wheel($request,100,$true,$true,$record)
+    $probe.Wheel($request,160,$true,$true,$record)
+    $probe.Wheel($request,210,$false,$true,$record)
     if ($images.Count) { throw 'Unsupervised menu capture permitted.' }
 }
 foreach ($mode in 'Live','Rescue','Verify') {
@@ -265,6 +268,27 @@ foreach ($page in 'Radial','Sockets','Points','Radial','Sockets','Points') {
 $expected=@('Radial','Sockets','Points') | ForEach-Object { "$dir/Guest.picker.$_.png" }
 if (!$frames.Complete -or ($images -join '|') -cne ($expected -join '|')) {
     throw 'Wrong count, location or order for private Q frames.'
+}
+$images.Clear()
+$wheel=[HillCrew.Local.ViewPickerFrames]::new()
+$wheel.Wheel($request,10,$true,$false,$record)
+$wheel.Wheel($request,90,$true,$true,$record)
+$wheel.Wheel($request,129,$true,$true,$record)
+$wheel.CloseWheel()
+$wheel.Wheel($request,500,$true,$true,$record)
+$wheel.Wheel($request,570,$true,$true,$record)
+$wheel.Wheel($request,680,$false,$false,$record)
+if ($images.Count -ne 1 -or $images[0] -cne "$dir/Guest.picker.Radial.png") {
+    throw 'Opening lost or unobserved sector counted.'
+}
+$wheel.Wheel($request,690,$true,$true,$record)
+$wheel.Wheel($request,690,$false,$true,$record)
+if ($images.Count -ne 2 -or $images[1] -cne "$dir/Guest.picker.Settled.png") {throw 'Missing the settled centre.'}
+$wheel.Wheel($request,750,$false,$true,$record)
+$wheel.CloseWheel()
+foreach ($at in 900,975,1075) { $wheel.Wheel($request,$at,$false,$true,$record) }
+if (!$wheel.WheelComplete -or $images.Count -ne 3 -or $images[2] -cne "$dir/Guest.picker.Selected.png") {
+    throw 'Failed to record exactly one observed selection per game.'
 }
 $images.Clear()
 $failed=[HillCrew.Local.ViewPickerFrames]::new()

@@ -353,19 +353,27 @@ internal static class ViewTrial
 
     private static void WatchPicker(string request, bool allowed)
     {
-        var session = allowed && !pickerFrames.Complete ? Session : null;
+        var session = allowed && !(pickerFrames.Complete && pickerFrames.WheelComplete) ? Session : null;
         var host = session is { Scripted: true, Host.Complete: true } ? session.Host : null;
         if (host == pickerHost) return;
         pickerObserver?.Dispose();
+        pickerFrames.CloseWheel();
         pickerHost = host;
         // Observe the page rendered after input handling, never hold a key or wait
         // for a capture before allowing the next picker action.
         pickerObserver = host?.Bus.On<RenderView>(_ =>
         {
             var picker = session.Picker;
-            if (!picker.Open || current != null || session.Paused || !session.Scripted || session.Host != host ||
-                Live.Get(session, "self") is not CrewState { Mode: Mode.Walking } ||
-                (picker.Page != PickerPage.Radial && (!session.ShowCrosshair || picker.Index < 0))) return;
+            bool eligible=picker.Open && current==null && !session.Paused && session.Scripted && session.Host==host &&
+                Live.Get(session, "self") is CrewState { Mode: Mode.Walking };
+            if (eligible && picker.Page==PickerPage.Radial)
+            {
+                pickerFrames.Wheel(request,Environment.TickCount64,picker.Sector==WheelItem.Neutral,
+                    NavigationTrial.Observed(session,picker.Sector),ScreenCapture.CaptureScreenshot);
+                return;
+            }
+            pickerFrames.CloseWheel();
+            if (!eligible || !session.ShowCrosshair || picker.Index<0) return;
             pickerFrames.Observe(request, picker.Page.ToString(), ScreenCapture.CaptureScreenshot);
         });
     }

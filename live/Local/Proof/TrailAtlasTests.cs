@@ -35,10 +35,11 @@ internal sealed partial class TrailAtlas
         return atlas;
     }
 
-    internal void CheckPath(Action<bool> check)
+    internal void CheckPath(Action<bool> check,int? gateColumn=0)
     {
         check(Reached && path.Length>1 && path[0].Metres==0 && path[^1].Position.X>=distance-.01f &&
-            path[^1].Cell.Y==0 && path[^1].Metres<=distance*1.55f);
+            (gateColumn==null || path[^1].Cell.Y==gateColumn) && Vector2.Distance(path[^1].Position,goal)<2.25f &&
+            path[^1].Metres<=distance*1.55f);
         check(!Guide(path[^1].Position,3,out _,out _));
         check(!Guide(new(-5,0),0,out _,out _));
         check(!Guide(default,15,out _,out _) && !Guide(default,float.NaN,out _,out _));
@@ -146,6 +147,28 @@ public static class TrailAtlasTests
             straight.CheckPath(Check);
             RoundTrip(straight);
 
+            // The gate itself is clear, but even a straight final edge
+            // would place the left or right tyres on the steep bank.
+            Tile Bank(float x,float y)=>x>405 && y*sign<-.25f ? new Tile(0,.74f) : Open(x,y);
+            var edge=new TrailAtlas(422.77f,.19f*sign,-.055f*sign,1.15f,true);
+            Run(edge,Bank);
+            Check(edge.Reached && edge.FailedEdges>0);
+            edge.CheckPath(Check,sign);
+            RoundTrip(edge);
+            var steering=new TrailAtlas(422.77f,.19f*sign,-.055f*sign,1.15f);
+            Run(steering,Bank);
+            Check(Follow(steering,Bank,sign,60));
+
+            // Repeated narrow obstructions between observations on the
+            // coarse scan need early neighbor checks during replanning.
+            Tile Posts(float x,float y)=>x>35 && x<345 && MathF.Abs(y*sign-1.15f)<.01f &&
+                (int)x%15<8 ? default : Open(x,y);
+            var posts=new TrailAtlas(422.77f,0,0,1.15f,true);
+            Run(posts,Posts);
+            Check(posts.Reached && posts.FailedEdges>=10 && posts.Plans>1);
+            posts.CheckPath(Check,null);
+            RoundTrip(posts);
+
             // The measured approach reached a blockage after about 210 m.
             // These long barriers and their far-side openings are synthetic.
             foreach(var width in new[]{6,19,42,70})
@@ -189,6 +212,12 @@ public static class TrailAtlasTests
             flank.CheckPath(Check);
             RoundTrip(flank);
         }
+        // Farther strips are easy to reach but lie outside the stop
+        // radius. A clear centre alone cannot authorize that diversion.
+        var blocked=new TrailAtlas(96,0,0,1.15f,true);
+        Run(blocked,(x,y)=>x>90 && MathF.Abs(y) is >.05f and <2.9f ? default : new Tile(0,1));
+        Check(!blocked.Reached && !blocked.Guide(default,0,out _,out _));
+        RoundTrip(blocked);
         var missing=new TrailAtlas(110,0,0,1.15f,true);
         Run(missing,(x,y)=>default);
         Check(!missing.Reached && missing.Reason=="Goal" && missing.Probes==1 &&

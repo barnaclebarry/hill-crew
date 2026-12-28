@@ -31,6 +31,7 @@ internal sealed partial class TrailAtlas
     private readonly Dictionary<Cell,Step> best=new();
     private readonly HashSet<Cell> closed=new();
     private readonly HashSet<Cell> retired=new();
+    private readonly HashSet<(int X,int Y)> recheck=new();
     private readonly Dictionary<Cell,bool> checkedEdges=new();
     private readonly Dictionary<Vector2,Tile> cells=new();
     private readonly List<(Vector2 Point,Tile Tile)> record;
@@ -176,7 +177,11 @@ internal sealed partial class TrailAtlas
         var move=Directions[h];
         int x=source.Cell.X+move.x,y=source.Cell.Y+move.y;
         if(x<2 || x>rows || Math.Abs(y)>width) return;
-        bool final=x==rows && y==0;
+        // A bank can cross the centre while the next strip lies inside
+        // the same gate. Steering may use one adjacent measured lane.
+        // TrailLegs still checks distance to the original centre and the
+        // game must actually fire the matching trigger and start events.
+        bool final=x==rows && Math.Abs(y)<=1;
         if(final && MathF.Abs(Angle(h)-exit)>.54f) return;
         var cell=new Cell(x,y,h);
         if(closed.Contains(cell) || retired.Contains(cell)) return;
@@ -216,7 +221,7 @@ internal sealed partial class TrailAtlas
         // Prefer room to round a corner beyond the exact tyre clearance.
         if(!Ground(Read(sample,new((x-2*sx)*spacing,(y-2*sy)*Grid))) ||
            !Ground(Read(sample,new((x+2*sx)*spacing,(y+2*sy)*Grid)))) cost+=5;
-        if(final) cost+=16*MathF.Abs(Angle(h)-exit);
+        if(final) cost+=3*Math.Abs(y)+16*MathF.Abs(Angle(h)-exit);
         if(previous!=null && previous.Cost<=cost) return;
         var target=new Step {Cell=cell,From=source,Position=point,Cost=cost,Metres=metres,
             Elevation=center.Y};
@@ -227,7 +232,7 @@ internal sealed partial class TrailAtlas
         float future=Estimate(beyond)+horizon+
             MathF.Max(0,beyond.X-distance)+MathF.Max(0,MathF.Abs(beyond.Y)-width*Grid);
         float estimate=.48f*Estimate(point)+.52f*future;
-        open.Enqueue(target,(cost+1.48f*estimate,++serial));
+        open.Enqueue(target,(cost+(retired.Count>=10 ? 2.2f : 1.48f)*estimate,++serial));
     }
 
     // Measure the real centre and both projected flanks. The first three
@@ -274,15 +279,22 @@ internal sealed partial class TrailAtlas
             map[mapped]=Read(sample,new((mapped/stride)*dx,(mapped%stride-ny)*dy));
             if(++mapped==map.Length) Prioritize();
         }
-        // No more than five cells per proposed direction (three choices)
-        // or nine per complete cross-section check.
-        for(int i=0;i<480 && probes+15<=budget;i++)
+        // At most nine measurements for the incoming edge, then five
+        // cells per proposed direction (three choices).
+        for(int i=0;i<480 && probes+24<=budget;i++)
         {
-            if(probes+15>ProbeLimit || Expanded>=ExpansionLimit) {Reason="Budget";return;}
+            if(probes+24>ProbeLimit || Expanded>=ExpansionLimit) {Reason="Budget";return;}
             if(proposed!=null)
             {
                 var end=proposed[checkIndex++];
-                if(!Verify(sample,end)) {retired.Add(end.Cell);reroute=true;}
+                if(!Verify(sample,end))
+                {
+                    retired.Add(end.Cell);
+                    reroute=true;
+                    for(int x=-1;x<=1;x++)
+                    for(int y=-1;y<=1;y++)
+                        recheck.Add((end.Cell.X+x,end.Cell.Y+y));
+                }
                 if(checkIndex<proposed.Length) continue;
                 if(reroute) {Restart();continue;}
                 path=proposed;
@@ -292,8 +304,17 @@ internal sealed partial class TrailAtlas
             }
             if(!open.TryDequeue(out var node,out _)) {Reason="Disconnected";return;}
             if(!ReferenceEquals(best[node.Cell],node) || !closed.Add(node.Cell)) continue;
+            // Check the final bank before planning a complete route into
+            // it. On repeated failures inspect neighbors of a failed
+            // segment early. Retire only the exact failed edge.
+            if(node.From!=null && (node.Cell.X>rows-15 || Plans>1 && retired.Count>=10 &&
+                recheck.Contains((node.Cell.X,node.Cell.Y))) && !Verify(sample,node))
+            {
+                retired.Add(node.Cell);
+                continue;
+            }
             Expanded++;
-            if(node.Cell.X==rows && node.Cell.Y==0)
+            if(node.Cell.X==rows && Math.Abs(node.Cell.Y)<=1)
             {
                 var route=new List<Step>();
                 for(var item=node;item!=null;item=item.From) route.Add(item);
