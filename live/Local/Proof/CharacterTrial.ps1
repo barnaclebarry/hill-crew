@@ -1,6 +1,25 @@
 #Requires -Version 7.2
 # Pair with Measure-CrewMotionTrial. The same rows must have fresh samples of
 # the actual renderer, skeleton and controller in the supervised movement run.
+function Assert-CrewCharacterView {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Sample,[Parameter(Mandatory)][ValidateSet('Seat','Eye','World')]$View)
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference='Stop'
+    foreach ($field in 'mask','shadowMask','shadowsOnly') {
+        if ($Sample.$field -isnot [int] -and $Sample.$field -isnot [long]) { throw "Missing or invalid $field." }
+    }
+    $seat=$View -eq 'Seat'
+    $eye=$View -eq 'Eye'
+    $visible=if ($seat) {0} elseif ($eye) {14} else {15}
+    $shadows=if ($seat) {0} else {15}
+    if ($Sample.seated -isnot [bool] -or $Sample.first -isnot [bool] -or
+        $Sample.seated -ne $seat -or $Sample.first -ne $eye -or $Sample.mask -ne $visible -or
+        $Sample.shadowMask -ne $shadows -or $Sample.shadowsOnly -ne [int]$eye) {
+        throw "Inconsistent character visibility or shadows for $View."
+    }
+}
+
 function Measure-CrewCharacterTrial {
     [CmdletBinding()]
     param([Parameter(Mandatory)][object[]]$Rows)
@@ -28,8 +47,9 @@ function Measure-CrewCharacterTrial {
             if (!($x -is [int] -or $x -is [long] -or $x -is [single] -or $x -is [double]) -or
                 ![double]::IsFinite($x) -or $x -lt 0) { throw "Missing rendered $key." }
         }
-        if ($v.healthy -isnot [bool] -or !$v.healthy -or $v.first -isnot [bool] -or !$v.first -or
-            $v.mask -ne 14 -or $v.joints -ne 55 -or $v.vertices -ne $first.character.vertices -or
+        Assert-CrewCharacterView $v Eye
+        if ($v.healthy -isnot [bool] -or !$v.healthy -or
+            $v.joints -ne 55 -or $v.vertices -ne $first.character.vertices -or
             $v.faces -ne $first.character.faces -or $v.vertices -le 8000 -or $v.vertices -ge 22000 -or
             $v.faces -le 12000 -or $v.faces -ge 30000) {
             throw 'Unexpected first-person mask, shader, skin or model budget.'

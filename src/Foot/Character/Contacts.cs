@@ -20,10 +20,10 @@ public sealed partial class HumanRig
         Add(pelvis,.317f,.17f,.21f,pants);
         Add(pelvis.At(0,.06f,0),.34f,.055f,.233f,boot);
         Add(pelvis.At(0,.06f,.12f),.061f,.041f,.012f,thread);
-        Add(chest,.389f,.42f,.243f,Jacket,true);
-        Add(chest.At(0,0,.125f),.012f,.418f,.008f,dark,true);
-        Add(chest.At(-.097f,.033f,.127f),.12f,.106f,.018f,Jacket,true);
-        Add(chest.At(-.097f,.072f,.14f),.121f,.021f,.014f,thread,true);
+        Add(chest,.389f,.42f,.243f,Jacket);
+        Add(chest.At(0,0,.125f),.012f,.418f,.008f,dark);
+        Add(chest.At(-.097f,.033f,.127f),.12f,.106f,.018f,Jacket);
+        Add(chest.At(-.097f,.072f,.14f),.121f,.021f,.014f,thread);
         Add(chest.At(0,.21f,0),.223f,.094f,.207f,dark,true,Shape.Round);
         Add(head,.234f,.266f,.218f,skin,true,Shape.Round);
         Add(head.At(0,.015f,-.052f),.249f,.24f,.173f,hair,true,Shape.Round);

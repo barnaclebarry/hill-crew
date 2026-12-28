@@ -1,7 +1,11 @@
 using System;
+using System.Linq;
 using System.Numerics;
 using HillCrew.V1;
 using static HillCrew.Foot.Skeleton;
+using Object3D=UnityEngine.GameObject;
+using SkinRenderer=UnityEngine.SkinnedMeshRenderer;
+using Shadows=UnityEngine.Rendering.ShadowCastingMode;
 
 namespace HillCrew.Foot.Tests;
 
@@ -42,6 +46,13 @@ public static partial class Program
         Test(vertices is >8000 and <22000 && triangles is >12000 and <30000 && blended>1600 &&
             Count<64 && palette.Length<=256,$"character budget {vertices} vertices, {triangles} faces, {blended} blends");
         Test(Array.IndexOf(bound,false)==(int)Joint.Grip,"deforming joints and one marker socket");
+        var head=prototype.Skins[(int)Garment.Head].Data;
+        var body=prototype.Skins[(int)Garment.Body].Data;
+        Test(head.All(v=>v.W.A is >=Joint.Neck and <=Joint.Jaw) &&
+            body.All(v=>v.W.A is <Joint.Neck or >Joint.Jaw) &&
+            body.Any(v=>v.W.A==Joint.Chest) && body.Any(v=>v.W.A==Joint.Pelvis) &&
+            body.Any(v=>v.W.A==Joint.AnkleL) && body.Any(v=>v.W.A==Joint.AnkleR),
+            "only the face, hat, neck and neck warmer leave the first-person colour pass");
         for(int player=0;player<6;player++)
         {
             var jacket=new HumanRig(player).Jacket;
@@ -56,6 +67,60 @@ public static partial class Program
                 for(int j=0;j<a.Count;j++) equivalent &= a[j]==b[j];
             }
             Test(equivalent,$"shared mesh and individual palette for jacket {player}");
+        }
+    }
+
+    private static void VisibilityChecks()
+    {
+        static Object3D Avatar(int id)=>Object3D.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human."+id);
+        static bool Layers(Object3D root,bool seated,bool eye)
+        {
+            var parts=root.transform.Children;
+            return root.active && !root.Dead && parts.Count==4 && parts.Count(p=>p.Name=="Head")==1 &&
+                parts.All(o=>o.active && o.GetComponent(typeof(SkinRenderer)) is SkinRenderer skin &&
+                    skin.enabled!=seated && skin.shadowCastingMode==
+                        (eye && o.Name=="Head"?Shadows.ShadowsOnly:Shadows.On));
+        }
+        using var walker=new WalkerModule();
+        var bus=new Bus();
+        walker.Bind(bus);
+        bus.Emit(View);
+        bus.Emit(new TruckView(T2,2,new Vec(0,.55f,5),0));
+        var driver=new CrewState(1,Mode.Driving,T1,T1,0,default);
+        var seats=new[]{driver,Riding};
+        foreach(var seat in seats)
+        {
+            bus.Emit(seat);
+            bus.Emit(new SeatPose(T1,seat.Seat,View.Position,default));
+        }
+        bus.Tick();
+        foreach(var seat in seats)
+        {
+            int id=seat.Player;
+            void Refuse(ActionKind kind)=>bus.Emit(new Decision(
+                new Request(1,id,1,new Intent(kind,T1,seat.Seat)),false,"blocked"));
+            var car=Avatar(id);
+            Refuse(ActionKind.Exit);
+            bus.Tick();
+            Test(Layers(car,true,false) && walker.TryGetHuman(id,out var human) && human.Seated,
+                $"refused exit retains logical seat {id} without body or shadows");
+            bus.Emit(seat with {Mode=Mode.Walking,Seat=-1,Position=new Vec(id*2,0,0)});
+            bus.Tick();
+            var body=Avatar(id);
+            walker.SetView(0,true,false);
+            bool local=id==bus.Current.Me;
+            Test(car.Dead && Layers(body,false,local),$"committed exit restores one body {id}");
+            walker.Suspend();
+            Refuse(ActionKind.Board);
+            for(int i=0;i<4;i++) bus.Tick();
+            walker.Resume();
+            Test(Layers(body,false,local) && Avatar(id)==body,
+                $"suspension and refused boarding leave the existing walker {id} intact");
+            walker.SetView(0,false,false);
+            Test(Layers(body,false,false),$"follow restores the head for {id}");
+            bus.Emit(seat);
+            bus.Tick();
+            Test(body.Dead && Layers(Avatar(id),true,false),$"committed board hides {id} and all shadow casters");
         }
     }
 
@@ -145,6 +210,7 @@ public static partial class Program
     private static void CharacterChecks()
     {
         MeshChecks();
+        VisibilityChecks();
         StrideChecks();
         MountChecks();
         static float Distance(Vec a,Vec b)=>Vector3.Distance(V(a),V(b));

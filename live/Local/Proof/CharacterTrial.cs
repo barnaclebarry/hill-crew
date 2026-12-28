@@ -6,6 +6,7 @@ using HillCrew.Foot;
 using HillCrew.Host;
 using HillCrew.V1;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace HillCrew.Local;
 
@@ -98,20 +99,28 @@ internal static class CharacterTrial
                 Live.Get(model,"Material") is not Material material || material==null ||
                 Live.Get(model,"Atlas") is not Texture2D atlas || atlas==null) return null;
             var stage=Phase(human,walkers,active.Host.Bus.Current.Me);
-            int mask=0,vertices=0,faces=0;
+            // One bit per physical skin, in order head, coat and legs,
+            // sleeves, gloves. The camera mask excludes shadow-only draws.
+            int mask=0,shadowMask=0,shadowsOnly=0,vertices=0,faces=0;
             bool healthy=material.shader!=null && material.shader.isSupported &&
                 Live.Same(material.mainTexture,atlas) && atlas.filterMode==FilterMode.Point;
             for(int i=0;i<skins.Length;i++)
             {
                 if(skins[i] is not SkinnedMeshRenderer skin || skin==null || skin.sharedMesh==null) return null;
-                if(skin.enabled && skin.gameObject.activeInHierarchy) mask|=1<<i;
+                if(skin.enabled && skin.gameObject.activeInHierarchy)
+                {
+                    var mode=skin.shadowCastingMode;
+                    if(mode!=ShadowCastingMode.Off) shadowMask|=1<<i;
+                    if(mode==ShadowCastingMode.ShadowsOnly) shadowsOnly|=1<<i;
+                    else mask|=1<<i;
+                }
                 var mesh=skin.sharedMesh;
                 vertices+=mesh.vertexCount;
                 faces+=(int)mesh.GetIndexCount(0)/3;
                 healthy &= Live.Same(skin.rootBone,hip) && Live.Same(skin.sharedMaterial,material) &&
                     skin.quality==SkinQuality.Bone2 && skin.updateWhenOffscreen;
             }
-            var inspected=Inspect(human,stage,skins);
+            var inspected=human.Seated?default:Inspect(human,stage,skins);
             float Error(Transform joint,Vec expected)=>Vector3.Distance(joint.position,Point(expected))*1000;
             float stride=hip.InverseTransformPoint(((Transform)bones[14]).position).z-
                 hip.InverseTransformPoint(((Transform)bones[17]).position).z;
@@ -121,7 +130,7 @@ internal static class CharacterTrial
             return new
             {
                 frame=Time.frameCount,player,stage,first=Live.Get(model,"EyeView") is true,
-                mask,healthy,vertices,faces,joints=bones.Length,driftMm=error,
+                seated=human.Seated,mask,shadowMask,shadowsOnly,healthy,vertices,faces,joints=bones.Length,driftMm=error,
                 strideMm=(int)Math.Round(1000*stride),sleeveMm=(int)Math.Round(1000*sleeve),
                 bakeFrame=inspected.Frame,gloveMm=inspected.Glove,bootMm=inspected.Boot
             };

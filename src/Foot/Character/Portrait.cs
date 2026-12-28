@@ -13,6 +13,9 @@ internal sealed partial class TrailMesh
     {
         var head=Joint.Head;
         var neck=Joint.Neck;
+        Loft(Wool,neck,20,
+            new(1.373f,.080f,.080f),new(1.45f,.079f,.079f,0,.004f),
+            new(1.492f,.069f,.072f,0,.005f));
         Loft(SkinTone,neck,18,new(1.388f,.063f,.067f,0,.008f),
             new(1.465f,.062f,.068f,0,.013f),new(1.514f,.077f,.078f,0,.006f));
         // Broader cheekbones, slight taper from the temples to the jaw and
