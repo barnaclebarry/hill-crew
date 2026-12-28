@@ -1,6 +1,7 @@
 #Requires -Version 7.2
 . "$PSScriptRoot/Recovery.ps1"
 . "$PSScriptRoot/RideCases.ps1"
+. "$PSScriptRoot/ImpactCases.ps1"
 # Bind each named trip to its own native evidence. A generic PASS, a survey,
 # or a parked map is insufficient even if it came from the right DLL.
 function Get-CrewFieldParameters([string]$Case,[string]$Driver) {
@@ -17,7 +18,24 @@ function Get-CrewFieldParameters([string]$Case,[string]$Driver) {
         'Map'   { $flags.Trial='Cabin'; $flags.Navigation=$true; $flags.MapDrive=$true }
         'Zoom'  { $flags.Trial='Cabin'; $flags.Navigation=$true; $flags.MapDrive=$true; $flags.ZoomMap=$true }
         'LitWalk' { return @{Traverse=$true;Driver=$Driver;DistanceM=65;LitWalk=$true} }
-        'GripMove'   { $flags.Trial='Cabin'; $flags.Grip=$true; $flags.GripMove=$true }
+        'LoadedRoof' { $flags.Terrain='Roof'; $flags.RiderLoad=$true; $flags.Exposure=$true }
+        'WetSwim'    { $flags.Terrain='Swim'; $flags.Exposure=$true }
+        'Impact'     { $flags.Terrain='Roof'; $flags.Impact=$true }
+        'BankStop'   {
+            if ($Driver -cne 'Host') {throw 'Specify -Driver Host for the south bank route.'}
+            $flags.Terrain='Roof'; $flags.Impact=$true; $flags.BankStop=$true
+        }
+        'GripHang' {
+            if ($Driver -cne 'Host') { throw 'Use -Driver Host for the measured roof edge.' }
+            $flags.Trial='Cabin'; $flags.GripHang=$true
+        }
+        { $_ -cin 'GripMove','GripLoad' } {
+            $flags.Trial='Cabin'; $flags.Grip=$true; $flags.GripMove=$true
+            if ($Case -ceq 'GripLoad') {
+                if ($Driver -cne 'Host') { throw 'Use -Driver Host for the measured right door.' }
+                $flags.RiderLoad=$true
+            }
+        }
         'BrakeDrive' { $flags.Trial='Cabin'; $flags.Brake=$true; $flags.BrakeDrive=$true }
         'Wheel' { $flags.Trial='Cabin'; $flags.WheelScreens=$true }
         'Shove' { $flags.PairShove=$true }
@@ -128,6 +146,14 @@ function Get-CrewFieldProof([string]$Case,[string]$Driver,$Report,[string]$Revis
         $row.overlapMs=$p.overlapMs
         return $row
     }
+    if ($Case -ceq 'GripHang') {
+        Add-CrewRoofGrip $row $Report.gripHang
+        return $row
+    }
+    if ($Case -cin 'LoadedRoof','WetSwim','Impact','BankStop') {
+        Add-CrewImpactCase $row $Report.terrain $Driver $other
+        return $row
+    }
     if ($Case -cin 'Roof','Swim') {
         $t=$Report.terrain
         $m=$t.movement
@@ -164,7 +190,7 @@ function Get-CrewFieldProof([string]$Case,[string]$Driver,$Report,[string]$Revis
                 ($z.$other.levels -join ',') -cne '4,8,4,2,4') { throw 'Missing parked passenger zoom steps.' }
             $row.parkedZoom=$z.$other.levels
         }
-    } elseif ($Case -cin 'GripMove','BrakeDrive') {
+    } elseif ($Case -cin 'GripMove','GripLoad','BrakeDrive') {
         Add-CrewRideCase $row $c $Driver $other
     } elseif ($Case -ceq 'Wheel') {
         . "$PSScriptRoot/../../live/Local/Proof/WheelImages.ps1"

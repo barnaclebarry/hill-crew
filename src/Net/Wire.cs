@@ -9,15 +9,15 @@ namespace HillCrew.Net;
 // Do not serialize local references or local monotonic clock values.
 internal static partial class Wire
 {
-    // v11 adds measured exterior contacts and individual passenger brakes.
-    public const byte Version = 11;
+    // v12 adds rider impacts, individual wear and vehicle spray.
+    public const byte Version = 12;
     public const int MaxBytes = 256;
     internal enum Phase : byte { Challenge, Reply, Ready, Probe, KeepAlive }
     internal readonly record struct Hello(Phase Phase, long Token = 0);
     // A consistency check can retire an exact stroke. It never starts or renews one.
     internal readonly record struct Audit(Control Expected, bool Retired = false);
     // Keep v4 wire numbers stable. The retired prompt occupied tag 2.
-    private enum Tag : byte { Hello, Request, Decision = 3, State, Control, Motor, Cable, Pose, Left, Audit, Activity }
+    private enum Tag : byte { Hello, Request, Decision = 3, State, Control, Motor, Cable, Pose, Left, Audit, Activity, Outdoor }
     internal readonly record struct Packet(uint Epoch, long Session, uint Sequence, object Value);
 
     // Portable placement belongs to the local stock tool. Only clipping the
@@ -83,6 +83,9 @@ internal static partial class Wire
                     TruckId(p.Grip.Truck); Point(p.Grip.LocalPoint); Point(p.Grip.LocalNormal);
                 }
                 break;
+            case FallStart or FallSample or FallRecovery or FallDeclined or Wear or WearState or WheelSpray or SpraySeen:
+                WriteOutdoor(w,packet.Value);
+                break;
             default: WriteActivity(w,packet.Value); break;
         }
         if (stream.Length > MaxBytes) throw new ArgumentException("Oversized network message");
@@ -111,7 +114,9 @@ internal static partial class Wire
             byte exterior=rd.ReadByte();
             pose=pose with {BedSeated=(exterior&8)!=0,Hanging=(exterior&16)!=0};
             var part=(GripPart)(exterior&7);
-            if(exterior>=32 || part>GripPart.RoofRack || pose.Hanging && part==GripPart.None)
+            if(exterior>=32 || part>GripPart.RoofEdge || pose.Hanging && part==GripPart.None ||
+               part==GripPart.RoofEdge && (!pose.Hanging || pose.Crouched || pose.BedSeated ||
+                   pose.Carrying || pose.Water!=WaterMotion.Dry || pose.Support!=default))
                 throw new FormatException();
             if(part!=GripPart.None) pose=pose with {Grip=new GripContact(TruckId(),part,Point(),Point())};
             return pose;
@@ -140,6 +145,7 @@ internal static partial class Wire
                 Tag.Motor => new DriveWinch(TruckId(),UInt(),UInt(),(Direction)rd.ReadByte(),0),
                 Tag.Cable => new WinchReadback(TruckId(),UInt(),rd.ReadBoolean(),Float(),Float(),rd.ReadBoolean(),rd.ReadBoolean()),
                 Tag.Pose => ReadPose(),
+                Tag.Outdoor => ReadOutdoor(rd),
                 Tag.Activity => ReadActivity(rd),
                 _ => null
             };

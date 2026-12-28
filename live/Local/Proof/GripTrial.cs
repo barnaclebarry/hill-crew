@@ -41,6 +41,7 @@ internal static class GripTrial
     {
         watched=bus;
         Clear();
+        GripPresentation.Watch(bus,records);
         records.Add(bus.On<GripReleased>(e=>
         {
             if (e.Player!=bus.Current.Me) return;
@@ -55,6 +56,8 @@ internal static class GripTrial
 
     private static void Clear()
     {
+        GripLoadSurvey.Clear();
+        GripHangSurvey.Clear();
         current=attempts=releases=samples=frame=0;
         held=last=default;
         release=default;
@@ -76,12 +79,12 @@ internal static class GripTrial
             !Live.Same(self.Runner,active.Runner) || !ReferenceEquals(host.Bus,watched) ||
             self.InputAuthority.RawEncoded!=host.Bus.Current.Me ||
             host.Module<WalkerModule>() is not WalkerModule walker ||
-            Live.Get(walker,"actors") is not IDictionary actors || actors.Count!=2) return false;
+            Live.Get(walker,"actors") is not IDictionary actors || actors.Count!=(FleetHangTrial.Enabled ? 3 : 2)) return false;
 
         foreach (DictionaryEntry entry in actors)
         {
             if (Live.Get(entry.Value,"State") is not CrewState who) return false;
-            if (who.Mode!=Mode.Walking) continue;
+            if (who.Mode!=Mode.Walking || FleetHangTrial.Enabled && who.Player!=host.Bus.Current.Me) continue;
             if (rider.Walker!=null || who.Seat!=-1 || !walker.TryGetHuman(who.Player,out var human) ||
                 human.Seated || Live.Get(entry.Value,"WalkFeet") is not Vec feet) return false;
             bool local=who.Player==host.Bus.Current.Me;
@@ -99,13 +102,13 @@ internal static class GripTrial
         return rider.Walker!=null;
     }
 
-    private static object Contact(GripContact p) => p==default ? null : new
+    internal static object Contact(GripContact p) => p==default ? null : new
     {
         truck=p.Truck.NetworkId,generation=p.Truck.Generation,part=p.Part.ToString(),
         point=P(p.LocalPoint),normal=P(p.LocalNormal)
     };
 
-    private static float? PalmError(Actor rider,Vec world,Vec outward)
+    internal static float? PalmError(Actor rider,Vec world,Vec outward)
     {
         var rig=rider.Rig;
         if (Live.Get(rig,"GripWeight") is not float value || !(value>=.999f) ||
@@ -197,6 +200,9 @@ internal static class GripTrial
             {
                 frame=Time.frameCount, rider=who, local=r.Local, keyboard, down, feet=P(r.Feet),
                 offer=Contact(offer), grip=Contact(grip), hanging=r.Pose.Hanging,
+                high=GripHangSurvey.Enabled ? null : GripLoadSurvey.Read(active,r,target,last,resolved,point),
+                overhead=GripHangSurvey.Read(active,r,offer,resolved),
+                visual=GripPresentation.Read(active,r,resolved,point,normal),
                 resolved, point=P(point), normal=P(normal), velocity=P(velocity), palmError=miss,
                 left=P(r.Rig.LeftWrist.World),right=P(r.Rig.RightWrist.World),
                 attempts, heldRider=current,last=Contact(last),samples,begin,end,gap,anchor=P(anchor),error,skin,

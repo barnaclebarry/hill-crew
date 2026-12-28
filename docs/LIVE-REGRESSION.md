@@ -165,6 +165,29 @@ For vehicle-dependent cases, use `./live/Local/Start.ps1` with the flags below i
 3. With a confirmed rear row, use `-Controls -Fleet 4 -FleetDrive`. When testing a spare, include the same `-Garage owned:<item-id>` again. For an eligible pickup, use `-Controls -Driver Host -Garage bed -Terrain Bed`. Record unavailable equipment separately.
 4. Compare client frame timing and mod payload traffic with `./tools/Measure-SessionCost.ps1 -Run <closed-run-id>`. The figures cover the connected interval. They do not isolate the cost of the mod from the game.
 
+## 0.9.0 · Separate rider force, injury and exposure
+
+Keep the roof load, bank comparison, ejection and wet swim as separate checks. Run `./tools/Test-FieldCases.ps1 -Case LoadedRoof,WetSwim,Impact -Run`. Reverse the roles on the same plugin. Use `-Case BankStop -Driver Host -Run` for the marked sudden stop. A rider simply jumping clear proves no impact.
+
+For the four-way weight comparison start from a clean, fixed revision. Each launch needs the signed-in desktop exclusively. Run this command once with each of **Empty**, **Center**, **Uphill** and **Downhill**.
+
+```powershell
+./live/Local/Start.ps1 -Controls -Driver Host -Terrain Roof -RiderLoad -BankLoad Empty
+```
+
+Save the four different closed run directories in the corresponding variables. Recompute the tracks from both players.
+
+```powershell
+. ./live/Local/Proof/RoofTrial.ps1
+Compare-CrewBankLoad -Empty $emptyDir -Center $centerDir -Uphill $uphillDir -Downhill $downhillDir
+```
+
+Compare roll and left-to-right wheel loads at matched stations. The bank already loads one side of the empty truck. Compare the change with the same truck under a centered rider. A force applied in the correct direction alone cannot establish the suspension response. Standing and hanging require separate evidence.
+
+Run `./tools/Test-FieldCases.ps1 -Case GripLoad,GripHang -Driver Host -Run` for the two kinds of hand contact. The first keeps both boots planted and checks the driver’s door load through a short drive. The second starts with a stationary truck, a dry launch point and a reachable roof edge. Inspect the private first-person frame. Both gloves should curl over the edge. Check the paired hand and boot readings alongside the owner’s wheel loads and confirm release back onto the ground. This second check measures a parked hang. The moving roof test measures a standing rider.
+
+Read the actual paired material state and inspect the private renders. Wet swimming can show water coverage and washing. To claim an observed spray or snowfall, also require that specific event and the receiving character’s response.
+
 ## Handoff to the next worker
 
 Keep the case description in its test or a short adjacent note. Use one row per case in the handoff. The release reviewer can follow the link to the full case when needed.

@@ -38,6 +38,7 @@ public sealed partial class GameSession : IDisposable
     private WalkerModule walker;
     private Equipment equipment;
     private FieldEffects effects;
+    private FieldWeather weather;
     private CabinRadio radio;
     private HillCrew.Challenges.ChallengeModule trails;
     private TruckIgnition starter;
@@ -52,10 +53,16 @@ public sealed partial class GameSession : IDisposable
     private WinchModule winch;
     private HookModule hooks;
     private VehicleActionsModule actions;
+    private RiderLoadModule riders;
+    private readonly Type physicsClock=Live.TypeOf("UnityEngine.Time");
     internal void Simulate()
     {
         if (host?.Complete != true) return;
+        double step=Live.Get(physicsClock,"inFixedTimeStep") is true &&
+            Live.Get(physicsClock,"fixedTimeAsDouble") is double t ? t : double.NaN;
+        if (double.IsFinite(step)) walker?.FixedImpact(step);
         walker?.FixedSupport();
+        if (double.IsFinite(step)) riders?.FixedLoad(step);
         actions?.Simulate();
     }
 
@@ -184,6 +191,11 @@ public sealed partial class GameSession : IDisposable
         host.Start();
         if (!host.Complete) throw new InvalidOperationException("Incomplete crew modules");
         walker = host.Module<WalkerModule>();
+        riders=new RiderLoadModule(walker);
+        riders.Bind(bus);
+        bus.Register(riders);
+        if (walker.FallWorld!=null) walker.FallRig=new FallRig(walker.ImpactRig,walker.FallWorld);
+        bus.Register(weather=new FieldWeather(bus,walker.ImpactRig));
         if (walker.Surfaces != null && bus.GetService(typeof(ISurfaceProbe)) == null)
             bus.Register<ISurfaceProbe>(walker.Surfaces);
         walker.PrepareEquipment = (rig, pose) =>
@@ -204,7 +216,8 @@ public sealed partial class GameSession : IDisposable
         host.Module<NetworkModule>().SetTerrain(walker.ResolveSupport,walker.TryWaterSurface);
         CanSitOnBed=()=>walker.BedAvailable;
         GripTarget=()=>walker.GripOffer;
-        host.Module<NetworkModule>().SetRiders(seats.Capacity,walker.ResolveGrip,walker.IsBed);
+        host.Module<NetworkModule>().SetRiders(seats.Capacity,walker.ResolveGrip,walker.IsBed,walker.CanBeginRoofGrip);
+        host.Module<NetworkModule>().SetImpacts(walker.ResolveFallContact,walker.VerifyFallLanding);
         walker.Notice = Inform;
         PreviewEmergencyExit = () => walker.EmergencyGround;
         TryEmergencyExit = walker.EmergencyExit;
@@ -227,6 +240,7 @@ public sealed partial class GameSession : IDisposable
     private void Dispatch(Input input)
     {
         if (host == null) return;
+        if (walker?.Fallen==true && input.Held && input.Kind!=ActionKind.ReturnHome) return;
         // Opening Tools can change the input map halfway through the same sample.
         // Preserve key-up events so a held lever always returns to neutral.
         if (input.Held && hooks?.PortableUiActive == true) return;
@@ -392,9 +406,13 @@ public sealed partial class GameSession : IDisposable
         string Key(ActionKind kind) => settings.Keys[kind.ToString()];
         string use = Control(LocalButton.Use), menu = Control(LocalButton.Menu), viewKey = Control(LocalButton.View);
         string sprint = Control(LocalButton.Sprint), jump = Control(LocalButton.Jump), cancel = Control(LocalButton.Cancel);
-        // Water motion changes the controls without ending the on-foot network role.
-        string activity = actor.Mode == Mode.Walking && water is WaterMotion.Swimming or WaterMotion.Wading
-            ? water.ToString() : actor.Mode.ToString();
+        // A grip and a bed seat keep the on-foot network role but stop foot movement.
+        bool walking = actor.Mode == Mode.Walking;
+        bool holding = grip.Part != GripPart.None;
+        string activity = !walking ? actor.Mode.ToString() :
+            seatedOnBed ? "Seated in truck bed" :
+            holding ? (hanging ? "Hanging" : "Holding on") :
+            water is WaterMotion.Swimming or WaterMotion.Wading ? water.ToString() : actor.Mode.ToString();
         lines.Add($"HILL CREW   /   {status}   /   P{world.Me}   /   {activity}     {settings.Help} help");
         if (buttons.Conflicts.Length > 0) lines.Add("Rebind in HillCrew.json   /   " + buttons.Conflicts);
         if (hooks.PortableUiActive)
@@ -413,7 +431,11 @@ public sealed partial class GameSession : IDisposable
             lines.Add(InputMap == null ? "Controls paused" : $"Controls paused   /   {InputMap()}");
             return lines;
         }
-        bool walking = actor.Mode == Mode.Walking;
+        if (walking && walker.Fallen)
+        {
+            lines.Add($"Finding your footing     {Key(ActionKind.ReturnHome)} recover");
+            return lines;
+        }
         if (Picker.Open)
         {
             if (Picker.Page == PickerPage.Radial)
@@ -430,9 +452,10 @@ public sealed partial class GameSession : IDisposable
         bool attached = cables.TryGetValue(rig, out var w) && w.Attached;
         if (walking)
         {
+            bool mobile = !seatedOnBed && !holding;
             if (UsePrompt.Length != 0) lines.Add(UsePrompt);
             else if (hooks.Awaiting) lines.Add("Checking the hook...");
-            else if (!Swimming && !hooks.Carrying && !attached) lines.Add($"Look at a nearby door or hook     {use} use");
+            else if (mobile && !Swimming && !hooks.Carrying && !attached) lines.Add($"Look at a nearby door or hook     {use} use");
             if (PushHint.Length > 0) lines.Add(PushHint);
             if (GripPrompt.Length > 0) lines.Add(GripPrompt);
             if (BedPrompt.Length > 0) lines.Add(BedPrompt);
@@ -448,7 +471,7 @@ public sealed partial class GameSession : IDisposable
                 if (hint.Length != 0) lines.Add(hint);
                 lines.Add($"{line.RemainingMetres:0.0} m left     {cancel} drop hook");
             }
-            lines.Add(Swimming ? SwimHint :
+            if (mobile) lines.Add(Swimming ? SwimHint :
                 $"WASD walk     {sprint} sprint     {jump} jump     {Control(LocalButton.Crouch)} {(Crouched ? "stand" : "crouch")}");
             lines.Add($"{menu} wheel     {viewKey} {(FirstPerson ? "third person" : "first person")}     {Control(LocalButton.Flashlight)} light {(FlashlightOn ? "off" : "on")}");
         }
@@ -514,7 +537,11 @@ public sealed partial class GameSession : IDisposable
                     Pause();
                     host.Bus.Restart(host.Bus.Current with { Epoch = 2 }, "session end");
                 }
-                finally { host.Dispose(); }
+                finally
+                {
+                    try { riders?.Dispose(); }
+                    finally { riders=null; host.Dispose(); }
+                }
             }
         }
         finally
@@ -530,6 +557,8 @@ public sealed partial class GameSession : IDisposable
             radio = null;
             trails?.Dispose();
             trails = null;
+            weather?.Dispose();
+            weather=null;
             effects?.Dispose();
             effects = null;
             equipment?.Dispose();

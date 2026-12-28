@@ -48,8 +48,8 @@ namespace UnityEngine
     {
         public static readonly Camera main = new();
         public object transform;
-        public bool Door;
-        public object WorldToScreenPoint(object _) => new { x = Screen.width*.4f, y = Screen.height*.5f, z = Door ? 1f : -1f };
+        public bool Door, Below;
+        public object WorldToScreenPoint(object _) => new { x = Screen.width*.4f, y = Screen.height*(Below ? .4f : .5f), z = Door ? 1f : -1f };
     }
 }
 
@@ -159,6 +159,24 @@ namespace HillCrew.Tests
             bus.Emit(new CrewState(2,Mode.Walking,second,second,-1,default));
             var boarding = new Intent(ActionKind.Board,second,1);
             Live.Set(session,"displayed",boarding);
+            Camera.main.Door=true;
+            foreach(var (w,h) in new[] {(768,432),(960,540),(1280,720),(1920,1080)})
+            foreach(bool below in new[] {true,false})
+            {
+                Screen.width=w;
+                Screen.height=h;
+                Camera.main.Below=below;
+                foreach(var extra in new[] {0,1,2})
+                {
+                    var rows=session.Lines().Concat(Enumerable.Repeat("Hold H   push vehicle",extra)).ToArray();
+                    Draw(rows);
+                    var caption=GUI.Labels.Single(l=>l.Text=="Passenger empty").Box;
+                    Check(rows.All(Shown) && GUI.Boxes.Where(b=>b!=caption).All(b=>
+                        b.y>=h*.11f && b.y+b.height<=h*.81f && !b.Overlaps(caption)),
+                        $"{w}x{h} contextual prompts leave the compass, passenger label and tilt gauges clear");
+                }
+            }
+            Camera.main.Door=false;
             Check(session.UsePrompt=="E   take P2 passenger seat" &&
                 session.SeatStatus(second)=="Driver P2 away   /   Passenger empty",
                 "the prompt does not promise a driver while the owner is on foot");

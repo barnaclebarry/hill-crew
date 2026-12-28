@@ -39,6 +39,9 @@ internal sealed class FieldCheck : IDisposable
         this.log = log;
         command = file;
         if (controls) RadioTrial.Arm(file);
+        BankStopTrial.Configure(file,controls);
+        ImpactApproach.Configure(file,controls);
+        SprayTrial.Configure(file,controls);
         motorRange = controls && File.Exists(Path.Combine(Path.GetDirectoryName(file), "motor-range"));
     }
 
@@ -64,6 +67,11 @@ internal sealed class FieldCheck : IDisposable
         var now = Environment.TickCount64;
         try
         {
+            if (SprayLane.Current is { Busy:true } lane)
+            {
+                if (lane.Tick(now,allowed,log)) next=now+400;
+                return;
+            }
             if (RadioTrial.Current is { Busy: true } trial)
             {
                 if (trial.Step(allowed, log)) next = now + 400;
@@ -92,6 +100,9 @@ internal sealed class FieldCheck : IDisposable
             if (key != null)
             {
                 if (!allowed) { Finish("focus or gameplay changed"); return; }
+                if (FleetHangTrial.Enabled && action=="grip" && !FleetHangTrial.Permit(command))
+                { Finish("cancelled fleet grip"); return; }
+                if (held && !releasing && action=="grip" && FleetHangTrial.Release) until=now;
                 if (releasing)
                 {
                     // QueueValueChange copies a whole device state. Releasing two keys
@@ -100,6 +111,16 @@ internal sealed class FieldCheck : IDisposable
                     return;
                 }
                 bool motorKey = motorRange && (key == drumIn || key == drumOut);
+                bool bank=(BankStopTrial.Selected || BankLoadTrial.Enabled) && action=="reverse";
+                bool approach=ImpactApproach.Selected && action is "drive" or "reverse";
+                bool spray=SprayTrial.Selected && action is "drive" or "reverse";
+                bool creep=action=="hang-creep";
+                bool BankAllowed(bool press) => BankLoadTrial.Enabled
+                    ? BankLoadTrial.Allowed(now,press) : BankStopTrial.Allowed(now,press);
+                if (bank && held && !BankAllowed(false)) until=now;
+                if (approach && held && !ImpactApproach.Allowed(now,false,action=="reverse")) until=now;
+                if (spray && held && !SprayTrial.Allowed(now,false)) until=now;
+                if (creep && held && !FleetCreep.Allowed(command,now,false)) until=now;
                 // The roof guide certifies the current stance. Waiting 100 ms after
                 // W can spend another 22 cm of that stance before Space. Press on
                 // the first observed W-down, retaining the original failure deadline.
@@ -110,16 +131,28 @@ internal sealed class FieldCheck : IDisposable
                     { Finish("cancelled changed anchor"); return; }
                     if (action == "repair-use" && !RepairSetup.PermitE(true))
                     { Finish("cancelled changed repair"); return; }
+                    if (action=="grip-space" && !GripLoadSurvey.Permit(command)) { Finish("cancelled grip stance"); return; }
+                    if ((action=="grip-nudge" || action=="grip" && GripHangSurvey.Enabled) &&
+                        !GripHangSurvey.Permit(command,action=="grip-nudge")) { Finish("changed high grip"); return; }
                     if (action=="roof-align" && !RoofTrial.CanAlign) { Finish("changed stance"); return; }
                     if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
+                    if (bank && !BankAllowed(true)) { Finish("bank stop blocked"); return; }
+                    if (approach && !ImpactApproach.Allowed(now,true,action=="reverse")) { Finish("brake route blocked"); return; }
+                    if (spray && (action!="drive" || !SprayTrial.Allowed(now,true))) { Finish("spray route blocked"); return; }
+                    if (creep && !FleetCreep.Allowed(command,now,true)) { Finish("cancelled fleet creep"); return; }
                     key.Press();
                     MotorEdgeQueued = motorKey;
                     held = true;
                     until = now + (action switch
                     {
+                        "drive" when approach => ImpactPulse.DriveLimitMs,
+                        "drive" when spray => 1800,
+                        "hang-creep" => 1450,
                         "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" or "pay" => 850,
                         "jump" => 1350, "sprint" => 465, "stride" => 395,
-                        "vault" => 360, "roof-align" => 45,
+                        "vault" => 360, "roof-align" => 45, "grip-space" => 25,
+                        "grip" when FleetHangTrial.Walker => FleetHangTrial.HoldMs,
+                        "grip-nudge" => 28, "grip" when GripHangSurvey.Enabled => 2650,
                         "brake" => 800,
                         "grip" when controls && GripTrial.Parked &&
                             File.Exists(Path.Combine(Path.GetDirectoryName(command), "grip-move")) => 2900,
@@ -142,7 +175,8 @@ internal sealed class FieldCheck : IDisposable
                         until=now+80;
                     }
                     else if (!key.Down) Finish("missed");
-                    else if (modifier == null && !motorKey) Finish("released");
+                    else if (modifier == null && !motorKey && !bank && !approach && !spray && !creep && action is not ("grip-space" or "grip-nudge") &&
+                        !(action=="grip" && GripHangSurvey.Enabled)) Finish("released");
                     else { key.Release(); releasing = true; until = now + 80; }
                 }
                 return;
@@ -168,6 +202,12 @@ internal sealed class FieldCheck : IDisposable
             var age = DateTime.UtcNow - stamp;
             if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
             if (!exercise && request is not ("exit" or "focus-wheel" or "return")) { log("check rejected: focus test"); return; }
+            if (request=="spray-align")
+            {
+                if (controls && exercise && SprayLane.Current?.Begin(now)==true) log("check start spray-align");
+                else log("check rejected: spray lane unavailable");
+                return;
+            }
             if (request == "wheel-screens")
             {
                 if (controls && exercise && RadioTrial.Current?.BeginScreen() == true) log("check start " + request);
@@ -217,6 +257,7 @@ internal sealed class FieldCheck : IDisposable
             }
             string field = request switch
             {
+                "hang-creep" when controls && exercise && FleetHangTrial.Driver(command) => "wKey",
                 "drive" or "walk-forward" or "step-forward" => "wKey",
                 "roof-align" when controls && exercise && RoofTrial.CanAlign => "wKey",
                 "roof-vault" when controls && exercise && RoofTrial.CanVault => "spaceKey",
@@ -241,7 +282,9 @@ internal sealed class FieldCheck : IDisposable
                     File.Exists(Path.Combine(Path.GetDirectoryName(command),"brake")) &&
                     !GameInput.PlayerInputActions.m_Driving_ParkingBrake.IsPressed() =>
                     StockExercise.Binding(GameInput.PlayerInputActions.m_Driving_ParkingBrake),
+                "grip-nudge" when controls && exercise && GripHangSurvey.Permit(command,true) => "wKey",
                 "grip" when controls => "zKey",
+                "grip-space" when controls && exercise && GripLoadSurvey.Permit(command) => "sKey",
                 "bed" when controls => "jKey",
                 "sprint" or "stride" when controls => "wKey",
                 "jump" or "vault" when controls => "spaceKey",
@@ -318,6 +361,8 @@ internal sealed class FieldCheck : IDisposable
         }
         catch (Exception e)
         {
+            if (SprayLane.Current?.Busy==true) log("check spray-align cancelled");
+            SprayLane.Current?.Dispose();
             ground?.Dispose();
             rear?.Dispose();
             rear = null;
@@ -344,6 +389,7 @@ internal sealed class FieldCheck : IDisposable
 
     public void Dispose()
     {
+        SprayLane.Current?.Dispose();
         RadioTrial.Disarm();
         rear?.Dispose();
         rear = null;

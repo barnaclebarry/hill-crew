@@ -1,4 +1,42 @@
 #Requires -Version 7.2
+function Add-CrewRoofGrip($Row,$Hang) {
+    Set-StrictMode -Version Latest
+    if ($Hang.status -cne 'PASS' -or $Hang.driver -cne 'Host' -or $Hang.walker -cne 'Guest' -or
+        $Hang.part -cne 'RoofEdge' -or $Hang.release -isnot [bool] -or !$Hang.release) {
+        throw 'No paired roof-edge hold and release.'
+    }
+    $v=$Hang.visual
+    foreach ($n in $Hang.truck,$Hang.generation,$Hang.paired,$Hang.heldMs,$Hang.riseM,$Hang.kg,
+                    $Hang.downN,$Hang.momentNm,$Hang.tyreDeltaN,$Hang.unloadedTiresN,$Hang.loadedTiresN,$v.overlapMs,$v.localPhotos) {
+        if (!(Test-CrewMeasure $n -Signed)) { throw 'Missing physical or visual roof measurement.' }
+    }
+    if ($Hang.truck -lt 1 -or $Hang.generation -lt 1 -or $Hang.paired -lt 10 -or $Hang.heldMs -lt 900 -or
+        $Hang.riseM -lt .05 -or $Hang.riseM -gt .37 -or $Hang.kg -ne 80 -or
+        [math]::Abs($Hang.downN-9.81*$Hang.kg) -gt 1 -or [math]::Abs($Hang.momentNm) -lt 1 -or
+        $Hang.tyreDeltaN -le 0 -or $Hang.unloadedTiresN -le 0 -or
+        [math]::Abs($Hang.loadedTiresN-$Hang.unloadedTiresN-$Hang.tyreDeltaN) -gt .05 -or
+        $v.status -cne 'PASS' -or $v.overlapMs -lt 350 -or $v.localPhotos -ne 1) {
+        throw 'Missing full rider weight or simultaneous rendered grip.'
+    }
+    foreach ($side in 'Host','Guest') {
+        $a=$v.peers.$side
+        foreach ($n in $a.frames,$a.spanMs,$a.visibleGloveFrames,$a.maxPalmMm,$a.maxFaceMm,$a.minBootLiftMm,$a.maxDriftMm) {
+            if (!(Test-CrewMeasure $n)) { throw 'Missing visible roof measurement.' }
+        }
+        if ($a.frames -lt 4 -or $a.spanMs -lt 350 -or $a.maxPalmMm -gt 12 -or $a.maxFaceMm -gt 60 -or
+            $a.minBootLiftMm -lt 100 -or $a.minBootLiftMm -gt 350 -or $a.maxDriftMm -gt 12 -or
+            $a.visibleGloveFrames -gt $a.frames -or ($side -ceq 'Guest' -and $a.visibleGloveFrames -ne $a.frames)) {
+            throw 'Missing measured palms, boot clearance or first-person view.'
+        }
+    }
+    $Row.heldMs=$Hang.heldMs
+    $Row.downN=$Hang.downN
+    $Row.momentNm=$Hang.momentNm
+    $Row.tyreDeltaN=$Hang.tyreDeltaN
+    $Row.gloveFrames=$v.peers.Guest.frames
+    $Row.minBootLiftMm=[math]::Min($v.peers.Guest.minBootLiftMm,$v.peers.Host.minBootLiftMm)
+}
+
 # Read only the closed case, after verifying its game and DLL in FieldCases.
 function Assert-CrewBrakeWindow($Window,$Duration) {
     Set-StrictMode -Version Latest
@@ -86,7 +124,7 @@ function Add-CrewRideCase($Row,$Cabin,[string]$Driver,[string]$Passenger) {
         $Row.passengerDisplayMs=$g.peers.$Passenger.displayWindow.heldMs
         return
     }
-    if ($Row.case -cne 'GripMove') {throw 'Unexpected ride test.'}
+    if ($Row.case -cnotin 'GripMove','GripLoad') {throw 'Unexpected ride test.'}
     $f=$Cabin.ride.panel.grip
     $m=$Cabin.gripMove
     if ($f.scope -cne 'parked passenger door' -or $f.key -cne 'Z' -or $f.released -isnot [bool] -or !$f.released -or
@@ -113,4 +151,29 @@ function Add-CrewRideCase($Row,$Cabin,[string]$Driver,[string]$Passenger) {
     $Row.doorHeldM=$m.peers.$Passenger.doorHeldM
     $Row.truckM=$m.peers.$Passenger.truckM
     $Row.releaseAfterWms=$m.releaseAfterWms
+    if ($Row.case -ceq 'GripLoad') {
+        $w=$m.weight
+        foreach ($n in $w.samples,$w.moving,$w.driver,$w.rider) {
+            if (($n -isnot [int] -and $n -isnot [long]) -or $n -lt 1) { throw 'Missing door sample count or actor.' }
+        }
+        foreach ($n in $w.pressureN,$w.fraction,$w.torqueNm,$w.unloadedTiresN,$w.bracedTiresN,
+                        $w.unloadedRightMinusLeftN,$w.bracedRightMinusLeftN) {
+            if (!(Test-CrewMeasure $n -Signed)) { throw 'Missing door force reading.' }
+        }
+        if ($Driver -cne 'Host' -or $w.status -cne 'PASS' -or $w.scope -cne 'grounded grip only' -or
+            $w.truck -ne $Cabin.truck -or $w.driver -eq $w.rider -or $w.hanging -cne 'UNRUN' -or
+            $w.samples -lt 6 -or $w.moving -gt $w.samples-4 -or $w.released -isnot [bool] -or !$w.released -or
+            $w.fraction -le 0 -or $w.fraction -ge 1 -or $w.pressureN -le 0 -or $w.torqueNm -ge 0 -or
+            $w.unloadedTiresN -le 0 -or $w.bracedTiresN -le 0 -or
+            [math]::Abs($w.unloadedRightMinusLeftN) -gt $w.unloadedTiresN -or
+            [math]::Abs($w.bracedRightMinusLeftN) -gt $w.bracedTiresN) {
+            throw 'Missing partial load and release on the driver vehicle.'
+        }
+        $Row.loaded=$w.samples
+        $Row.moving=$w.moving
+        $Row.fraction=$w.fraction
+        $Row.pressureN=$w.pressureN
+        $Row.torqueNm=$w.torqueNm
+        $Row.tireDeltaN=$w.bracedTiresN-$w.unloadedTiresN
+    }
 }

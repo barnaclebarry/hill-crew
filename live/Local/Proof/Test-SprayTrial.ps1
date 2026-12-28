@@ -1,0 +1,231 @@
+#Requires -Version 7.2
+# Synthetic tracks only. Never run Start.ps1, request a shot or move a vehicle.
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot/Exercise.ps1"
+. "$PSScriptRoot/RoofTrial.ps1"
+. "$PSScriptRoot/SprayTrial.ps1"
+if (!('HillCrew.Local.SprayPulse' -as [type])) { Add-Type -Path "$PSScriptRoot/SprayPulse.cs" }
+if (!('HillCrew.Local.SprayStage' -as [type])) { Add-Type -Path "$PSScriptRoot/SprayStage.cs" }
+$checks=0
+$good=@{Controls=$true;Exposure=$true;Spray=$true;Driver='Host';Terrain='Roof'}
+Assert-SprayOptions $good $true
+foreach ($change in 'Driver','Terrain','Exposure','Impact','RiderLoad','Release') {
+    $config=$good.Clone()
+    switch ($change) {
+        Driver {$config.Driver='Guest'}
+        Terrain {$config.Terrain='Swim'}
+        Exposure {$config.Exposure=$false}
+        Release {}
+        default {$config[$change]=$true}
+    }
+    try {Assert-SprayOptions $config ($change -cne 'Release')}
+    catch { $checks++; continue }
+    throw "Invalid pilot settings passed $change."
+}
+foreach ($change in 'ok','steer','reverse','stale','brake','double','sidestep','lost','speed') {
+    $pulse=[HillCrew.Local.SprayPulse]::new()
+    if (!$pulse.Allow(1200,$true,$true,0,0,0,1,0,0,0,0)) {throw 'Fresh stationary approach blocked.'}
+    $args2=@(1300,$false,$true,0,0,1,1,0,.04,.7,.7)
+    switch ($change) {
+        steer {$args2[3]=.08}
+        reverse {$args2[9]=-.4}
+        stale {$args2[0]=1500}
+        brake {$args2[4]=.3}
+        double {$args2[1]=$true}
+        sidestep {$args2[7]=.5}
+        lost {$args2[2]=$false}
+        speed {$args2[10]=4}
+    }
+    $result=$pulse.Allow.Invoke($args2)
+    if ($change -ceq 'ok') {
+        if (!$result -or $pulse.Allow(1500,$false,$true,0,0,1,1,0,.42,3,3) -or !$pulse.Released -or $pulse.Cut) {
+            throw 'The short stroke did not finish at speed.'
+        }
+    } elseif ($result -or !$pulse.Cut -or $pulse.Allow(1510,$true,$true,0,0,0,1,0,0,0,0)) {
+        throw "Unsafe pulse $change."
+    }
+    $checks++
+}
+
+# During map load an apparently stationary peer can be in another scene.
+# Include a brief false stop, a suspension bounce and a stale observation.
+$stage=[HillCrew.Local.SprayStage]::new()
+for ($n=1;$n -le 20;$n++) {
+    if ($stage.PairReady($n*100,2053,1190,420,.99,0,.002)) {throw 'Staging scene accepted.'}
+}
+foreach ($n in 2100,2200,2300,2400,2500) {
+    if ($stage.PairReady($n,5,.43,.02,.999,0,.01)) {throw 'Initial landing counted as settled.'}
+}
+if ($stage.PairReady(2600,5,.29,.02,.999,0,.13)) {throw 'Moving wheels accepted.'}
+foreach ($n in 2700,2900,3100,3200,3400,3700,3900,4100) {
+    $y=if ($n -le 3100) {.34} else {.285}
+    if ($stage.PairReady($n,5,$y,.02,.999,0,.002)) {throw 'Rolling or stale body accepted.'}
+}
+if (!$stage.PairReady(4200,5,.285,.02,.999,0,.002) -or
+    $stage.PairReady(4300,5,.285,.02,.999,.1,.002)) {throw 'Missing fresh pair or failed reset.'}
+$checks+=4
+
+# No steering except during the separate two-driver approach. Reject a
+# lost permit, late pulse, reverse, an adjacent body and excess steering.
+foreach ($case in 'ok','stale','driver','other','heading','right','speed','brake','reverse','duplicate','invalid') {
+    $stage=[HillCrew.Local.SprayStage]::new()
+    if (!$stage.Advance(1000,$true,$true,0,0,0,0,0,0,0,0,2.1) -or !$stage.Right) {throw 'No guarded approach.'}
+    $a=[object[]]@(1180,$false,$true,1,0,1,.02,.01,.04,.4,.42,1.96)
+    switch ($case) {
+        stale {$a[0]=1226}
+        driver {$a[2]=$false}
+        other {$a[11]=.40}
+        heading {$a[6]=.45}
+        right {$a[7]=1.8}
+        speed {$a[10]=3.7}
+        brake {$a[4]=.3}
+        reverse {$a[9]=-.3}
+        duplicate {$a[1]=$true}
+        invalid {$a[6]=[float]::NaN}
+    }
+    $ok=$stage.Advance.Invoke($a)
+    if ($case -ceq 'ok') {
+        if (!$ok -or !$stage.Advance(1360,$false,$true,.9,0,1,.2,.22,.88,1.9,2,1.88) -or $stage.Right -or
+            !$stage.Advance(1540,$false,$true,.5,0,1,.19,.26,1.12,2.1,2.14,1.76) -or $stage.Right -or
+            $stage.Advance(1720,$false,$true,.05,0,1,.25,.38,1.65,2.75,2.85,1.68) -or
+            !$stage.Released -or $stage.Cut -or $stage.Advance(2000,$true,$true,0,0,0,0,0,0,0,0,2)) {
+            throw 'Non-monotone approach or duplicate steering attempt.'
+        }
+    } elseif ($ok -or !$stage.Cut -or $stage.Right -or $stage.Advance(2000,$true,$true,0,0,0,0,0,0,0,0,2)) {
+        throw "Unsafe approach $case."
+    }
+    $checks++
+}
+$grid='-----'+'--GGG'*4+'-----'*2
+foreach ($v in @(
+    @{s=$grid;patch=7},@{s='G'*35;patch=0},@{s='----'+'G'*12+'-'*19;patch=-1},
+    @{s='-'*15+'--GMD'*4;patch=17},@{s='-GG-G'*7;patch=-1},@{s='SNM--'*4+'-'*15;patch=0},
+    @{s='G'*34+'?';patch=-1},@{s='G'*34;patch=-1},@{s='DG---'*3+'----G'*4;patch=-1})) {
+    if ([HillCrew.Local.SprayStage]::Patch($v.s) -ne $v.patch) {throw "Wrong loose surface footprint in $($v.s)"}
+    $checks++
+}
+$parked=@{safe=$true;rear='Grass';probes=180;loose=12;grid=$grid;patch=7;survey='clear';gap=2.2;minGap=2.19;turn=0;across=0;ahead=0;peak=0
+    powered=$false;steered=$false;Started=$false;Released=$false;Cut=$false;neutral=$false}
+$aligned=@{safe=$true;rear='Gravel';probes=180;loose=12;grid=$grid;patch=7;survey='clear';gap=2.8;minGap=1.75;turn=.27;across=1.31;ahead=5.3;peak=2.9
+    powered=$true;steered=$true;Started=$true;Released=$true;Cut=$false;neutral=$true}
+if (!(Test-SprayLane $parked $false) -or !(Test-SprayLane $aligned $true)) {throw 'Failed the empty approach.'}
+foreach ($case in 'probes','loose','gap','turn','before','after','touch','steer','still','wire','cut','wet',
+    'patch','wrap','disconnected','truncated','unknown','query') {
+    $a=$parked.Clone();$b=$aligned.Clone()
+    switch ($case) {
+        probes {$a.probes=179}
+        loose {$a.loose=3}
+        patch {$a.patch=6}
+        wrap {$a.patch=8}
+        disconnected {$a.grid='-GG-G'*7;$a.loose=21}
+        truncated {$b.grid=$grid.Substring(0,34)}
+        unknown {$b.grid='?'+$grid.Substring(1)}
+        query {$a.survey='surface'}
+        gap {$b.minGap=.42}
+        turn {$b.turn=.5}
+        before {$a.Started=$true}
+        after {$b.Released=$false}
+        touch {$b.rear='Grass'}
+        steer {$b.steered=$false}
+        still {$b.neutral=$false}
+        wire {$b.turn=[double]::NaN}
+        cut {$b.Cut=$true}
+        wet {$b.rear='ShallowWater'}
+    }
+    if ((Test-SprayLane $a $false) -and (Test-SprayLane $b $true)) {throw "Invalid approach $case."}
+    $checks++
+}
+
+function SprayRow([bool]$Mine,[int]$N) {
+    $active=$N -ge 5
+    $age=[int]$active
+    $root=@{x=.87;y=0;z=-2.5}
+    $hip=@{x=.87;y=.9;z=-2.5}
+    $people=@(($hip+@{owner=2;mesh=$true;visible=$true;drawnLayer=$true;supported=$true;seated=$false;outsideFrame=$false}),
+        @{owner=3;seated=$true})
+    $rolling=$N -ge 4 -and $N -le 8
+    $powered=$N -ge 3 -and $N -le 7
+    $distance=[math]::Clamp(($N-4)*.15,0, .75)
+    $body=@{local=$Mine;frame=$N;driver=3;rider=2;truck=1209;generation=2;home=1216;ground=$Mine;attached=$false
+        root=$root;hip=$hip;roll=0;center=@{x=0;y=.3;z=$distance};speed=[int]$rolling;ahead=[int]$rolling}
+    $pilot=@{wheel=3;steering=0;brake=0;heading=@{x=0;y=0;z=1};safe=$true;clear=$true;material='Sand';grounded=4;loadN=3200
+        contact=@{x=.76;y=0;z=-1.25+$distance};station=@{x=1.14;y=0;z=-2.67};strip=100;rim=7*[int]$rolling
+        throttle=[int]$powered;Started=($N -ge 3);Released=($N -ge 8);Cut=$false}
+    $ink=@{Mud=0;Snow=0;Wetness=0;Sand=0}
+    $levels=@{Boots=$ink.Clone();Hands=$ink;Coat=$ink;Skin=$ink}
+    $levels.Boots.Sand=40*$age
+    $witness=@{sample=$N;accepted=$age;confirmed=$active;framed=$true;visible=15;bound=15;driftMm=.3
+        steps=2;step=1;kind='Sand';sequence=$age;driver=3;truck=1209;generation=2;wheel=3;spray='Sand'
+        ground=@{detectorBound=$true;left=@{material='Gravel'};right=$null}}
+    $wear=@{local=$Mine;player=2;Seated=$false;Water=0;frame=$N;drawn=15;shadow=15;eye=$false
+        sent=$age;emitted=$age;hits=$age;touches=0;witness=$witness;layers=$levels
+        model=@{ink=5+$age;updates=1+$age;surface=$levels};sky=@{Snow=$false;Rain=$false;Sand=$false;Dust=$false}}
+    $id=if ($Mine) {2} else {3}
+    $row=@{run='b'*32;state='StateGame';me=$id;tick=$N;pid=(400+$id);atMs=4000+150*$N
+        both=$true;crew=$true;paused=$false;roof=$body;people=$people}
+    if ($N -eq 5) {
+        $read=@{at=4710;truck=1209;generation=2;driver=3;wheel=3;kind='Sand';strength=.5;velocity=@{x=0;y=0;z=-6}
+            origin=@{x=.76;y=.035;z=-1.1};sequence=0;source=$null;target=$null}
+        $echo=$read.Clone(); $echo.at=4730; $echo.sequence=1
+        $read.source=@{type='Composed';contact=$pilot.contact;rim=7;seed=829;age=.02}
+        if ($Mine) {
+            $echo.target=@{area=0;point=@{x=.76;y=.075;z=-2.5};covered=$false;before=$ink;after=$levels.Boots;rigGap=.01}
+            $witness.plumes=@{lost=0;events=@($echo)}
+        } else { $witness.plumes=@{lost=0;events=@($read,$echo)} }
+    }
+    if ($Mine) {
+        $row.mode='Walking'
+        $row.exposure=$wear
+        $row.motion=$root+@{owner=2;truck=1216;frame=$N;time=.15*$N;speed=0;poseError=0;input=@{x=0;z=0;jump=$false;sprint=$false}}
+    } else {
+        $row.mode='Driving'
+        $row.partnerExposure=$wear
+        $body.spray=$pilot
+    }
+    return $row
+}
+$base=@{a=@(foreach ($n in 1..14) {SprayRow $true $n});b=@(foreach ($n in 1..14) {SprayRow $false $n})}|
+    ConvertTo-Json -Depth 14 -Compress
+foreach ($case in 'ok','airborne','unloaded','side','driver','otherWheel','roll','fog','blocked','lost','turn',
+    'reverse','wet','step','touch','closer','moved','untracked','wrongType','oldSeed','speed','stale','behind') {
+    $r=$base|ConvertFrom-Json -AsHashtable
+    $driver=$r.b[4].roof.spray
+    $plume=$r.b[4].partnerExposure.witness.plumes
+    switch ($case) {
+        airborne {$r.a[3].roof.ground=$false}
+        unloaded {$driver.loadN=0}
+        side {$r.b[4].roof.center.x=.7}
+        driver {$r.b[4].me=2}
+        otherWheel {$driver.wheel=1}
+        roll {$r.b[4].roof.ahead=-.2}
+        fog {foreach ($q in $r.b) { $q.roof.spray.clear=$false }}
+        blocked {foreach ($q in $r.b[4..13]) { $q.roof.spray.clear=$false }}
+        lost {$plume.lost=1}
+        turn {$driver.steering=.25}
+        reverse {$driver.throttle=-.5}
+        wet {$r.a[4].exposure.sky.Rain=$true}
+        step {$r.a[4].exposure.witness.steps++}
+        touch {$r.a[-1].exposure.touches++}
+        closer {$driver.contact.y+=.35}
+        moved {$r.a[2].motion.input.z=1}
+        untracked {$driver.strip=99}
+        wrongType {$driver.material='Mud'}
+        oldSeed {$plume.events[0].source.age=.3}
+        speed {$r.b[-1].roof.speed=.14}
+        stale {$r.b[4].atMs=$r.b[3].atMs}
+        behind {$r.b[0].roof.center.z=-1}
+    }
+    try {
+        $exposure=Measure-CrewExposure $r.a $r.b Roof
+        $pass=Measure-SprayPilot $r.a $r.b $exposure
+    } catch {
+        if ($case -ceq 'ok') {throw}
+        $checks++; continue
+    }
+    if ($case -cne 'ok' -or $pass.status -cne 'PASS' -or $pass.contact.delta -ne 40 -or $pass.contact.part -cne 'Boots') {
+        throw "Wrong active spray coverage $case."
+    }
+    $checks++
+}
+"PASS $checks supervised spray pilot and replay checks (synthetic)"

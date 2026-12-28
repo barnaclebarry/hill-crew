@@ -99,6 +99,8 @@ public sealed partial class HumanRig
 
     internal void Walk(Pose pose,float elapsed,Vec travel,bool airborne)
     {
+        if(Falling) return;
+        renderedFeet=V(pose.Position);
         float dt=FootMath.Delta(elapsed);
         bool grounded=started && !Seated && !Airborne;
         bool fresh=!started || Seated;
@@ -202,21 +204,24 @@ public sealed partial class HumanRig
         SwimPosture(root,ref pelvis,ref tilt,ref roll,ref twist);
         LowerToBed(root,ref pelvis,ref tilt,ref roll,ref twist);
         HoldPosture(ref pelvis,ref tilt,ref roll,ref twist);
-        var chest=Spine(pelvis,tilt,roll,twist,turn,raised);
+        var chest=StandingSpine(pose,ref pelvis,tilt,roll,twist,dt);
         Leg(-1,pelvis,World(body,left));
         Leg(1,pelvis,World(body,right));
         Arm(-1,root,chest,run,period,false);
         Arm(1,root,chest,run,period,false);
+        if(riseFrom!=null) Rise(dt);
         Diagnostics();
     }
 
     public void Sit(SeatPose seat,float elapsed)
     {
+        riseFrom=null;
         float dt=FootMath.Delta(elapsed);
         if(!Seated && started) entry=1;
         clock+=dt;
         entry=MathF.Max(0,entry-dt*3.2f);
         turn=brace=gait=carried=lift=reaching=raised=0;
+        rest=restTime=0;
         stanceTime=stanceFrom=Crouch=0;
         eyeWeight=0;
         Crouched=false;

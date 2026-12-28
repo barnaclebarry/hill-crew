@@ -79,6 +79,14 @@ function Get-FreeFieldPort {
     }
     throw 'Could not reserve a private local game port. Retry when a port is available.'
 }
+function Save-FieldRecoverySource([string]$Directory,[string]$Backup) {
+    Assert-LabPath "$Backup/before.json"
+    Set-LabFile "$Directory/cleanup-source.json" (@{
+        run=Split-Path -Leaf $Directory
+        screen=Get-LabSha "$Directory/screen.json"
+        inventory=Get-LabSha "$Backup/before.json"
+    }|ConvertTo-Json -Compress)
+}
 function New-FieldTrip([string]$Base) {
     Assert-LabClosed
     if (!(Get-Process -Name 'steam' -ErrorAction SilentlyContinue)) { throw 'Open Steam with your game account, then retry.' }
@@ -97,6 +105,7 @@ function New-FieldTrip([string]$Base) {
     $screen=Get-FieldScreen
     if (!$screen.Count) { throw 'Unable to preserve the existing screen settings.' }
     $screen | ConvertTo-Json -Compress | Set-Content -LiteralPath "$run/screen.json"
+    Save-FieldRecoverySource $run (Get-LabRun "$env:LOCALAPPDATA/HillCrew/Lab/native" $saved.run)
     Get-FreeFieldPort | Set-Content -LiteralPath "$run/port.txt"
     $saved.run | Set-Content -LiteralPath "$run/live"
     return $run
@@ -183,6 +192,17 @@ function Close-FieldGames([string]$Directory,[System.Collections.IDictionary]$Ch
     foreach ($role in $Children.Keys) {
         if ($codes.Contains($role)) { continue }
         if (!$Children[$role].WaitForExit(45000)) {
+            if ($Children.Count -ge 2) {
+                # These are the launcher's original child IDs. No exit codes
+                # can be inferred when the supervisor loses a process handle.
+                $ids=@{}
+                foreach ($key in $Children.Keys) { $ids[$key]=$Children[$key].Id }
+                Set-LabFile "$Directory/close-timeout.json" (@{
+                    run=Split-Path -Leaf $Directory
+                    atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                    clients=$ids
+                }|ConvertTo-Json -Compress)
+            }
             throw 'Close the remaining game window normally, then check the private run log.'
         }
         $codes[$role]=$Children[$role].ExitCode

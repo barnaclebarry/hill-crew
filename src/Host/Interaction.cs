@@ -66,7 +66,7 @@ public sealed partial class GameSession
     private bool holdingReel,holdingPay;
     private bool crouched;
     private GripContact grip;
-    private bool seatedOnBed,grabbing;
+    private bool seatedOnBed,grabbing,hanging;
     private BrakeHold? brake;
     private long renewBrake;
     private uint brakeSequence;
@@ -106,6 +106,7 @@ public sealed partial class GameSession
             string part=target.Part switch
             {
                 GripPart.RoofRack=>"roof rack",
+                GripPart.RoofEdge=>"roof edge",
                 GripPart.RollBar=>"roll bar",
                 _=>target.Part.ToString().ToLowerInvariant()
             };
@@ -122,7 +123,7 @@ public sealed partial class GameSession
         walker?.CanClimbShore==true && buttons.Bound(LocalButton.Jump)
             ? $"WASD swim     W + {Control(LocalButton.Jump)} climb out" : "WASD swim";
     public string Control(LocalButton b) => buttons.Bound(b) ? settings.Controls[b.ToString()] : "(rebind "+b+")";
-    public bool ShowCrosshair => !paused && !DisposedOrAway() && self?.Mode==Mode.Walking &&
+    public bool ShowCrosshair => !paused && !DisposedOrAway() && walker?.Fallen!=true && self?.Mode==Mode.Walking &&
         !hooks.PortableUiActive && Picker.Page!=PickerPage.Radial;
     private bool DisposedOrAway() => disposed || host==null || !self.HasValue;
 
@@ -131,6 +132,7 @@ public sealed partial class GameSession
         if(DisposedOrAway()) return;
         PlacePhoto();
         host.Bus.Emit(new RenderView { Crouched=Crouched, BedSeated=seatedOnBed,
+            Fallen=walker?.Fallen==true,
             Waterline=self?.Mode==Mode.Walking ? waterline : null });
         bool passenger=!paused && self?.Mode==Mode.Riding && seats?.PassengerEye==true;
         effects?.RenderPassenger(passenger);
@@ -166,11 +168,25 @@ public sealed partial class GameSession
                 reply.Request.Sender==world.Me && pendingSeat==reply.Request.Intent) pendingSeat=null;
         });
         bus.On<StanceChanged>(p=>{if(p.Player==world.Me) SetStance(!Swimming && p.Crouched);});
+        bus.On<FallStart>(f=>
+        {
+            if(f.Player!=world.Me) return;
+            EndLevers();
+            CloseMenu();
+            CloseMap();
+            ClearRings();
+            grip=default;
+            hanging=seatedOnBed=repairUse=repairCancel=placementPress=false;
+            wantsLamp=FlashlightOn=false;
+            localLamp=true;
+            buttons.ConsumeHeld();
+        });
         bus.On<GripReleased>(e=>
         {
             if(e.Player!=world.Me) return;
             StopGrip();
             grip=default;
+            hanging=false;
             buttons.Consume(LocalButton.Grip);
         });
         bus.On<LocalPose>(p=>
@@ -179,6 +195,7 @@ public sealed partial class GameSession
             feet=p.Value.Position;
             seatedOnBed=p.Value.BedSeated;
             grip=p.Value.Grip;
+            hanging=p.Value.Hanging;
             waterline=p.Value.Water!=WaterMotion.Dry && float.IsFinite(p.Value.SurfaceY) ?
                 p.Value.SurfaceY : null;
             if(water!=p.Value.Water)
@@ -195,10 +212,11 @@ public sealed partial class GameSession
             }
             SetStance(!Swimming && p.Value.Crouched);
         });
+        bus.On<ImpactLens>(lens=>walker?.SetImpactLens(lens.Position));
         bus.On<LocalView>(v=>
         {
             view=v;
-            walker?.SetView(v.Yaw,v.FirstPerson,v.Steer);
+            walker?.SetView(v.Yaw,v.FirstPerson,v.Steer,v.Pitch);
         });
         bus.On<CrewState>(e=>
         {
@@ -238,7 +256,7 @@ public sealed partial class GameSession
         feet=null;
         water=WaterMotion.Dry;
         grip=default;
-        seatedOnBed=false;
+        hanging=seatedOnBed=false;
         waterline=null;
         crouched=false;
         view=null;
@@ -429,7 +447,7 @@ public sealed partial class GameSession
         PlacePhoto();
         bool tools=hooks.PortableUiActive;
         bool background=!Scripted && InputMap?.Invoke()=="No focus";
-        bool focus=hasPlayer && !paused;
+        bool focus=hasPlayer && !paused && !walker.Fallen;
         bool walking=self?.Mode==Mode.Walking;
         bool preview=tools && walking && !Swimming && hasPlayer && !background &&
             hooks.PortablePreview?.Placeable==true;
@@ -612,6 +630,13 @@ public sealed partial class GameSession
             exitHold=null;
             displayed=null;
             router.Suspend();
+            return;
+        }
+        if(walker.Fallen)
+        {
+            // Keep the deliberate recovery chord available through a tumble.
+            // Dispatch filters active commands while allowing key releases.
+            router.Sample(true,key);
             return;
         }
         if(Picker.Open)

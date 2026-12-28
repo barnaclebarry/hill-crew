@@ -21,6 +21,9 @@ internal sealed partial class CrewAuthority
     internal bool Activity(int player,object input,long now)
     {
         if (now<time || !members.TryGetValue(player,out var actor)) return false;
+        if(input is Wear dyes) return Appearance(player,dyes,now);
+        if(input is WheelSpray mist) return Spray(player,mist,now);
+        if(falling.ContainsKey(player)) return false;
         bool walking=actor.Mode==Mode.Walking && !Swimming(player);
         bool Approachable(Truck key,Vec contact) => walking && trucks.TryGetValue(key,out var target) &&
             Finite(contact) && Near(actor.Position,contact,ReachM) && Near(contact,target.Position,6);
@@ -171,6 +174,7 @@ internal sealed partial class CrewAuthority
 
     private void ActivitySnapshot(int player)
     {
+        foreach(var row in worn) send(player,new WearState(row.Key,row.Value.dyes,true));
         if(members.TryGetValue(player,out var rider)) ShowTrail(rider);
         foreach (var light in lights) send(player,new LampState(light.Key,light.Value.aim,true));
         if (members.TryGetValue(player,out var actor) && actor.Mode!=Mode.Walking &&

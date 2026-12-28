@@ -11,16 +11,20 @@ public delegate bool GripLookup(GripContact grip,out Vec world,out Vec normal,ou
 public sealed partial class NetworkModule
 {
     private GripLookup? grip;
+    private Func<GripContact,bool>? canBeginRoofGrip;
     private Func<Truck,int>? capacity;
     private Func<RideContact,bool>? bedSurface;
-    public void SetRiders(Func<Truck,int>? seats, GripLookup? holds, Func<RideContact,bool>? bed)
+    public void SetRiders(Func<Truck,int>? seats, GripLookup? holds, Func<RideContact,bool>? bed,
+        Func<GripContact,bool>? beginRoofGrip=null)
     {
         capacity=seats;
         grip=holds;
+        canBeginRoofGrip=beginRoofGrip;
         bedSurface=bed;
         if(authority==null) return;
         authority.CabinCapacity=seats;
         authority.ResolveGrip=holds;
+        authority.CanBeginRoofGrip=beginRoofGrip;
         authority.BedSurface=bed;
     }
 }
@@ -29,6 +33,7 @@ internal sealed partial class CrewAuthority
 {
     internal Func<Truck,int>? CabinCapacity {get;set;}
     internal GripLookup? ResolveGrip {get;set;}
+    internal Func<GripContact,bool>? CanBeginRoofGrip {get;set;}
     internal Func<RideContact,bool>? BedSurface {get;set;}
     private readonly Dictionary<int,(BrakeHold Lever,long Until)> brakes=new();
     private readonly Dictionary<int,uint> leverWatermark=new();

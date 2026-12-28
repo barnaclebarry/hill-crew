@@ -3,6 +3,7 @@
 # The rider stands on the ground. A moving door must leave their hands
 # while Z is still down, without carrying the player's capsule away.
 . "$PSScriptRoot/CabinWalk.ps1"
+. "$PSScriptRoot/GripLoad.ps1"
 
 function Measure-GripTravel($Start,$End,$Walker,$Driver,$Sides,$Overlap) {
     $vehicle=@{owner=$Start[$Driver].me;truck=$Start[$Driver].current}
@@ -91,8 +92,29 @@ function Invoke-GripMove([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[Vali
     $p=$plan.aim
     $null=Invoke-ViewAim -Run $Dir -Role $Walker -World @($p.x,$p.y,$p.z)
     $before=(Get-GripDoorStart $Dir $Walker $Driver).pair
+    $loaded=[IO.File]::Exists("$Dir/load")
+    if ($loaded) { $before=Set-GripStance $Dir $plan $before $Walker $Driver }
     Save-RescueCheckpoint $Dir 'grip-move-start' $before
+    if (!$loaded) { return Invoke-GripDrive $Dir $Walker $Driver $before $plan }
 
+    $opened=@()
+    try {
+        foreach ($role in $Walker,$Driver) {
+            if ([IO.File]::Exists("$Dir/$role.motion.ndjson")) { throw 'Refusing mixed grip traces.' }
+            $path="$Dir/$role.track"
+            $file=[IO.File]::Open($path,'CreateNew','Write')
+            $opened+=$path
+            $file.Dispose()
+        }
+        Start-Sleep -Milliseconds 870
+        $result=Invoke-GripDrive $Dir $Walker $Driver $before $plan
+        Start-Sleep -Milliseconds 350
+    } finally { foreach ($path in $opened) { [IO.File]::Delete($path) } }
+    $result.weight=Read-GripLoad $Dir $Walker $Driver
+    return $result
+}
+
+function Invoke-GripDrive($Dir,$Walker,$Driver,$before,$plan) {
     # Both games keep their own supervised key edge and release checks.
     # Run one bounded Z hold while the driver performs the standard W pulse.
     $ps=[PowerShell]::Create()
@@ -122,6 +144,11 @@ function Invoke-GripMove([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[Vali
         } 2
         if ($work.IsCompleted -or [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$held[$Walker].grip.begin -gt 750 -or
             [IO.File]::ReadAllText("$Dir/grip-move").Trim() -cne $Driver) { throw 'Grip changed before drive.' }
+        if ([IO.File]::Exists("$Dir/load") -and (!(Test-GripLoadMarker $Dir) -or
+            !(Test-GripPressure $held[$Driver] $held[$Walker] $before))) {
+            Save-RescueCheckpoint $Dir 'grip-pressure-blocked' $held
+            throw 'No matched stationary door reaction before drive.'
+        }
         Send-FieldAction $Dir $Driver drive
         $null=$ps.EndInvoke($work)
         $work=$null

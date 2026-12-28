@@ -85,3 +85,13 @@ The automated routes send short-lived Unity input events inside each game. Ordin
 - The release installer is for regular play. It excludes the local launcher and test DLL from the player package. No game files, local profiles, generated game references or raw run logs belong in a public release.
 
 Only a measured loaded pull or placement earns credit for that behavior. Steam matchmaking, two separate PCs and long-distance streaming require further playtests. Follow the [field checklist](../../sprint/PLAYTEST.md) for those checks.
+
+### Recover display settings after a close timeout
+
+**Every timed-out trip is excluded from test results.** For a supervised Controls pair or fleet, let the launcher finish and close any remaining game windows normally. Keep Steam, the backup and test folders as they are. Once all clients have exited, before starting another trip, use the exact 32-character run ID from the coordinator's private error. Run this once from the matching source checkout within 30 minutes of the timeout.
+
+```powershell
+pwsh -NoProfile -File ./live/Local/Recover-FieldTrip.ps1 -Run 'replace-with-the-private-run-id'
+```
+
+The helper requires the newest run and backup, a recorded timeout, matching client identities and the original display and inventory snapshots. It refuses busy, staged, older or completed runs. It marks the trip invalid, retries the normal display restore and checks the save and mod inventory. It never stops a process, restores a save or mod, or supplies missing exit codes or a verdict. If recovery is refused or verification fails, keep the private backup for review. Leave the timeout and exclusion files in place. Run a fresh trip to collect evidence.

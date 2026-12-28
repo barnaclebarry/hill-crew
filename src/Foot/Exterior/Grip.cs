@@ -12,7 +12,7 @@ internal interface IGripSurvey
 internal readonly record struct GripPoint(GripContact Contact,Vec World,Vec Normal,Vec Velocity)
 {
     internal static bool Plausible(GripContact p) => p.Truck.NetworkId!=0 && p.Truck.Generation!=0 &&
-        p.Part is >=GripPart.Door and <=GripPart.RoofRack && FootMath.DistanceSquared(default,p.LocalPoint)<=36 &&
+        p.Part is >=GripPart.Door and <=GripPart.RoofEdge && FootMath.DistanceSquared(default,p.LocalPoint)<=36 &&
         FootMath.DistanceSquared(default,p.LocalNormal) is >=.98f and <=1.02f;
 
     internal bool Valid => Plausible(Contact) && FootMath.Valid(World) &&
@@ -45,7 +45,7 @@ internal sealed partial class FootMotor
             Traversal.Phase==TraversalPhase.Waiting) return false;
         var speed=DeckPoint.Add(velocity with {Y=vertical},pointVelocity);
         if (FootMath.DistanceSquared(p.Velocity,speed)>2.5f*2.5f) return false;
-        if (Grounded) return p.Brace(Pose) && world.CanStand(Pose.Position,ExitSolver.Radius,BodyHeight);
+        if (Grounded) return p.Contact.Part!=GripPart.RoofEdge && p.Brace(Pose) && world.CanStand(Pose.Position,ExitSolver.Radius,BodyHeight);
         return !Pose.Crouched && !OnDeck && FootMath.DistanceSquared(Pose.Position,p.Hang)<=.01f &&
             world.CanStand(p.Hang,ExitSolver.Radius,ExitSolver.Height);
     }

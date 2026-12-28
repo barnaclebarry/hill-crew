@@ -14,7 +14,7 @@ Walk a winch line between trucks, pick your own anchor and ride shotgun in *over
 2. Each player downloads a fresh installer and double-clicks it. Choose `over the hill.exe` if asked. The [script](installer/Install-HillCrew.ps1) verifies downloads and keeps compatible settings and mods, including Wheel Tuning. No GitHub login is required. [Using a separate game copy?](QUICKSTART.md#install-or-update-on-windows-x64)
 3. Match the ten-character build IDs printed by the installers. Launch through Steam and invite your friend to a private session. Press **F9** in each truck. Look for **Host**, **Guest** and rising input counts.
 
-This guide covers **0.8.0** (wire protocol **11**). The installer follows the latest published release. If versions differ, use the guide bundled with your build.
+This guide covers **0.9.0** (wire protocol **12**). The installer follows the latest published release. If versions differ, use the guide bundled with your build.
 
 ## Your first rescue in a minute
 
@@ -39,7 +39,7 @@ This guide covers **0.8.0** (wire protocol **11**). The installer follows the la
 |---|---|
 | **WASD**, **Left Shift**, **Space** | Walk, sprint and jump. Press **W + Space** at a low ledge. In deep water, move to swim or pause to tread. |
 | **C** | Crouch, then press again to stand with enough headroom. Stand before sprinting or jumping. |
-| **Z**, **J** | Hold **Z** at a grip prompt to hang on. In a pickup bed, press **J** at the prompt to sit or stand. |
+| **Z**, **J** | Hold **Z** at a grip prompt. For a roof edge, stand next to the stopped truck on dry ground and look up. Release to drop. In a pickup bed, press **J** at the prompt to sit or stand. |
 | **G** | Hold to engage the handbrake as a passenger. Release to remove your input. |
 | **E** | Aim at a free passenger door to ride or your own front left door to drive. Hold for one second if a blocked exit offers an alternate. |
 | **B** | Toggle first person and follow, or hood and exterior in a seat. In follow view, left-drag to orbit and scroll to zoom. |

@@ -34,6 +34,9 @@ Take turns as the driver for these checks. For any blocked step, note the vehicl
 | With a group | While parked, count the displayed seats. Where a rear row is available, fill all four. Turn toward each door, look down and let one player leave. Verify the other occupants keep their seats and sightlines. Reboard before moving. Record two trucks carrying two people each as a separate result. |
 | At a pickup | Use a bed with a solid floor. Try walking, crouching and **J** to sit or stand. Hold **Z** on a marked grip with free hands. Check release and reboarding as the truck moves slowly and stops. |
 | On a clear, level track | Coast at walking speed with the driver's brake released. A passenger holds **G**. Compare the lever and speed on both PCs. Release **G** before driving again, then test that the driver's brake still works. |
+| On a side slope | Repeat the same short route without a rider, with the rider in the centre and again with the rider uphill. Compare suspension travel and body roll from the driver's seat. The uphill player can use **Z** at a grip. |
+| At a bump | Make one gentle pass and one harder stop. Watch the exposed rider tumble and recover. Confirm the seated passenger stays in the cabin. Check both clients agree on the landing and the rider regains control. |
+| On a muddy track | Watch tyre spray reach another player. Compare mud on boots, hands and clothes, then walk into water and check which parts wash clean. Try a snowy route separately and watch for melting. |
 
 ## Repeat a failing check
 

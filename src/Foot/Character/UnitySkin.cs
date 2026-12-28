@@ -2,6 +2,7 @@ using System;
 using System.Linq.Expressions;
 using System.Numerics;
 using HillCrew.Host;
+using HillCrew.V1;
 using static HillCrew.Foot.UnityFootPort;
 
 namespace HillCrew.Foot;
@@ -15,7 +16,8 @@ internal sealed class UnitySkin : IDisposable
     private readonly Type rotation=Unity("Quaternion"), transform=Unity("Transform");
     private readonly Type skin=Unity("SkinnedMeshRenderer");
     private readonly object[] meshes=new object[4];
-    private readonly uint[] palette;
+    private readonly WeatherDyes dyes;
+    private readonly Action<object,int,int,float,float,float> pixel;
     private readonly object shader;
     private const int Width=16;
     internal readonly Action<object,Link> Place;
@@ -28,7 +30,8 @@ internal sealed class UnitySkin : IDisposable
         shader=FindShader();
         Place=PoseWriter();
         var source=new TrailMesh(jacket);
-        palette=source.Palette.ToArray();
+        dyes=new WeatherDyes(source);
+        pixel=PixelWriter();
         try
         {
             var bind=Bindposes();
@@ -37,7 +40,7 @@ internal sealed class UnitySkin : IDisposable
                 if(rightArm.HasValue && i<(int)Garment.Sleeves) continue;
                 var mesh=meshes[i]=Activator.CreateInstance(Unity("Mesh"));
                 Live.Set(mesh,"name","HillCrew."+((Garment)i));
-                Upload(mesh,rightArm.HasValue?Sleeve(source.Skins[i],rightArm.Value):source.Skins[i],bind);
+                Upload(mesh,(Garment)i,rightArm.HasValue?Sleeve(source.Skins[i],rightArm.Value):source.Skins[i],bind);
             }
         }
         catch { Dispose(); throw; }
@@ -108,7 +111,7 @@ internal sealed class UnitySkin : IDisposable
         Require(Live.Set(target,member,values),member);
     }
 
-    private void Upload(object mesh,Pattern part,Array bind)
+    private void Upload(object mesh,Garment garment,Pattern part,Array bind)
     {
         int n=part.Data.Count;
         var positions=Array.CreateInstance(vector,n);
@@ -121,7 +124,8 @@ internal sealed class UnitySkin : IDisposable
             var v=part.Data[i];
             positions.SetValue(Point(v.P),i);
             normals.SetValue(Point(v.Normal),i);
-            maps.SetValue(Activator.CreateInstance(uv,(v.Dye%Width+.5f)/Width,(v.Dye/Width+.5f)/Width),i);
+            var texel=dyes.Uv(garment,v);
+            maps.SetValue(Activator.CreateInstance(uv,texel.X,texel.Y),i);
             var w=Activator.CreateInstance(weight);
             Require(Live.Set(w,"weight0",1f-v.W.Blend) && Live.Set(w,"weight1",v.W.Blend) &&
                 Live.Set(w,"boneIndex0",(int)v.W.A) && Live.Set(w,"boneIndex1",(int)v.W.B),"BoneWeight");
@@ -149,22 +153,52 @@ internal sealed class UnitySkin : IDisposable
         throw new MissingMemberException("Supported character texture shader");
     }
 
-    internal void Paint(uint jacket,out object atlas,out object material)
+    // Avoid reflection and argument arrays per changed texel. An unchanged
+    // surface makes no calls into the engine.
+    private static Action<object,int,int,float,float,float> PixelWriter()
     {
         var color=Unity("Color");
+        var texture=Unity("Texture2D");
+        var atlas=Expression.Parameter(typeof(object));
+        var x=Expression.Parameter(typeof(int));
+        var y=Expression.Parameter(typeof(int));
+        var r=Expression.Parameter(typeof(float));
+        var g=Expression.Parameter(typeof(float));
+        var b=Expression.Parameter(typeof(float));
+        var tint=Expression.New(color.GetConstructor(new[]{typeof(float),typeof(float),typeof(float),typeof(float)}),
+            r,g,b,Expression.Constant(1f));
+        var setter=texture.GetMethod("SetPixel",new[]{typeof(int),typeof(int),color}) ??
+            throw new MissingMethodException("Texture2D.SetPixel");
+        var set=Expression.Call(Expression.Convert(atlas,texture),setter,x,y,tint);
+        return Expression.Lambda<Action<object,int,int,float,float,float>>(set,atlas,x,y,r,g,b).Compile();
+    }
+
+    internal void Dye(object atlas,uint jacket,Wear? previous,Wear next)
+    {
+        for(int tile=0;tile<dyes.Count;tile++)
+        {
+            var layer=dyes.Layer(tile,next);
+            if(previous.HasValue && dyes.Layer(tile,previous.Value)==layer) continue;
+            int x=tile%8*2, y=tile/8*2;
+            for(int corner=0;corner<4;corner++)
+            {
+                uint rgb=dyes.Color(tile,corner,jacket,layer);
+                pixel(atlas,x+(corner&1),y+corner/2,((rgb>>16)&255)/255f,((rgb>>8)&255)/255f,(rgb&255)/255f);
+            }
+        }
+        // Keep the 1 KiB CPU texture writable through the next update.
+        Require(Live.Invoke(atlas,"Apply",out _,false,false),"wear palette");
+    }
+
+    internal void Paint(uint jacket,out object atlas,out object material)
+    {
         atlas=Activator.CreateInstance(Unity("Texture2D"),Width,Width,EnumValue("TextureFormat","RGBA32"),false);
         // On the null graphics device the fallback material may not hold
         // a texture reference during scene unload. Model.Dispose owns it.
         var lifetime=EnumValue("HideFlags","DontUnloadUnusedAsset");
         if(lifetime!=null) Live.Set(atlas,"hideFlags",lifetime);
         Require(Live.Set(atlas,"filterMode",EnumValue("FilterMode","Point")),"point-filtered character palette");
-        for(int i=0;i<palette.Length;i++)
-        {
-            uint rgb=TrailMesh.Color(palette,i,jacket);
-            var tint=Activator.CreateInstance(color,((rgb>>16)&255)/255f,((rgb>>8)&255)/255f,(rgb&255)/255f,1f);
-            Require(Live.Invoke(atlas,"SetPixel",out _,i%Width,i/Width,tint),"character palette");
-        }
-        Require(Live.Invoke(atlas,"Apply",out _,false,true),"Texture2D.Apply");
+        Dye(atlas,jacket,null,default);
         material=Activator.CreateInstance(Unity("Material"),shader);
         Require(Live.Set(material,"mainTexture",atlas),"character material texture");
         if(Live.Call(material,"HasProperty","_BaseMap") is true)

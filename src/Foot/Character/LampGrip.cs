@@ -12,7 +12,7 @@ public sealed partial class HumanRig
     private Link torch;
     internal RigContact LampDisplay => torch.Contact;
     internal RigContact LeftThumbPad { get; private set; }
-    internal float LampDock => MathF.Max(GripWeight, MathF.Max(FloatWeight, MathF.Max(PushWeight, MountWeight)));
+    internal float LampDock => MathF.Max(HandWeight, MathF.Max(FloatWeight, MathF.Max(PushWeight, MountWeight)));
     private float LampHand => Seated ? 0 : lampDraw * (1 - LampDock);
     internal const float Travel = .003f;
     internal static Vector3 Switch(float press) => new(.004f, .026f - Travel * press, .054f);

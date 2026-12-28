@@ -61,7 +61,7 @@ public sealed partial class FieldEffects
                 // The final camera can be reapplied twice within one frame.
                 // Drive this pose from the shared switch stroke, never a timer.
                 seated.Walk(new(player, default, 0, 0, false), 0);
-                sleeve.Draw(seated, frame);
+                sleeve.Draw(seated,frame,FieldWeather.Appearance(bus,player));
                 var grip = seated.LampDisplay;
                 lamp.Eye = true;
                 lamp.Thumb = Game(frame.Point(V(seated.LeftThumbPad.World)));

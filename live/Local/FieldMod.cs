@@ -114,8 +114,20 @@ public sealed class FieldMod : MelonMod
                 ChallengeTrial.Watch(HarmonyInstance, row => File.AppendAllText(FileFor(".trail.ndjson"),row+"\n"),
                     controls && File.Exists(Path.Combine(run,"trailfinish")),
                     controls ? row => Write(".departures.json",row) : null);
+            RiderLoadTrial.Enabled = controls && File.Exists(Path.Combine(run,"load"));
+            FleetHangTrial.Configure(run,name,supervised && RiderLoadTrial.Enabled && roster.Count==3);
+            var singleHang=RiderLoadTrial.Enabled && File.Exists(Path.Combine(run,"grip-hang"));
+            GripHangSurvey.Enabled=singleHang || FleetHangTrial.Walker;
+            GripPresentation.Configure(FileFor(".view"),singleHang);
+            BankLoadTrial.Configure(run, RiderLoadTrial.Enabled);
+            ImpactTrial.Enabled = RiderLoadTrial.Enabled && File.Exists(Path.Combine(run,"impact"));
+            ExposureTrial.Enabled = controls && File.Exists(Path.Combine(run,"terrain"));
             proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace, controls);
             proof.Roster=roster;
+            if (roster.Count==2 && controls && supervised &&
+                (RoofTrial.ModeName=="Swim" || RoofTrial.ModeName=="Roof" &&
+                    (ImpactTrial.Enabled || ExposureWitness.Enabled || host && BankLoadTrial.Enabled)))
+                proof.TerrainPhotos=new(FileFor(".view"),RoofTrial.ModeName,ImpactTrial.Enabled,ExposureWitness.Enabled);
             if (roster.Count==2 && controls && supervised &&
                 (File.Exists(Path.Combine(run,"grip")) || File.Exists(Path.Combine(run,"brake"))))
                 proof.GripBindings=new();
@@ -209,7 +221,7 @@ public sealed class FieldMod : MelonMod
                 if (selected && !FieldSaves.Selected) { Stop("profile changed"); return; }
                 if (selected && stock == null)
                 {
-                    Write(".json", proof.Sample(panes.Focused, check != null));
+                    Write(".json", proof.Sample(panes.Focused, check != null,tracking));
                     if (controls && supervised && proof.Both)
                     {
                         var shot = FileFor(".shot");

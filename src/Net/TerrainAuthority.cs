@@ -125,7 +125,8 @@ internal sealed partial class CrewAuthority
         speed=default;
         var pin=pose.Grip;
         if(pin==default) return !pose.Hanging;
-        if(pin.Part is GripPart.None or >GripPart.RoofRack || pin.Truck.Generation==0 ||
+        if(pin.Part is GripPart.None or >GripPart.RoofEdge || pin.Truck.Generation==0 ||
+            pin.Part==GripPart.RoofEdge && (!pose.Hanging || pose.Water!=WaterMotion.Dry) ||
             !trucks.TryGetValue(pin.Truck,out var truck) || !Near(pin.LocalPoint,default,6) ||
             !Unit(pin.LocalNormal) || pose.Water==WaterMotion.Swimming || pose.Carrying ||
             carries.ContainsKey(member.Player) || pose.BedSeated ||
@@ -133,6 +134,9 @@ internal sealed partial class CrewAuthority
             pose.Hanging && (pose.Support!=default || pose.Crouched) || ResolveGrip==null ||
             !ResolveGrip(pin,out var point,out var normal,out var velocity) || !Finite(point) ||
             !Unit(normal) || !Near(velocity,default,100) || !Near(point,truck.Position,6)) return false;
+        // Getting a hand over a stock roof needs a clear, reachable takeoff.
+        // Recheck the lip every frame, but once moving, the ground can fall away.
+        if(pin.Part==GripPart.RoofEdge && prior.Grip!=pin && CanBeginRoofGrip?.Invoke(pin)!=true) return false;
         speed=World(velocity);
         // A rider may already be travelling at road speed on this truck.
         // Measure acquisition relative to the last accepted footing.

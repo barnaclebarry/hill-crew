@@ -168,8 +168,9 @@ internal sealed partial class UnitySeatPort
             return;
         }
         SaveLens(camera!);
-        var pose = walk.Place(eye, seconds, Clearance, state.Crouched, EyeClearance, state.Waterline, state.BedSeated);
+        var pose = walk.Place(eye, seconds, Clearance, state.Crouched, EyeClearance, state.Waterline, state.BedSeated, state.Fallen);
         SetPose(ReadTransform(camera), ToVec(pose.Position), new Vec(pose.Pitch, pose.Yaw, 0));
+        if (pose.Impact is ImpactLens lens) bus.Emit(lens);
         if (fov > 0) Live.Set(camera, "fieldOfView", 68f);
         if (near > 0) Live.Set(camera, "nearClipPlane", .045f);
     }

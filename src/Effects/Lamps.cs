@@ -34,6 +34,7 @@ public sealed partial class FieldEffects
 
     partial void BindLamps()
     {
+        listeners.Add(bus.On<FallStart>(f=>ForgetLamp(f.Player)));
         listeners.Add(bus.On<LampState>(state =>
         {
             int id = state.Player;

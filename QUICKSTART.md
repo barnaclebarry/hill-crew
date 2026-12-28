@@ -1,6 +1,6 @@
-# Hill Crew 0.8.0 alpha
+# Hill Crew 0.9.0 alpha
 
-**Both PCs need the same build.** This guide covers wire protocol **11** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
+**Both PCs need the same build.** This guide covers wire protocol **12** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
 
 ## Install or update on Windows x64
 
@@ -56,6 +56,12 @@ Climb a low surface with **W + Space**, then walk or crouch on a solid roof or d
 Use **Q** and choose music to change the selection for everyone in that vehicle. Each player hears their own installed game audio at their own volume. Press **M** for the map and scroll to zoom. You can leave the inset open while the driver steers and looks around.
 
 Board before a challenge starts. Stay in the same passenger seat with the same driver through a checkpoint and the finish. Press **F9** between trails to see your passenger finishes for this session. You can follow the route if you join partway through. That ride won’t add a finish. The count resets with the session. Check the game’s own results for saved rewards.
+
+### Keeping your balance
+
+On a side slope, move uphill across the deck or hold **Z** on an uphill grip. Your weight acts through the suspension. A sudden stop, crash or rollover can throw you from the outside of a truck. Your camera stays level while you tumble. When the ground supports you, you can get up or crouch under cover. **Ctrl+Home** remains available if you want to return.
+
+Watch mud and snow collect on your gear. A swim washes off submerged surfaces. Hands and clothing above the waterline can stay dirty.
 
 ## Winch by hand
 

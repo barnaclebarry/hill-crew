@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq.Expressions;
 using HillCrew.Host;
+using HillCrew.V1;
 using static HillCrew.Foot.UnityFootPort;
 
 namespace HillCrew.Foot;
@@ -32,26 +33,42 @@ internal sealed class UnityHumanView : IDisposable
         public readonly object[] Bones=new object[Skeleton.Count];
         public readonly object[] Skins=new object[4];
         public readonly List<object> UpperBody=new(1);
-        public bool EyeView,Seated;
+        public bool EyeView,Seated,RequestedEye,BodyHidden;
+        public bool? ImpactInside;
+        public Wear Surface;
+        public int PaletteUpdates;
+
+        public void Weather(UnitySkin wardrobe,uint jacket,Wear next)
+        {
+            if(next==Surface) return;
+            wardrobe.Dye(Atlas,jacket,Surface,next);
+            Surface=next;
+            PaletteUpdates++;
+        }
 
         public void Present(bool seated,bool eye,bool created=false)
         {
             // The seat is authoritative. Walking keeps a single world rig
             // even when the picker owns input or the eye camera is looking down.
-            eye &= !seated;
-            if(!created && seated==Seated && eye==EyeView) return;
+            RequestedEye=eye && !seated;
+            eye=(ImpactInside ?? RequestedEye) && !seated;
+            bool covered=eye && ImpactInside==true;
+            if(!created && seated==Seated && eye==EyeView && covered==BodyHidden) return;
             var head=Skins[(int)Garment.Head];
-            var mode=EnumValue("Rendering.ShadowCastingMode",eye?"ShadowsOnly":"On");
-            bool shadow=mode!=null && Live.Set(head,"shadowCastingMode",mode);
+            var shadow=EnumValue("Rendering.ShadowCastingMode","ShadowsOnly");
+            var normal=EnumValue("Rendering.ShadowCastingMode","On");
             foreach(var skin in Skins)
             {
-                // If shadow-only is unavailable, protect the eye from its
-                // own face. The other three sections remain fully visible.
-                bool visible=!seated && (skin!=head || !eye || shadow);
-                Require(Live.Set(skin,"enabled",visible),"Renderer.enabled");
+                // Keep one complete silhouette during the temporary pullback.
+                // A normal first-person view hides just the head.
+                bool hide=covered || eye && skin==head;
+                var mode=hide ? shadow : normal;
+                bool cast=mode!=null && Live.Set(skin,"shadowCastingMode",mode);
+                Require(Live.Set(skin,"enabled",!seated && (!hide || cast)),"Renderer.enabled");
             }
             Seated=seated;
             EyeView=eye;
+            BodyHidden=covered;
         }
 
         public void Dispose()
@@ -106,8 +123,9 @@ internal sealed class UnityHumanView : IDisposable
         }
 
         internal bool Visible { get; private set; }
-        internal void Draw(HumanRig actor,Link frame)
+        internal void Draw(HumanRig actor,Link frame,Wear? surface=null)
         {
+            model.Weather(sleeve,actor.Jacket,surface??actor.Coating);
             var pose=actor.Joints;
             for(int j=0;j<pose.Length;j++)
                 sleeve.Place(model.Bones[j],new Link(frame.Point(pose[j].P),frame.Q*pose[j].Q));
@@ -161,6 +179,13 @@ internal sealed class UnityHumanView : IDisposable
         if(models.TryGetValue(player,out var model)) model.Present(model.Seated,active);
     }
 
+    internal void SetImpactLens(HumanRig rig,Vec? position)
+    {
+        if(!models.TryGetValue(rig.Player,out var model)) return;
+        model.ImpactInside=position is Vec eye ? rig.CrossesLens(eye) : null;
+        model.Present(model.Seated,model.RequestedEye);
+    }
+
     public void Draw(HumanRig rig)
     {
         bool created=!models.TryGetValue(rig.Player,out var model) || !exists(model.Root);
@@ -171,9 +196,11 @@ internal sealed class UnityHumanView : IDisposable
         }
         try
         {
+            model.Weather(wardrobe,rig.Jacket,rig.Coating);
             var pose=rig.Joints;
             for(int i=0;i<pose.Length;i++) wardrobe.Place(model.Bones[i],pose[i]);
-            model.Present(rig.Seated,model.EyeView,created);
+            if(!rig.Falling && rig.RecoveryWeight==0) model.ImpactInside=null;
+            model.Present(rig.Seated,model.RequestedEye,created);
             if(created) Require(Live.Invoke(model.Root,"SetActive",out _,true),"GameObject.SetActive");
         }
         catch

@@ -347,6 +347,10 @@ internal static partial class Program
         passes += SwimPresentationTests.Run();
         passes += CabinTests.Run();
         passes += RiderPoseTests.Run();
+        passes += RiderLoadTests.Run();
+        passes += JointTests.Run();
+        passes += ExposureTests.Run();
+        passes += RagdollTests.Run();
         Console.WriteLine($"PASS {passes} projected loader checks (offline)");
     }
 }

@@ -34,6 +34,9 @@ namespace HillCrew.Foot
             public long LastCheck = -1000;
             public long LastPose;
             public Vec WalkFeet;
+            public Pose Displayed;
+            public Flight Fall;
+            public uint LastFall;
             public Vec? BedBoots;
             public long RetryVisual;
 
@@ -101,10 +104,15 @@ namespace HillCrew.Foot
                 Forget(left.Home);
                 if (!actors.TryGetValue(left.Player, out var actor) || actor.State.Home != left.Home) return;
                 if (bodyOwner == left.Player) ReleaseBody();
+                CancelFall(actor);
                 Hide(actor);
                 actors.Remove(left.Player);
             }));
             subscriptions.Add(bus.On<RemotePose>(Receive));
+            subscriptions.Add(bus.On<FallStart>(BeginRemote));
+            subscriptions.Add(bus.On<FallSample>(CorrectRemote));
+            subscriptions.Add(bus.On<FallRecovery>(EndRemote));
+            subscriptions.Add(bus.On<FallDeclined>(DeclineFall));
             // HookModule drops the local line at cancel time. A round trip for
             // the decision must not re-draw a held hook without its line.
             subscriptions.Add(bus.On<Intent>(intent =>
@@ -199,11 +207,12 @@ namespace HillCrew.Foot
 
         // The local view can arrive after this frame's simulation. Change the
         // obstructing renderers immediately so a view toggle never flashes a face.
-        public void SetView(float yaw,bool firstPerson,bool steer)
+        public void SetView(float yaw,bool firstPerson,bool steer,float pitch=0)
         {
             if (!float.IsFinite(yaw)) return;
             view=(yaw%360,firstPerson,steer);
-            if (bodyOwner is int player && port is UnityFootPort unity)
+            gripPitch=float.IsFinite(pitch) ? pitch : 0;
+            if ((bodyOwner ?? (Fallen ? crew.Current.Me : (int?)null)) is int player && port is UnityFootPort unity)
             {
                 try { unity.SetEyeView(player,firstPerson); }
                 catch (Exception error) { Report(error); Hide(actors[player]); }
@@ -278,6 +287,9 @@ namespace HillCrew.Foot
                 blockSprint=blockJump=true;
             }
             if (state.Player == bodyOwner) ReleaseBody();
+            CancelFall(actor);
+            actor.Displayed=default;
+            if (prior.Home!=state.Home) actor.LastFall=0;
             Hide(actor);
             actor.Started=actor.Warned=actor.Crouched=false;
             actor.RetryBody=0;
@@ -294,12 +306,13 @@ namespace HillCrew.Foot
         {
             var pose=packet.Value;
             if (pose.Player == crew.Current.Me || !actors.TryGetValue(pose.Player,out var actor) ||
-                actor.State.Mode != Mode.Walking) return;
+                actor.State.Mode != Mode.Walking || actor.Fall!=null) return;
             try
             {
                 if (pose.BedSeated && (!pose.Crouched || pose.Carrying || pose.Grip!=default ||
                     pose.Support==default || pose.Water!=WaterMotion.Dry)) return;
-                if (pose.Hanging && (pose.Grip==default || pose.Crouched || pose.Support!=default) ||
+                if (pose.Grip.Part==GripPart.RoofEdge && !pose.Hanging ||
+                    pose.Hanging && (pose.Grip==default || pose.Crouched || pose.Support!=default) ||
                     pose.Grip!=default && (!GripPoint.Plausible(pose.Grip) || pose.Carrying ||
                         pose.Water!=WaterMotion.Dry || pose.Support!=default && pose.Support.Truck!=pose.Grip.Truck)) return;
                 if (pose.Hanging)
@@ -407,13 +420,14 @@ namespace HillCrew.Foot
             return true;
         }
 
-        private bool Unoccupied(Vec feet)
+        private bool Unoccupied(Vec feet) => Unoccupied(feet,null);
+        private bool Unoccupied(Vec feet,int? except)
         {
             // Unity's local controller is on Ignore Raycast. Other players
             // use rendered rigs without colliders. Check both explicitly.
             foreach (var actor in actors.Values)
             {
-                if (actor.State.Mode!=Mode.Walking) continue;
+                if (actor.State.Mode!=Mode.Walking || actor.State.Player==except) continue;
                 var p=actor.WalkFeet;
                 if (actor.BedBoots is Vec boots && SeatDistance(feet,p,boots)<.36f) return false;
                 if (feet.Y>=p.Y+ExitSolver.BodyHeight(actor.Crouched) || p.Y>=feet.Y+ExitSolver.Height) continue;
@@ -527,6 +541,11 @@ namespace HillCrew.Foot
             foreach (var actor in actors.Values)
             {
                 var state = actor.State;
+                if (actor.Fall!=null)
+                {
+                    DisplayFall(actor,frame);
+                    continue;
+                }
                 if (state.Mode != Mode.Walking)
                 {
                     if ((frame.IsHost || frame.Me == state.Player) && frame.NowMs-actor.LastCheck>=100)
@@ -558,6 +577,7 @@ namespace HillCrew.Foot
                         Prepare(actor.Rig,pose,motor.Grounded,motor.Traversal.Climb,motor.Brace);
                         actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,
                             !motor.Grounded && pose.Water!=WaterMotion.Swimming && motor.Traversal.Phase!=TraversalPhase.Mantle);
+                        actor.Displayed=pose;
                         crew.Emit(new LocalPose(pose));
                         float eye=pose.BedSeated ? .77f : pose.Crouched ? 1.06f : 1.55f;
                         crew.Emit(new CameraTarget(pose.Position with { Y=pose.Position.Y+eye },
@@ -599,6 +619,7 @@ namespace HillCrew.Foot
                     actor.BedBoots=Boots(pose);
                     Prepare(actor.Rig,pose,!airborne && pose.Water!=WaterMotion.Swimming,actor.Remote.Climb,brace);
                     actor.Rig.Walk(pose,frame.DeltaSeconds,actor.Remote.Travel,airborne);
+                    actor.Displayed=pose;
                 }
                 Show(actor);
             }
@@ -628,7 +649,8 @@ namespace HillCrew.Foot
                 port?.Show(actor.Rig);
                 actor.Visible=true;
                 if (port is UnityFootPort unity)
-                    unity.SetEyeView(actor.State.Player,bodyOwner==actor.State.Player && view?.FirstPerson==true);
+                    unity.SetEyeView(actor.State.Player,(bodyOwner==actor.State.Player || actor.Fall?.Local==true)
+                        && view?.FirstPerson==true);
                 crew.Emit(new Hand(actor.State.Player,actor.Rig.Hand));
             }
             catch (Exception error)
@@ -702,6 +724,7 @@ namespace HillCrew.Foot
             }
             float? facing=view is { } v && (v.FirstPerson || v.Steer) ? v.Yaw : null;
             CheckBed(actor,frame.NowMs);
+            if (reaching!=default) axes=default;
             motor.Step(frame.DeltaSeconds,axes,actor.Hook.HasValue,trail,port,facing);
             UpdateGrip(actor,frame.NowMs);
             return motor.Pose;
@@ -725,9 +748,10 @@ namespace HillCrew.Foot
 
         private void ReleaseBody()
         {
+            ResetImpulse();
             if (!bodyOwner.HasValue) return;
             bodyOwner=null;
-            offer=default;
+            reaching=offer=default;
             gripHeld=false;
             nextGripCheck=0;
             motor.DropGrip(false);
@@ -743,7 +767,8 @@ namespace HillCrew.Foot
         private void Clear()
         {
             ReleaseBody();
-            foreach (var actor in actors.Values) Hide(actor);
+            foreach (var actor in actors.Values) { CancelFall(actor); Hide(actor); }
+            lastPhysics=null;
             actors.Clear();
             trucks.Clear();
             seats.Clear();

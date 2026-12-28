@@ -35,8 +35,20 @@ foreach ($pilot in 'Host','Guest') {
     $crawlFlags.Driver='Third'
     Reject-FieldCase { Assert-TrailFinishOptions $crawlFlags $true }
 }
-$plan=& "$PSScriptRoot/../Test-FieldCases.ps1" -Case Map,Zoom,LitWalk,Wheel,Shove,GripMove,BrakeDrive,Roof,Swim,Trail,TrailFinish | ConvertFrom-Json -AsHashtable
-if ($plan.Count -ne 22 -or !$plan.'TrailFinish-Host'.TrailFinish -or $plan.'Trail-Guest'.Contains('TrailFinish') -or !$plan.'GripMove-Guest'.GripMove -or !$plan.'GripMove-Host'.Grip -or
+$plan=& "$PSScriptRoot/../Test-FieldCases.ps1" -Case Map,Zoom,LitWalk,Wheel,Shove,GripMove,BrakeDrive,LoadedRoof,WetSwim,Impact,Roof,Swim,Trail,TrailFinish | ConvertFrom-Json -AsHashtable
+$bank=& "$PSScriptRoot/../Test-FieldCases.ps1" -Case BankStop -Driver Host | ConvertFrom-Json -AsHashtable
+Reject-FieldCase {Get-CrewFieldParameters BankStop Guest}
+$pressure=& "$PSScriptRoot/../Test-FieldCases.ps1" -Case GripLoad,GripHang -Driver Host | ConvertFrom-Json -AsHashtable
+if (!$pressure.'GripLoad-Host'.Grip -or !$pressure.'GripLoad-Host'.GripMove -or
+    !$pressure.'GripLoad-Host'.RiderLoad) { throw 'No grip load markers.' }
+Reject-FieldCase {Get-CrewFieldParameters GripLoad Guest}
+Reject-FieldCase {Get-CrewFieldParameters GripHang Guest}
+if (!$pressure.'GripHang-Host'.GripHang -or $pressure.'GripHang-Host'.Contains('GripMove')) {
+    throw 'A partial brace cannot substitute for hanging.'
+}
+if ($plan.Count -ne 28 -or !$plan.'TrailFinish-Host'.TrailFinish -or $plan.'Trail-Guest'.Contains('TrailFinish') -or !$plan.'LoadedRoof-Host'.Exposure -or !$plan.'LoadedRoof-Guest'.RiderLoad -or
+    $plan.'WetSwim-Host'.Terrain -cne 'Swim' -or !$plan.'WetSwim-Guest'.Exposure -or
+    !$plan.'Impact-Host'.Impact -or !$bank.'BankStop-Host'.BankStop -or !$plan.'GripMove-Guest'.GripMove -or !$plan.'GripMove-Host'.Grip -or
     !$plan.'BrakeDrive-Guest'.BrakeDrive -or !$plan.'BrakeDrive-Host'.Brake -or !$plan.'LitWalk-Host'.LitWalk -or !$plan.'LitWalk-Guest'.Traverse -or
     $plan.'LitWalk-Guest'.Contains('Controls') -or !$plan.'Wheel-Guest'.WheelScreens -or !$plan.'Zoom-Host'.ZoomMap -or !$plan.'Map-Guest'.MapDrive -or !$plan.'Shove-Host'.PairShove -or
     !$plan.'Trail-Guest'.TrailDrive -or $plan.'Roof-Host'.Terrain -cne 'Roof' -or
@@ -50,7 +62,8 @@ foreach ($driver in 'Host','Guest') {
         gameBuild='26.12.22_4754739';seconds=115;savesAndMods='unchanged';cloudCacheChanges=0
         screenSettingsRestored=0;screenSettingsVerified=$true;loopback=$true;crew=$true;input=$true
         exitCodes=@{Host=0;Guest=0}}
-    foreach ($case in 'Map','Zoom','LitWalk','Wheel','Shove','GripMove','BrakeDrive','Roof','Swim','Trail','TrailFinish') {
+    foreach ($case in 'Map','Zoom','LitWalk','Wheel','Shove','GripMove','GripLoad','GripHang','BrakeDrive','LoadedRoof','WetSwim','Impact','BankStop','Roof','Swim','Trail','TrailFinish') {
+        if ($case -cin 'BankStop','GripLoad','GripHang' -and $driver -cne 'Host') { continue }
         $s=$base.Clone()
         $c=@{status='PASS';trial='Cabin';truck=1210;driver=$driver;walker=$other}
         $extra=switch ($case) {
@@ -82,6 +95,53 @@ foreach ($driver in 'Host','Guest') {
                 { $b.traverse.litWalk.aligned=180 }
                 { $b.traverse.litWalk.maxHipDistanceM=5 }
                 { $b.traverse.litWalk.pairedSwitches=1 }
+            }
+            {$_ -cin 'LoadedRoof','WetSwim','Impact','BankStop'} {
+                $s.terrain=$c; $c.trial='Roof'
+                $c.exposure=@{status='PASS';paired=152;player=2;changed=31;wetSwimming=21
+                    sprayEmissions=0;pairedSprays=0;imageReview='UNRUN';worstDriftMm=.12}
+                $c.movement=@{status='PASS';paired=25;peerVisibleMoving=8;releasedMps=4;jumpRiseM=.7}
+                if ($case -ceq 'WetSwim') {
+                    $c.trial='Swim'
+                    $c.movement=@{status='PASS';paired=1481;swimReachM=16.35;pairedDeep=115;treadSeconds=32.88}
+                    { $b.terrain.exposure.wetSwimming=1 }
+                    { $b.terrain.movement.treadSeconds=26 }
+                } else {
+                    $c.riderLoad=@{status='PASS';comparison='Roof';bank='UNRUN';two='UNRUN';one=@{samples=10;forceN=784.8}}
+                    $c.movingLoad=@{status='PASS';authority=$driver;rider=2;truck=1210;generation=7;ownerApplications=19
+                        samples=12;loadedMs=925;travelM=1.3;peakMps=2;forceN=784.8;peakMomentNm=44;maxMomentErrorNm=.01;releaseCount=1}
+                    { $b.terrain.movingLoad.maxMomentErrorNm=.9 }
+                    { $b.terrain.riderLoad.one.forceN=0 }
+                    { $b.terrain.movingLoad.releaseCount=2 }
+                    { $b.terrain.movingLoad.peakMomentNm=0 }
+                }
+                if ($case -cin 'BankStop','Impact') {
+                    $c.movement=@{status='PASS';samples=12;travelM=1.3;cause='Brake';fall=23}
+                    $c.impact=@{authority=$driver;cause='Brake';id=23;steps=66;swimming=$false}
+                    $joint=@{id=23;worstLinkMm=12;worstDriftMm=.2;restored=$true;settled=5;rising=9;swimming=$false;nearestSoleM=.002;worstRiderRoll=.1}
+                    $c.joints=@{$driver=$joint+@{frames=8;framed=0};$other=$joint+@{frames=6;framed=4}}
+                    if ($case -ceq 'BankStop') {
+                        $c.impact.bank=@{nativeHard=$false;pulses=3;peakMps=4.8;deltaMps=2.1;deceleration=15}
+                        { $b.terrain.movement.cause=$b.terrain.impact.cause='Impact' }
+                        { $b.terrain.impact.bank.pulses=0 }
+                    }
+                    { $b.terrain.joints.Guest.frames=0 }
+                    { $b.terrain.joints.Host.id=44 }
+                    { $b.terrain.joints.Host.worstLinkMm=36 }
+                    { $b.terrain.joints.Guest.worstDriftMm=3.01 }
+                    { $b.terrain.joints.$other.framed=0 }
+                    { $b.terrain.joints.$driver.rising=0 }
+                    { $b.terrain.joints.$other.settled=1 }
+                    { $b.terrain.joints.Host.restored=$false }
+                    { $b.terrain.joints.$driver.nearestSoleM=.104 }
+                    { $b.terrain.joints.$other.worstRiderRoll=2 }
+                    { $b.terrain.joints.$other.swimming=$true }
+                    { $b.terrain.impact.authority=$other }
+                } else {
+                    { $b.terrain.exposure.paired=0 }
+                    { $b.terrain.exposure.worstDriftMm=5 }
+                    { $b.terrain.exposure.pairedSprays=3 }
+                }
             }
             BrakeDrive {
                 $s.controls=$c
@@ -131,7 +191,34 @@ foreach ($driver in 'Host','Guest') {
                 { $b.controls.brake.motion.$other.dropMps=.1 }
                 { $b.controls.brake.peers.$other.clearMs=492 }
             }
-            GripMove {
+            GripHang {
+                $observer=@{frames=14;spanMs=710;maxPalmMm=.6;maxFaceMm=18;minBootLiftMm=173
+                    maxDriftMm=2;visibleGloveFrames=0}
+                $actor=$observer.Clone();$actor.visibleGloveFrames=$actor.frames
+                $s.gripHang=@{status='PASS';driver='Host';walker='Guest';part='RoofEdge';truck=1210;generation=6
+                    paired=22;heldMs=1060;riseM=.198;kg=80;downN=784.8;momentNm=692;tyreDeltaN=755;release=$true
+                    unloadedTiresN=15520;loadedTiresN=16275
+                    visual=@{status='PASS';overlapMs=609;localPhotos=1;peers=@{Host=$observer;Guest=$actor}}}
+                { $b.gripHang.driver='Guest' }
+                { $b.gripHang.part='Door' }
+                { $b.gripHang.release='true' }
+                { $b.gripHang.generation=0 }
+                { $b.gripHang.paired=2 }
+                { $b.gripHang.loadedTiresN=15520 }
+                { $b.gripHang.heldMs=600 }
+                { $b.gripHang.downN=94.6 }
+                { $b.gripHang.downN*=2 }
+                { $b.gripHang.momentNm=0 }
+                { $b.gripHang.tyreDeltaN=-20 }
+                { $b.gripHang.riseM=.45 }
+                { $b.gripHang.visual.overlapMs=12 }
+                { $b.gripHang.visual.localPhotos=0 }
+                { $b.gripHang.visual.peers.Guest.visibleGloveFrames=0 }
+                { $b.gripHang.visual.peers.Host.minBootLiftMm=0 }
+                { $b.gripHang.visual.peers.Host.maxPalmMm=23 }
+                { $b.gripHang.visual.peers.Guest.maxDriftMm=[double]::NaN }
+            }
+            { $_ -cin 'GripMove','GripLoad' } {
                 $s.controls=$c
                 $p=@{samples=11;heldMs=579;maxPalmErrorM=.004}
                 $f=@{status='PASS';walker=$other;driver=$driver;truck=1210;generation=11;overlapMs=521;key='Z'
@@ -141,6 +228,24 @@ foreach ($driver in 'Host','Guest') {
                 $m.truckM=4.8;$m.feetM=.01;$m.doorHeldM=.05
                 $c.gripMove=@{status='PASS';walker=$other;driver=$driver;truck=1210;generation=11;overlapMs=441
                     scope='moving door, grounded rider';peers=@{$driver=$m;$other=$m};releasedWhileHeld=$true;releaseAfterWms=320;hanging='UNRUN'}
+                if ($case -ceq 'GripLoad') {
+                    $c.gripMove.weight=@{status='PASS';scope='grounded grip only';truck=1210;driver=3;rider=2
+                        samples=30;moving=6;pressureN=94.68;fraction=.12064;torqueNm=-76.2;released=$true
+                        unloadedTiresN=15523;bracedTiresN=15616;unloadedRightMinusLeftN=-2372
+                        bracedRightMinusLeftN=-1966;hanging='UNRUN'}
+                    { $b.controls.gripMove.weight=$null }
+                    { $b.controls.gripMove.weight.driver=2 }
+                    { $b.controls.gripMove.weight.truck=1211 }
+                    { $b.controls.gripMove.weight.samples=6 }
+                    { $b.controls.gripMove.weight.moving='6' }
+                    { $b.controls.gripMove.weight.moving=0 }
+                    { $b.controls.gripMove.weight.released=$false }
+                    { $b.controls.gripMove.weight.torqueNm=0 }
+                    { $b.controls.gripMove.weight.pressureN=[double]::NaN }
+                    { $b.controls.gripMove.weight.fraction=1 }
+                    { $b.controls.gripMove.weight.bracedTiresN=30 }
+                    { $b.controls.gripMove.weight.hanging='PASS' }
+                }
                 { $b.controls.ride.panel.grip.released=$false }
                 { $b.controls.ride.panel.grip.key='F' }
                 { $b.controls.gripMove.PSObject.Properties.Remove('releasedWhileHeld') }

@@ -1,0 +1,405 @@
+#Requires -Version 7.2
+# One marked Host reverse from the original cross slope per clean session.
+# These standing comparisons do not certify the separate hanging tests.
+function Get-BankLoadCase($Dir,$Driver,$Terrain) {
+    if (![IO.File]::Exists("$Dir/bank-load")) { return }
+    $kind=[IO.File]::ReadAllText("$Dir/bank-load")
+    if ($Driver -cne 'Host' -or $Terrain -cne 'Roof' -or
+        $kind -cnotin 'Empty','Center','Uphill','Downhill' -or
+        [IO.File]::ReadAllText("$Dir/load") -cne 'observe' -or
+        [IO.File]::Exists("$Dir/impact") -or [IO.File]::Exists("$Dir/exposure") -or
+        [IO.File]::Exists("$Dir/bank-stop")) {throw 'Wrong cross-slope route.'}
+    $kind
+}
+
+function Set-BankLoadStance($Dir,$Kind) {
+    Send-FieldAction $Dir Guest crouch
+    $s=Wait-FieldFact $Dir 'measured roof for short steps' {param($p)
+        $p.Guest.roof.crouched -and $p.Host.roof.crouched -and (Test-FieldParked $p) -and $p.Guest.bankLoad.guide
+    }
+    for ($i=0;$i -le 6;$i++) {
+        $roof=$s.Guest.roof
+        $g=$s.Guest.bankLoad.guide
+        if (!$g -or !$g.safe -or $s.Guest.bankLoad.test -cne $Kind -or !$roof.crouched -or
+            !(Test-TerrainContact $roof)) { throw 'Missing supported crouch step.' }
+        $aim=if ($g.reached) {$g.along} else {$g.direction}
+        Assert-TerrainPoint $aim
+        if ($aim.y -ne 0 -or [math]::Abs(1-$aim.x*$aim.x-$aim.z*$aim.z) -gt .002) {throw 'Invalid stance heading.'}
+        Set-TerrainHeading $Dir Guest $roof.root $aim.x $aim.z
+        if ($g.reached) {
+            Send-FieldAction $Dir Guest crouch
+            $final=Wait-FieldFact $Dir 'paired standing rider at the measured position' {param($p)
+                (Test-FieldParked $p) -and !$p.Guest.roof.crouched -and !$p.Host.roof.crouched -and
+                (Test-TerrainContact $p.Guest.roof) -and (Test-TerrainContact $p.Host.roof) -and
+                (Get-TerrainGap $p.Guest.roof.point $p.Host.roof.point) -lt .18
+            }
+            return @{steps=$i;local=$final.Guest.roof.point;target=$g.target}
+        }
+        if ($i -eq 6) {break}
+        Send-FieldAction $Dir Guest step-forward
+        $s=Wait-TerrainStep $Dir Guest Host $s roof
+        Save-RescueCheckpoint $Dir "bank-step-$i" $s
+    }
+    throw 'Could not reach the selected standing spot.'
+}
+
+function Test-BankPosition($Body,$Kind) {
+    if ($Kind -ceq 'Empty') {return}
+    $a=$Body.riders[0]
+    $m=$a.result
+    if (!$a.feet -or $a.grip -or $a.hanging -or !$m -or
+        ($Kind -ceq 'Center' -and [math]::Abs($m.lateral) -gt .20) -or
+        ($Kind -ceq 'Uphill' -and ($m.lateral -lt .40 -or $m.moment -ge 0)) -or
+        ($Kind -ceq 'Downhill' -and ($m.lateral -gt -.40 -or $m.moment -le 0))) {
+        throw "Not a standing $Kind load on the positive bank."
+    }
+}
+
+function Invoke-BankLoadDrive($Dir,$Kind,$Loaded) {
+    $initial=$Loaded[-1].views[1]
+    $body=$initial.riderLoad
+    if (!$body.owner -or $initial.bankLoad.test -cne $Kind -or !$initial.bankLoad.ready -or
+        $initial.bankLoad.pressed -or $initial.bankLoad.strip -ne 18 -or
+        (Get-RiderWheelTotals $body.wheels).bank -lt 4) {throw 'No fresh clear cabin slope and owner.'}
+    Test-BankPosition $body $Kind
+    Send-FieldAction $Dir Host reverse
+    $settled=Read-RiderLoadWindow $Dir Guest Host ($Kind -cne 'Empty')
+    $after=$settled[-1].views[1]
+    $support=if ($Kind -ceq 'Empty') {'Empty'} else {'Roof'}
+    $null=Measure-RiderLoadWindow $settled $support
+    if (!$after.bankLoad.pressed -or !$after.bankLoad.cut -or $after.bankLoad.test -cne $Kind -or
+        $after.bankLoad.peak -lt 1 -or $after.atMs -le $initial.atMs -or
+        $after.riderLoad.removed -ne $body.removed -or !$after.riderLoad.owner -or
+        $after.riderLoad.generation -ne $body.generation -or $after.riderLoad.truck -ne $body.truck -or
+        (Get-TerrainGap $body.position $after.riderLoad.position) -lt .5) {throw 'No valid single pulse and full stop.'}
+    @{peakMps=$after.bankLoad.peak;stopMps=$after.riderLoad.speed;frames=$settled.Count;strip=$after.bankLoad.strip}
+}
+
+# Use the first continuous above-threshold interval. Each authority frame
+# pairs to a distinct nearest-time witness. Never bridge an interruption.
+function Get-BankMotionRows($Tracks,$Kind) {
+    $local=$Tracks.Guest; $owner=$Tracks.Host
+    $at=0; $last=-1; $started=$false; $finished=$false; $seen=0
+    $rows=[Collections.Generic.List[object]]::new()
+    foreach ($side in 'Guest','Host') {
+        $base=$Tracks[$side][0]; $bearing=$Kind -cne 'Empty'
+        if ($base.riderLoad.speed -gt .10 -or $Tracks[$side][-1].riderLoad.speed -gt .10) {throw 'Missing parked endpoints.'}
+        foreach ($s in $Tracks[$side]) {
+            $r=$s.riderLoad
+            if (!$r -or $r.errors -or $r.truck -ne $s.roof.truck -or $r.driver -ne $owner[0].me -or
+                $r.generation -ne $s.roof.generation -or $r.removed -ne $base.riderLoad.removed -or
+                $r.owner -ne ($side -ceq 'Host') -or $r.riders.Count -ne 1 -or
+                $r.riders[0].player -ne $local[0].me -or $r.riders[0].attached -ne $bearing -or
+                $s.roof.attached -ne $bearing -or $s.roof.releases -ne $base.roof.releases -or
+                ($bearing -and ($s.roof.crouched -or !(Test-TerrainContact $s.roof) -or
+                    $s.roof.point.y -lt 1.70 -or (Get-TerrainGap $base.roof.point $s.roof.point) -gt .24)) -or
+                (!$bearing -and ($r.added -or $r.removed -or $r.riders[0].result))) {
+                throw 'Lost roof stance, rider, vehicle or authority.'
+            }
+            if ($r.owner) { Test-BankPosition $r $Kind }
+        }
+    }
+    foreach ($h in $owner) {
+        $r=$h.riderLoad
+        if ($r.speed -lt .6) {
+            if ($started) {$finished=$true}
+            continue
+        }
+        if ($finished -or $r.forward -gt -.5 -or $r.speed -gt 2.5) {throw 'Unexpected driving input or second pulse.'}
+        $started=$true
+        $seen++
+        while ($at+1 -lt $local.Count -and
+            [math]::Abs($local[$at+1].atMs-$h.atMs) -lt [math]::Abs($local[$at].atMs-$h.atMs)) { $at++ }
+        $w=$local[$at]
+        if ($last -eq $at -or [math]::Abs($w.atMs-$h.atMs) -gt 180) {continue}
+        if (($rows.Count -and ($h.atMs-$rows[-1].views[1].atMs -gt 250 -or $w.atMs-$rows[-1].views[0].atMs -gt 250)) -or
+            ($Kind -cne 'Empty' -and (Get-TerrainGap $h.roof.point $w.roof.point) -gt .24)) {
+            throw 'Interrupted load or different footing on peer.'
+        }
+        $rows.Add(@{views=@($w,$h)})
+        $last=$at
+    }
+    if (!$finished -or $rows.Count -lt 6 -or $rows.Count -lt .75*$seen -or
+        $rows[-1].views[1].atMs-$rows[0].views[1].atMs -lt 750) {throw 'Missing paired sustained moving interval.'}
+    $rows[0].observations=$seen
+    $rows.ToArray()
+}
+
+function Measure-BankLoadPass($Tracks,[ValidateSet('Empty','Center','Uphill','Downhill')]$Kind) {
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference='Stop'
+    $visible=Assert-TerrainPair $Tracks.Guest $Tracks.Host roof
+    if ($Kind -cne 'Empty' -and !$visible) {throw 'No driver view of the standing rider.'}
+    $rows=@(Get-BankMotionRows $Tracks $Kind)
+    $contact=if ($Kind -ceq 'Empty') {'Empty'} else {'Roof'}
+    $pass=Measure-RiderLoadWindow $rows $contact -Moving -Bank -Observations $rows[0].observations
+    $start=$rows[0].views[1].atMs
+    $end=0; $sum=0.; $bias=0.; $turn=0.; $force=0.; $bank=0.; $roll=0.; $maxError=0.; $peak=0.
+    # Use the same onset and first 750 ms on every pass, including every
+    # intermediate patch. Subsequent coasting still needs both contacts.
+    while ($rows[$end].views[1].atMs-$start -lt 750 -or $pass.frames[$end].repeat) {$end++}
+    $stations=@()
+    for ($i=0;$i -le $end;$i++) {
+        $f=$pass.frames[$i]; $r=$f.body; $w=$f.wheel
+        if ($w.bank -lt 4 -or $w.lifted -or [math]::Abs($r.turn) -gt .05) {throw 'Missing supported positive cross-slope.'}
+        if (!$f.repeat) {
+            $stations+=$i
+            $sum+=$w.sum; $bias+=$w.bias; $bank+=$w.bank; $roll+=$r.roll
+            $peak=[math]::Max($peak,[double]$r.speed)
+        }
+        if ($Kind -ceq 'Empty') {continue}
+        $m=$r.riders[0].result
+        # The common bank reader checks each contact, axis and moment.
+        $p=$m.applied; $c=$r.center; $axis=$r.front
+        $torque=(($p.z-$c.z)*$axis.x-($p.x-$c.x)*$axis.z)*$m.force
+        $errorNm=[math]::Abs($m.moment-$torque)
+        if ((Get-TerrainGap $m.contact $rows[$i].views[1].roof.world) -gt .30) {throw 'Invalid supported contact.'}
+        $maxError=[math]::Max($maxError,$errorNm)
+        if (!$f.repeat) { $turn+=$torque; $force+=$m.force }
+    }
+    $length=Get-TerrainGap $pass.frames[0].body.position $pass.frames[$end].body.position
+    if ($length -lt .50 -or $peak -lt 1 -or $stations.Count -lt 6) {throw 'No measured moving cross-slope segment.'}
+    $count=$stations.Count
+    $summary=[ordered]@{status='PASS';case=$Kind;run=$pass.first.run;samples=$count;travelM=$length;peakMps=$peak
+        durationMs=$rows[$end].views[1].atMs-$start;bankDeg=$bank/$count;rollDeg=$roll/$count
+        forceN=$force/$count;momentNm=$turn/$count;maxMomentErrorNm=$maxError
+        wheelLoad=$sum/$count;rightMinusLeft=$bias/$count;observed=$visible}
+    # Compare fixed time stations from the first 0.6 m/s sample. Require
+    # distinct observations, then verify position, speed and slope too.
+    $n=0; $prior=-1
+    $frames=@(foreach ($t in 0,150,300,450,600,750) {
+        while ($n+1 -lt $count -and [math]::Abs($rows[$stations[$n+1]].views[1].atMs-$start-$t) -lt
+            [math]::Abs($rows[$stations[$n]].views[1].atMs-$start-$t)) { $n++ }
+        if ($t -eq 750) {$n=$count-1}
+        if ($prior -eq $n -or [math]::Abs($rows[$stations[$n]].views[1].atMs-$start-$t) -gt 120) {
+            throw 'No independent reading at a required time station.'
+        }
+        $prior=$n
+        $pass.frames[$stations[$n]]
+    })
+    @{result=$summary;frames=$frames}
+}
+
+function Compare-BankLoadPasses($Cases) {
+    Set-StrictMode -Version Latest
+    $seen=@{}
+    $deltas=[ordered]@{}
+    foreach ($kind in 'Empty','Center','Uphill','Downhill') {
+        $case=$Cases[$kind]
+        $id=$case.result.run
+        if ($case.result.case -cne $kind -or $case.result.status -cne 'PASS' -or $seen[$id]) {
+            throw 'Missing or repeated bank trial.'
+        }
+        $seen[$id]=$true
+        if ($kind -cne 'Empty') { $deltas[$kind]=Compare-RiderPass $Cases.Empty $case -Moving }
+    }
+    $c=$deltas.Center; $up=$deltas.Uphill; $down=$deltas.Downhill
+    if ($up.deltaRightMinusLeft -le $c.deltaRightMinusLeft -or $down.deltaRightMinusLeft -ge $c.deltaRightMinusLeft -or
+        $up.deltaRollDeg -ge $c.deltaRollDeg -or $down.deltaRollDeg -le $c.deltaRollDeg -or
+        $up.momentNm -ge $c.momentNm -or $down.momentNm -le $c.momentNm) {
+        throw 'No opposing measured roll, moment and wheel-load shifts.'
+    }
+    [ordered]@{status='PASS';comparison='Standing';empty=$Cases.Empty.result;deltas=$deltas}
+}
+
+# Offline, only after four stopped runs from the same revision. Recompute
+# directly from bounded paired streams, never from the reported means.
+function Compare-CrewBankLoad([string]$Empty,[string]$Center,[string]$Uphill,[string]$Downhill) {
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference='Stop'
+    $cases=@{}
+    foreach ($kind in 'Empty','Center','Uphill','Downhill') {
+        $dir=Get-Variable -Name $kind -ValueOnly
+        if (!$dir -or ![IO.File]::Exists("$dir/stop")) {throw 'The trial must be closed.'}
+        $after=[IO.File]::ReadAllText("$dir/after.json")|ConvertFrom-Json
+        if ($after.armed -isnot [bool] -or $after.armed) {throw 'The trial must be disarmed.'}
+        $revision=[IO.File]::ReadAllText("$dir/revision.txt").Trim()
+        if ($kind -ceq 'Empty') { $pin=$revision }
+        $result=[IO.File]::ReadAllText("$dir/terrain-result.json")|ConvertFrom-Json
+        if ($revision -cnotmatch '^[a-f0-9]{40}$' -or $revision -cne $pin -or
+            [IO.File]::ReadAllText("$dir/mode.txt") -cne 'Controls' -or [IO.File]::ReadAllText("$dir/terrain") -cne 'Roof' -or
+            (Get-BankLoadCase $dir Host Roof) -cne $kind -or $result.status -cne 'PASS' -or
+            $result.bankStop.strip -ne 18 -or $result.bankStop.peakMps -lt 1 -or $result.bankStop.frames -lt 7 -or
+            $result.bankStop.stopMps -gt .10 -or
+            $result.driver -cne 'Host' -or $result.walker -cne 'Guest' -or $result.trial -cne 'Roof' -or
+            $result.movement.case -cne $kind -or $result.movement.status -cne 'PASS') {throw 'Incompatible terrain receipt.'}
+        $tracks=@{}
+        foreach ($role in 'Guest','Host') {
+            $path="$dir/$role.motion.ndjson"
+            if ([IO.FileInfo]::new($path).Length -gt 64MB) {throw 'Unbounded bank recording.'}
+            $tracks[$role]=@(Get-Content -LiteralPath $path | ForEach-Object {$_|ConvertFrom-Json -AsHashtable -Depth 12})
+        }
+        $cases[$kind]=Measure-BankLoadPass $tracks $kind
+        if ($cases[$kind].result.run -cne $result.movement.run -or
+            $cases[$kind].result.run -cne (Split-Path -Leaf ([IO.Path]::TrimEndingDirectorySeparator($dir))) -or
+            $tracks.Host[0].roof.truck -ne $result.truck -or $tracks.Guest[0].roof.home -ne $result.home) {
+            throw 'Mismatched terrain recording.'
+        }
+    }
+    Compare-BankLoadPasses $cases
+}
+
+# Synthetic motion, load receipts and key-gate regression only.
+function Test-BankLoadFixtures {
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference='Stop'
+    if (!('HillCrew.Local.BankLoadPilot' -as [type])) {
+        Add-Type -LiteralPath "$PSScriptRoot/BankLoadPilot.cs"
+    }
+    $tests=0
+    foreach ($case in 'wrong','stale','lost','start','drift','jump','speed','hold','nan') {
+        $pilot=[HillCrew.Local.BankLoadPilot]::new()
+        $pilot.Sample(1000,$true,0,0,0,-.024,.999,0,0)
+        if ($case -ceq 'wrong') {
+            $pilot.Sample(1010,$true,.24,0,0,-.024,.999,0,0)
+            if ($pilot.Allow(1015,$true)) {throw 'Unexpected start.'}
+        } else {
+            if (!$pilot.Allow(1001,$true)) {throw 'No initial monitored reverse.'}
+            $now=1110
+            switch ($case) {
+                stale {$now=1240}
+                lost {$pilot.Sample(1100,$false,0,0,0,-.024,.999,0,0)}
+                start {$null=$pilot.Allow(1010,$true)}
+                drift {$pilot.Sample(1100,$true,.02,.2,0,-.024,.999,.2,.2)}
+                jump {$pilot.Sample(1100,$true,.4,0,0,-.024,.999,.1,.1)}
+                nan {$pilot.Sample(1100,$true,0,0,0,-.024,.999,[float]::NaN,0)}
+                hold {
+                    foreach ($i in 1..18) { $pilot.Sample(1000+100*$i,$true,0,0,0,-.024,.999,0,0) }
+                    $now=2851
+                }
+                speed {
+                    foreach ($i in 1..12) {
+                        $speed=[math]::Min(1.02,[math]::Max(0.0,($i-8)*.26))
+                        $pilot.Sample(1000+100*$i,$true,$speed*$speed*.19,0,0,-.024,.999,$speed,$speed)
+                        if (!$pilot.Allow((1000+100*$i),$false)) { throw 'Suppressed normal cabin reverse.' }
+                    }
+                    $pilot.Sample(2250,$true,.26,0,0,-.024,.999,1.15,1.15)
+                    $now=2260
+                }
+            }
+            if ($pilot.Allow($now,$false)) {throw "Unbounded reverse $case."}
+        }
+        if (!$pilot.Cut -or $pilot.Allow(3000,$true)) {throw "Resumed $case."}
+        $tests++
+    }
+
+    function New-BankTrack($Kind) {
+        $id=@{Empty='a';Center='b';Uphill='c';Downhill='d'}[$Kind]*32
+        $on=$Kind -cne 'Empty'
+        $arm=@{Empty=0.0;Center=0.0;Uphill=.56;Downhill=-.58}[$Kind]
+        $rad=[math]::PI/180.
+        $roll=(9.0-$arm)*$rad
+        $lever=($arm-2*[math]::Sin($roll))/[math]::Cos($roll)
+        $tracks=@{}
+        foreach ($role in 'Guest','Host') {
+            $auth=$role -ceq 'Host'; $me=if ($auth) {1} else {2}
+            $mode=if ($auth) {'Driving'} else {'Walking'}
+            $tracks[$role]=@(foreach ($i in 1..20) {
+                $speed=if ($i -in 4..14) {1.1} else {0}
+                $z=-.11*[math]::Clamp($i-3,0,11)
+                $center=@{x=0.;y=1.;z=$z}
+                $feet=if ($on) {@{x=$arm;y=2.;z=$z}} else {@{x=3.3;y=0.;z=0.}}
+                $person=@{owner=2;seated=$false;x=$feet.x;y=$feet.y+.8;z=$feet.z;mesh=$true;drawnLayer=$true
+                    supported=$true;visible=$true;outsideFrame=$false}
+                $actor=@{player=2;attached=$on;feet=$on;grip=$false;hanging=$false;result=$null}
+                if ($auth -and $on) {
+                    $p=@{x=$lever;y=3.;z=$z}
+                    $actor.result=@{player=2;applications=$i;kg=80.;force=784.8;fraction=1.;lateral=$arm;moment=-784.8*$lever
+                        error=.02;contact=$feet;massCenter=$p;applied=$p}
+                }
+                $wheels=@(if ($auth) {
+                    foreach ($x in -1,1) {
+                        foreach ($side in -1,1) {
+                            $change=if ($on) {196+$x*$arm*100} else {0}
+                            @{x=$x;z=$side;bank=9.;compression=.32+$change*.0001;travel=.35;grounded=$true
+                                normal=@{x=-[math]::Sin(9*$rad);y=[math]::Cos(9*$rad);z=0.}
+                                wheelLoad=3500+$change;vertical=3500+$change}
+                        }
+                    }
+                })
+                $body=@{frame=$i;step=$i*.1;owner=$auth;kinematic=!$auth;truck=22;generation=3;driver=1
+                    speed=$speed;forward=-$speed;heading=0;turn=.0;roll=9.0-$arm;g=9.81;kg=1400
+                    steering=@{local=$auth;direct=$auth;tick=100+$i;frameTick=100+$i;frame=0.
+                        confirmed=0.;confirmedTick=$(if ($auth){0}else{100+$i})}
+                    center=$center;front=@{x=0.;y=0.;z=1.};right=@{x=[math]::Cos($roll);y=[math]::Sin($roll);z=0.};position=$center
+                    wheels=$wheels;added=$i*[int]($auth -and $on);errors=0;riders=@($actor);removed=0}
+                $roof=@{frame=$i;local=!$auth;home=21;truck=22;rider=2;driver=1;generation=3;releases=0
+                    roll=0.;root=$feet;hip=$person;point=@{x=$arm;y=1.9;z=0.};world=$feet;attached=$on;resolved=$on
+                    gap=0.;up=1.;measured=$on;crouched=$false;velocity=@{x=0.;y=0.;z=-$speed}}
+                @{run=$id;pid=20+$me;me=$me;atMs=1000+100*$i;tick=100+$i;mode=$mode
+                    state='StateGame';crew=$true;both=$true;paused=$false;riderLoad=$body;roof=$roof
+                    people=@($person,@{owner=1;seated=$true});motion=@{owner=2;truck=21;frame=$i;time=$i*.1
+                    x=$feet.x;y=$feet.y;z=$feet.z;poseError=.0}}
+            })
+        }
+        $tracks
+    }
+    $cases=@{}
+    foreach ($kind in 'Empty','Center','Uphill','Downhill') {
+        $tracks=New-BankTrack $kind
+        $cases[$kind]=Measure-BankLoadPass $tracks $kind
+    }
+    $result=Compare-BankLoadPasses $cases
+    if ($result.deltas.Uphill.deltaRollDeg -ge 0 -or $result.deltas.Downhill.deltaRollDeg -le 0 -or
+        $result.deltas.Center.samples -ne 6) { throw 'Incorrect signed bank comparison.' }
+    $tests++
+    function Reject($Edit,[scriptblock]$Check) {
+        $refused=$false
+        try { $null=& $Check } catch { $refused=$true }
+        if (!$refused) {throw "Bank case accepted $Edit."}
+    }
+    $t=New-BankTrack Uphill | ConvertTo-Json -Depth 20 -Compress | ConvertFrom-Json -AsHashtable
+    foreach ($role in 'Guest','Host') { $t[$role]=@(Add-RiderRepeatFixture $t[$role] 6) }
+    $repeated=Measure-BankLoadPass $t Uphill
+    if ($repeated.result.samples -ne $cases.Uphill.result.samples -or $repeated.frames.Count -ne 6 -or
+        $repeated.result.durationMs -ne $cases.Uphill.result.durationMs) { throw 'Repeated frame counted as a bank observation.' }
+    $tests++
+    $t.Host[7].riderLoad.wheels[0].grounded=$false
+    Reject 'lost tire during repeated proxy tick' {Measure-BankLoadPass $t Uphill}
+    $tests++
+    foreach ($edit in @(
+        {$t.Host[-1].riderLoad.speed=.9}
+        {$t.Guest[5].roof.measured=$false}
+        {$t.Guest[6].riderLoad.owner=$true}
+        {$t.Host[6].riderLoad.riders[0].result.lateral=-.47}
+        {$t.Host[6].riderLoad.riders[0].result.moment-=10}
+        {$t.Host[6].riderLoad.riders[0].result.force=0}
+        {$t.Host[6].riderLoad.riders[0].result.applications--}
+        {$t.Host[6].riderLoad.steering.frame=.9}
+        {$t.Host[6].riderLoad.steering.direct=$false}
+        {$t.Guest[5].riderLoad.steering.confirmed=.4}
+        {$t.Guest[5].riderLoad.steering.local=$true}
+        {$t.Guest[5].riderLoad.steering.confirmedTick++}
+        {$t.Host[6].riderLoad.heading=60}
+        {$t.Host[6].riderLoad.roll*=-1}
+        {$t.Host[6].riderLoad.wheels[1].normal.x*=-1}
+        {$t.Host[6].riderLoad.wheels[1].grounded=$false}
+        {$t.Host[7].riderLoad.wheels[2].bank=-19}
+        {$t.Host[7].riderLoad.speed=.2}
+        {$t.Host[8].riderLoad.generation++}
+        {$t.Host[8].riderLoad.turn=.6}
+        {$t.Host[15].riderLoad.removed++}
+        {$t.Host[16].riderLoad.speed=.8}
+        {$t.Guest[16].paused=$true}
+        {$t.Guest[13].roof.crouched=$true}
+    )) {
+        $t=New-BankTrack Uphill
+        & $edit
+        Reject $edit {Measure-BankLoadPass $t Uphill}
+        $tests++
+    }
+    foreach ($edit in @(
+        {$cases.Uphill.result.run=$cases.Center.result.run}
+        {$cases.Uphill.frames[1].body.forward=-.4}
+        {$cases.Uphill.frames[1].body.position.z-=.6}
+        {$cases.Uphill.frames[2].body.kg+=1}
+        {$cases.Uphill.frames[3].body.roll+=6}
+        {$cases.Uphill.frames[4].wheel.bias-=3000}
+    )) {
+        $cases.Uphill=Measure-BankLoadPass (New-BankTrack Uphill) Uphill
+        & $edit
+        Reject $edit {Compare-BankLoadPasses $cases}
+        $tests++
+    }
+    $tests
+}

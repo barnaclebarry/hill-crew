@@ -21,7 +21,7 @@ internal sealed partial class CrewAuthority
 
     public bool Walk(int player, Pose pose)
     {
-        if (pose.Player != player || !members.TryGetValue(player,out var m) || m.Mode != Mode.Walking ||
+        if (pose.Player != player || falling.ContainsKey(player) || !members.TryGetValue(player,out var m) || m.Mode != Mode.Walking ||
             !Finite(pose.Position) || !float.IsFinite(pose.Yaw) || !float.IsFinite(pose.SpeedMps) ||
             pose.SpeedMps is < 0 or > 15 || !travel.TryGetValue(player,out var last)) return false;
         float remaining = Math.Min(18,last.budget + (time-last.time)*.012f);
@@ -35,6 +35,7 @@ internal sealed partial class CrewAuthority
         if (carries.TryGetValue(player,out var carry) &&
             !Near(b,trucks[carry.Intent.Truck].Position,MaxDistanceM)) Drop(player);
         poses[player] = pose with { Carrying = carries.ContainsKey(player) };
+        SampleContact(pose);
         send(null,poses[player]);
         return true;
     }

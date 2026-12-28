@@ -184,6 +184,7 @@ public sealed partial class HumanRig
         var physical=grip;
         var physicalRotation=rotation;
         var previousShoulder=shoulder.P;
+        if(rest>0) RelaxSleeve(s,gripOffset,ref shoulder,ref grip,ref rotation);
         if(pressure>0)
         {
             shoulder=chest.At(s*.229f,.145f,0);
@@ -285,7 +286,7 @@ public sealed partial class HumanRig
             float firstCurve=finger switch { 1=>34, 2=>45, 3=>39, _=>27 };
             float nextCurve=finger switch { 1=>110, 2=>127, 3=>117, _=>91 };
             float lastCurve=finger switch { 1=>183, 2=>178, 3=>161, _=>113 };
-            float rest=9+finger*3;
+            float angle=9+finger*3;
             Quaternion Curl(float open,float closed,float device)
             {
                 float arc=open+(closed-open)*hold+(device-closed)*remote;
@@ -296,9 +297,11 @@ public sealed partial class HumanRig
                 }
                 return wrist.Q*Turn(roll:-s*arc);
             }
-            var start=Curl(rest,firstCurve,41);
-            var mid=Curl(rest+16,nextCurve,94);
-            var tip=Curl(rest+25,lastCurve,123);
+            // The smaller fingers curl first on the relaxed glove.
+            float flex=rest*(.16f+.032f*finger+s*.075f*loading);
+            var start=Curl(angle+15*flex,firstCurve,41);
+            var mid=Curl(angle+16+72*flex,nextCurve,94);
+            var tip=Curl(angle+25+113*flex,lastCurve,123);
             if(isThumb)
             {
                 // Oppose the index rather than folding the thumb into the palm.
@@ -318,6 +321,7 @@ public sealed partial class HumanRig
                 }
             }
             if(s<0 && isThumb && LampHand>0) ClickLamp(origin,lengths,wrist,ref start,ref mid,ref tip);
+            if(held.Part==V1.GripPart.RoofEdge) EdgeFingers(s,finger,wrist.Q,ref start,ref mid,ref tip);
             Vector3 next=origin+Vector3.Transform(-Vector3.UnitY*lengths.X,start);
             Vector3 last=next+Vector3.Transform(-Vector3.UnitY*lengths.Y,mid);
             Vector3 end=last+Vector3.Transform(-Vector3.UnitY*lengths.Z,tip);

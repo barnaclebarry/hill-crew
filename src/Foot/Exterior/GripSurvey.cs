@@ -71,15 +71,20 @@ public sealed partial class UnityFootPort : IGripSurvey
             !GripHit(hit,frame,out var sample) ||
             FootMath.DistanceSquared(sample.LocalPoint,contact.LocalPoint)>.0025f ||
             FootMath.DistanceSquared(sample.LocalNormal,contact.LocalNormal)>.06f ||
-            Part(hit,frame,sample)!=contact.Part) return false;
+            Part(hit,frame,sample)!=(contact.Part==GripPart.RoofEdge ? GripPart.None : contact.Part)) return false;
+        bool edge=contact.Part==GripPart.RoofEdge;
+        if (edge && !RoofLip(frame,sample,false,out _)) return false;
         // Both palms must reach the same body, even on a compound collider.
         float yaw=MathF.Atan2(inward.X,inward.Z)*180/MathF.PI;
+        float span=edge ? .17f : .16f;
         for (int side=-1;side<=1;side+=2)
         {
-            if (!Ray(FootMath.Offset(origin,yaw,side*.16f,0,0),inward,.34f,floorMask,ignore,out var palm) ||
+            if (!Ray(FootMath.Offset(origin,yaw,side*span,0,0),inward,.34f,floorMask,ignore,out var palm) ||
                 !Live.Same(frame.Body,Live.Get(palm,"rigidbody")) ||
                 !Live.TryPosition(Live.Get(palm,"point"),out var touch) ||
-                FootMath.DistanceSquared(touch,FootMath.Offset(point,yaw,side*.16f,0,0))>.0081f) return false;
+                FootMath.DistanceSquared(touch,FootMath.Offset(point,yaw,side*span,0,0))>(edge ? .0036f : .0081f) ||
+                edge && (!GripHit(palm,frame,out var surface) ||
+                    FootMath.DistanceSquared(surface.LocalNormal,contact.LocalNormal)>.12f)) return false;
         }
         if (!Live.TryPosition(Live.Call(frame.Body,"GetPointVelocity",Live.Vector(point)),out var velocity))
             return false;

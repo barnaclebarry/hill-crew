@@ -127,7 +127,7 @@ namespace HillCrew.V1
     // The server resolves the local point against the current rigid body.
     // Release velocity is a local observation and never supplied by a peer.
     public readonly record struct RideContact(Truck Truck, Vec LocalPoint, Vec LocalNormal);
-    public enum GripPart : byte { None, Door, Bumper, Ladder, RollBar, RoofRack }
+    public enum GripPart : byte { None, Door, Bumper, Ladder, RollBar, RoofRack, RoofEdge=6 }
     public readonly record struct GripContact(Truck Truck, GripPart Part, Vec LocalPoint, Vec LocalNormal);
     public readonly record struct GripHold(bool Held);
     public readonly record struct BedToggle;
@@ -135,6 +135,37 @@ namespace HillCrew.V1
     public readonly record struct SupportMotion(int Player, RideContact Contact, Vec World, Vec Velocity, Vec Delta);
     public readonly record struct SupportReleased(int Player, RideContact Contact, Vec Velocity, bool Jumped);
     public enum WaterMotion : byte { Dry, Wading, Swimming }
+    // Local measurements only. The peer simulating the truck resolves the
+    // contact and load independently. No sender chooses an impulse or mass.
+    public readonly record struct RiderWeight(int Player, Truck Truck, Vec Contact, Vec Velocity,
+        Vec Center, float Kilograms, float Fraction, float Newtons, Vec EffectivePoint);
+    public readonly record struct RiderOff(int Player, Truck Truck, Vec Contact, Vec Velocity);
+
+    // The rider integrates its joints at fixed steps. Every remote copy starts
+    // from the same contact and receives bounded root samples until recovery.
+    public enum FallCause : byte { None, Brake, Impact, Rollover, Bump }
+    public readonly record struct FallStart(int Player, uint Id, Truck Truck, FallCause Cause,
+        Vec Feet, float Yaw, Vec Contact, Vec Velocity, Vec AngularVelocity);
+    public readonly record struct FallSample(int Player, uint Id, uint Step, Vec Pelvis,
+        Vec Velocity, Vec Up, Vec Forward, float MaxSpeed, bool Supported);
+    public readonly record struct FallRecovery(int Player, uint Id, uint Step, Vec Feet,
+        float Yaw, bool Crouched)
+    {
+        // A rider can land back on a now-stationary bed or roof.
+        public RideContact Support { get; init; } = default;
+        public bool Swimming { get; init; } = false;
+        public float SurfaceY { get; init; } = 0;
+    }
+    public readonly record struct FallDeclined(int Player, uint Id, Vec LastAccepted);
+
+    // Visual only. Blend per surface and body area. Late joiners get current
+    // amounts, never a replay of already expired spray.
+    public readonly record struct AreaWear(byte Mud, byte Sand, byte Snow, byte Wetness);
+    public readonly record struct Wear(AreaWear Boots, AreaWear Hands, AreaWear Coat, AreaWear Skin);
+    public readonly record struct WearState(int Player, Wear Value, bool Snapshot);
+    public readonly record struct WheelSpray(Truck Truck, int Wheel, GroundKind Kind, Vec Origin,
+        Vec Velocity, float Strength);
+    public readonly record struct SpraySeen(int Player, WheelSpray Value, uint Sequence);
     public readonly record struct Pose(int Player, Vec Position, float Yaw, float SpeedMps, bool Carrying)
     {
         public bool Crouched { get; init; } = false;

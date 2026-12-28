@@ -67,7 +67,14 @@ internal static partial class Program
         var pose=new Pose(1,new Vec(.34f,0,0),0,0,false){Grip=contact,Hanging=true};
         var support=new RideContact(B,default,new Vec(0,1,0));
         var bed=pose with {Grip=default,Hanging=false,Crouched=true,BedSeated=true,Support=support,Position=default};
-        foreach(var item in new object[]{pose,bed,new BrakeHold(A,2,22,true),new BrakeState(4,new BrakeHold(A,3,9,false))})
+        var lip=contact with{Part=GripPart.RoofEdge};
+        var hang=pose with{Grip=lip};
+        var invalidEdge=new[]{hang with{Hanging=false},hang with{Crouched=true},hang with{BedSeated=true},
+            hang with{Support=support},hang with{Carrying=true},hang with{Water=WaterMotion.Wading,SurfaceY=.25f},
+            hang with{Grip=lip with{Part=(GripPart)7}}};
+        foreach(var bad in invalidEdge)
+            Check(!Wire.TryDecode(Wire.Encode(new Wire.Packet(7,8,9,bad)),out _),"reject impossible roof contact on the wire");
+        foreach(var item in new object[]{pose,bed,hang,new BrakeHold(A,2,22,true),new BrakeState(4,new BrakeHold(A,3,9,false))})
         {
             var packet=new Wire.Packet(7,8,9,item);
             var bytes=Wire.Encode(packet);
@@ -83,7 +90,7 @@ internal static partial class Program
         float x=0,v=0;
         bool ResolveGrip(GripContact pin,out Vec point,out Vec normal,out Vec velocity)
         {
-            point=pin.LocalPoint with {X=x}; normal=pin.LocalNormal;velocity=new Vec(v,0,0);return pin==contact;
+            point=pin.LocalPoint with {X=x}; normal=pin.LocalNormal;velocity=new Vec(v,0,0);return pin==contact || pin==lip;
         }
         bool ResolveDeck(RideContact hit,out Vec point,out Vec normal,out Vec velocity)
         {
@@ -101,7 +108,17 @@ internal static partial class Program
              pose with{Grip=contact with{Part=GripPart.Door}},bed with {Crouched=false},bed with{Support=default},
              bed with{SpeedMps=2},bed with{Grip=contact}})
             Check(!auth.Walk(1,bad),"reject unsupported or conflicting exterior actions");
+        Check(!auth.Walk(1,hang),"roof takeoff needs a live geometry check");
+        int attempts=0;
+        auth.CanBeginRoofGrip=pin=>{attempts++;return false;};
+        Check(!auth.Walk(1,hang) && attempts==1,"blocked takeoff fails closed");
+        auth.CanBeginRoofGrip=pin=>{attempts++;return pin==lip;};
+        foreach(var bad in invalidEdge) Check(!auth.Walk(1,bad),"malformed roof hang refused by host");
+        Check(auth.Walk(1,hang) && attempts==2,"take off at a measured clear lip");
+        auth.CanBeginRoofGrip=_=>false;
+        Check(auth.Walk(1,hang),"a retained grip does not try to take off again");
         Check(auth.Walk(1,pose),"acquire a measured hanging contact while stopped");
+        Check(!auth.Walk(1,hang),"must reconfirm whenever the contact changes");
         Check(!auth.Submit(1,new Request(8,1,2,new Intent(ActionKind.TakeHook,B,Target:new Target(1,TargetKind.None,default))),0),
             "holding the rail and hook at once is impossible");
         for(int i=1;i<=20;i++)

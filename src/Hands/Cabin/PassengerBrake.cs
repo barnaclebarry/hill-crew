@@ -104,7 +104,7 @@ public sealed partial class Equipment
                     Live.Vector(BrakeHandle), GearAssets.Rotation(frame.Q * handle.Q)), "brake lever");
                 if (!BrakeVisible) GearAssets.Require(Live.Invoke(lever, "SetActive", out _, true), "brake display");
             }
-            glove.Draw(rider, frame);
+            glove.Draw(rider, frame, FieldWeather.Appearance(bus,bus.Current.Me));
         }
         catch (Exception e)
         {
