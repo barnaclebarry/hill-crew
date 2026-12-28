@@ -206,14 +206,25 @@ function Get-TerrainAscent($Roof,[int]$Stuck) {
     $guide=$Roof.guide
     if (!$guide -or !$Roof.ground -or $Stuck -lt 0 -or $Stuck -gt 3 -or
         !(Test-TerrainNumber $guide.distance) -or $guide.distance -gt 4 -or $guide.distance -lt .04 -or
-        $guide.via -cnotin 'step','mantle','jump' -or
-        $guide.action -cne $(if ($guide.via -ceq 'step') {'step-forward'} else {'vault'})) {
+        $guide.via -cnotin 'step','mantle','jump','align' -or
+        $guide.action -cne $(if ($guide.via -ceq 'step') {'step-forward'} elseif ($guide.via -ceq 'align') {'roof-align'} else {'vault'})) {
         throw 'No supported next step toward an upper panel.'
     }
     $dir=$guide.direction
     Assert-TerrainPoint $dir
     if ([math]::Abs($dir.y) -gt .001 -or [math]::Abs(1-$dir.x*$dir.x-$dir.z*$dir.z) -gt .002) {
         throw 'Invalid ascent direction.'
+    }
+    if ($guide.via -ceq 'align') {
+        $s=$Roof.survey.route.start
+        Assert-TerrainPoint $s
+        Assert-TerrainPoint $Roof.root
+        if (!$Roof.local -or $Roof.attached -or $Roof.measured -or $Stuck -ge 2 -or
+            $Roof.survey.route.diagonal -isnot [bool] -or !$Roof.survey.route.diagonal -or
+            $guide.distance -lt .055 -or $guide.distance -gt .78 -or
+            [math]::Abs($s.x-$Roof.root.x-$dir.x*$guide.distance) -gt .005 -or
+            [math]::Abs($s.z-$Roof.root.z-$dir.z*$guide.distance) -gt .005) { throw 'Unverified hood adjustment.' }
+        return @{key='roof-align';x=$dir.x;z=$dir.z;method='align'}
     }
     # One small reset for a close missed jump. Do not back off an elevated
     # panel or use any suggested name as an unrestricted command.
@@ -406,6 +417,19 @@ function Test-CrewTerrainFixtures {
         $bad[$field]=if ($field -eq 'generation') {7} else {!$bad[$field]}
         if (Test-TerrainWall $road $bad) { throw "Unsafe roof recovery on $field." }
         $checks++
+    }
+    $trim=$road.Clone()
+    $trim.survey=@{route=@{diagonal=$true;start=@{x=.1;y=0;z=0}}}
+    $trim.guide=@{distance=.1;via='align';action='roof-align';direction=@{x=1;y=0;z=0}}
+    if ((Get-TerrainAscent $trim 0).key -cne 'roof-align') { throw 'Missing measured front adjustment.' }
+    $checks++
+    foreach ($fault in @({$v.measured=$true},{$v.attached=$true},{$v.local=$false},{$v.root=@{x=.2;y=0;z=0}},
+        {$v.guide.distance=.8},{$v.guide.action='drive'},{$v.survey=@{route=@{diagonal=$false;start=$trim.survey.route.start}}})) {
+        $v=$trim.Clone();$v.guide=$trim.guide.Clone()
+        & $fault
+        $checks++
+        try { $null=Get-TerrainAscent $v 0 } catch {continue}
+        throw "Unverified hood adjustment: $fault"
     }
     $probe=@{ground=$true;measured=$false;guide=@{distance=.87;via='mantle';action='vault';direction=@{x=1;y=0;z=0}}}
     if ((Get-TerrainAscent $probe 0).key -cne 'vault' -or (Get-TerrainAscent $probe 2).key -cne 'step-back') {

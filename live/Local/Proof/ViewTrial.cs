@@ -369,7 +369,13 @@ internal static class ViewTrial
             if (eligible && picker.Page==PickerPage.Radial)
             {
                 pickerFrames.Wheel(request,Environment.TickCount64,picker.Sector==WheelItem.Neutral,
-                    NavigationTrial.Observed(session,picker.Sector),ScreenCapture.CaptureScreenshot);
+                    NavigationTrial.Observed(session,picker.Sector),file=>
+                    {
+                        ScreenCapture.CaptureScreenshot(file);
+                        if (!file.EndsWith(".picker.Radial.png",StringComparison.Ordinal))
+                            WheelLayers.Save(Live.Get(Live.Get(session,"installed"),"menu") as Il2Cpp.RadialMenu,
+                                picker.Sector.ToString(),file);
+                    });
                 return;
             }
             pickerFrames.CloseWheel();

@@ -163,11 +163,20 @@ internal sealed class TrailCourse
         return tile.Up==0 ? default : new(tile.Y-origin.y,tile.Up);
     }
 
-    internal void Witness(ChallengeTrail source,string action)
+    internal object Witness(ChallengeTrail source,string action,int tick)
     {
-        if(!Live.Same(source,trail) || driver==null || Issue.Length>0) return;
+        if(!Live.Same(source,trail) || driver==null || Issue.Length>0) return null;
         var position=driver.position;
         legs.Witness(action,Vector3.Distance(position,gate),Vector3.Distance(position,next));
+        int leg=legs.Leg;
+        if(action is not ("activate" or "reached") || leg<=0 || !Live.Same(ChallengeTrail.ActiveTrail,trail) ||
+            !source.IsInitialized || !source.confirmedInside || source.overlapCount<=0 ||
+            source.DataId!=Id || source.waypoints?.Count!=legs.Count ||
+            source.waypoints[leg]==null || Vector3.Distance(source.waypoints[leg].position,points[leg])>.5f)
+            return null;
+        float gap=Vector3.Distance(position,points[leg]),previous=Vector3.Distance(position,points[leg-1]);
+        if(!legs.Trigger(action,tick,source.currentActiveWaypointIx,gap,previous)) return null;
+        return new { leg,attempt,gap,previous,radius=legs.Radius };
     }
 
     // Only the mod's original local observer can promote the drive. Reaching

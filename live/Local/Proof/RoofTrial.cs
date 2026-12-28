@@ -40,7 +40,8 @@ internal static class RoofTrial
         movement=default;
         release=default;
         survey=suggestion=null;
-        surveyed=false;
+        surveyed=diagonal=false;
+        alignmentFrame=-1;
         SwimTrial.Reset();
     }
 
@@ -126,6 +127,7 @@ internal static class RoofTrial
                 panel.point.y>top) { top=panel.point.y; crest=panel.point; }
         }
         object route=null,jump=null;
+        Vector3? front=null;
         Vec fallback=default;
         var edges=new List<object>();
         int starts=0;
@@ -135,6 +137,7 @@ internal static class RoofTrial
             for (float reach=outer;reach>=.3f;reach-=.06f)
             {
                 if (!Panel(origin+offset+outward*reach,truck,out var lip,3.8f)) continue;
+                if (offset.sqrMagnitude<.0001f && Vector3.Dot(outward,forward)>.99f) front=lip.point;
                 int open=0;
                 float? rise=null;
                 var behind=lip.point-outward*.32f;
@@ -195,10 +198,49 @@ internal static class RoofTrial
             Lane(right,forward*z,1.45f);
             Lane(-right,forward*z,1.45f);
         }
+        // A sloped hood can reject every perpendicular approach. Walk a
+        // little across its low end, but never credit a projected rise. The
+        // same Ledge method as gameplay must accept both hands on the panel.
+        int attempts=0;
+        object candidate=null;
+        void Diagonal(Vector3 bumper)
+        {
+            float side=(truck.rotation*Vector3.right).y<0 ? 1 : -1;
+            foreach (float x in new[]{.12f,.06f,.18f,.24f,0f,.30f,-.08f})
+            foreach (float gap in new[]{.60f,.57f,.54f,.49f,.44f,.39f,.34f,.63f})
+            {
+                var start=World(bumper+forward*gap+right*(side*x)) with {Y=rider.Feet.y};
+                if (!road.TryFloor(start,out var f) || !ExitSolver.Walkable(f)) continue;
+                start=start with {Y=f.Height};
+                if (!road.CanStand(start,ExitSolver.Radius,ExitSolver.Height)) continue;
+                starts++;
+                foreach (float yaw in new[]{18f,21f,24f,28f,33f,38f})
+                {
+                    attempts++;
+                    var facing=Quaternion.AngleAxis(-side*yaw,Vector3.up)*(-forward);
+                    if (!OnHood(rider,truck,start,facing,out var landing)) continue;
+                    bool lead=LeadsOnHood(rider,truck,start,facing);
+                    if (candidate!=null && !lead) continue;
+                    firstStep=false;
+                    diagonal=true;
+                    stance=V(start);
+                    bearing=facing;
+                    firstPad=V(landing);
+                    candidate=new {start=P(start),pad=P(landing),direction=At(facing),method="mantle",gap,
+                        vault=true,diagonal=true,lead};
+                    if (lead) return;
+                }
+            }
+        }
+        if (route==null && jump==null && front is Vector3 bumper)
+        {
+            Diagonal(bumper);
+            route=candidate;
+        }
         goal=crest;
         if (route==null) { firstPad=V(fallback);firstStep=false; }
         surveyed=route!=null || jump!=null;
-        return new { panels, starts, top=float.IsFinite(top) ? (float?)top : null,
+        return new { panels, starts, attempts, top=float.IsFinite(top) ? (float?)top : null,
             crest=At(crest),route=route??jump,edges=route==null ? edges : null };
     }
 
@@ -208,12 +250,33 @@ internal static class RoofTrial
     private static bool surveyed,firstStep;
     private static object suggestion;
 
+    private static Vector3 stance,bearing;
+    private static bool diagonal;
+    private static int alignmentFrame=-1;
+    internal static bool CanAlign => ModeName=="Roof" && diagonal && alignmentFrame>=0 &&
+        Time.frameCount-alignmentFrame is >=0 and <25;
+
+    private static bool OnHood(Rider r,Rigidbody truck,Vec from,Vector3 direction,out Vec landing) =>
+        Ledge.TryLanding(r.Trail,from,World(direction),false,out landing) &&
+        landing.Y-from.Y>ExitSolver.MaxStep && Panel(V(landing),truck,out var panel) &&
+        Mathf.Abs(panel.point.y-landing.Y)<.1f;
+
+    // The field keyboard queues W and Space in successive updates. Prefer
+    // starts that also have a real mantle after one 60 Hz walking update.
+    private static bool LeadsOnHood(Rider r,Rigidbody truck,Vec start,Vector3 direction)
+    {
+        var toe=World(V(start)+direction*.036f);
+        return r.Trail.TryFloor(toe,out var floor) && ExitSolver.Walkable(floor) &&
+            Mathf.Abs(floor.Height-start.Y)<.08f && OnHood(r,truck,toe with {Y=floor.Height},direction,out _);
+    }
+
     private static object Guide(Rider r,Rigidbody truck)
     {
         if (ModeName!="Roof" || !surveyed || !r.Local || !r.Walker.Grounded ||
             r.Pose.SpeedMps>.1f || truck.linearVelocity.magnitude>.1f) return null;
         var p=r.Feet;
-        if (suggestion!=null && Vector3.Distance(lastFoot,p)<.045f) return suggestion;
+        if (!diagonal && suggestion!=null && Vector3.Distance(lastFoot,p)<.045f) return suggestion;
+        alignmentFrame=-1;
         lastFoot=p;
         bool supported=Panel(p,truck,out _);
         var to=(supported ? goal : firstPad)-p;
@@ -222,6 +285,27 @@ internal static class RoofTrial
         if (distance<.04f) return null;
         var forward=to.normalized;
         var feet=World(p);
+        if (diagonal && !supported && distance<=1.7f)
+        {
+            Vector3? exact=null;
+            foreach (float angle in new[]{0f,-3f,3f,-6f,6f,-12f,12f,-19f,19f})
+            {
+                var facing=Quaternion.AngleAxis(angle,Vector3.up)*bearing;
+                if (!OnHood(r,truck,feet,facing,out _)) continue;
+                exact??=facing;
+                if (LeadsOnHood(r,truck,feet,facing))
+                    return suggestion=new {direction=At(facing),action="vault",via="mantle",distance};
+            }
+            var move=stance-p;
+            move.y=0;
+            if (move.magnitude is >=.055f and <=.78f)
+            {
+                alignmentFrame=Time.frameCount;
+                return suggestion=new {direction=At(move.normalized),action="roof-align",via="align",distance=move.magnitude};
+            }
+            if (exact is Vector3 ready)
+                return suggestion=new {direction=At(ready),action="vault",via="mantle",distance};
+        }
         if (distance<=1.7f)
         {
             foreach (float yaw in new[]{0f,15f,-15f,28f,-28f})

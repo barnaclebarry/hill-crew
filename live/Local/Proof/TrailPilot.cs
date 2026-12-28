@@ -26,7 +26,8 @@ internal static class TrailPilot
     private static Truck truck,riderHome;
     internal static object Sample()=>course==null && !stopping ? null :
         new { held,edges,released,reason,course=course?.Sample() };
-    internal static void Witness(Il2Cpp.ChallengeTrail trail,string action)=>course?.Witness(trail,action);
+    internal static object Witness(Il2Cpp.ChallengeTrail trail,string action,int tick)=>
+        stopping ? null : course?.Witness(trail,action,tick);
     internal static void Heard(TrailSignal signal)
     {
         if (signal.Truck==truck && !stopping) course?.Heard(signal);

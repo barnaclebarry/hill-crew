@@ -124,7 +124,10 @@ public sealed class FieldMod : MelonMod
                 trace = new StockTrace(id, FileFor(".stock.ndjson"), HarmonyInstance, mode == "StockGround");
                 PickerTrial.WatchStock(HarmonyInstance, trace);
                 stock = new StockExercise(id, trace, row => Write(".stock.json", row), Note,
-                    mode == "StockTools", mode is "StockPush" or "StockKick") { KickMethod=mode=="StockKick",ReleasePark=release,Pilot=pilot };
+                    mode == "StockTools", mode is "StockPush" or "StockKick") {
+                        KickMethod=mode=="StockKick", ReleasePark=release, Pilot=pilot,
+                        StockWheelPath=mode=="StockTools" ? FileFor(".picker.Stock.png") : null
+                    };
             }
             if (running)
             {

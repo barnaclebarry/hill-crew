@@ -5,6 +5,23 @@ It separates an icon the player can select, an action the game accepted and an
 effect both players could observe. Each live row refers to a specific earlier
 test revision. The table does not certify a later package or a two-PC session.
 
+## Q visibility in 0.7
+
+In 0.6 the icons could be selectable inside an empty ring. The stock car
+has two separate panels. One paints the backdrop. The other contains all
+eight icons. On the affected build the individual images were active at
+full opacity, but every icon inherited zero opacity from its parent.
+
+On foot and in a passenger seat, Hill Crew now shows both idle panels
+together. It leaves the car controller closed and turns off pointer input on
+both panels until release. If either is missing, inactive or mid-fade, the
+wheel uses text labels. The game still controls the driver’s entire menu.
+
+A private stock capture on the same game build establishes the icon layout
+and opacity. Check the settled frame and Camera selection against that layout
+as well as confirming the actions. Neither a control callback nor an opaque
+image tint proves a player can see the icon.
+
 ## What the driver and walker see
 
 The stock seat checks (`18f833b`, regular and tools routes) each recorded four

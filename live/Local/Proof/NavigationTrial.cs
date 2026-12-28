@@ -21,6 +21,8 @@ internal static class NavigationTrial
         wheel.selected==item.ToString() && (item==WheelItem.Neutral ? wheel.neutral :
             wheel.painted==wheel.selected && wheel.native==wheel.frames);
 
+    internal static (string,ContextUIRadialMenuItem)[] Items(RadialMenu menu)=>Wheel.Catalog(menu);
+
     private sealed class Wheel
     {
         private bool prior;
@@ -114,6 +116,7 @@ internal static class NavigationTrial
                 return new { bound=false };
             var active=menu.radialMenuItemsTransforms;
             var group=Detail(()=>menu.canvasGroupToActivate) as CanvasGroup;
+            var fade=Detail(()=>menu.canvasGroupToFade) as CanvasGroup;
             var blocked=Live.Get(session,"unavailable") as Dictionary<WheelItem,string>;
             var items=new List<object>();
             foreach (var (key,item) in Catalog(menu))
@@ -135,11 +138,12 @@ internal static class NavigationTrial
                 restricted=menu.tutorialRestrictsMenuToWinch,listed=active?.Count,
                 canvas=group!=null,alpha=Detail(()=>group.alpha),shown=Detail(()=>group.gameObject.activeInHierarchy),
                 self=Detail(()=>group.gameObject.activeSelf),interactive=Detail(()=>group.interactable),
-                blocks=Detail(()=>group.blocksRaycasts),items
+                blocks=Detail(()=>group.blocksRaycasts),
+                foreground=Detail(()=>new { fade.isActiveAndEnabled,fade.alpha,fade.interactable,fade.blocksRaycasts }),items
             };
         }
 
-        private static (string,ContextUIRadialMenuItem)[] Catalog(RadialMenu menu) => new[]
+        internal static (string,ContextUIRadialMenuItem)[] Catalog(RadialMenu menu) => new[]
         {
             ("Winch",menu.winchMenuItem), ("Tools",menu.toolsMenuItem),
             ("Photo",menu.photoModeMenuItem), ("Compendium",menu.compendiumItem),
@@ -157,6 +161,13 @@ internal static class NavigationTrial
             });
         }
 
+        // The backing and glyphs have separate CanvasGroups. Both must be
+        // legible but inert while borrowed, even for a two-frame selection.
+        private static bool Group(CanvasGroup panel,bool showing) =>
+            panel!=null && panel.isActiveAndEnabled && panel.gameObject.activeInHierarchy &&
+            panel.interactable!=showing && panel.blocksRaycasts!=showing &&
+            (showing ? panel.alpha is >=.98f and <=1f : panel.alpha is >=0f and <.02f);
+
         private void Observe(GameSession session)
         {
             var picker = session.Picker;
@@ -166,10 +177,7 @@ internal static class NavigationTrial
                 prior = false;
                 closed++;
                 if (borrowed != null && !borrowed.isOpen && !borrowed.isActiveAndEnabled)
-                {
-                    var canvas = borrowed.canvasGroupToActivate;
-                    restored = canvas != null && (!canvas.gameObject.activeInHierarchy || canvas.alpha < .02f);
-                }
+                    restored=Group(borrowed.canvasGroupToActivate,false) && Group(borrowed.canvasGroupToFade,false);
                 borrowed = null;
                 return;
             }
@@ -203,9 +211,7 @@ internal static class NavigationTrial
                 Live.Get(session,"self") is not CrewState state || state.Player != session.Host.Bus.Current.Me ||
                 !Live.Same(menu.localPlayerCarWinchSystem,Live.VehicleWinch(session.Host.Bus.FindTruck(state.Home))) ||
                 !Live.Same(menu.localPlayerVehicleInput,menu.localPlayerCarWinchSystem?.vehicleInput)) return;
-            var panel = menu.canvasGroupToActivate;
-            if (panel == null || !panel.gameObject.activeInHierarchy || panel.alpha < .98f ||
-                panel.interactable || panel.blocksRaycasts) return;
+            if (!Group(menu.canvasGroupToActivate,true) || !Group(menu.canvasGroupToFade,true)) return;
             var actual = new string[8];
             foreach (var (name,item) in Catalog(menu))
             {

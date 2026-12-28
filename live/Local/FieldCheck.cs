@@ -109,6 +109,7 @@ internal sealed class FieldCheck : IDisposable
                     { Finish("cancelled changed anchor"); return; }
                     if (action == "repair-use" && !RepairSetup.PermitE(true))
                     { Finish("cancelled changed repair"); return; }
+                    if (action=="roof-align" && !RoofTrial.CanAlign) { Finish("changed stance"); return; }
                     if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
                     key.Press();
                     MotorEdgeQueued = motorKey;
@@ -117,7 +118,7 @@ internal sealed class FieldCheck : IDisposable
                     {
                         "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" or "pay" => 850,
                         "jump" => 1350, "sprint" => 465, "stride" => 395,
-                        "vault" => 360,
+                        "vault" => 360, "roof-align" => 45,
                         "push" => 700,
                         "focus-wheel" => 480,
                         _ when action.StartsWith("walk-") => 700,
@@ -205,6 +206,7 @@ internal sealed class FieldCheck : IDisposable
             string field = request switch
             {
                 "drive" or "walk-forward" or "step-forward" => "wKey",
+                "roof-align" when controls && exercise && RoofTrial.CanAlign => "wKey",
                 "reverse" when rescue && StockExercise.Top<StateGame>() != null =>
                     StockExercise.Binding(GameInput.PlayerInputActions.m_Driving_Brake),
                 "walk-back" or "step-back" => "sKey",

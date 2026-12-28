@@ -216,6 +216,31 @@ public static class TrailRoadTests
         }
         // Same number of gates as the measured course. Vary the relative
         // ordering of initial activation and the first actual checkpoint.
+        var triggers=new TrailLegs(11,5,0);
+        triggers.Witness("start",5,48);
+        triggers.Observe("Start",3,11,1,0,5,5);
+        triggers.Witness("reached",5,48);
+        Check(!triggers.Trigger("activate",100,1,5,48) && !triggers.Trigger("reached",100,1,5,48));
+        Check(triggers.Next(1000,2,.9f)==TrailLegs.Command.Advance);
+        triggers.Observe("Waypoint",3,11,2,1020,46,2);
+        Check(!triggers.Trigger("reached",300,2,5.34f,44));
+        Check(!triggers.Trigger("activate",300,2,5.34f,44));
+        Check(!triggers.Trigger("reached",301,2,5.34f,44));
+        Check(!triggers.Trigger("reached",300,3,5.34f,44));
+        Check(!triggers.Trigger("reached",300,2,8.1f,44) && !triggers.Trigger("reached",300,2,2,7));
+        Check(!triggers.Trigger("reached",300,2,float.NaN,44) && triggers.FirstMarker==null);
+        for(int leg=1;leg<=9;leg++)
+        {
+            int tick=900*leg;
+            Check(!triggers.Trigger("activate",tick,leg+1,5.34f,44));
+            Check(triggers.Trigger("reached",tick,leg+1,5.34f,44));
+            Check(!triggers.Trigger("reached",tick,leg+1,5.34f,44) && triggers.FirstMarker==5.34f);
+            Check(triggers.Confirmed==leg-1 && triggers.Next(17000*leg,4,2)==TrailLegs.Command.Drive);
+            triggers.Observe("Waypoint",3,11,leg+2,17000*leg,4,44);
+            Check(triggers.Next(17000*leg+900,1,.7f)==TrailLegs.Command.Advance && triggers.Confirmed==leg);
+        }
+        Check(!triggers.Trigger("activate",9900,11,5.34f,44) && !triggers.Trigger("reached",9900,11,5.34f,44));
+        Check(!triggers.Finished && triggers.Next(182000,1,.3f)==TrailLegs.Command.Hold);
         foreach(int initial in new[]{0,1,2})
         {
             var checkOnly=new TrailLegs(11,5,0,true);

@@ -153,6 +153,34 @@ function Test-GateActivation($Events,$Driver,$Rider) {
     $proof=Measure-TrailCheckpoint $Events $Driver 84
     Assert-Trail ($proof.index -eq 3 -and $proof.elapsedMs -eq 12000) 'separate activation and physical checkpoint'
     $saved=$Events|ConvertTo-Json -Depth 12
+    # Live ChallengeTrail rotated the trigger and fired OnReached again,
+    # with no mission checkpoint call. Recreate the order without GIS data.
+    $q=$saved|ConvertFrom-Json -AsHashtable
+    $d=$q[$Driver]
+    $a=$d[6]
+    $a.action='activate';$a.tick=1220;$a.atMs=12200
+    $a.data+=@{index0=2;active=$true;inside=$true;objectiveActive=$true;overlap=1}
+    $hit=$a.Clone();$hit.sequence++;$hit.atMs++;$hit.action='reached';$hit.data=$a.data.Clone()
+    $hit.data.crossing=@{leg=1;attempt=4;gap=5.34;previous=44.3;radius=5}
+    $d[7].sequence++
+    $q[$Driver]=@($d[0..6]) + @($hit,$d[7])
+    $trace=$q|ConvertTo-Json -Depth 12
+    $proof=Measure-TrailCheckpoint $q $Driver 84
+    Assert-Trail ($proof.index -eq 3 -and $proof.elapsedMs -eq 12000) 'stock activation and driven trigger contact'
+    foreach ($edit in @({$d[6].tick--},{$d[6].action='reset'},{$d[7].action='activate'},{$d[6].pid++},
+        {$d[6].data.active=$false},{$d[7].data.initialized=$false},{$d[6].data.overlap=0},
+        {$d[6].data.inside='true'},{$d[7].data.inside=$false},{$d[7].data.objectiveActive=$false},
+        {$d[6].data.index0=1},{$d[7].data.index0=3},{$d[6].data.trail++},{$d[7].data.count++},
+        {$d[7].data.crossing=$null},{$c.gap=8.01},{$c.gap='5'},{$c.gap=-1},{$c.radius=12},
+        {$c.previous=7},{$c.attempt++},{$c.leg=2},{$d[6].tick=$d[7].tick=$d[5].tick},
+        {$d[8].data.truck++},{$d[8].atMs=14202},{$d[8].data.index=4},{$p[3].data.member=$false})) {
+        $q=$trace|ConvertFrom-Json -AsHashtable
+        $d=$q[$Driver];$p=$q[$Rider];$c=$d[7].data.crossing
+        & $edit
+        $denied=$false
+        try {$null=Measure-TrailCheckpoint $q $Driver 84} catch {$denied=$true}
+        Assert-Trail $denied $edit
+    }
     foreach ($edit in @({$d[3].data.active=$false},{$d[3].data.index0=2},{$d[3].data.count=12},
         {$d[3].tick++},{$d[4].tick++},{$d[5].data.generation++},{$p[2].data.member=$false},
         {$d[5].atMs=3010},{$d[6].atMs=10000},{$d[6].action='activate'},{$d[7].data.index=2},

@@ -1,5 +1,6 @@
 ### Hill Crew 0.7.0 • Ride outside and swim
 
+* See the game’s actual icons when you hold **Q** on foot or as a passenger. This fixes the empty ring in 0.6.0.
 * Recover a tipped truck with **E** or **Q**. Aim at an exposed attachment point. The line stays on that point as the truck rolls upright.
 * Walk or crouch on a moving truck when there’s a solid roof or deck under your feet. Jump off to carry your momentum into the landing.
 * Wade into deeper water to start swimming. Steer with **WASD**, stop to tread and look for a low bank to climb out.

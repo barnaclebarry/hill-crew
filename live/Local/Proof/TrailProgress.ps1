@@ -71,12 +71,59 @@ function Get-PairedTrailCourse($Pair,[ValidateSet('Host','Guest')][string]$Drive
         gap=$goal.gap;forward=$goal.forward;right=$goal.right;line=$a.trail.survey.line;credit='UNVERIFIED'}
 }
 
+# The installed challenge advances its own moving trigger. Its postfixed
+# OnReached follows ActivateWaypoint in the same tick, while the truck is
+# still inside the prior marker. Use one evidence source per drive. Never
+# fill a missed trigger with a generic event, UI update or the starting gate.
+function Get-TrailCheckpoints($Rows,$Start,$EndSequence) {
+    $during=@($Rows | Where-Object { $_.sequence -gt $Start.sequence -and $_.sequence -lt $EndSequence })
+    $contacts=@($during | Where-Object { $null -ne $_.data.crossing })
+    if (!$contacts.Count) {
+        return $during | Where-Object { $_.action -ceq 'checkpoint' -and $_.data.trail -eq $Start.data.trail }
+    }
+    $leg=0
+    foreach ($row in $contacts) {
+        $leg++
+        $body=$row.data.crossing
+        $a=$Rows[$row.sequence-2]
+        $prior=$during | Where-Object { $_.action -ceq 'source' -and $_.sequence -lt $a.sequence } | Select-Object -Last 1
+        $after=$during | Where-Object { $_.action -ceq 'source' -and $_.sequence -gt $row.sequence } | Select-Object -First 1
+        if ($row.action -cne 'reached' -or $a.action -cne 'activate' -or $a.sequence+1 -ne $row.sequence -or
+            $a.tick -ne $row.tick -or $a.tick -le $Start.tick -or $row.atMs -lt $a.atMs -or
+            !(Test-TrailUInt $body.leg) -or $body.leg -ne $leg -or $leg -ge $Start.data.count-1 -or
+            !(Test-TrailUInt $body.attempt) -or !(Test-TrailNumber $body.radius) -or
+            $body.radius -lt 1 -or $body.radius -gt 8 -or !(Test-TrailNumber $body.gap) -or
+            $body.gap -lt 0 -or $body.gap -gt $body.radius+3 -or !(Test-TrailNumber $body.previous) -or
+            $body.previous -le $body.radius+3 -or !$prior -or !$after -or $prior.tick -ge $row.tick -or
+            $after.tick -lt $row.tick -or $after.atMs -lt $row.atMs -or $after.atMs-$row.atMs -gt 2000 -or
+            $prior.data.index -ne $leg+1 -or $after.data.index -ne $leg+2) {
+            throw 'Missing independent activation, physical contact or advancing target.'
+        }
+        foreach ($event in $a,$row) {
+            $t=$event.data
+            if ($event.me -ne $Start.me -or $event.pid -ne $Start.pid -or $t.trail -ne $Start.data.trail -or
+                $t.count -ne $Start.data.count -or !(Test-TrailUInt $t.index0) -or $t.index0 -ne $leg+1 -or
+                !(Test-TrailUInt $t.overlap) -or $t.initialized -isnot [bool] -or !$t.initialized -or
+                $t.active -isnot [bool] -or !$t.active -or $t.inside -isnot [bool] -or !$t.inside -or
+                $t.objectiveActive -isnot [bool] -or !$t.objectiveActive) {throw 'Invalid stock trail trigger.'}
+        }
+        foreach ($signal in $prior,$after) {
+            $n=$signal.data
+            if ($n.step -cne 'Waypoint' -or $n.attempt -ne $body.attempt -or $n.trail -ne $Start.data.trail -or
+                $n.count -ne $Start.data.count -or $n.driver -ne $Start.me -or $n.truck -ne $prior.data.truck -or
+                $n.generation -ne $prior.data.generation) {throw 'Changed vehicle or attempt at physical checkpoint.'}
+        }
+    }
+    $contacts
+}
+
 function Measure-TrailCheckpoint($Events,[ValidateSet('Host','Guest')][string]$Driver,[uint32]$Trail) {
     $rider=if ($Driver -ceq 'Host') {'Guest'} else {'Host'}
     $native=$Events[$Driver]
     $both=$Events[$rider]
     $start=@($native | Where-Object action -CEQ 'start')
-    $checks=@($native | Where-Object action -CEQ 'checkpoint')
+    if ($start.Count -ne 1) {throw 'Missing one native start.'}
+    $checks=@(Get-TrailCheckpoints $native $start[0] ([int]::MaxValue))
     $source=@($native | Where-Object action -CEQ 'source')
     $reached=@($native | Where-Object { $_.action -ceq 'reached' -and $_.data.trail -eq $Trail })
     if (!$Trail -or $start.Count -ne 1 -or !$checks.Count -or !$reached.Count -or $source.Count -lt 2 -or

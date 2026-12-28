@@ -116,13 +116,18 @@ internal static class ChallengeTrial
         try
         {
             if (Live.Project(candidate,typeof(ChallengeTrail)) is not ChallengeTrail target || target==null) return;
-            if(action is "reached" or "start" or "checkpoint") TrailPilot.Witness(target,action);
+            object crossing=null;
+            if(action is "activate" or "reached" or "start" or "checkpoint")
+            {
+                var runner=OverlandNetworkRunner.Instance?.NetworkRunner;
+                if(runner!=null && runner.IsRunning) crossing=TrailPilot.Witness(target,action,runner.Tick.Raw);
+            }
             var data=target.objectiveData;
             Row(action,new
             {
                 trail=target.DataId, initialized=target.IsInitialized, active=Live.Same(target,ChallengeTrail.ActiveTrail),
                 index0=target.currentActiveWaypointIx, count=target.waypoints?.Count, flag,
-                inside=target.confirmedInside, overlap=target.overlapCount,
+                inside=target.confirmedInside, overlap=target.overlapCount,crossing,
                 objectiveActive=data?.IsActive, completed=data?.Completed, interactions=data?.InteractionCount
             });
         }

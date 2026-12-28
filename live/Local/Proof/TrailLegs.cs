@@ -19,6 +19,7 @@ internal sealed class TrailLegs
     internal string Issue { get; private set; }="";
     private readonly float contact;
     private uint attempt;
+    private int activatedTick,activatedLeg,crossed;
     private int elapsed;
     private bool authorized;
     private long atGate=-1,departed;
@@ -52,6 +53,30 @@ internal sealed class TrailLegs
         if(Leg==1 && action=="checkpoint" && Reached && Started && gate>contact && next<=contact)
             FirstMarker??=next;
     }
+
+    // ChallengeTrail can rotate its own trigger without firing the generic
+    // mission checkpoint event. Require the synchronous ActivateWaypoint /
+    // OnReached pair while the body is inside this leg and clear of the last
+    // one. Neither this observation nor a radius crossing advances the car.
+    internal bool Trigger(string action,int tick,int index0,float gap,float previous)
+    {
+        if(Issue.Length!=0 || Finished || !Started || !Reached || Leg<1 || Leg>=Count-1 ||
+            Leg!=crossed+1 || index0!=Leg+1 || tick<=0 || Index!=index0 || authorized ||
+            !float.IsFinite(gap) || gap<0 || gap>contact || !float.IsFinite(previous) || previous<=contact)
+            return false;
+        if(action=="activate")
+        {
+            activatedTick=tick;
+            activatedLeg=Leg;
+            return false;
+        }
+        if(action!="reached" || tick!=activatedTick || Leg!=activatedLeg) return false;
+        crossed=Leg;
+        if(Leg==1) FirstMarker??=gap;
+        return true;
+    }
+
+    internal float Radius=>contact-3;
 
     internal void Observe(string step,uint number,int count,int index,int ms,float here,float previous)
     {

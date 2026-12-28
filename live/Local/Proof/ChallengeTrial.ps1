@@ -90,8 +90,7 @@ function Read-ChallengeTrial {
         !@($events[$Driver] | Where-Object { $_.action -ceq 'reached' -and $_.data.trail -eq $Trail }).Count) {
         throw 'Missing truck trigger or native identity.'
     }
-    $checks=@($events[$Driver] | Where-Object { $_.action -ceq 'checkpoint' -and $_.data.trail -eq $Trail -and
-        $_.sequence -gt $stock[-2].sequence -and $_.sequence -lt $stock[-1].sequence })
+    $checks=@(Get-TrailCheckpoints $events[$Driver] $stock[-2] $stock[-1].sequence)
     if ($Outcome -ceq 'Finish' -and !$checks.Count) { throw 'No native checkpoint on the completed leg.' }
     $result=[ordered]@{trail=$Trail; outcome=$Outcome; checkpoints=$checks.Count; passengerNotices=0; credit='UNVERIFIED'}
     if ($Solo) { return [pscustomobject]$result }
