@@ -659,6 +659,49 @@ function Test-ConvoyBrakeTail($Rows,$Walker,$Driver,[long]$Released) {
         $Rows[$Driver].atMs-$Released -ge 850)
 }
 
+# Passive diagnostics relative to the passenger's release request. Preserve
+# the last on and first off observations, never interpolate or substitute a
+# faster physical or current-frame value in the confirmed packet check.
+function Get-ConvoyBrakeEdge($Frames,[long]$Up,$Signal,$Clock) {
+    $on=$off=$null
+    foreach ($row in $Frames) {
+        $v=$row.brake.$Signal
+        $tick=if ($Clock) { $row.brake.$Clock } else { $row.tick }
+        if ($tick -le 0) {return $null}
+        if ($Signal -ceq 'physicalHandbrake') {
+            if (($v -isnot [long] -and $v -isnot [double]) -or ![double]::IsFinite($v) -or $v -lt 0 -or $v -gt 1) {
+                return $null
+            }
+            $v=$v -gt 0
+        } elseif ($v -isnot [bool]) {return $null}
+        if ($v) {
+            if ($off) {return $null}
+            $on=@{ms=$row.atMs-$Up;tick=$tick}
+        } elseif ($on -and !$off) {
+            $off=@{ms=$row.atMs-$Up;tick=$tick}
+        }
+    }
+    if ($on -and $off) {
+        [ordered]@{lastOnMs=$on.ms;firstOffMs=$off.ms;lastOnTick=$on.tick;firstOffTick=$off.tick}
+    }
+}
+
+function Get-ConvoyBrakeTiming($Records,$Walker,$Driver) {
+    $up=@($Records[$Walker].events.Where({$_.action -ceq 'request' -and $_.data.held -is [bool] -and !$_.data.held}))
+    if ($up.Count -ne 1) {return $null}
+    $ms=$up[0].atMs
+    $result=[ordered]@{}
+    foreach ($role in $Walker,$Driver) {
+        $rows=$Records[$role].frames
+        $result[$role]=[ordered]@{
+            physical=Get-ConvoyBrakeEdge $rows $ms physicalHandbrake $null
+            frame=Get-ConvoyBrakeEdge $rows $ms frameBrake frameTick
+            confirmed=Get-ConvoyBrakeEdge $rows $ms confirmedBrake confirmedTick
+        }
+    }
+    return $result
+}
+
 function Invoke-FleetDrive([string]$Dir,$Children) {
     $rows=@{}
     foreach ($role in 'Host','Guest','Third','Fourth') { $rows[$role]=Get-FieldSample $Dir $role }
@@ -721,6 +764,9 @@ function Invoke-FleetDrive([string]$Dir,$Children) {
                         }
                     }
                     $records=Read-FleetTrace $plan $a $b $offsets -Brake:$braking
+                    if ($braking) {
+                        $result.cabins[$walker].releaseTiming=Get-ConvoyBrakeTiming $records $walker $driver
+                    }
                     $result.cabins[$walker][$action]=Measure-FleetIsolation $plan $records $walker $driver -Brake:$braking -Confirmed $changed
                     Write-Host "Confirmed $walker $action on $driver only."
                 }

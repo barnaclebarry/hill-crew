@@ -16,7 +16,7 @@ internal sealed partial class RadioTrial
 {
     internal static RadioTrial Current { get; private set; }
     private readonly string dir;
-    private readonly bool radio,ignition;
+    private readonly bool radio,ignition,convoy;
     private readonly string stockDriver;
     private readonly bool delivery;
     private RadioTrial(string dir,bool radio,bool ignition)
@@ -24,6 +24,8 @@ internal sealed partial class RadioTrial
         this.dir = dir;
         this.radio = radio;
         this.ignition = ignition;
+        convoy=radio && File.Exists(Path.Combine(dir,"fleet-drive")) &&
+            File.Exists(Path.Combine(dir,"fleet")) && File.ReadAllText(Path.Combine(dir,"fleet"))=="4";
         string path=Path.Combine(dir,"stock-ignition");
         if(ignition && File.Exists(path)) stockDriver=File.ReadAllText(path).Trim();
         delivery=ignition && File.Exists(Path.Combine(dir,"ignition-delivery"));
@@ -81,7 +83,8 @@ internal sealed partial class RadioTrial
     private string binding;
     private int menus, changes;
     private int incomplete;
-    private static TrialStation ReadDeck() => InspectDeck() ?? throw new WheelFailure("unsettled stock deck");
+    private static TrialStation ReadDeck() => InspectDeck() is { Valid:true } station
+        ? station : throw new WheelFailure("unsettled stock deck");
 
     private static TrialStation? InspectDeck()
     {
@@ -90,8 +93,7 @@ internal sealed partial class RadioTrial
         var value = deck.GetCurrentAlbum();
         if (value == null || album < 0 || album >= deck.albums.Count || !Live.Same(value,deck.albums[album]))
             return null;
-        var station=new TrialStation(album,track,index,value.TrackNames.Count,deck.IsMusicOn);
-        return station.Valid ? station : null;
+        return new TrialStation(album,track,index,value.TrackNames.Count,deck.IsMusicOn);
     }
 
     internal object Sample(GameSession active)
@@ -128,9 +130,12 @@ internal sealed partial class RadioTrial
             sampled = Environment.TickCount64;
             if (!radio) return null;
             var choice = last.Value;
+            var position=InspectDeck();
+            if (position is not { Valid:true } current)
+                return new {error=nameof(WheelFailure),partial=position,incomplete};
             return new
             {
-                deck=ReadDeck(), receipts, sequenceSeen=last.Sequence, player=last.Player, snapshot=last.Snapshot,
+                deck=current, receipts, sequenceSeen=last.Sequence, player=last.Player, snapshot=last.Snapshot,
                 truck=choice.Truck.NetworkId, incarnation=choice.Truck.Generation, album=choice.Album,
                 track=choice.Track, playing=choice.Playing, restart=choice.Restart,
                 menus, binding, performed, changes, cancelled, returned, incomplete, busy=Busy
@@ -465,7 +470,7 @@ internal sealed partial class RadioTrial
         Release();
         do { yield return "song up"; } while (!choose.Up);
         if (!performed) throw new WheelFailure("native song action missing");
-        var observed=new SongWindow(initial,Environment.TickCount64);
+        var observed=new SongWindow(initial,Environment.TickCount64,convoy);
         while (true)
         {
             if (!Music(menu) || !session.Paused) throw new WheelFailure("music menu lost");

@@ -331,6 +331,32 @@ foreach ($size in 4,2) {
     $confirmed=@{}
     foreach ($role in $roles) { $confirmed[$role]=$music[$role].frames[11] }
     Assert-Convoy ((Measure-FleetIsolation $p $g Fourth Third -Brake).renewals -eq 7) 'passenger G isolated'
+    # One measured release had the handbrake and current packet clear at
+    # +414 ms. The remote confirmation was still on at +439 and off at
+    # +487. The confirmed packet remains mandatory for that observer.
+    $late=New-DriveRecords $p $size '' Brake
+    $rows=$late.Fourth.frames
+    $offsets=100,220,414,439,487,660,790
+    for ($i=0;$i -lt $rows.Count;$i++) {
+        $r=$rows[$i]
+        if ($i -ge 12) {
+            $r.atMs=10001100+$offsets[$i-12]
+            $r.brake.parking=$r.brake.confirmedBrake=($i -lt 16)
+            $r.brake.frameBrake=($i -lt 14)
+            $r.brake.inputTick=$r.brake.confirmedTick=if ($i -lt 16) {4122} else {4127}
+        }
+        $r.brake.physicalHandbrake=[long]$r.brake.frameBrake
+    }
+    $edge=Get-ConvoyBrakeTiming $late Fourth Third
+    Assert-Convoy ($edge.Fourth.physical.firstOffMs -eq 414 -and $edge.Fourth.frame.firstOffMs -eq 414 -and
+        $edge.Fourth.confirmed.lastOnMs -eq 439 -and $edge.Fourth.confirmed.firstOffMs -eq 487 -and
+        $edge.Fourth.confirmed.lastOnTick -eq 4122 -and $edge.Fourth.confirmed.firstOffTick -eq 4127 -and
+        $null -eq $edge.Third.physical) 'current, physical and confirmed edges are independent'
+    Reject-Convoy {Test-PassengerBrakeTrace $late Fourth Third -Fleet} 'late confirmation despite timely physical release'
+    $rows[16].atMs=10001550
+    Assert-Convoy ((Test-PassengerBrakeTrace $late Fourth Third -Fleet).peers.Fourth.clearMs -eq 450) 'same sequence within deadline'
+    $rows[17].brake.physicalHandbrake=1L
+    Assert-Convoy ($null -eq (Get-ConvoyBrakeTiming $late Fourth Third).Fourth.physical) 'no release timing after reapply'
     $proof=Measure-FleetIsolation $p $music Fourth Third -Confirmed $confirmed
     Assert-Convoy ($proof.nativeReadbacks -eq 2 -and $proof.menuFrames -eq 7 -and $proof.heldMs -eq 700) 'Music isolated'
     Reject-Convoy {Test-PassengerBrakeTrace $g Fourth Third} 'pair scope preserved'
@@ -356,6 +382,11 @@ foreach ($size in 4,2) {
     $music.Fourth.frames[6].radio=@{error='WheelFailure'}
     $proof=Measure-FleetIsolation $p $music Fourth Third -Confirmed $confirmed
     Assert-Convoy ($proof.menuFrames -eq 6) 'split read receives no credit'
+    foreach ($i in 5,7) {
+        $music.Fourth.frames[$i].radio=@{error='WheelFailure';partial=@{album=1;track=5;index=3;count=6;playing=$true}}
+    }
+    $proof=Measure-FleetIsolation $p $music Fourth Third -Confirmed $confirmed
+    Assert-Convoy ($proof.menuFrames -eq 4 -and $proof.nativeReadbacks -eq 2 -and $proof.heldMs -eq 700) 'three split rows earn no credit'
     Reject-Convoy {Measure-FleetIsolation $p $music Fourth Third} 'no independent confirmation'
     foreach ($damage in @(
         { $m.Guest.frames[8].radio.receipts++ },
