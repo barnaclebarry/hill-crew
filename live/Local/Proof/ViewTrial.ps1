@@ -9,7 +9,7 @@ function Test-CursorTrace {
     $processes=@()
     foreach ($role in 'Guest','Host') {
         $previous=$null
-        $count=$idle=$moved=0
+        $count=$idle=$moved=$repairs=0
         $hoodRun=$wheelFrames=$openings=$afterWheel=0
         $wheelClosed=$false
         $lastEye=$lastIdle=$false
@@ -28,7 +28,7 @@ function Test-CursorTrace {
                 if ($state.mode -cnotin 'Locked','None','Confined' -or $state.visible -isnot [bool]) {
                     throw "Missing $role cursor readback."
                 }
-                foreach ($key in 'locks','shows','warps') {
+                foreach ($key in 'locks','shows','warps','repairs') {
                     if ($state.$key -isnot [long] -or $state.$key -lt 0 -or
                         $row.before.$key -gt $row.after.$key -or
                         ($previous -and $row.before.$key -lt $previous.after.$key)) {
@@ -62,7 +62,13 @@ function Test-CursorTrace {
                 }
             }
             if ($eye -and $lastEye) {
-                foreach ($key in 'locks','shows','warps') {
+                $lockDelta=$row.after.locks-$previous.after.locks
+                $repairDelta=$row.after.repairs-$previous.after.repairs
+                if ($lockDelta -ne $repairDelta -or ($repairs+$repairDelta) -gt 1) {
+                    throw "Unexpected $role relock at frame $($row.frame)."
+                }
+                $repairs+=$repairDelta
+                foreach ($key in 'shows','warps') {
                     if ($row.after.$key -ne $previous.after.$key) {
                         throw "Unexpected $role cursor write ($key) at frame $($row.frame)."
                     }
@@ -88,7 +94,7 @@ function Test-CursorTrace {
         }
         $processes+=$previous.pid
         $result[$role]=[ordered]@{walkingFrames=$count;pausedFrames=$idle;mouseDeltaFrames=$moved;
-            radialFrames=$wheelFrames;afterWheel=$afterWheel}
+            radialFrames=$wheelFrames;afterWheel=$afterWheel;repairs=$repairs}
     }
     return $result
 }

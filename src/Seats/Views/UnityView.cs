@@ -22,6 +22,7 @@ internal sealed partial class UnitySeatPort
     private Vec eye;
     private bool paused;
     private bool mayEnterEye;
+    private bool recoveredWalkLock;
     private object? cursor;
     private bool visible;
     private object? lens;
@@ -56,6 +57,7 @@ internal sealed partial class UnitySeatPort
 
     private void Grab(bool active, bool enteringEye = false)
     {
+        if (!active || enteringEye) recoveredWalkLock = false;
         // Take one lease per focused interaction. A native menu or a window
         // switch can change either field first. Do not fight that change.
         if (active == (cursor != null) && !(active && enteringEye)) return;
@@ -96,7 +98,18 @@ internal sealed partial class UnitySeatPort
             walk.Read(input, paused || !input.Focused ? default : ReadPointer());
             // Local UI uses relative deltas, so an eye -> wheel -> picker
             // transition need not release and reacquire a centered pointer.
-            Grab(capture && !paused && (walk.Grab || input.Radial || input.Focused && input.Picking));
+            bool relative = capture && !paused && (walk.Grab || input.Radial || input.Focused && input.Picking);
+            Grab(relative);
+            // After a window switch the game's idle timer can silently replace
+            // Locked with Confined, even while Q stays closed. Restore that one
+            // hidden lock. A visible cursor or None belongs to the native UI.
+            if (relative && !recoveredWalkLock && cursor != null &&
+                Live.Get(cursorType,"lockState") is Enum mode && mode.ToString()=="Confined" &&
+                Live.Get(cursorType,"visible") is false && Enum.TryParse(mode.GetType(),"Locked",out var locked))
+            {
+                recoveredWalkLock = true;
+                Live.Set(cursorType,"lockState",locked);
+            }
             var origin = new Vector3(eye.X, eye.Y, eye.Z);
             bus.Emit(walk.Heading with { EyeAdvance = walk.Advance(origin, EyeClearance) });
         }

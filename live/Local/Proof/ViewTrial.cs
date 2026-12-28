@@ -39,14 +39,22 @@ internal static class ViewTrial
     // The regular Controls lab consumes synthetic mouse deltas, so its input
     // is deliberately excluded from this independent foreground check.
     internal static bool WatchingCursor { get; private set; }
-    private static int locks, shows, warps, beforeFrame=-1;
+    private static int locks, shows, warps, repairs, beforeFrame=-1;
     private static CursorState before;
     private static readonly StringBuilder cursorFrames = new();
     private static bool cursorFault;
-    private readonly record struct CursorState(string mode, bool visible, int locks, int shows, int warps);
+    private readonly record struct CursorState(string mode, bool visible, int locks, int shows, int warps, int repairs);
     private static CursorState PointerState() =>
-        new(UnityEngine.Cursor.lockState.ToString(), UnityEngine.Cursor.visible, locks, shows, warps);
-    private static void CountLock() => System.Threading.Interlocked.Increment(ref locks);
+        new(UnityEngine.Cursor.lockState.ToString(), UnityEngine.Cursor.visible, locks, shows, warps, repairs);
+    private static void CountLock(UnityEngine.CursorLockMode __0)
+    {
+        // Capture the real pre-write state, even for changes that complete
+        // before Cinemachine. Never infer a reset from the write count alone.
+        if (__0==UnityEngine.CursorLockMode.Locked && !UnityEngine.Cursor.visible &&
+            UnityEngine.Cursor.lockState==UnityEngine.CursorLockMode.Confined)
+            System.Threading.Interlocked.Increment(ref repairs);
+        System.Threading.Interlocked.Increment(ref locks);
+    }
     private static void CountShow() => System.Threading.Interlocked.Increment(ref shows);
     private static void CountWarp() => System.Threading.Interlocked.Increment(ref warps);
 

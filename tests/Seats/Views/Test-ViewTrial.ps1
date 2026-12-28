@@ -55,7 +55,7 @@ $trace=Join-Path $dir 'synthetic.ndjson'
 function Write-CursorCase([string]$Role,[scriptblock]$Inject={}) {
     $rows=@(foreach ($frame in 1..7) {
         $idle=$frame -le 2
-        $sample=@{mode=$(if ($idle){'None'}else{'Locked'});visible=$idle;locks=[int]!$idle;shows=[int]!$idle;warps=0}
+        $sample=@{mode=$(if ($idle){'None'}else{'Locked'});visible=$idle;locks=[int]!$idle;shows=[int]!$idle;warps=0;repairs=0}
         [pscustomobject]@{
             frame=$frame; host=$Role -ceq 'Host'; pid=$(if ($Role -ceq 'Host'){12}else{13})
             scripted=$false; focus=!$idle;paused=$idle;mouse=!$idle;eye=!$idle;reticle=!$idle
@@ -85,6 +85,9 @@ foreach ($role in 'Host','Guest') {
         {param($r) $r[4].after.warps++},
         {param($r) $r[4].after.shows+=2},
         {param($r) $r[4].before.locks++},
+        {param($r) $r[6].before.locks++;$r[6].after.locks++},
+        {param($r) $r[6].before.repairs++;$r[6].after.repairs++},
+        {param($r) foreach($a in $r[6].before,$r[6].after){$a.locks+=2;$a.repairs+=2}},
         {param($r) $r[4].reticle=$false},
         {param($r) $r[1].owned=$true},
         {param($r) $r[4].before.shows='1'},
@@ -105,6 +108,12 @@ Write-CursorCase Guest $open
 Write-CursorCase Host $open
 $wheel=Test-CursorTrace -Dir $dir -RequireWheel
 if ($wheel.Guest.radialFrames -ne 2 -or $wheel.Host.afterWheel -ne 2) { throw 'Missing wheel transition.' }
+Write-CursorCase Host {
+    param($r)
+    & $open $r
+    foreach($a in $r[5].before,$r[5].after,$r[6].before,$r[6].after){$a.locks++;$a.repairs++}
+}
+if ((Test-CursorTrace -Dir $dir -RequireWheel).Host.repairs -ne 1) { throw 'Missed a native confined reset.' }
 foreach($mutation in @(
     {param($r) $r[3].reticle=$true},
     {param($r) $r[4].owned=$false},

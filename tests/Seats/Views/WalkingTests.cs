@@ -83,6 +83,19 @@ internal static partial class Spec
         Check(camera.transform.eulerAngles==default && locks==Cursor.Locks && changes==Cursor.Visibility &&
             Cursor.lockState==CursorLockMode.Locked && !Cursor.visible,
             "Eye, wheel, picker and return share one lock and suppress the stale delta");
+        Cursor.lockState=CursorLockMode.Confined; // Host 2991 after Q on 26.12.22
+        locks=Cursor.Locks;
+        bus.Emit(Play);
+        bus.Emit(Play);
+        Check(Cursor.lockState==CursorLockMode.Locked && Cursor.Locks==locks+1 &&
+            changes==Cursor.Visibility && !Cursor.visible, "Recover one hidden native reset after Q");
+        Cursor.lockState=CursorLockMode.Confined;
+        locks=Cursor.Locks;
+        bus.Emit(Play);
+        Check(Cursor.Locks==locks && changes==Cursor.Visibility,
+            "A recurring native writer never starts a tug of war");
+        Cursor.lockState=CursorLockMode.Locked;
+        locks=Cursor.Locks;
         mouse.delta.Value = new(100, -50, 0);
         bus.Emit(Play);
         mouse.delta.Value = default;
