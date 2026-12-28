@@ -70,14 +70,17 @@ internal sealed partial class TrailAtlas
     internal float Flank=>flank;
     internal float Progress {get;private set;}
     internal bool Contour {get;}
+    internal bool Crawl {get;}
+    internal float Offset {get;private set;}
 
-    internal TrailAtlas(float distance,float entry,float exit,float flank,bool capture=false,bool contour=false)
+    internal TrailAtlas(float distance,float entry,float exit,float flank,bool capture=false,bool contour=false,bool crawl=false)
     {
         if(distance is not (>=24 and <=540) || entry is not (>=-.96f and <=.96f) ||
             exit is not (>=-1.5f and <=1.5f) || flank is not (>=1.15f and <=TrailRoad.Spacing))
             throw new ArgumentOutOfRangeException();
-        if(contour && distance>150) throw new ArgumentOutOfRangeException();
+        if(contour && distance>150 || crawl && !contour) throw new ArgumentOutOfRangeException();
         Contour=contour;
+        Crawl=crawl;
         this.distance=distance;
         this.entry=entry;
         this.exit=exit;
@@ -280,6 +283,7 @@ internal sealed partial class TrailAtlas
     // Measure alternative cross sections a quarter metre apart inside
     // the original stop window. The controller still uses the real goal.
     private static readonly float[] TerminalOffsets={-.25f,0f,-.5f,.25f,.5f};
+    private static readonly float[] CrawlOffsets={.95f,-.7f,.85f,-.8f,1.05f,-.95f,-1.1f,.65f};
     private int stripPhase,priorFailures;
 
     // The strip survey can run out of cross-slope clearance on a diagonal:
@@ -290,7 +294,8 @@ internal sealed partial class TrailAtlas
     private void CrossSlope(Func<float,float,Tile> sample,int budget)
     {
         const int fifths=5,reach=2*fifths;
-        float offset=TerminalOffsets[stripPhase],finish=distance+offset;
+        var offsets=Crawl ? CrawlOffsets : TerminalOffsets;
+        float offset=offsets[stripPhase],finish=distance+offset;
         int end=(int)MathF.Ceiling(finish/3.5f);
         float forward=finish/end,pitch=flank/fifths;
         float Heading(int h)=>MathF.Atan2(h*pitch,forward);
@@ -319,12 +324,13 @@ internal sealed partial class TrailAtlas
             for(int h=-reach;h<=reach;h++)
                 if(y*y*pitch*pitch+offset*offset<=1.30f*1.30f) Add(end,y,h,null);
         }
-        for(int i=0;i<480 && probes+4<=budget;i++)
+        int reserve=Crawl ? 7 : 4;
+        for(int i=0;i<480 && probes+reserve<=budget;i++)
         {
-            if(probes+4>ProbeLimit || Expanded>=ExpansionLimit) {Reason="Budget";return;}
+            if(probes+reserve>ProbeLimit || Expanded>=ExpansionLimit) {Reason="Budget";return;}
             if(!open.TryDequeue(out var node,out _))
             {
-                if(stripPhase+1==TerminalOffsets.Length) {Reason="Disconnected";return;}
+                if(stripPhase+1==offsets.Length) {Reason="Disconnected";return;}
                 // One parked survey, one probe/time allowance across all
                 // cross sections. Reuse ground but remeasure each heading.
                 stripPhase++;
@@ -351,8 +357,19 @@ internal sealed partial class TrailAtlas
             if(!Ground(left) || !Ground(right)) {retired.Add(key);continue;}
             float cross=MathF.Max(MathF.Abs(left.Y-center.Y),MathF.Abs(right.Y-center.Y));
             float grade=(center.Y-previous.Y)/length,bank=MathF.Abs(left.Y-right.Y)/(2*flank);
-            if(MathF.Abs(grade)>.62f || cross>.75f*(flank/TrailRoad.Spacing) || bank>.41f)
+            // This is the planner's estimate of cross slope, not a vehicle
+            // limit. Only the separately authorized, instrumented low-speed
+            // attempt may try 23.75 degrees after ordinary planning failed.
+            if(MathF.Abs(grade)>.62f || cross>.75f*(flank/TrailRoad.Spacing) || bank>(Crawl ? .44f : .41f))
             {Banked++;retired.Add(key);continue;}
+            if(Crawl && key.X>1)
+            {
+                // The parked truck occupies the first half interval. Beyond
+                // its nose require a second clear, dry transect per segment.
+                var mid=prior+delta*.5f;
+                if(!Ground(Read(sample,mid)) || !Ground(Read(sample,mid-side)) || !Ground(Read(sample,mid+side)))
+                {retired.Add(key);continue;}
+            }
             node.Elevation=center.Y;
             node.Slow=grade<-.285f || bank>.30f && grade<-.19f;
             checkedEdges[key]=node.Slow;
@@ -471,6 +488,7 @@ internal sealed partial class TrailAtlas
             bestDistance=distance;
         }
         if(bestDistance>5) return false;
+        Offset=bestDistance;
         segment=current;
         high=MathF.Max(high,along);
         Progress=along;
@@ -493,7 +511,7 @@ internal sealed partial class TrailAtlas
     internal void Write(BinaryWriter output)
     {
         if(!Done || record==null) throw new InvalidOperationException();
-        output.Write(Contour ? 0x32414348 : 0x31414348);
+        output.Write(Crawl ? 0x33414348 : Contour ? 0x32414348 : 0x31414348);
         output.Write(distance);
         output.Write(entry);
         output.Write(exit);

@@ -294,6 +294,8 @@ internal static class ViewTrial
                 // route a full five-second interval of direction changes.
                 if (value.ms - settled < (step switch { "Walking" => 5250, "Forward" => 2000, _ => 900 })) return;
                 ScreenCapture.CaptureScreenshot(file + ".png");
+                if (step == "Aim" && RoofTrial.ModeName == "Swim" && !SwimTrial.FarEnabled)
+                    SwimWitness.Observe(file,session,state,value.frame,value.ms);
                 Finish(null);
             }
             catch (InvalidOperationException e) when (e.Message is "mouse-held" or "mouse-lost" or

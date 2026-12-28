@@ -73,6 +73,24 @@ foreach ($key in $plan.Keys) {
         if ($game -cne $report.gameBuild) { throw 'Game version changed between trips.' }
         $name,$seat=$key.Split('-')
         $proof=Get-CrewFieldProof $name $seat $report $revision $Plugin
+        if ($name -cin 'Roof','Swim') {
+            # Score the rendered character as well as travel, including
+            # resumed routes. A clean movement log alone once missed a
+            # frame ordering error between the deck and the airborne rig.
+            $view=& "$PSScriptRoot/Measure-TerrainVisuals.ps1" -Run $proof.runId -ForReport $report |
+                ConvertFrom-Json
+            if ($view.status -cne 'PASS') { throw 'Missing the two rendered terrain tracks.' }
+            $proof.riderFrames=$view.rider.frames
+            $proof.observerFrames=$view.observer.frames
+            if ($name -ceq 'Roof') {
+                $proof.maxSoleMidpointHeightErrorMm=[math]::Max(
+                    $view.rider.maxSoleMidpointHeightErrorMm,$view.observer.maxSoleMidpointHeightErrorMm)
+                $proof.queuedReleases=$view.observer.nextPacketDetached
+            } else {
+                $proof.minLensM=$view.rider.minLensM
+                $proof.strokeFrames=$view.rider.strokeFrames
+            }
+        }
         $results+=$proof
         $proof|ConvertTo-Json -Compress|Set-Content -LiteralPath "$dir/$key.json"
         Save-CrewRoute $continuation $key $dir

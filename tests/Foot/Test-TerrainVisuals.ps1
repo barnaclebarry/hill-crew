@@ -27,6 +27,10 @@ function New-TerrainFrame([bool]$mine,[int]$i) {
         if (!$mine -and !$i) { $s.mode='Wading' }
     } else {
         $s+=@{mode='Dry';deck=@{NetworkId=2;Generation=4};soleL=@{X=0;Y=1.03;Z=2};soleR=@{X=0;Y=.97;Z=2}}
+        # A packet may remove contact after the skeleton has drawn. Score
+        # the mounted frame and report the queue separately on the observer.
+        $t+=@{presentationFrame=$n;nextSupport=2}
+        if (!$mine -and $i -eq 8) { $t.nextSupport=0 }
         $t+=@{stride=0;attached=$true;resolved=$true;gap=0;up=1;point=$origin;world=$origin;velocity=$origin;root=$origin}
     }
     $mode=if ($mine) {'Walking'} else {'Driving'}
@@ -40,8 +44,9 @@ function New-TerrainFrame([bool]$mine,[int]$i) {
 function Invoke-VisualCheck([scriptblock]$Reject) {
     $a=@(0..8|ForEach-Object { New-TerrainFrame $true $_ })
     $b=@(0..8|ForEach-Object { New-TerrainFrame $false $_ })
-    $trip=@{status='PASS';movement=@{status='PASS'};trial=$kind;walker=$walker;driver=$driver;home=1;truck=2}
-    $v=@{status='PASS';revision=$version;plugin='A'*64;terrain=$trip}
+    $trip=@{status='PASS';movement=@{status='PASS';paired=9};trial=$kind;walker=$walker;driver=$driver;home=1;truck=2}
+    $v=@{status='PASS';revision=$version;plugin='A'*64;terrain=$trip;runId=$id;steamBuild='123';gameBuild='test'}
+    $expected=$v|ConvertTo-Json -Depth 6|ConvertFrom-Json
     $after=@{armed=$false}
     if ($Reject) { . $Reject }
     foreach ($p in 'after','verdict') {
@@ -53,13 +58,15 @@ function Invoke-VisualCheck([scriptblock]$Reject) {
         $lines=@($events|ForEach-Object {$_|ConvertTo-Json -Depth 9 -Compress})
         [IO.File]::WriteAllLines("$dir/$side.rescue.ndjson",[string[]]$lines)
     }
-    try { $seen=& $command -Root $base -Run $id|ConvertFrom-Json }
+    try { $seen=& $command -Root $base -Run $id -ForReport $expected|ConvertFrom-Json }
     catch { if ($Reject) { return }; throw }
     if ($Reject) { throw "Visual review accepted corrupted fixture $Reject." }
     if ($seen.status -cne 'PASS' -or $seen.rider.frames -ne 9 -or $seen.observer.frames -ne 9 -or
         ($wet -and ($seen.observer.inFrameAndVisible -ne 0 -or $seen.observer.swimming -ne 8 -or
             $seen.rider.firstPerson -ne 8 -or $seen.rider.minLensM -ne .2 -or $seen.observer.stockSpray)) -or
-        (!$wet -and ($seen.observer.inFrameAndVisible -ne 9 -or $seen.rider.maxSupportGapMm -ne 0))) {
+        (!$wet -and ($seen.observer.inFrameAndVisible -ne 9 -or $seen.rider.maxSupportGapMm -ne 0 -or
+            $seen.rider.presentationFrames -ne 9 -or $seen.observer.presentationFrames -ne 9 -or
+            $seen.rider.nextPacketDetached -ne 0 -or $seen.observer.nextPacketDetached -ne 1))) {
         throw 'Unexpected terrain visual rollup.'
     }
 }
@@ -75,6 +82,9 @@ try {
             Invoke-VisualCheck
         }
         $bad=@(
+            { $expected.runId='2'*32 }, { $expected.revision='a'*40 }, { $expected.plugin='2'*64 },
+            { $expected.gameBuild='changed' }, { $expected.steamBuild='456' }, { $expected.terrain.movement.paired++ },
+            { $expected.terrain.driver=$walker }, { $expected.terrain.truck=6 },
             { $after.armed=$true }, { $v.revision='2'*40 }, { $trip.movement.status='UNRUN' },
             { $b[2].data.run='0'*32 }, { $a[3].data.swimmer=$null }, { $a[4].data.swimmer.mask=15 },
             { $b[2].data.partnerSwimmer.mask=14 }, { $b[4].data.partnerSwimmer.shadow=7 },
@@ -89,6 +99,11 @@ try {
             )
         } else {
             $bad+=@(
+                { foreach ($row in $b) { $null=$row.data.roof.Remove('presentationFrame') } },
+                { $b[4].data.roof.presentationFrame-- }, { $b[4].data.roof.presentationFrame++ },
+                { $b[4].data.roof.presentationFrame-=2 }, { $null=$b[4].data.roof.Remove('presentationFrame') },
+                { $b[3].data.roof.nextSupport=99 }, { $a[3].data.roof.nextSupport=0 },
+                { $b[8].data.partnerSwimmer.soleL.Y=1.425; $b[8].data.partnerSwimmer.soleR.Y=1.425 },
                 { $a[5].data.swimmer.soleR.Y=2 }, { $b[3].data.partnerSwimmer.deck.Generation=5 },
                 { $a[0].data.roof.resolved=$false }, { foreach ($row in $b) { $row.data.roof.generation=5; $row.data.partnerSwimmer.deck.Generation=5 } }
             )

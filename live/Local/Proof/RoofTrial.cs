@@ -23,6 +23,27 @@ internal static class RoofTrial
     private static SupportMotion movement;
     private static SupportReleased release;
     private static object survey;
+    // WalkerModule poses the skeleton in its Frame handler. CrewBus drains
+    // messages emitted during dispatch only after every Frame handler returns.
+    // Sampling Remote again in FieldProof can see a newly arrived landing while
+    // the visible bones still belong to the preceding airborne pose. Read the
+    // same interpolant inside that dispatch, then retain the later network state
+    // separately. Do not discard the first rendered landing or widen tolerances.
+    private static object remote;
+    private static Truck queuedDeck;
+    private static (object source,long ms,int frame,Pose pose) presented;
+    private static void CapturePresentation(Frame clock)
+    {
+        presented=default;
+        if (remote==null) return;
+        try
+        {
+            if (Live.Call(remote,"Sample",clock.NowMs) is Pose pose)
+                presented=(remote,clock.NowMs,Time.frameCount,pose);
+        }
+        catch (Exception) { remote=null; }
+    }
+
 
     internal static void Configure(string directory)
     {
@@ -41,6 +62,8 @@ internal static class RoofTrial
     private static void Reset()
     {
         motions=releases=0;
+        remote=null;
+        presented=default;
         movement=default;
         release=default;
         survey=suggestion=null;
@@ -56,6 +79,7 @@ internal static class RoofTrial
         Reset();
         records.Add(bus.On<SupportMotion>(m=>{ if (m.Player==bus.Current.Me) { movement=m; motions++; } }));
         records.Add(bus.On<SupportReleased>(r=>{ if (r.Player==bus.Current.Me) { release=r; releases++; } }));
+        if (ModeName=="Roof") records.Add(bus.On<Frame>(CapturePresentation));
         records.Add(bus.On<Reset>(_=>Reset()));
     }
 
@@ -90,6 +114,14 @@ internal static class RoofTrial
         var value=local ? Live.Get(Live.Get(walker,"motor"),"Pose") :
             Live.Call(Live.Get(actor,"Remote"),"Sample",host.Bus.Current.NowMs);
         if (value is not Pose pose || pose.Player!=who.Player) return false;
+        if (!local && ModeName=="Roof")
+        {
+            remote=Live.Get(actor,"Remote");
+            if (remote==null || !ReferenceEquals(remote,presented.source) || presented.ms!=host.Bus.Current.NowMs ||
+                Time.frameCount-presented.frame is <0 or >1 || presented.pose.Player!=who.Player) return false;
+            queuedDeck=pose.Support.Truck;
+            pose=presented.pose;
+        }
         var feet=V(pose.Position);
         if (local)
         {
@@ -368,6 +400,8 @@ internal static class RoofTrial
             return new
             {
                 frame=Time.frameCount, rider=r.Pose.Player, local=r.Local, home=r.Home.NetworkId,
+                presentationFrame=ModeName=="Roof" && !r.Local ? presented.frame : Time.frameCount,
+                nextSupport=ModeName=="Roof" && !r.Local ? queuedDeck.NetworkId : contact.Truck.NetworkId,
                 driver=r.Driver, truck=r.Carrier.NetworkId, generation=r.Carrier.Generation,
                 center=At(body.position), speed=body.linearVelocity.magnitude,
                 ahead=Vector3.Dot(body.linearVelocity,body.rotation*Vector3.forward),

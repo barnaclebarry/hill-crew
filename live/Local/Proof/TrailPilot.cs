@@ -21,7 +21,7 @@ internal static class TrailPilot
     private static object keyboard;
     private static string permit,driver,reason="";
     private static int held,edges;
-    private static bool stopping,released,full;
+    private static bool stopping,released,full,crawl;
     private static long start;
     private static Truck truck,riderHome;
     internal static object Sample()=>course==null && !stopping ? null :
@@ -80,8 +80,11 @@ internal static class TrailPilot
                 passenger.Player<=0 || passenger.Home.Generation==0 || passenger.Home==own.Home)
             {Fail("Passenger");return;}
             string finish=Path.Combine(dir,"trailfinish");
+            string slow=Path.Combine(dir,"trailcrawl");
             bool selected=File.Exists(finish);
+            bool optional=File.Exists(slow);
             if(selected && File.ReadAllText(finish)!=driver) {Fail("FinishMarker");return;}
+            if(optional && (!selected || File.ReadAllText(slow)!=driver)) {Fail("CrawlMarker");return;}
             if (course==null)
             {
                 if (new FileInfo(path).Length is <32 or >160 ||
@@ -90,6 +93,7 @@ internal static class TrailPilot
                 {Fail("Marker");return;}
                 permit=File.ReadAllText(path);
                 full=selected;
+                crawl=optional;
                 riderHome=passenger.Home;
                 if (!uint.TryParse(permit.Split('|')[^1],out uint id) || id==0)
                 {Fail("ID");return;}
@@ -107,22 +111,35 @@ internal static class TrailPilot
                 },(survey,atlas,surfaces)=>
                 {
                     if(surfaces.Length!=atlas.Probes) throw new InvalidDataException();
-                    string name=survey==1 ? "approach" : atlas.Contour ? $"contour-{survey}" : $"bend-{survey}";
+                    string name=survey==1 ? "approach" : atlas.Crawl ? $"crawl-{survey}" :
+                        atlas.Contour ? $"contour-{survey}" : $"bend-{survey}";
                     string output=Path.Combine(dir,$"{driver}.{name}.bin");
                     using var writer=new BinaryWriter(new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None));
                     atlas.Write(writer);
                     using var mask=new FileStream(Path.ChangeExtension(output,"mask"),FileMode.CreateNew,FileAccess.Write,FileShare.None);
                     mask.Write(surfaces,0,surfaces.Length);
-                });
+                },crawl ? new TrailCrawl(new(own.Player,truck.NetworkId,truck.Generation)) : null);
             }
-            string scope=full ? "finish|" : "";
-            if (time-start>(full ? 480000 : 200000) || own.Home!=truck || !Live.Same(keyboard,UnityKey.Keyboard) ||
-                selected!=full || full && (riderHome!=passenger.Home || File.ReadAllText(path)!=permit) ||
+            string scope=crawl ? "finish|crawl|" : full ? "finish|" : "";
+            if (time-start>(full ? 480000+course.BonusMs : 200000) || own.Home!=truck || !Live.Same(keyboard,UnityKey.Keyboard) ||
+                selected!=full || crawl!=optional || full && (riderHome!=passenger.Home || File.ReadAllText(path)!=permit) ||
                 permit!=$"{run}|{driver}|{own.Player}|{passenger.Player}|{truck.NetworkId}|{truck.Generation}|{scope}{course.Id}")
             {Fail("Identity");return;}
-            int mask=course.Read(car.cachedRigidbody);
+            int mask=course.Read(car,own);
             if (course.Issue.Length>0) {Fail(course.Issue);return;}
             if (course.Done) {Stop();return;}
+            if(crawl && course.Preview() is object preview)
+            {
+                // Best-effort, private survey only. An incomplete forecast
+                // cannot influence the next control or the proof result.
+                try
+                {
+                    using var stream=new FileStream(Path.Combine(dir,$"{driver}.forecast.json"),
+                        FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                    System.Text.Json.JsonSerializer.Serialize(stream,new {run,driver,trail=course.Id,preview});
+                }
+                catch(Exception) {}
+            }
             for(int i=0;i<keys.Length;i++)
                 if (((held&(1<<i))==0 ? !keys[i].Up : !keys[i].Down)) {Fail("Input");return;}
             // Unity copies the entire keyboard with each event. Queue only

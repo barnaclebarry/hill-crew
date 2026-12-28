@@ -2,6 +2,9 @@
 <#
 .SYNOPSIS
 Review the actual two character renders from a stopped Swim or Roof trial.
+.PARAMETER ForReport
+Bind one live receipt to the closed pair. Require the render-time observer
+sample on roof rides. Without this option, older logs remain readable.
 .EXAMPLE
 ./tools/Measure-TerrainVisuals.ps1 -Run $swimId,$roofId
 .DESCRIPTION
@@ -14,7 +17,8 @@ complete mesh and shadow do not prove an unobstructed view or lit pixels.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('\A[0-9a-f]{32}\z')][string[]]$Run,
-    [string]$Root="$env:LOCALAPPDATA/HillCrew/Field/27598189/runs"
+    [string]$Root="$env:LOCALAPPDATA/HillCrew/Field/27598189/runs",
+    [ValidateNotNull()]$ForReport
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -34,6 +38,7 @@ function Read-CharacterTrack($File,$Id,$Trip,[bool]$Own) {
     $frames=0; $inView=0; $eyes=0; $peakHip=0.0
     $start=0; $end=0; $seq=0
     $maxSole=0.0; $maxAnchor=0.0
+    $presented=0; $drawFrame=0; $queuedChanges=0
     $lag=0; $lastLag=$false; $propelling=0
     $head=[double]::PositiveInfinity; $lens=[double]::PositiveInfinity
     $crest=@{wristL=-1.0;wristR=-1.0}
@@ -105,6 +110,18 @@ function Read-CharacterTrack($File,$Id,$Trip,[bool]$Own) {
                 $s.deck.NetworkId -ne $p.truck -or $s.deck.Generation -ne $p.generation) {
                 throw 'Rig on wrong deck or unresolved support.'
             }
+            if ($p.PSObject.Properties['presentationFrame']) {
+                Assert-VisualId $p.presentationFrame
+                if ($p.presentationFrame -le $drawFrame -or $p.presentationFrame -gt $p.frame -or
+                    $p.frame-$p.presentationFrame -gt 1 -or
+                    ($p.nextSupport -isnot [int] -and $p.nextSupport -isnot [long]) -or
+                    $p.nextSupport -notin 0,$p.truck -or ($Own -and $p.nextSupport -ne $p.truck)) {
+                    throw 'Stale roof presentation frame or unrelated next packet.'
+                }
+                $presented++
+                $drawFrame=$p.presentationFrame
+                if ($p.nextSupport -ne $p.truck) { $queuedChanges++ }
+            }
             Assert-TerrainPoint $s.soleL
             Assert-TerrainPoint $s.soleR
             $maxAnchor=[math]::Max($maxAnchor,(Get-TerrainGap $p.world $p.root))
@@ -169,6 +186,9 @@ function Read-CharacterTrack($File,$Id,$Trip,[bool]$Own) {
         $out.stockRing=$stockRing; $out.stockSpray=$stockSpray
         $out.peakLiveRings=$rings; $out.peakLiveDrops=$drops
     } else {
+        if ($presented -and $presented -ne $frames) { throw 'Partial roof presentation timeline.' }
+        $out.presentationFrames=$presented
+        $out.nextPacketDetached=$queuedChanges
         $out.maxSupportGapMm=[math]::Round(1000*$maxAnchor,2)
         $out.maxSoleMidpointHeightErrorMm=[math]::Round(1000*$maxSole,2)
     }
@@ -190,6 +210,21 @@ function Measure-ClosedTerrain([string]$Id) {
         $t.driver -cnotin 'Host','Guest' -or $t.walker -ceq $t.driver -or $t.home -eq $t.truck) {
         throw 'Use a passed signed-in terrain pair with matching revision.'
     }
+    if ($null -ne $ForReport) {
+        if ($Run.Count -ne 1 -or $ForReport.runId -cne $Id -or $v.runId -cne $Id) {
+            throw 'The terrain result is from another trip.'
+        }
+        foreach ($field in 'status','revision','plugin','steamBuild','gameBuild') {
+            if ($ForReport.$field -cne $v.$field) { throw "Mismatched terrain build or status ($field)." }
+        }
+        foreach ($field in 'status','trial','driver','walker','home','truck') {
+            if ($ForReport.terrain.$field -cne $t.$field) { throw "Mismatched terrain participants or case ($field)." }
+        }
+        if ($ForReport.terrain.movement.status -cne 'PASS' -or
+            $ForReport.terrain.movement.paired -ne $t.movement.paired) {
+            throw 'Mismatched terrain travel.'
+        }
+    }
     Assert-VisualId $t.home
     Assert-VisualId $t.truck
     $a=Read-CharacterTrack "$dir/$($t.walker).rescue.ndjson" $Id $t $true
@@ -197,6 +232,10 @@ function Measure-ClosedTerrain([string]$Id) {
     if ($a.who.pid -eq $b.who.pid -or $a.who.rider -ne $b.who.rider -or $a.who.driver -ne $b.who.driver -or
         $a.who.generation -ne $b.who.generation -or $a.start -ge $b.end -or $b.start -ge $a.end) {
         throw 'Visual tracks are not the same two active players, truck and time.'
+    }
+    if ($null -ne $ForReport -and $t.trial -ceq 'Roof' -and
+        ($a.summary.presentationFrames -ne $a.summary.frames -or $b.summary.presentationFrames -ne $b.summary.frames)) {
+        throw 'The live roof proof requires the presentation timeline.'
     }
     [ordered]@{status='PASS';trial=$t.trial;revision=$v.revision;plugin=$v.plugin;walker=$t.walker
         rider=$a.summary;observer=$b.summary}

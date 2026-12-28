@@ -13,6 +13,8 @@ Add -Climb to survey real ledges, or -MotorRange with 65 m to drive the remote t
 -Controls -Driver Host runs the paired 0.4 checks with Guest on foot.
 -Controls -Terrain Swim -FarBank -Driver Host requires a measured opposite shore,
 the original swim checks in both directions and return through the entry.
+-Controls -Terrain Swim -SwimWitness -Driver Host runs a separate two-walker
+shore portrait. The observer leaves the parked truck. This grants no crossing credit.
 Use -Trial Walk|Cabin|Picker to rerun a single stage. Picker can exercise
 the walker's -Own truck and -Portable inventory.
 -Controls -Trial Picker -Standing -RepeatTree uses one tree twice with different walkers.
@@ -57,6 +59,7 @@ param(
     [Parameter(ParameterSetName='Traverse')][switch]$ParkFirst,
     [Parameter(ParameterSetName='Traverse')][switch]$ParkAtBank,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
+    [Parameter(ParameterSetName='Controls')][switch]$SwimWitness,
     [Parameter(ParameterSetName='Controls')][switch]$Portraits,
     [Parameter(ParameterSetName='Controls')][switch]$Navigation,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Roof','Swim','Survey')][string]$Terrain,
@@ -65,6 +68,7 @@ param(
     [Parameter(ParameterSetName='Controls')][switch]$Trail,
     [Parameter(ParameterSetName='Controls')][switch]$TrailDrive,
     [Parameter(ParameterSetName='Controls')][switch]$TrailFinish,
+    [Parameter(ParameterSetName='Controls')][switch]$TrailCrawl,
     [Parameter(ParameterSetName='Controls')][switch]$CaptureMap,
     [Parameter(ParameterSetName='Controls')][switch]$MapDrive,
     [Parameter(ParameterSetName='Controls')][switch]$ZoomMap,
@@ -157,15 +161,18 @@ if ($Repair -and (!$Controls -or $Kit -cne 'Repair' -or $Trial -cne 'Cabin' -or 
     throw 'Use -Controls -Trial Cabin -Kit Repair -Repair alone in a development checkout.'
 }
 if ($CabinGear -and $Trial -eq 'Picker') { throw 'Use -CabinGear with Full, Walk or Cabin.' }
-if ($TrailFinish) {
-    $extra=@($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Trial','Driver','Trail','TrailDrive','TrailFinish','Verbose','ErrorAction' })
-    if (!$TrailDrive -or !$Trail -or $extra.Count -or $Trial -cne 'Cabin' -or
-        (Test-Path -LiteralPath "$PSScriptRoot/inventory.json") -or !(Test-Path -LiteralPath "$PSScriptRoot/../../.git")) {
-        throw 'Use -Controls -Trial Cabin -Trail -TrailDrive -TrailFinish with an optional driver in the private checkout.'
-    }
+if ($TrailFinish -or $TrailCrawl) {
+    . "$PSScriptRoot/Proof/TrailOptions.ps1"
+    Assert-TrailFinishOptions $PSBoundParameters ((Test-Path -LiteralPath "$PSScriptRoot/../../.git") -and
+        !(Test-Path -LiteralPath "$PSScriptRoot/inventory.json"))
 }
 if ($TrailDrive -and (!$Trail -or $Trial -cne 'Cabin' -or $Terrain -or $Navigation -or $CabinGear -or $Shove -or $Radio -or $Ignition -or $Kit)) {
     throw 'Use a dedicated -Controls -Trial Cabin -Trail -TrailDrive run.'
+}
+if ($SwimWitness) {
+    . "$PSScriptRoot/Proof/SwimWitness.ps1"
+    Assert-SwimWitnessOptions $PSBoundParameters ((Test-Path -LiteralPath "$PSScriptRoot/../../.git") -and
+        !(Test-Path -LiteralPath "$PSScriptRoot/inventory.json"))
 }
 if ($FarBank) {
     $extra=@($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Terrain','Driver','FarBank','Verbose','ErrorAction' })
@@ -333,9 +340,11 @@ try {
         if ($Portraits) { [IO.File]::WriteAllText("$run/portraits","character") }
         if ($TrailDrive) { [IO.File]::WriteAllText("$run/traildrive",$Driver) }
         if ($TrailFinish) { [IO.File]::WriteAllText("$run/trailfinish",$Driver) }
+        if ($TrailCrawl) { [IO.File]::WriteAllText("$run/trailcrawl",$Driver) }
         if ($Trail) { [IO.File]::WriteAllText("$run/trail","observe") }
         if ($Terrain) { [IO.File]::WriteAllText("$run/terrain",$Terrain) }
         if ($FarBank) { [IO.File]::WriteAllText("$run/far-bank",$Driver) }
+        if ($SwimWitness) { [IO.File]::WriteAllText("$run/swim-witness",$Driver) }
         if ($Radio) { [IO.File]::WriteAllText("$run/radio","passenger") }
         if ($Ignition) { [IO.File]::WriteAllText("$run/ignition","walker") }
         if ($IgnitionAuthority) { [IO.File]::WriteAllText("$run/ignition-authority",$Driver) }
@@ -401,6 +410,10 @@ try {
                 $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM -Climb:$Climb -MotorRange:$MotorRange -HookClimb:$HookClimb -ParkFirst:$ParkFirst -ParkAtBank:$ParkAtBank
                 if ($result.traverse.status -cne 'PASS' -or $result.traverse.driver -cne $Driver -or
                     $result.traverse.targetM -ne $DistanceM) { throw 'Missing or incomplete traversal observations.' }
+            } elseif ($SwimWitness) {
+                Write-FieldProgress "Checking the swimmer from shore with $Driver watching" 100
+                $result.swimWitness=Invoke-SwimWitness $run $Driver
+                if ($result.swimWitness.status -cne 'PASS') { throw 'Missing swimmer portrait.' }
             } elseif ($Terrain) {
                 Write-FieldProgress "Checking terrain $Terrain with $Driver driving" 100
                 $result.terrain=Invoke-CrewTerrainTrial $run $Driver $Terrain -FarBank:$FarBank
@@ -521,7 +534,7 @@ try {
                 $result.runId=Split-Path -Leaf $run
                 $summary=$result | ConvertTo-Json -Depth 12 -Compress
                 [IO.File]::WriteAllText("$run/verdict.json",$summary)
-                if (!$deployed -and $Terrain -cin 'Roof','Swim' -and $result.status -ceq 'PASS') {
+                if (!$deployed -and !$SwimWitness -and $Terrain -cin 'Roof','Swim' -and $result.status -ceq 'PASS') {
                     Write-Host "Replay the closed terrain visuals with ./tools/Measure-TerrainVisuals.ps1 -Run $(Split-Path -Leaf $run)"
                 }
                 Write-Output $summary

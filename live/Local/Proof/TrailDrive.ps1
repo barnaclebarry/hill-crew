@@ -72,9 +72,34 @@ function Test-TrailItinerary($Pair,$Course) {
     return $true
 }
 
-function Test-TrailFinishReceipt($Pair,$Course,$Players,$Initial) {
+function Test-TrailCrawlReceipt($Reading,$Course,$Players) {
+    if ($Reading.active -isnot [bool] -or $Reading.active -or $Reading.authority -isnot [bool] -or
+        !$Reading.authority -or $Reading.failure -isnot [string] -or $Reading.failure -cne '') {return $false}
+    foreach ($key in 'driver','truck','generation','begun','completed','samples','clear','minimumLoaded','gas','input','metres') {
+        if (!(Test-TrailUInt $Reading.$key)) {return $false}
+    }
+    foreach ($key in 'peakRoll','peakPitch','peakSpeed','peakDrift','peakRise') {
+        if (!(Test-TrailNumber $Reading.$key) -or $Reading.$key -lt 0) {return $false}
+    }
+    if ($Reading.blocked -isnot [string] -or $Reading.blocked -cne '' -or
+        !(Test-TrailUInt $Reading.rising $true) -or $Reading.rising -gt 3*$Reading.samples -or
+        $Reading.peakRise -gt .727 -or (($Reading.rising -gt 0) -ne ($Reading.peakRise -gt 0))) {return $false}
+    $Reading.driver -eq $Players[$Course.driver] -and $Reading.truck -eq $Course.truck -and
+        $Reading.generation -eq $Course.generation -and $Reading.completed -eq $Reading.begun -and
+        $Reading.begun -lt $Course.count -and $Reading.metres -le 200*$Reading.completed -and
+        $Reading.minimumLoaded -in (3..24) -and
+        $Reading.samples -ge 10*$Reading.completed -and $Reading.clear -eq $Reading.samples -and
+        $Reading.gas -le $Reading.samples -and $Reading.input -le $Reading.gas -and
+        $Reading.peakRoll -gt 0 -and $Reading.peakRoll -le 25 -and $Reading.peakPitch -le 25 -and
+        $Reading.peakSpeed -gt .1 -and $Reading.peakSpeed -le 3.5 -and $Reading.peakDrift -le 1.2
+}
+
+function Test-TrailFinishReceipt($Pair,$Course,$Players,$Initial,[switch]$Crawl) {
     if (!(Test-TrailReceipt $Pair $Course $Players)) {return $false}
     $p=$Pair[$Course.driver].trail.pilot.course
+    if ($Crawl) {
+        if (!(Test-TrailCrawlReceipt $p.crawl $Course $Players)) {return $false}
+    } elseif ($null -ne $p.crawl) {return $false}
     $r=$Pair[$Course.other].trail
     $s=$r.session
     $a=$Initial[$Course.other].trail.session
@@ -110,6 +135,10 @@ function Invoke-TrailDrive([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[Va
         throw 'No eligible paired approach in bounds.'
     }
     $full=[IO.File]::Exists("$Dir/trailfinish")
+    $crawl=[IO.File]::Exists("$Dir/trailcrawl")
+    if ($crawl -and (!$full -or [IO.File]::ReadAllText("$Dir/trailcrawl") -cne $Driver)) {
+        throw 'Low-speed course requires the explicit full drive and matching driver.'
+    }
     if ($full -and ([IO.File]::ReadAllText("$Dir/trailfinish") -cne $Driver -or
         !(Test-TrailItinerary $initial $course) -or !(Test-TrailUInt $initial[$Walker].trail.session.count $true))) {
         throw 'Missing both matching full routes and a passenger baseline.'
@@ -117,7 +146,7 @@ function Invoke-TrailDrive([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[Va
     $limit=if ($full) {480} else {200}
     $path="$Dir/$Driver.traildrive"
     if ([IO.File]::Exists($path) -or [IO.File]::Exists("$path.closed")) {throw 'One drive per session.'}
-    $scope=if ($full) {'finish|'} else {''}
+    $scope=if ($crawl) {'finish|crawl|'} elseif ($full) {'finish|'} else {''}
     $token="$id|$Driver|$($players[$Driver])|$($players[$Walker])|$($course.truck)|$($course.generation)|$scope$($course.trail)"
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $quiet=0
@@ -130,7 +159,12 @@ function Invoke-TrailDrive([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[Va
             $ms=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             $p=$s[$Driver].trail.pilot
             if ($p.reason) {throw "Trail drive stopped at $($p.course.stage) with $($p.reason) and $($p.course.remaining) m left."}
-            if ($full -and !$finished -and (Test-TrailFinishReceipt $s $course $players $initial)) {
+            if ($crawl -and $p.course.crawl) {
+                $m=$p.course.crawl.metres
+                if (!(Test-TrailUInt $m $true) -or $m -gt 200*($course.count-1)) {throw 'Unmeasured crawl distance.'}
+                $limit=480+.4*[Math]::Min(600,[int]$m)
+            }
+            if ($full -and !$finished -and (Test-TrailFinishReceipt $s $course $players $initial -Crawl:$crawl)) {
                 $finished=$s[$Walker]
             }
             if ($finished) {
@@ -140,6 +174,9 @@ function Invoke-TrailDrive([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[Va
                     $v.trail.session.count -ne $finished.trail.session.count -or
                     ($v.trail.notice -and $v.trail.sequence -ne $finished.trail.sequence)) {
                     throw 'Changed passenger finish or missing sustained session banner.'
+                }
+                if ($crawl -and !(Test-TrailCrawlReceipt $p.course.crawl $course $players)) {
+                    throw 'Missing low-speed vehicle observations after stop.'
                 }
                 if (Test-TrailRetention $finished.trail $v.trail) {
                     return [ordered]@{status='PASS';scope='full trail and passenger session finish';credit='UNVERIFIED'

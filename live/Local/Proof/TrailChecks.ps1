@@ -281,6 +281,32 @@ function Test-TrailRole($Driver,$Rider) {
             updates=84;checkpoint=21;finish=22;peakGapMs=1040}
         Assert-Trail (Test-TrailFinishReceipt $complete $course $players $initial) 'fresh whole-course finish'
         $whole=$complete|ConvertTo-Json -Depth 12
+        Assert-Trail (!(Test-TrailFinishReceipt $complete $course $players $initial -Crawl)) 'no borrowed crawl'
+        $measured=@{active=$false;authority=$true;driver=2;truck=15;generation=1;begun=1;completed=1
+            samples=240;clear=240;minimumLoaded=3;peakRoll=24.73;peakPitch=12;peakSpeed=2.52;peakDrift=.43
+            gas=43;input=32;failure='';rising=0;peakRise=0;blocked='';metres=59}
+        $pass=$whole|ConvertFrom-Json -AsHashtable
+        $pass[$Driver].trail.pilot.course.crawl=$measured
+        Assert-Trail (Test-TrailFinishReceipt $pass $course $players $initial -Crawl) 'observed separately gated crawl'
+        Assert-Trail (!(Test-TrailFinishReceipt $pass $course $players $initial)) 'cannot claim ordinary route'
+        $measured.rising=6;$measured.peakRise=.25
+        Assert-Trail (Test-TrailFinishReceipt $pass $course $players $initial -Crawl) 'verified dry ramp checks'
+        foreach ($key in $measured.Keys) {
+            $part=$measured.Clone()
+            $part.Remove($key)
+            Assert-Trail (!(Test-TrailCrawlReceipt $part $course $players)) "missing $key"
+        }
+        foreach ($edit in @({$b.active=$true},{$b.authority='true'},{$b.authority=$false},{$b.generation++},
+            {$b.driver=3},{$b.truck++},{$b.clear--},{$b.begun=2},{$b.completed=0},{$b.begun=$b.completed=9},
+            {$b.input=0},{$b.gas=241},{$b.input=44},{$b.minimumLoaded=2},{$b.peakRoll='1'},{$b.peakPitch=-1},
+            {$b.peakRoll=0},{$b.peakRoll=25.01},{$b.peakPitch=25.1},{$b.peakSpeed=.1},{$b.peakSpeed=3.51},
+            {$b.peakSpeed=[double]::NaN},{$b.peakDrift=1.21},{$b.failure='CrawlSource'},
+            {$b.blocked='Grade'},{$b.rising=0},{$b.rising=721},{$b.peakRise=0},{$b.peakRise=.74},
+            {$b.metres=0},{$b.metres=201})) {
+            $b=$measured.Clone()
+            & $edit
+            Assert-Trail (!(Test-TrailCrawlReceipt $b $course $players)) $edit
+        }
         foreach ($edit in @({$c.full=$false},{$c.terminal=$false},{$c.leg=7},{$c.confirmed=6},{$c.latest=8},
             {$c.issue='MissedGate'},{$c.stage='Survey'},{$c.attempt=6},{$r.notice.step='Waypoint'},
             {$r.sequence=21},{$s.counted='true'},{$s.count=0},{$s.count=2},{$s.home=15},{$s.player=2},
@@ -408,8 +434,10 @@ Test-TrailRole Host Guest
 Test-TrailRole Guest Host
 if (!('HillCrew.Local.TrailRoadTests' -as [type])) {
     Add-Type -Path "$PSScriptRoot/TrailRoad.cs","$PSScriptRoot/TrailLegs.cs","$PSScriptRoot/TrailRoadTests.cs",
-        "$PSScriptRoot/TrailAtlas.cs","$PSScriptRoot/TrailAtlasTests.cs"
+        "$PSScriptRoot/TrailAtlas.cs","$PSScriptRoot/TrailAtlasTests.cs",
+        "$PSScriptRoot/TrailCrawl.cs","$PSScriptRoot/TrailForecast.cs","$PSScriptRoot/TrailCrawlTests.cs"
 }
 $script:passed+=[HillCrew.Local.TrailRoadTests]::Check()
 $script:passed+=[HillCrew.Local.TrailAtlasTests]::Check()
+$script:passed+=[HillCrew.Local.TrailCrawlTests]::Check()
 "PASS $script:passed synthetic challenge survey, checkpoint and session-finish checks"

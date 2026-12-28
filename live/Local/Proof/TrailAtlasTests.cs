@@ -14,9 +14,9 @@ internal sealed partial class TrailAtlas
         if(data==null || data.Length>ProbeLimit*16+96) throw new InvalidDataException();
         using var input=new BinaryReader(new MemoryStream(data));
         int version=input.ReadInt32();
-        if(version is not (0x31414348 or 0x32414348)) throw new InvalidDataException();
+        if(version is not (0x31414348 or 0x32414348 or 0x33414348)) throw new InvalidDataException();
         var atlas=new TrailAtlas(input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),
-            contour:version==0x32414348);
+            contour:version!=0x31414348,crawl:version==0x33414348);
         string reason=input.ReadString();
         int frames=input.ReadInt32(),expanded=input.ReadInt32(),points=input.ReadInt32();
         float length=input.ReadSingle();
@@ -173,6 +173,22 @@ public static class TrailAtlasTests
             Check(shifted.Reached && shifted.Plans>1 && shifted.FailedEdges>0);
             shifted.CheckPath(Check,null);
             RoundTrip(shifted);
+            // One truck-width, constant 23.27 degree shelf. The ordinary
+            // pass must still reject it. The opt-in pass must reject a
+            // missing tyre track between rows, or a slope above its cap.
+            foreach(int variant in new[]{0,1,2,3})
+            {
+                var crawl=new TrailAtlas(58.83f,0,0,1.15f,true,true,variant!=0);
+                Tile Narrow(float x,float y)
+                {
+                    if(Math.Abs(y)>1.151f || variant==2 && y*sign>1 && x is >8 and <8.8f) return default;
+                    return new((variant==3 ? .4409f : .43f)*y*sign,.91f);
+                }
+                Run(crawl,Narrow);
+                Check(crawl.Reached==(variant==1));
+                if(crawl.Reached) crawl.CheckPath(Check);
+                RoundTrip(crawl);
+            }
             foreach(var hazard in new[]{default(Tile),new Tile(0,.8049f),new Tile(40,1)})
             {
                 var split=new TrailAtlas(58.83f,-.137f*sign,.0956f*sign,1.15f,true,true);

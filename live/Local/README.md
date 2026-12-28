@@ -59,6 +59,7 @@ Only the authorized coordinator runs these checks, one at a time, with the norma
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Pull -FocusedWalker` | When prompted, click Guest and leave it focused. The background driver must relay the physical stroke while its local controls stay paused. |
 | `./tools/Test-FieldCases.ps1 -Case RollHand,RollQ -Driver Guest` | Test a tipped truck with E and Q in separate disposable sessions. The lab rolls the target once with a physics impulse, then leaves both vehicles to the game. Require an exit, the same exposed socket on both screens while still tipped, a loaded pull, payout and release of that cable. |
 | `./tools/Test-FieldCases.ps1 -Case TrailFinish -Driver Host` | Follow a passenger from before the first gate through the native finish. Require an uninterrupted seat, independently observed checkpoints, one session credit and a visible message that expires with the total intact. Game rewards stay unverified. |
+| `./live/Local/Start.ps1 -Controls -Trial Cabin -Driver Host -Trail -TrailDrive -TrailFinish -TrailCrawl` | Supervise an optional slow approach to a sloping trail. Use a source checkout, disposable slot and a free desktop. The pilot measures the bank before driving. A blocked lane or lost wheel contact can end the trial early. |
 | `./live/Local/Start.ps1` | Manual play from a clean checkout. Check the final JSON for `CLOSED`. It earns no scripted route result. |
 
 For the **0.5.0 candidate** use the combined command from a clean, reviewed checkout.

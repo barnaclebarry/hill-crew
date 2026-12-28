@@ -4,6 +4,7 @@
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Candidate.ps1"
 . "$PSScriptRoot/FieldCases.ps1"
+. "$PSScriptRoot/../../live/Local/Proof/TrailOptions.ps1"
 $revision='a'*40
 $hash='b'*64
 $checks=0
@@ -12,6 +13,27 @@ function Reject-FieldCase([scriptblock]$Action) {
     try { $null=& $Action } catch { $rejected=$true }
     if (!$rejected) { throw "Unexpected signed field proof for $Action" }
     $script:checks++
+}
+$trailFlags=@{ Controls=$true; Trial='Cabin'; Trail=$true; TrailDrive=$true; TrailFinish=$true }
+Assert-TrailFinishOptions $trailFlags $true
+$checks++
+foreach ($pilot in 'Host','Guest') {
+    $crawlFlags=$trailFlags+@{Driver=$pilot; TrailCrawl=$true}
+    Assert-TrailFinishOptions $crawlFlags $true
+    $checks++
+    Reject-FieldCase { Assert-TrailFinishOptions $crawlFlags $false }
+    foreach ($flag in $trailFlags.Keys) {
+        $missing=$crawlFlags.Clone()
+        $missing.Remove($flag)
+        Reject-FieldCase { Assert-TrailFinishOptions $missing $true }
+    }
+    foreach ($flag in 'MapDrive','Radio','Repair','Terrain','Debug') {
+        $extra=$crawlFlags.Clone()
+        $extra[$flag]=$true
+        Reject-FieldCase { Assert-TrailFinishOptions $extra $true }
+    }
+    $crawlFlags.Driver='Third'
+    Reject-FieldCase { Assert-TrailFinishOptions $crawlFlags $true }
 }
 $plan=& "$PSScriptRoot/../Test-FieldCases.ps1" -Case Map,Zoom,LitWalk,Wheel,Shove,Roof,Swim,Trail,TrailFinish | ConvertFrom-Json -AsHashtable
 if ($plan.Count -ne 18 -or !$plan.'TrailFinish-Host'.TrailFinish -or $plan.'Trail-Guest'.Contains('TrailFinish') -or !$plan.'LitWalk-Host'.LitWalk -or !$plan.'LitWalk-Guest'.Traverse -or
