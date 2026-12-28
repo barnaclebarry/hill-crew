@@ -1,0 +1,58 @@
+[
+  {
+    "lane": "beds-and-grips",
+    "paths": [
+      "src/Foot/FootMotor.cs",
+      "src/Foot/WalkerModule.cs",
+      "src/Foot/UnityFootPort.cs",
+      "src/Foot/Traversal",
+      "src/Foot/Exterior",
+      "tests/Foot/MotionTests.cs",
+      "tests/Foot/ExteriorTests.cs",
+      "tests/Foot/UnityFixture.cs",
+      "tests/Runtime/ExteriorTests.cs",
+      "live/Local/Proof/BedTrial.cs",
+      "live/Local/Proof/GripTrial.cs"
+    ],
+    "task": "Use measured grips and stable deck contacts for standing, crouching and sitting in a pickup bed. Cover release, loss of support, jumping and departure without changing vehicle authority."
+  },
+  {
+    "lane": "cabins",
+    "paths": [
+      "src/Seats",
+      "src/Host/Interaction.cs",
+      "src/Host/InteractionTarget.cs",
+      "src/Host/Controls.cs",
+      "src/Host/UnityOverlay.cs",
+      "src/Host/ContextInput.cs",
+      "src/Host/InputCapture.cs",
+      "src/Navigation",
+      "src/Challenges",
+      "tests/Seats/SeatModuleTests.cs",
+      "tests/Seats/ProjectionTests.cs",
+      "tests/Seats/Views",
+      "tests/Seats/CapacityTests.cs",
+      "tests/Host/OverlayChecks.cs",
+      "tests/Runtime/PassengerBrakeTests.cs",
+      "live/Local/Proof/CabinCapacityTrial.cs",
+      "live/Local/Proof/PassengerBrakeTrial.cs"
+    ],
+    "task": "Check active seats from vehicle landmarks, component lifetime and a full cabin. Hold the passenger handbrake through the stock vehicle input. Exercise simultaneous holds, release on disconnect and the driver's own controls."
+  },
+  {
+    "lane": "rider-poses",
+    "paths": [
+      "src/Foot/Character",
+      "src/Foot/HumanRig.cs",
+      "src/Foot/UnityHumanView.cs",
+      "src/Hands",
+      "art/Character",
+      "tests/Foot/CharacterTests.cs",
+      "tests/Foot/CharacterChecks.ps1",
+      "tests/Runtime/HandTests.cs",
+      "tests/Runtime/RiderPoseTests.cs",
+      "live/Local/Proof/RiderPoseTrial.cs"
+    ],
+    "task": "Match sitting, grip and brake poses to measured anchors. Check both sides and cameras, stow props on transitions and keep visibility and replay behavior consistent."
+  }
+]

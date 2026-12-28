@@ -4,6 +4,8 @@ Use PowerShell 7.2 or later and Git. Each worker gets a topic branch, a sibling 
 
 When the owner requests automatic parallel work and says **go**, the coordinator reads the plan, allocates the worktrees below and starts the chats through the available chat tools. Select Astra 6.3 when available and requested. Bind each chat to its allocated directory and deliver the matching prompt. Reuse its context for follow-up work on the same assignment. The PowerShell script handles checkout isolation and handoffs. The coordinator handles chat creation.
 
+The [release plan](../sprint/ROADMAP.md) includes a three-worker template for each milestone from 0.5.1 through 0.11.0. With four active participants, reserve one coordinator slot and keep the other three on independent work. Use `./tools/Team/Wave.ps1 Preview -Wave cabin2 -Plan ./sprint/waves/work-together.json` to check a template without changing the checkout.
+
 ## Make concurrency visible
 
 At the start, report the actual session capacity including the coordinator. List which assignments are running and which are queued. Update that count on handoffs, especially when the team switches to testing. Use the live agent list for active work. `./tools/Team/Wave.ps1 Status -Wave rescue1 -Diff` reports Git handoffs. A prepared worktree or a Ready record does not count as a working agent.

@@ -38,9 +38,13 @@ The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hi
 | **Ctrl+Home** | Return to your original truck. Walking away alone won't recall you. Release movement keys before driving. |
 | **F9** | Toggle details, current controls, version and input count. |
 
+### Using the wheel outside
+
+Hold **Q** and point at the named segment. Release **Q** over it to act, or move back to the center before releasing to cancel. An unavailable action shows why it is disabled. Check the vehicle number before changing ignition. The wheel reads the engine state from the host, since the guest's stock dashboard and RPM can lag or disagree. Wait for a fresh status before trying again.
+
 ### Riding shotgun
 
-Use **Q** and choose music to change the selection for everyone in that vehicle. Each player hears their own installed game audio at their own volume. You can leave the passenger map open as the driver steers. The driver keeps control of the truck and the normal driving view.
+Use **Q** and choose music to change the selection for everyone in that vehicle. Each player hears their own installed game audio at their own volume. Press **M** for the map and scroll to zoom. You can leave the inset open while the driver steers and looks around.
 
 ## Winch by hand
 
@@ -57,11 +61,11 @@ The remote works within **60 m of the truck with the winch**. The truck’s cabl
 
 ### Choose points from a distance
 
-Hold **Q**, point up or tap **W** for **Winch**, then release **Q**. A quick tap or a centered release cancels. Aim, scroll or use **A**, **D** or **Tab** to cycle. The top label names the current choice. A gold dot marks it in view. White circles show alternatives, even beyond hand reach. Press **E** or left-click to confirm the selected truck socket, then the destination. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
+Hold **Q**, point at **Winch** or tap **W**, then release **Q**. A quick tap or a centered release cancels. Aim, scroll or use **A**, **D** or **Tab** to cycle. The top label names the current choice. A gold dot marks it in view. White circles show alternatives, even beyond hand reach. Press **E** or left-click to confirm the selected truck socket, then the destination. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
 
 ### Place a portable anchor
 
-Equip a charged anchor on **your own truck**, even when you plan to use a friend's winch. Hold **Q**, point right or tap **D** for **Tools**, then release **Q**. Select the anchor in the game's menu. Aim at clear ground and tap **E** once on a valid preview or use the game's cancel control. Placement spends one charge. Connect by hand or with **Q**. Reusing the point costs nothing.
+Equip a charged anchor on **your own truck**, even when you plan to use a friend's winch. Hold **Q**, point at **Tools** or tap **D**, then release **Q**. Select the anchor in the game's menu. Aim at clear ground and tap **E** once on a valid preview or use the game's cancel control. Placement spends one charge. Connect by hand or with **Q**. Reusing the point costs nothing.
 
 **While seated**, the driver keeps the game's controls and **Q** wheel. Hold `[` to reel or `]` to pay out. Release to stop. **Ctrl+X** detaches.
 

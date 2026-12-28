@@ -1,0 +1,59 @@
+[
+  {
+    "lane": "exterior",
+    "paths": [
+      "src/Foot/FootMotor.cs",
+      "src/Foot/UnityFootPort.cs",
+      "src/Foot/WalkerModule.cs",
+      "src/Foot/Traversal",
+      "src/Seats/Views",
+      "tests/Foot/MotionTests.cs",
+      "tests/Foot/UnityFixture.cs",
+      "tests/Foot/TraversePathTests.cs",
+      "tests/Seats/Views",
+      "live/Local/Proof/RoofTrial.cs",
+      "live/Local/Proof/RoofTrial.ps1",
+      "tests/Foot/SwimTests.cs",
+      "live/Local/Proof/SwimTrial.cs",
+      "live/Local/Proof/SwimTrial.ps1"
+    ],
+    "task": "Maintain truck-relative riding and a jump that inherits momentum. Test real bottom and water samples, wade, swim, tread, dry landing, blocked exits and unsupported bank approaches. No synthetic water in a field verdict."
+  },
+  {
+    "lane": "challenges",
+    "paths": [
+      "src/Challenges",
+      "src/Host/UnityOverlay.cs",
+      "tests/Host/ChallengeTests.cs",
+      "tests/Host/OverlayChecks.cs",
+      "tests/Runtime/ChallengeTests.cs",
+      "live/Local/Proof/ChallengeTrial.cs",
+      "live/Local/Proof/ChallengeTrial.ps1",
+      "src/Host/Interaction.cs",
+      "src/Host/ContextInput.cs",
+      "tests/Host/WaterControlsTests.cs",
+      "tests/Runtime/WaterInteractionTests.cs"
+    ],
+    "task": "Follow the stock driver attempt and display start, progress, failure, retry and finish in the cabin. Track continuous riders separately. Verify any personal credit through the game's own participant rules on independent eligible profiles."
+  },
+  {
+    "lane": "presentation",
+    "paths": [
+      "src/Foot/Character",
+      "src/Foot/HumanRig.cs",
+      "src/Foot/UnityHumanView.cs",
+      "src/Hands",
+      "art/Character",
+      "tests/Foot/CharacterTests.cs",
+      "tests/Foot/CharacterChecks.ps1",
+      "live/Local/Proof/CharacterTrial.cs",
+      "live/Local/Proof/CharacterTrial.ps1",
+      "README.md",
+      "docs/images",
+      "src/Effects/Water",
+      "tests/Runtime/SwimPresentationTests.cs",
+      "live/Local/Proof/SwimFrames.cs"
+    ],
+    "task": "Pose riders, wading and swimming and bind sound to true contacts. Review the lens and remote silhouette. Use original offline illustrations and label them clearly in player documentation."
+  }
+]

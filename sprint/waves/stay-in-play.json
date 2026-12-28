@@ -1,0 +1,68 @@
+[
+  {
+    "lane": "movement",
+    "paths": [
+      "src/Foot/ExitSolver.cs",
+      "src/Foot/FootMotor.cs",
+      "src/Foot/Traversal",
+      "src/Foot/UnityFootPort.cs",
+      "src/Foot/WalkerModule.cs",
+      "src/Seats/SeatControls.cs",
+      "src/Seats/UnitySeatPort.cs",
+      "src/Seats/SeatModule.cs",
+      "tests/Foot/MotionTests.cs",
+      "tests/Foot/UnityFixture.cs",
+      "tests/Foot/Program.cs",
+      "tests/Foot/TraversePathTests.cs",
+      "tests/Seats/SeatModuleTests.cs",
+      "tests/Seats/ProjectionTests.cs",
+      "tests/Seats/Program.cs",
+      "live/Local/Proof/ExitTrial.cs",
+      "live/Local/Proof/MotionTrial.cs"
+    ],
+    "task": "Handle exits, alternate landing sites, loss of footing and crouched clearance. Exercise blocked sides, ledges, jumps, short ceilings and manual return. Keep the player on foot across ordinary connection and terrain gaps."
+  },
+  {
+    "lane": "controls",
+    "paths": [
+      "src/Host/Interaction.cs",
+      "src/Host/PickerMenu.cs",
+      "src/Host/InputCapture.cs",
+      "src/Host/ContextInput.cs",
+      "src/Host/UnityOverlay.cs",
+      "src/Host/Controls.cs",
+      "src/Seats/Views",
+      "tests/Host/ContextChecks.cs",
+      "tests/Host/InputCaptureTests.cs",
+      "tests/Host/OverlayChecks.cs",
+      "tests/Host/PickerChecks.cs",
+      "tests/Seats/Views",
+      "tests/Runtime/CrewControls.cs",
+      "live/Local/Proof/ViewTrial.cs",
+      "live/Local/Proof/ViewTrial.ps1",
+      "live/Local/Proof/ViewPickerFrames.cs",
+      "tools/Parallel/Test-ReleaseNotes.ps1"
+    ],
+    "task": "Match the game's hold and release behavior on Q. Restore camera, cursor and input on cancellation, focus changes and seating. Check the occupied seats and the public game-version evidence."
+  },
+  {
+    "lane": "character",
+    "paths": [
+      "src/Foot/Character",
+      "src/Foot/UnityHumanView.cs",
+      "src/Foot/HumanRig.cs",
+      "src/Hands",
+      "art/Character",
+      "tests/Foot/CharacterTests.cs",
+      "tests/Foot/CharacterChecks.ps1",
+      "tests/Foot/ReplayTests.cs",
+      "tests/Runtime/HandTests.cs",
+      "tests/Runtime/Test-Hands.ps1",
+      "live/Local/Proof/CharacterTrial.cs",
+      "live/Local/Proof/CharacterTrial.ps1",
+      "live/Local/Proof/HandsTrial.cs",
+      "live/Local/Proof/HandsTrial.ps1"
+    ],
+    "task": "Check head, torso and shadow visibility in both cameras and seats. Sync crouching poses. Fit the clevis, pin, latch and pull strap to the hand and measure the grip through the complete pose range."
+  }
+]

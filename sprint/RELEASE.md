@@ -7,4 +7,6 @@
 * Toggle **L** to light the way on foot or from the passenger seat. Your crew can see the beam.
 * Listen for the doors closing and the change in your footsteps as you move between surfaces.
 
+**Ignition status** on the wheel uses a recent reading from the game host. The other game's engine display and RPM can disagree after an ignition change, including with the game's own key. If in doubt, check with the driver before winching.
+
 **Install the same build on both PCs.** Keep the new installer for future updates under the Hill Crew repository name.
