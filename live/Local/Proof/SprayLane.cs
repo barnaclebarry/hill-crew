@@ -28,7 +28,8 @@ internal sealed class SprayLane : IDisposable
     private float gap,minGap=float.MaxValue,turn,across,ahead,peak;
     private string rear;
     private string survey;
-    private bool safe,powered,steered,lost;
+    private bool safe,lost;
+    private int rearIndex=-1;
     private long observed,released;
     private Keyboard keys;
     internal static SprayLane Current { get; private set; }
@@ -133,22 +134,41 @@ internal sealed class SprayLane : IDisposable
         if (patch>=0) survey="clear";
     }
 
-    private static bool Contact(VehicleBase car,out string label)
+    // Bind the right rear corner by wheelState slot while parked. A
+    // missing wheel, a changed slot or an unknown load is never a dip.
+    private bool Contact(VehicleBase car,out string label,out int loaded)
     {
-        int grounded=0;
+        int i=-1,enabled=0,grounded=0;
+        bool rearLight=false;
         label=null;
+        loaded=-1;
         var body=car.cachedRigidbody;
         foreach (var w in Live.Elements(Live.Get(car,"wheelState"),8))
         {
-            if (Live.Get(w,"enabled") is not true || Live.Get(w,"grounded") is not true ||
-                Live.Get(Live.Get(w,"suspensionState"),"wheelLoad") is not float load || !(load>0 && float.IsFinite(load)) ||
-                !Live.TryPosition(Live.Get(Live.Get(w,"wheelContact"),"point"),out var at)) continue;
+            i++;
+            if (Live.Get(w,"enabled") is not true) continue;
+            enabled++;
+            if (Live.Get(w,"grounded") is not bool touching) return false;
+            float load=0;
+            if (touching)
+            {
+                if (Live.Get(Live.Get(w,"suspensionState"),"wheelLoad") is not float force || !float.IsFinite(force)) return false;
+                load=force;
+            }
+            if (load<=0) { rearLight|=i==rearIndex; continue; }
+            if (!Live.TryPosition(Live.Get(Live.Get(w,"wheelContact"),"point"),out var at)) return false;
             var local=body.transform.InverseTransformPoint(RoofTrial.V(at));
             if (local.x is >.42f and <1.3f && local.z is >-2.3f and <-.65f)
+            {
+                if (rearIndex>=0 && rearIndex!=i) return false;
+                rearIndex=i;
                 label=Live.Get(Live.Get(Live.Get(w,"groundMaterial"),"Config"),"Label")?.ToString();
+            }
             grounded++;
         }
-        return grounded==4 && label!=null;
+        if (enabled!=4 || (grounded<4 && !rearLight)) return false;
+        loaded=grounded;
+        return loaded==4 && label!=null;
     }
 
     private static bool Pair(GameSession game,out VehicleBase self,out VehicleBase peer)
@@ -188,32 +208,31 @@ internal sealed class SprayLane : IDisposable
             var delta=guest-origin;
             if (!stage.PairReady(Environment.TickCount64,Vector3.Dot(delta,side),delta.y,Vector3.Dot(delta,forward),
                 Vector3.Dot(p.rotation*Vector3.forward,forward),body.linearVelocity.magnitude,p.linearVelocity.magnitude) ||
-                !Contact(self,out rear)) return null;
+                !Contact(self,out rear,out _)) return null;
             driver=self; other=peer;
             Survey((game.Host.Bus as IServiceProvider)?.GetService(typeof(ISurfaceProbe)) as ISurfaceProbe);
         }
         if (driver==null || !Live.Same(driver,self) || !Live.Same(other,peer)) { lost|=stage.Started; return null; }
-        var input=self.CachedFusionPlayer.lastConfirmedInput;
+        var input=self.CachedFusionPlayer.CurrentFrameInput;
         turn=Vector3.Dot(heading,side);
         across=Vector3.Dot(body.position-origin,side);
         ahead=Vector3.Dot(body.position-origin,forward);
         gap=Clearance();
         minGap=MathF.Min(minGap,gap);
-        bool ground=Contact(self,out rear);
-        if (stage.Started)
-        {
-            peak=MathF.Max(peak,body.linearVelocity.magnitude);
-            powered|=input.Throttle>.50f;
-            steered|=input.Steering>.10f;
-        }
-        safe=!lost && ground && probes==Samples && gap>.42f && Vector3.Distance(guest,p.position)<.15f && p.linearVelocity.magnitude<.12f &&
-            Vector3.Dot(heading,forward)>.90f && ahead is >-.1f and <8.6f && across is >-.12f and <4.1f &&
-            turn is >=-.035f and <=.43f && body.linearVelocity.magnitude<3.6f;
-        if (stage.Started && !safe) lost=true;
+        bool ground=Contact(self,out rear,out int loaded);
+        float speed=body.linearVelocity.magnitude;
+        if (stage.Started) peak=MathF.Max(peak,speed);
+        bool gas=GameInput.IsReady && GameInput.PlayerInputActions.m_Driving_Throttle.IsPressed();
+        bool envelope=!lost && GameInput.IsReady && probes==Samples && gap>.42f && Vector3.Distance(guest,p.position)<.15f &&
+            p.linearVelocity.magnitude<.12f && Vector3.Dot(heading,forward)>.90f &&
+            ahead is >-.1f and <8.6f && across is >-.12f and <4.1f && turn is >=-.035f and <=.43f && speed<3.6f;
         observed=Environment.TickCount64;
-        return new {safe,rear,survey,probes,loose,grid,patch,gap,minGap,turn,across,ahead,peak,powered,steered,
-            stage.Started,stage.Released,stage.Cut,neutral=stage.Released && !Busy &&
-            MathF.Abs(input.Steering)<.05f && input.Throttle==0 && input.Brake==0};
+        safe=stage.Observe(observed,envelope,loaded,ground,Busy,gas,input.Steering,input.Brake,input.Throttle,speed);
+        return new {safe,rear,survey,probes,loose,grid,patch,gap,minGap,turn,across,ahead,peak,
+            powered=stage.Powered,steered=stage.Steered,loaded,minimum=stage.MinLoaded,
+            coasting=stage.CoastFrames,coastMs=stage.CoastMs,settledMs=stage.SettledMs,
+            gas,throttle=input.Throttle,steering=input.Steering,brake=input.Brake,
+            stage.Started,stage.Released,stage.Cut,neutral=stage.Released && !Busy && stage.SettledMs>=500};
     }
 
     private bool Authorize(long now,bool press)
@@ -229,7 +248,7 @@ internal sealed class SprayLane : IDisposable
             !Is("mode.txt","Controls") || !Is("terrain","Roof") || !Is("spray","Host") ||
             !Is("exposure","observe") || (DateTime.UtcNow-File.GetLastWriteTimeUtc(Path.Combine(dir,"watch"))).TotalSeconds is <0 or >6 ||
             StockExercise.Top<StateGame>()==null || !GameInput.IsMapActive(GameInput.Map.Driving)) return false;
-        var input=driver.CachedFusionPlayer.lastConfirmedInput;
+        var input=driver.CachedFusionPlayer.CurrentFrameInput;
         var body=driver.cachedRigidbody;
         var p=other.cachedRigidbody;
         return !body.isKinematic && p.linearVelocity.magnitude<.12f && Vector3.Distance(p.position,guest)<.15f &&

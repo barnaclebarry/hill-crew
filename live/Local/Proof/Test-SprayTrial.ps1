@@ -106,12 +106,14 @@ foreach ($v in @(
     $checks++
 }
 $parked=@{safe=$true;rear='Grass';probes=180;loose=12;grid=$grid;patch=7;survey='clear';gap=2.2;minGap=2.19;turn=0;across=0;ahead=0;peak=0
-    powered=$false;steered=$false;Started=$false;Released=$false;Cut=$false;neutral=$false}
+    powered=$false;steered=$false;Started=$false;Released=$false;Cut=$false;neutral=$false
+    gas=$false;throttle=0;steering=0;brake=0;loaded=4;minimum=4;coasting=0;coastMs=0;settledMs=0}
 $aligned=@{safe=$true;rear='Gravel';probes=180;loose=12;grid=$grid;patch=7;survey='clear';gap=2.8;minGap=1.75;turn=.27;across=1.31;ahead=5.3;peak=2.9
-    powered=$true;steered=$true;Started=$true;Released=$true;Cut=$false;neutral=$true}
+    powered=$true;steered=$true;Started=$true;Released=$true;Cut=$false;neutral=$true
+    gas=$false;throttle=0;steering=0;brake=0;loaded=4;minimum=3;coasting=3;coastMs=400;settledMs=500}
 if (!(Test-SprayLane $parked $false) -or !(Test-SprayLane $aligned $true)) {throw 'Failed the empty approach.'}
 foreach ($case in 'probes','loose','gap','turn','before','after','touch','steer','still','wire','cut','wet',
-    'patch','wrap','disconnected','truncated','unknown','query') {
+    'patch','wrap','disconnected','truncated','unknown','query','rearLight','residual','gas','duration','hidden','rest','fraction') {
     $a=$parked.Clone();$b=$aligned.Clone()
     switch ($case) {
         probes {$a.probes=179}
@@ -122,6 +124,13 @@ foreach ($case in 'probes','loose','gap','turn','before','after','touch','steer'
         truncated {$b.grid=$grid.Substring(0,34)}
         unknown {$b.grid='?'+$grid.Substring(1)}
         query {$a.survey='surface'}
+        rearLight {$b.loaded=3}
+        residual {$b.throttle=.01}
+        gas {$b.gas=$true}
+        duration {$b.coastMs=501}
+        hidden {$b.minimum=4}
+        rest {$b.settledMs=499}
+        fraction {$b.coasting=.5}
         gap {$b.minGap=.42}
         turn {$b.turn=.5}
         before {$a.Started=$true}
@@ -134,6 +143,51 @@ foreach ($case in 'probes','loose','gap','turn','before','after','touch','steer'
         wet {$b.rear='ShallowWater'}
     }
     if ((Test-SprayLane $a $false) -and (Test-SprayLane $b $true)) {throw "Invalid approach $case."}
+    $checks++
+}
+
+# The rear crossing is allowed to go light only after both native
+# actions have stopped. Never authorize driver input with a light wheel.
+foreach ($case in 'four','coast','underPower','front','few','raw','gas','turn','brake','stopped','risk','long','glitch','twice','late') {
+    $s=[HillCrew.Local.SprayStage]::new()
+    if (!$s.Observe(1000,$true,4,$true,$false,$false,0,0,0,0) -or
+        !$s.Advance(1000,$true,$true,0,0,0,0,0,0,0,0,3.25)) {throw 'No parked approach.'}
+    [void]$s.Observe(1150,$true,4,$true,$true,$true,.7,0,1,.75)
+    [void]$s.Observe(1180,$true,3+([int]($case -ne 'underPower')),($case -ne 'underPower'),$true,$true,.7,0,1,.75)
+    if (!$s.Advance(1180,$false,$true,.7,0,1,.15,.2,.4,.7,.75,2.8) -or
+        $s.Advance(1300,$false,$true,.7,0,1,.225,.3,1.62,2,2.1,2.3) -or !$s.Released -or
+        !$s.Powered -or !$s.Steered) {throw 'Approach did not release.'}
+    [void]$s.Observe(1350,$true,4,$true,$true,$false,0,0,0,2)
+    [void]$s.Observe(1500,$true,4,$true,$false,$false,0,0,0,1.5)
+    $envOK=$true;$n=3;$rear=$false;$gas=$false;$turn=0;$brake=0;$power=0;$speed=1
+    switch ($case) {
+        four {$n=4;$rear=$true}
+        front {$rear=$true}
+        few {$n=2}
+        raw {$gas=$true}
+        gas {$power=.02}
+        turn {$turn=.10}
+        brake {$brake=.02}
+        stopped {$speed=.10}
+        risk {$envOK=$false}
+    }
+    foreach ($at in 1600,1700,1800) {
+        if ($case -eq 'twice' -and $at -eq 1700) {
+            [void]$s.Observe($at,$true,4,$true,$false,$false,0,0,0,1)
+        } elseif ($s.Observe($at,$envOK,$n,$rear,$false,$gas,$turn,$brake,$power,$speed) -and $case -ne 'four') {
+            throw "Allowed driving on the light wheel in $case."
+        }
+    }
+    if ($case -eq 'long') {[void]$s.Observe(1950,$true,3,$false,$false,$false,0,0,0,.25)}
+    if ($case -eq 'glitch') {[void]$s.Observe(1940,$true,-1,$false,$false,$false,0,0,0,.25)}
+    if ($case -notin 'long','late','glitch') {[void]$s.Observe(1900,$true,4,$true,$false,$false,0,0,0,.3)}
+    foreach ($at in 2050,2150,2250,2350,2450,2550) {
+        $valid=$s.Observe($at,$true,4,$true,$false,$false,0,0,0,.04)
+    }
+    if ($valid -ne ($case -in 'coast','four') -or $s.SettledMs -ne (500-100*[int]($case -eq 'late')) -or
+        ($case -eq 'coast' -and ($s.MinLoaded -ne 3 -or $s.CoastFrames -ne 3 -or $s.CoastMs -ne 400))) {
+        throw "Coast decision incorrect for $case."
+    }
     $checks++
 }
 
@@ -151,7 +205,7 @@ function SprayRow([bool]$Mine,[int]$N) {
         root=$root;hip=$hip;roll=0;center=@{x=0;y=.3;z=$distance};speed=[int]$rolling;ahead=[int]$rolling}
     $pilot=@{wheel=3;steering=0;brake=0;heading=@{x=0;y=0;z=1};safe=$true;clear=$true;material='Sand';grounded=4;loadN=3200
         contact=@{x=.76;y=0;z=-1.25+$distance};station=@{x=1.14;y=0;z=-2.67};strip=100;rim=7*[int]$rolling
-        throttle=[int]$powered;Started=($N -ge 3);Released=($N -ge 8);Cut=$false}
+        throttle=[int]$powered;gas=$powered;Started=($N -ge 3);Released=($N -ge 8);Cut=$false}
     $ink=@{Mud=0;Snow=0;Wetness=0;Sand=0}
     $levels=@{Boots=$ink.Clone();Hands=$ink;Coat=$ink;Skin=$ink}
     $levels.Boots.Sand=40*$age
@@ -188,11 +242,14 @@ function SprayRow([bool]$Mine,[int]$N) {
 $base=@{a=@(foreach ($n in 1..14) {SprayRow $true $n});b=@(foreach ($n in 1..14) {SprayRow $false $n})}|
     ConvertTo-Json -Depth 14 -Compress
 foreach ($case in 'ok','airborne','unloaded','side','driver','otherWheel','roll','fog','blocked','lost','turn',
-    'reverse','wet','step','touch','closer','moved','untracked','wrongType','oldSeed','speed','stale','behind') {
+    'reverse','wet','step','touch','closer','moved','untracked','wrongType','oldSeed','speed','stale','behind','noAction','notReleased','noGas') {
     $r=$base|ConvertFrom-Json -AsHashtable
     $driver=$r.b[4].roof.spray
     $plume=$r.b[4].partnerExposure.witness.plumes
     switch ($case) {
+        noAction {foreach ($q in $r.b) {$q.roof.spray.gas=$false}}
+        notReleased {$r.b[-1].roof.spray.gas=$true}
+        noGas {$driver.gas=$false}
         airborne {$r.a[3].roof.ground=$false}
         unloaded {$driver.loadN=0}
         side {$r.b[4].roof.center.x=.7}

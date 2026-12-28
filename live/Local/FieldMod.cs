@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace HillCrew.Local;
 
-public sealed class FieldMod : MelonMod
+public sealed partial class FieldMod : MelonMod
 {
     private string run, name;
     private bool host, active, quitting, selected, exercise, supervised, survey, requestSeen, controls;
@@ -62,14 +62,15 @@ public sealed class FieldMod : MelonMod
         catch (IOException) when (suffix == ".json" && File.Exists(path)) { }
     }
 
-    private void Stop(string why)
+    private void Stop(string why,bool ordered=false,int plannedGuest=0)
     {
         if (quitting) return;
         quitting = true;
         if (controls) TrailPilot.Stop();
         if (stock?.RecordingPush == true) VehicleActionTrial.Stop();
         Note("Leaving private test: " + why);
-        Application.Quit();
+        if (ordered && departure!=null) departure.Start(Environment.TickCount64,stopAt,plannedGuest);
+        else Application.Quit();
     }
 
     public override void OnInitializeMelon()
@@ -123,6 +124,7 @@ public sealed class FieldMod : MelonMod
             ImpactTrial.Enabled = RiderLoadTrial.Enabled && File.Exists(Path.Combine(run,"impact"));
             ExposureTrial.Enabled = controls && File.Exists(Path.Combine(run,"terrain"));
             proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace, controls);
+            proof.FourWalking=supervised && controls && roster.Count==4 && File.Exists(Path.Combine(run,"fleet-weather"));
             proof.Roster=roster;
             if (roster.Count==2 && controls && supervised &&
                 (RoofTrial.ModeName=="Swim" || RoofTrial.ModeName=="Roof" &&
@@ -162,6 +164,7 @@ public sealed class FieldMod : MelonMod
                 link.Install();
             }
             stopAt = mode == "Live" && supervised ? long.MaxValue : Environment.TickCount64 + (check != null ? 900000 : 240000);
+            if (controls && supervised && roster.Count is 3 or 4) departure=new RunnerDeparture(this,roster);
             active = true;
             Write(".init", Environment.ProcessId.ToString());
         }
@@ -174,7 +177,8 @@ public sealed class FieldMod : MelonMod
 
     public override void OnUpdate()
     {
-        if (!active || quitting) return;
+        if (!active) return;
+        if (quitting) { departure?.Poll(Environment.TickCount64); return; }
         try
         {
             var now = Environment.TickCount64;
@@ -208,11 +212,16 @@ public sealed class FieldMod : MelonMod
                 // An extra confirmed tick never replaces a scheduled observation.
                 if (due) next = now + (PassengerBrakeTrial.Tracking ? 27 : tracking ? 44 : trace != null && stock == null ? 80 : 250);
                 if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
-                    File.Exists(FileFor(".stop")) || now > stopAt) { Stop("end of run"); return; }
+                    File.Exists(FileFor(".stop")) || now > stopAt) { Stop("end of run",ordered:true); return; }
                 if (supervised && DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(run, "watch")) > TimeSpan.FromSeconds(60))
                 { Stop("launcher closed"); return; }
                 if (partner == null && running) BindPartner();
-                if (partner?.HasExited == true) { Stop("partner closed"); return; }
+                if (partner?.HasExited == true)
+                {
+                    if (host && departure!=null) Stop("partner closed",ordered:true,plannedGuest:partner.Id);
+                    else Stop("partner closed");
+                    return;
+                }
                 if (FieldSaves.Selected && !selected)
                 {
                     Note("Disposable profile confirmed in memory.");
@@ -224,6 +233,7 @@ public sealed class FieldMod : MelonMod
                     Write(".json", proof.Sample(panes.Focused, check != null,tracking));
                     if (controls && supervised && proof.Both)
                     {
+                        departure?.Observe();
                         var shot = FileFor(".shot");
                         if (File.Exists(shot) && new FileInfo(shot).Length is > 0 and < 40 &&
                             proof.CharacterShot(FileFor(".view"), File.ReadAllText(shot).Trim()))

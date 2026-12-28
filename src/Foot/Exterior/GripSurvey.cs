@@ -89,6 +89,10 @@ public sealed partial class UnityFootPort : IGripSurvey
         if (!Live.TryPosition(Live.Call(frame.Body,"GetPointVelocity",Live.Vector(point)),out var velocity))
             return false;
         grip=new(contact,point,normal,velocity);
+        if (edge && !grip.SteadyForHop &&
+            Live.TryPosition(Live.Get(frame.Body,"linearVelocity"),out var bodySpeed) &&
+            FootMath.DistanceSquared(bodySpeed,default)<=.08f*.08f)
+            grip=grip with {SettledBody=true};
         return grip.Valid;
     }
 

@@ -129,6 +129,43 @@ namespace HillCrew.V1
     public readonly record struct RideContact(Truck Truck, Vec LocalPoint, Vec LocalNormal);
     public enum GripPart : byte { None, Door, Bumper, Ladder, RollBar, RoofRack, RoofEdge=6 }
     public readonly record struct GripContact(Truck Truck, GripPart Part, Vec LocalPoint, Vec LocalNormal);
+    // Distances from the two hands to the feet. Both endpoints derive the
+    // same placement from the live face, never from a rider-supplied offset.
+    public readonly record struct RoofHang(float Outward, float Drop)
+    {
+        // The roof hop uses up to three quarters of the ordinary jump
+        // speed (4.2 m/s at 18 m/s²). Named handles retain their reach.
+        public static bool Reachable(GripPart part,float rise) =>
+            rise>=.09f && rise<=(part==GripPart.RoofEdge ? .49f : .32f);
+
+        public static RoofHang At(GripPart part, float normalY)
+        {
+            if (part!=GripPart.RoofEdge || !(normalY>0)) return new(.34f,1.77f);
+            // The lower sphere is 1.355 m below the grip at the top.
+            // Allow another 10 cm of leg extension during takeoff. At a
+            // measured 0.226 tilt the first clear central stand was 67 cm
+            // from the lip. The entire capsule must still clear the climb.
+            float t=Math.Min(.30f,normalY);
+            float outward=Math.Min(.74f,.04f+(.30f+1.455f*t)/MathF.Sqrt(1-t*t));
+            // Draw the shoulders up as the rider leans back to keep the
+            // palms over the lip without extending the length of the arms.
+            float w=Math.Clamp((outward-.40f)/.21f,0,1);
+            // A second rider rolling the truck can move the uphill side
+            // another 6 cm under the knees. Pull up by at most 33 mm.
+            return new(outward,1.77f-.06f*w*w*(3-2*w)-.55f*MathF.Max(0,outward-.68f));
+        }
+
+        // Reject a roll that consumes even the last 2 cm of room with
+        // the hips fully drawn in. Use the actual face, not the capped
+        // pose angle. This is in addition to the swept solid checks.
+        public bool ClearsPanel(float normalY)
+        {
+            if (!(MathF.Abs(normalY)<.65f)) return false;
+            if (normalY<=0) return true;
+            const float radius=.30f, footLift=.115f; // UnityFootPort.CanStand
+            return Outward*MathF.Sqrt(1-normalY*normalY)-(Drop-radius-footLift)*normalY>=radius+.02f;
+        }
+    }
     public readonly record struct GripHold(bool Held);
     public readonly record struct BedToggle;
     public readonly record struct GripReleased(int Player, GripContact Contact, Vec Velocity);

@@ -186,6 +186,8 @@ Compare roll and left-to-right wheel loads at matched stations. The bank already
 
 Run `./tools/Test-FieldCases.ps1 -Case GripLoad,GripHang -Driver Host -Run` for the two kinds of hand contact. The first keeps both boots planted and checks the driver’s door load through a short drive. The second starts with a stationary truck, a dry launch point and a reachable roof edge. Inspect the private first-person frame. Both gloves should curl over the edge. Check the paired hand and boot readings alongside the owner’s wheel loads and confirm release back onto the ground. This second check measures a parked hang. The moving roof test measures a standing rider.
 
+`./live/Local/Start.ps1 -Controls -Fleet 4 -FleetWeather` lets all four owners step out using E at rest. It compares four wear channels on four body areas for every person from each of the four clients. The report counts matching observations and nonzero channels separately, so a clean coat never counts as proof of mud or snow. Once the trip has closed, run `./tools/Measure-SessionCost.ps1 -Run $id`. This route brackets frame intervals and Hill Crew payload bytes only while the four unseated models and their coatings are present. Timing includes the rest of the game and recorder. It measures the observed PC under load and cannot isolate GPU work or attribute a frame to one material.
+
 Read the actual paired material state and inspect the private renders. Wet swimming can show water coverage and washing. To claim an observed spray or snowfall, also require that specific event and the receiving character’s response.
 
 ## Handoff to the next worker

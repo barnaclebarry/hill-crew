@@ -19,6 +19,7 @@ internal static partial class RagdollTests
         public Quaternion rotation=new(0,0,0,1);
         public Vector3 angularVelocity=new(0,.45f,0);
         public float speed=7, mass=1600;
+        public Vector3 linearVelocity=>new(0,0,speed);
         public bool isKinematic=>false;
         public int Loads=>Applied.Count;
         public readonly System.Collections.Generic.List<(Vector3 push,Vector3 at)> Applied=new();

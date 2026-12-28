@@ -248,7 +248,7 @@ function Get-TerrainAscent($Roof,[int]$Stuck) {
     @{key=$key;x=$dir.x;z=$dir.z;method=$guide.via}
 }
 
-function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair,[switch]$Bed) {
+function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair,[switch]$Bed,[switch]$BankAisle) {
     $plot=$Pair[$Walker].roof.survey
     if (!$plot.route -or !(Test-TerrainNumber $plot.top)) { throw 'No verified route onto this truck from the ground.' }
     $route=$plot.route
@@ -258,6 +258,7 @@ function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair,[switch]$Bed) {
     $plan=New-CabinPlan $Pair $Walker $Driver $true
     if (!$plan) { throw 'No clear front approach for the selected truck.' }
     $plan.goal=$route.start
+    if ($BankAisle) { $plan.bankAisle=$true }
     $Pair=Move-CabinWalker $Dir $plan $Pair
     $from=$Pair[$Walker].roof
     if (!$from.ground -or $from.attached -or $from.measured) { throw 'Require a genuine ground approach.' }
@@ -400,7 +401,7 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
                     $null=Measure-RiderLoadWindow $empty Empty
                     $loaded=$empty
                 } else {
-                    $report.ascent=Enter-TerrainRoof $Dir $walker $Driver $initial -Bed:$bed
+                    $report.ascent=Enter-TerrainRoof $Dir $walker $Driver $initial -Bed:$bed -BankAisle:([bool]$bank)
                     if ($bank) { $report.stance=Set-BankLoadStance $Dir $bank }
                 }
                 if ($weigh -and $bank -cne 'Empty') {

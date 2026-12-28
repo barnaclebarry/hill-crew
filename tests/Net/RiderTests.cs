@@ -87,10 +87,13 @@ internal static partial class Program
         auth.Observe(new TruckView(B,2,default,0));
         auth.Observe(new ExitCheck(A,0,true,default));
         Check(auth.Submit(1,new Request(8,1,1,new Intent(ActionKind.Exit,A)),0),"get out before climbing");
-        float x=0,v=0;
+        float x=0,v=0,bank=0;
         bool ResolveGrip(GripContact pin,out Vec point,out Vec normal,out Vec velocity)
         {
-            point=pin.LocalPoint with {X=x}; normal=pin.LocalNormal;velocity=new Vec(v,0,0);return pin==contact || pin==lip;
+            point=pin.LocalPoint with {X=x};
+            normal=pin==lip ? new Vec(MathF.Sqrt(1-bank*bank),bank,0) : pin.LocalNormal;
+            velocity=new Vec(v,0,0);
+            return pin==contact || pin==lip;
         }
         bool ResolveDeck(RideContact hit,out Vec point,out Vec normal,out Vec velocity)
         {
@@ -117,6 +120,20 @@ internal static partial class Program
         Check(auth.Walk(1,hang) && attempts==2,"take off at a measured clear lip");
         auth.CanBeginRoofGrip=_=>false;
         Check(auth.Walk(1,hang),"a retained grip does not try to take off again");
+        var uphill=hang with {Position=new Vec(.60564f,.05992f,0)};
+        Check(!auth.Walk(1,uphill),"flat lip does not accept the offset of a truck on a bank");
+        bank=.176485f;
+        Check(auth.Walk(1,uphill),"the owner independently resolves the uphill side at the measured angle");
+        Check(!auth.Walk(1,hang) && !auth.Walk(1,uphill with {Position=new Vec(-.60564f,.05992f,0)}) &&
+            !auth.Walk(1,uphill with {Position=new Vec(.60564f,.05992f,.3f)}) &&
+            !auth.Walk(1,uphill with {Position=new Vec(.60564f,.32f,0)}),
+            "cannot move through, along or above the tilted face, or keep the old offset");
+        bank=.28637f;
+        var loaded=hang with {Position=new Vec(.74f,.093f,0)};
+        Check(auth.Walk(1,loaded),"accept independently reprojected hold after the second rider loads the bank");
+        bank=.31f;
+        Check(!auth.Walk(1,loaded),"a saturated reach cannot hide a severe roll");
+        bank=0;
         Check(auth.Walk(1,pose),"acquire a measured hanging contact while stopped");
         Check(!auth.Walk(1,hang),"must reconfirm whenever the contact changes");
         Check(!auth.Submit(1,new Request(8,1,2,new Intent(ActionKind.TakeHook,B,Target:new Target(1,TargetKind.None,default))),0),

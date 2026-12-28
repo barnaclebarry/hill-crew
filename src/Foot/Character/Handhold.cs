@@ -12,6 +12,8 @@ public sealed partial class HumanRig
     private Quaternion along;
     private float grasp, handSpan, pitchAtHold, handArc, pendingRise;
     private bool dangling;
+    private float edgePull, protraction, pullUp;
+    private float RimExtension => edgePull*HandWeight;
     internal float GripWeight => Smooth(grasp);
     private float HandWeight => Smooth(handArc);
     internal bool Hanging => dangling && grasp > 0;
@@ -26,7 +28,8 @@ public sealed partial class HumanRig
             point.Part is < GripPart.Door or > GripPart.RoofEdge ||
             !FootMath.Valid(world) || !FootMath.Valid(outward) || !FootMath.Valid(speed) ||
             V(outward).LengthSquared() is < .98f or > 1.02f || MathF.Abs(outward.Y) >= .65f ||
-            V(speed).LengthSquared() > 10000) return;
+            V(speed).LengthSquared() > 10000 || point.Part==GripPart.RoofEdge &&
+            !RoofHang.At(point.Part,outward.Y).ClearsPanel(outward.Y)) return;
         marker = V(world);
         normal = V(outward);
         velocity = V(speed);
@@ -79,6 +82,15 @@ public sealed partial class HumanRig
         }
         held = point;
         dangling = pose.Hanging;
+        // The motor has already chosen the clearance. Only its wider roof
+        // hangs move the clavicles and change the balance over the hips.
+        float span=point.Part==GripPart.RoofEdge && (dangling || rise>0) ?
+            MathF.Sqrt(delta.X*delta.X+delta.Z*delta.Z) : 0;
+        edgePull=Math.Clamp((span-.34f)/.27f,0,1);
+        // On a rolling truck let the hips follow the reach by up to
+        // 27 mm. The remaining 14 mm of shrug comes from the clavicle.
+        pullUp=Math.Clamp(span-.68f,0,.06f);
+        protraction=Math.Clamp((span-.61f)/.07f,0,1);
         along = Turn(yaw:MathF.Atan2(-normal.X, -normal.Z) / Rad);
         handSpan = point.Part == GripPart.Door ? .07f : .17f;
         rail = marker;
@@ -106,7 +118,8 @@ public sealed partial class HumanRig
 
     private void HoldPosture(ref Link pelvis, ref float lean, ref float roll, ref float twist)
     {
-        if (grasp == 0) return;
+        float reach = RimExtension;
+        if (grasp==0 && reach==0) return;
         float weight = GripWeight;
         var local = Vector3.Transform(rail - railOrigin, Quaternion.Conjugate(along));
         float low = MathF.Max(Crouch, Smooth((1.20f - local.Y) / .48f) * .43f);
@@ -114,10 +127,13 @@ public sealed partial class HumanRig
         float angle = dangling ? 2 : 6 + 18 * low;
         float shift = dangling ? -.02f : Math.Clamp(local.Z - .52f, -.19f, .125f);
         var hips = new Link(railOrigin, along).Point(local.X * .73f, height, shift);
-        if (dangling) hips += inertial;
-        pelvis = Put(Joint.Pelvis, new(Vector3.Lerp(pelvis.P, hips, weight),
+        if (dangling) hips += inertial*(1-.65f*reach);
+        // The hands lead. Keep the collar down while reaching, and only
+        // pull the hips in once both boots have started to swing clear.
+        var draw=Vector3.Transform(new Vector3(0,-.014f,.035f*weight+.45f*pullUp)*reach,along);
+        pelvis = Put(Joint.Pelvis, new(Vector3.Lerp(pelvis.P, hips, weight)+draw,
             Quaternion.Slerp(pelvis.Q, along, weight)));
-        lean += (angle - lean) * weight;
+        lean += (angle - lean) * weight + (6+3*weight)*reach;
         twist *= 1 - weight;
         roll *= 1 - weight;
         pitchAtHold = -59 - 85 * Smooth((local.Y - height - .18f) / .62f);
@@ -125,19 +141,31 @@ public sealed partial class HumanRig
 
     private void TuckLeg(int side, ref Link foot)
     {
-        if (!Hanging) return;
+        if (!Hanging && !(Airborne && held.Part==GripPart.RoofEdge && handArc>0)) return;
         var brace = new Link(railOrigin + inertial * 2, along);
-        var boot = brace.At(.137f * side, .315f + .052f * side, -.29f + .065f * side, 29, 11 * side);
-        foot = new(Vector3.Lerp(foot.P, boot.P, GripWeight), Quaternion.Slerp(foot.Q, boot.Q, GripWeight));
+        var boot = brace.At(.137f * side, .315f + .052f * side, -.29f + .065f * side - .06f*RimExtension, 29, 11 * side);
+        float weight=GripWeight;
+        // Lead a steep uphill panel with the heels while the hands take
+        // the load. Fade the extra bend out before the sway settles.
+        float tuck=Smooth((normal.Y-.176f)/.05f);
+        float sweepBack=held.Part==GripPart.RoofEdge ?
+            (.075f*4*weight+.105f*tuck*HandWeight)*(1-weight) : 0;
+        var sweep=Vector3.Transform(new Vector3(0,0,-sweepBack),along);
+        foot = new(Vector3.Lerp(foot.P, boot.P, weight)+sweep, Quaternion.Slerp(foot.Q, boot.Q, weight));
     }
 
-    private void HoldHand(int side, ref Vector3 grip, ref Quaternion facing)
+    private void HoldHand(int side, ref Link shoulder, ref Vector3 grip, ref Quaternion facing)
     {
         if (handArc == 0) return;
         var pitch = pitchAtHold;
         var center = rail + Vector3.Transform(new Vector3(handSpan * side, 0, 0), along);
         if (held.Part == GripPart.RoofEdge)
         {
+            // Elevate and protract the shoulder. Both arm segments retain
+            // their authored lengths and the palm still aims at the rail.
+            float reach=RimExtension;
+            shoulder=shoulder.At(-side*.008f*reach,(.045f+.020f*protraction+.24f*pullUp)*reach,
+                (.042f+.046f*protraction)*reach);
             pitch = -144 + MathF.Asin(normal.Y) / Rad;
             // Lift on the outside of the panel before reaching over its rim.
             center += (normal * .18f + Vector3.UnitY * .14f) * Smooth(4 * handArc * (1-handArc));
@@ -179,6 +207,6 @@ public sealed partial class HumanRig
     {
         dangling = false;
         held = pendingHold = default;
-        grasp = handArc = pendingRise = 0;
+        grasp = handArc = pendingRise = edgePull = protraction = pullUp = 0;
     }
 }

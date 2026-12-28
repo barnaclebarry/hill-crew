@@ -21,6 +21,7 @@ namespace HillCrew.Local;
 internal sealed partial class FieldProof : IDisposable
 {
     internal readonly SessionCost Cost=new();
+    internal bool FourWalking { get; set; }
     private readonly PushTrial pushTrial=new();
     internal string PushDirectory { get; set; }
     internal FieldLoadout Loadout { get; set; }
@@ -98,6 +99,7 @@ internal sealed partial class FieldProof : IDisposable
         public float z { get; init; }
         public bool mesh { get; set; }
         public bool hiddenInSeat { get; set; }
+        public Wear? coating { get; set; }
         public bool visible { get; set; }
         public bool outsideFrame { get; set; }
         public bool drawnLayer { get; set; }
@@ -256,7 +258,12 @@ internal sealed partial class FieldProof : IDisposable
         Both = s.both;
         if (TerrainPhotos!=null && controls && scripted && s.both && s.crew && !s.paused &&
             s.expected==2 && s.state==nameof(StateGame)) s.terrainPhoto=ObserveTerrainPhoto(s,tracking);
-        if (controls && scripted) Cost.Sample(s.crew && !s.paused,s.expected,s.messagesSent,s.bytesSent,s.batchesSent);
+        // Restrict the optional four-walker measurement to active, dressed
+        // bodies on every peer. The ordinary drive still measures the whole trip.
+        if (controls && scripted) Cost.Sample(s.crew && !s.paused && (!FourWalking ||
+            s.expected==4 && s.mode=="Walking" && s.state=="StateGame" && s.people.Count==4 &&
+            s.people.TrueForAll(p=>!p.seated && p.mesh && p.coating.HasValue)),
+            s.expected,s.messagesSent,s.bytesSent,s.batchesSent);
         if (controls)
             Motion = JsonSerializer.Serialize(new {s.run,s.pid,s.me,s.atMs,s.tick,s.state,s.mode,s.crew,s.both,s.paused,
                 s.motion,s.people,s.character,s.roof,s.swim,s.bed,s.grip,s.riderPose,s.riderLoad,s.impact,s.joints,
@@ -567,6 +574,7 @@ internal sealed partial class FieldProof : IDisposable
             var person = new Person { owner = car.owner, seated = human.Seated, carrying = human.Carrying,
                 crouched = human.Crouched, stance = human.Crouch,
                 x = hip.X, y = hip.Y, z = hip.Z };
+            if (FourWalking && Live.Get(human,"Coating") is Wear layers) person.coating=layers;
             s.people.Add(person);
             if (Live.Get(Live.Get(Live.Get(walkers, "port"), "view"), "models") is not System.Collections.IDictionary models ||
                 Live.Get(models[car.owner], "Bones") is not object[] pieces || pieces.Length != 55 ||

@@ -13,6 +13,7 @@ public static partial class Program
         BedTravel();
         PassingRider();
         GripTests();
+        BankedRoof();
     }
 
     private static void RearDoorExit()
@@ -307,6 +308,90 @@ public static partial class Program
         walker.SetView(0,true,false);
         bus.Tick();
         return walker;
+    }
+
+    private static void BankedRoof()
+    {
+        // Measured right.y of the third parked truck at Emerald Lake. The
+        // old .34 m stance put the bottom sphere inside the uphill panel.
+        const float tilt=.176485f;
+        var c=new GripContact(T1,GripPart.RoofEdge,new(-.78f,1.87f,.21f),new(-1,0,0));
+        float cosine=MathF.Sqrt(1-tilt*tilt);
+        foreach (var sign in new[]{-1,1})
+        {
+            var normal=new Vec(sign*cosine,tilt,0);
+            var p=new GripPoint(c,new Vec(1,2,3),normal,default);
+            Vec delta=DeckPoint.Subtract(p.Hang,p.World);
+            float gap=delta.X*normal.X+(delta.Y+ExitSolver.Radius+.115f)*tilt;
+            Test(gap>ExitSolver.Radius+.02f && gap<.37f &&
+                sign*delta.X is >.58f and <=.61f && MathF.Abs(delta.Z)<.0001f &&
+                -delta.Y is >=1.709f and <1.72f,"banked roof leaves full capsule room under both hands");
+            var old=.34f*cosine-(1.77f-ExitSolver.Radius-.115f)*tilt;
+            Test(old<ExitSolver.Radius,"a fixed offset would intersect the measured uphill panel");
+            var lower=p with {Normal=normal with {Y=-tilt}};
+            Test(MathF.Abs(lower.Hang.X-lower.World.X-sign*.34f)<.0001f &&
+                MathF.Abs(lower.Hang.Y-.23f)<.0001f,"downhill arm placement unchanged");
+            var named=p with {Contact=c with {Part=GripPart.RoofRack}};
+            Test(MathF.Abs(named.Hang.X-p.World.X-sign*.34f)<.0001f,"rack keeps its measured reach");
+        }
+
+        // A second rider can roll the loaded uphill panel from 13 to
+        // almost 17 degrees after the first climber is already hanging.
+        // Simulate the real rise and hop. Re-evaluate the side against
+        // the lower capsule as the unoccupied side takes its new load.
+        foreach(int hz in new[]{30,60,120})
+        {
+            var lip=c with {LocalNormal=new Vec(0,0,-1)};
+            var hand=new Vec(0,2.05845f,0);
+            GripPoint Face(float t)=>new(lip,hand,new(0,t,-MathF.Sqrt(1-t*t)),default);
+            var start=Face(.225903f);
+            var feet=start.Hang with {Y=0};
+            var scene=new Scene {FloorAt=_=>new Floor(0,1)};
+            scene.SetBody(true,feet);
+            var motor=new FootMotor();
+            motor.Start(2,feet,0);
+            Test(start.Valid && motor.BeginReach(start),"normal uphill pad has a physical takeoff");
+            for(int i=0;i<hz && motor.AboveReach;i++)
+            {
+                motor.Step(1f/hz,default,false,scene,scene);
+                Test(motor.Pose.Grip==default,"no grip or load before the roof hop reaches its apex");
+            }
+            Test(motor.InReach(start,scene) && MathF.Abs(motor.Pose.Position.Y-start.Hang.Y)<.035f,
+                $"normal jump reaches the surveyed lip at {hz} Hz");
+            motor.Hold(start,1000);
+            int tick=0;
+            foreach(float t in new[]{.225903f,.189f,.20772f,.22216f,.23522f,.24360f,.248f,.26009f,.28637f,.30f})
+            {
+                var rim=Face(t);
+                var n=rim.Normal;
+                float Separation(Vec feet)=>feet.Z*n.Z+(feet.Y+ExitSolver.Radius+.115f-hand.Y)*t;
+                scene.Clear=p=>Separation(p)>=ExitSolver.Radius;
+                Test(motor.FollowGrip(rim,1000+50*tick++,scene,scene) && motor.Pose.Hanging &&
+                    FootMath.DistanceSquared(motor.Pose.Position,rim.Hang)<.000001f &&
+                    Separation(scene.Feet)>ExitSolver.Radius+.02f,"hanging capsule clears the rolling truck");
+                if(t==.28637f)
+                    Test(Separation(new Vec(0,hand.Y-1.71f,-.68f))<ExitSolver.Radius,
+                        "the earlier capped offset clips the loaded uphill panel");
+            }
+            scene.Clear=_=>false;
+            Test(!motor.FollowGrip(Face(.30f),1600,scene,scene),"an intervening wheel or rock still breaks the grip");
+            scene.Clear=_=>true;
+            Test(!motor.FollowGrip(Face(.31f),1650,scene,scene),"release when full lean cannot clear the lower sphere");
+        }
+
+        var crest=RoofHang.At(GripPart.RoofEdge,.22596f);
+        Test(crest.Outward is >.685f and <.686f && MathF.Abs(crest.Drop-1.707f)<.0001f,
+            "clear the measured uphill knee obstruction without stretching past the tested pose");
+        var previous=RoofHang.At(GripPart.RoofEdge,0);
+        for (int i=1;i<=600;i++)
+        {
+            var next=RoofHang.At(GripPart.RoofEdge,i*.001f);
+            Test(next.Outward<=.74f && next.Drop>=1.6769f &&
+                next.Outward>=previous.Outward && next.Outward-previous.Outward<.002f &&
+                next.Drop<=previous.Drop+.000001f && previous.Drop-next.Drop<.001f,
+                "the shoulder and feet move continuously to the anatomical limit");
+            previous=next;
+        }
     }
 
     private static void GripTests()

@@ -147,6 +147,21 @@ function Get-HangApproach($Car,$Feet,$Site) {
     Get-CabinPoint $Car $lane 0 $goal.ahead
 }
 
+function Test-HangTrim($Plan,$Walker,$Row,$Point,[double]$Yaw,[double]$Gap) {
+    $t=$Row.grip.overhead
+    if (!$t -or !$t.trim -or !$t.site -or $t.truck -ne $Plan.truck -or
+        $t.generation -ne $Plan.generation -or $t.site.side -ne $Plan.side[$Walker] -or
+        $Row.mode -cne 'Walking' -or $Row.grip.down -or $Row.grip.attempts -or
+        !$Row.motion.grounded -or !(Test-TerrainNumber $Row.motion.speed) -or
+        $Row.motion.speed -lt 0 -or $Row.motion.speed -ge .05 -or
+        !(Test-TerrainNumber $Row.view.worldYaw) -or (Get-ViewDelta $Row.view.worldYaw $Yaw) -gt 6) {return $false}
+    Assert-TerrainPoint $t.site.standing
+    Assert-TerrainPoint $Row.motion
+    $left=Get-FieldDistanceM $Row.motion $Point
+    return ((Get-TerrainGap $t.site.standing $Point) -lt .01 -and $left -gt .06 -and $left -le .46 -and
+        [math]::Abs($left-$Gap) -lt .01)
+}
+
 function Move-HangWalker($Plan,$Rows,$Walker,[switch]$Recheck) {
     $v=$Rows[$Walker]; $spot=$v.grip.overhead.site
     $car=$v.cars.Where({$_.id -eq $Plan.truck})[0]
@@ -171,6 +186,13 @@ function Move-HangWalker($Plan,$Rows,$Walker,[switch]$Recheck) {
             }
             if ((Get-ViewDelta $v.view.worldYaw $yaw) -gt 6) {throw 'Changed grip bearing.'}
             $key=if ($gap -gt 1.58) {'walk-forward'} elseif (!$trim -or $gap -gt .46) {'step-forward'} else {'grip-nudge'}
+            # A held rider can temporarily rock the target through the angular
+            # speed limit. Wait for a fresh permit at this exact standing mark.
+            if ($key -ceq 'grip-nudge' -and !(Test-HangTrim $Plan $Walker $v $point $yaw $gap)) {
+                $Rows=Wait-HangStage $Plan "$Walker settled approach" {
+                    param($s) Test-HangTrim $Plan $Walker $s[$Walker] $point $yaw $gap
+                } 1450
+            }
             Send-HangKey $Plan $Rows $Walker $key
             $Rows=Wait-HangStage $Plan "$Walker $key" {param($s) $s[$Walker].motion.speed -lt .05 -and $s[$Walker].motion.grounded}
             $v=$Rows[$Walker]

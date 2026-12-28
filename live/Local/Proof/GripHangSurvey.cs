@@ -20,7 +20,10 @@ internal static class GripHangSurvey
     private static int station,faces,dry,found,usable;
     private static int missingFoot,outOfReach,blocked,offset;
     private static long trimAt,offerAt;
-    private static object site;
+    private static object site,lastTest;
+    private static readonly System.Collections.Generic.List<object> walls=new();
+    private static int lastWall;
+    private static float minRise,maxRise;
     private static Vec stand;
     private static GripContact selected;
     private const int Count=34;
@@ -31,7 +34,9 @@ internal static class GripHangSurvey
         station=faces=dry=found=usable=0;
         missingFoot=outOfReach=blocked=offset=0;
         trimAt=offerAt=0;
-        site=null;
+        site=lastTest=null;
+        walls.Clear();lastWall=-1;
+        minRise=maxRise=0;
         stand=default;
         selected=default;
     }
@@ -88,9 +93,37 @@ internal static class GripHangSurvey
         if (FleetHangTrial.Enabled)
             return new { done=site!=null || station==Count, truck=truck.NetworkId,generation=truck.Generation,
                 station,faces,dry,found,usable,site,trim=trimAt>0,ready=offerAt>0,loaded=FleetHangTrial.Loaded,
-                missingFoot,outOfReach,blocked,offset };
+                missingFoot,outOfReach,blocked,offset,minRise,maxRise,lastTest,walls };
         return new { done=site!=null || station==Count, truck=truck.NetworkId,generation=truck.Generation,
-            station,faces,dry,found,usable,site,trim=trimAt>0,ready=offerAt>0 };
+            station,faces,dry,found,usable,site,trim=trimAt>0,ready=offerAt>0,
+            missingFoot,outOfReach,blocked,offset,minRise,maxRise,lastTest };
+    }
+
+    // One passive cross-section at each of three blocked roof stations.
+    // A set bit means a full standing capsule was clear at that height.
+    // This identifies a blocked takeoff separately from a blocked hold.
+    // The result never enables a prompt or permits a movement.
+    private static void Clearance(IFootGround road,Vec point,Vec normal,Vec hang,int stationId)
+    {
+        if (!FleetHangTrial.Enabled || walls.Count>=3 || lastWall>=0 && stationId-lastWall<8 ||
+            !(normal.Y>0)) return;
+        lastWall=stationId;
+        var axis=V(normal);axis.y=0;axis=axis.normalized;
+        var columns=new System.Collections.Generic.List<object>();
+        for (int i=0;i<8;i++)
+        {
+            float d=.58f+i*.03f;
+            var foot=World(V(point)+axis*d) with {Y=hang.Y};
+            if (!road.TryFloor(foot,out var surface) || !ExitSolver.Walkable(surface) || surface.WaterDepth!=0) continue;
+            int mask=0;
+            for (int t=0;t<=8;t++)
+            {
+                float h=surface.Height+(hang.Y-surface.Height)*t/8;
+                if (road.CanStand(foot with {Y=h},ExitSolver.Radius,ExitSolver.Height)) mask|=1<<t;
+            }
+            columns.Add(new {distance=d,baseY=surface.Height,mask});
+        }
+        walls.Add(new {stationId,point=P(point),normal=P(normal),hang=P(hang),columns});
     }
 
     private static void Probe(GripTrial.Actor a,UnityFootPort port,Rigidbody body,int index)
@@ -114,7 +147,8 @@ internal static class GripHangSurvey
                 !Live.Same(hit.rigidbody,body) || Vector3.Dot(hit.normal,n)<.85f) continue;
             faces++;
             var outward=new Vector3(hit.normal.x,0,hit.normal.z).normalized;
-            var seed=World(hit.point+outward*.34f) with {Y=baseY};
+            var reach=RoofHang.At(GripPart.RoofEdge,hit.normal.y);
+            var seed=World(hit.point+outward*reach.Outward) with {Y=baseY};
             if (!road.TryFloor(seed,out var f) || !ExitSolver.Walkable(f) || f.WaterDepth!=0) continue;
             dry++;
             var yaw=MathF.Atan2(-outward.x,-outward.z)*180/MathF.PI;
@@ -122,16 +156,25 @@ internal static class GripHangSurvey
             object[] args={probe,yaw,null};
             if (Live.Call(port,"FindOverhead",args) is not true ||
                 Live.Get(args[2],"Contact") is not GripContact c || c.Truck!=truck || c.Part!=GripPart.RoofEdge ||
-                !a.Walker.ResolveGrip(c,out var point,out _,out _)) continue;
+                !a.Walker.ResolveGrip(c,out var point,out var normal,out _)) continue;
             found++;
             object[] access={args[2],null};
             bool allowed=Live.Call(a.Walker,"HighAccess",access) is true;
             if (access[1] is not Vec launch || !allowed && launch==default || Live.Get(args[2],"Hang") is not Vec hang)
             { missingFoot++; continue; }
+            float rise=hang.Y-launch.Y;
+            if (found-missingFoot==1) minRise=maxRise=rise;
+            else { minRise=Math.Min(minRise,rise); maxRise=Math.Max(maxRise,rise); }
+            lastTest=new { normal=P(normal),point=P(point),target=P(hang),standing=P(launch),
+                rise,allowed,gap=Vector3.Distance(V(launch),V(probe.Position)) };
             if (!allowed)
             {
-                if (hang.Y-launch.Y is <.09f or >.32f) outOfReach++;
-                else blocked++;
+                if (!RoofHang.Reachable(c.Part,hang.Y-launch.Y)) outOfReach++;
+                else
+                {
+                    blocked++;
+                    Clearance(road,point,normal,hang,index);
+                }
                 continue;
             }
             if (Vector3.Distance(V(launch),V(probe.Position))>.06f) { offset++; continue; }

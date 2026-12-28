@@ -32,12 +32,16 @@ internal sealed partial class TrailAtlas
     }
 
     // Installed wheel centres in the truck's local right/forward plane.
-    // A supported four-corner layout is required for the new crawl pass.
+    // A supported four-corner layout is required for the wheel-aware crawl passes.
     // Other survey types, including replay of old drives, remain independent.
     private Vector2[] tyres;
-    internal bool FitWheels(ReadOnlySpan<Vector2> mounts)
+    // Format 4 keeps the original contacts. Format 5 adds end rows,
+    // format 6 uses the measured wheelbase after those are exhausted.
+    private int wheelFormat;
+    private float quarterTrack, wheelbase;
+    internal bool FitWheels(ReadOnlySpan<Vector2> mounts,int format=6)
     {
-        if(!Crawl || tyres!=null || frames!=0 || mounts.Length!=4) return false;
+        if(!Crawl || tyres!=null || frames!=0 || mounts.Length!=4 || format is <4 or >6) return false;
         var corners=new Vector2[4];
         foreach(var p in mounts)
         {
@@ -51,6 +55,9 @@ internal sealed partial class TrailAtlas
             if(MathF.Abs(corners[i*2].Y-corners[i*2+1].Y)>.15f ||
                 MathF.Abs(corners[i].X-corners[i+2].X)>.20f ||
                 corners[i].Y-corners[i+2].Y is <1.5f or >4.5f) return false;
+        wheelFormat=format;
+        quarterTrack=(corners[1].X-corners[0].X+corners[3].X-corners[2].X)*.125f;
+        wheelbase=(corners[0].Y-corners[2].Y+corners[1].Y-corners[3].Y)*.5f;
         tyres=corners;
         return true;
     }
@@ -322,6 +329,11 @@ internal sealed partial class TrailAtlas
     // the original stop window. The controller still uses the real goal.
     private static readonly float[] TerminalOffsets={-.25f,0f,-.5f,.25f,.5f};
     private static readonly float[] CrawlOffsets={.95f,-.7f,.85f,-.8f,1.05f,-.95f,-1.1f,.65f};
+    // The previous wheel survey tried an extra transect only on the
+    // far side of the gate. A near-side finish with the same extra row
+    // moves the half-spans relative to a narrowing shelf. These offsets
+    // already fit the terminal circle and keep its original clearance.
+    private static readonly float[] NearOffsets={-1.1f,-.8f,-.95f};
     private int stripPhase,priorFailures;
 
     // A dip under just one corner can unload a pair of tyres even at
@@ -331,7 +343,7 @@ internal sealed partial class TrailAtlas
     // This is a terrain preference. Only the moving stock truck reports
     // actual suspension load, and its three-loaded-wheel stop stays armed.
     private bool ContactCost(Func<float,float,Tile> sample,Step node,Vector2 prior,
-        float tilt,float halfway)
+        float tilt,float halfway,bool everyJoin)
     {
         node.EndTilt=tilt;
         node.MidTilt=halfway;
@@ -342,7 +354,7 @@ internal sealed partial class TrailAtlas
             float transition=MathF.Max(MathF.Abs(tilt-next.EndTilt),MathF.Abs(tilt-next.MidTilt));
             change=MathF.Max(change,transition);
             // One fifth of a flank is the steering grid's lateral step.
-            if(transition>flank/5)
+            if(everyJoin || transition>flank/5)
             {
                 trackChecks++;
                 var forward=Vector2.Normalize(next.Position-prior);
@@ -381,8 +393,16 @@ internal sealed partial class TrailAtlas
         // usual strip. Aim just past the checkpoint, still within the
         // same 1.30 m circle. Retain every previous phase as a fallback.
         int phase=stripPhase-(tyres!=null ? 1 : 0);
-        float offset=phase<0 ? .90f : offsets[phase],finish=distance+offset;
-        int end=(int)MathF.Ceiling(finish/3.5f)+(phase<0 ? 1 : 0);
+        bool near=phase>=offsets.Length;
+        int fitted=phase-offsets.Length-NearOffsets.Length;
+        // Avoid repeatedly putting the axles on the same diagonal lip.
+        // First shift the last section a quarter track short and tighten
+        // spacing toward one wheelbase, then try a short lead past the gate.
+        float offset=fitted==0 ? -quarterTrack : fitted==1 ? .50f :
+            near ? NearOffsets[phase-offsets.Length] : phase<0 ? .90f : offsets[phase];
+        float finish=distance+offset;
+        int end=fitted==0 ? (int)MathF.Ceiling(distance/Math.Clamp(wheelbase+quarterTrack,2.75f,3.5f)) :
+            (int)MathF.Ceiling(finish/3.5f)+(phase<0 || near ? 1 : 0);
         float forward=finish/end,pitch=flank/fifths;
         float Heading(int h)=>MathF.Atan2(h*pitch,forward);
         void Add(int x,int y,int h,Step toward)
@@ -396,6 +416,15 @@ internal sealed partial class TrailAtlas
             if(yaw>(toward==null ? .54f : .5f) || x==1 && MathF.Abs(entry-angle)>.5f ||
                 (end-x)*forward<14 && MathF.Abs(angle-exit)>.7f) return;
             float cost=(toward?.Cost ?? 0)+yaw*11+.025f*Math.Abs(y)/fifths;
+            if(fitted>=0)
+            {
+                // Also intersect the checkpoint plane. Prefer bends within
+                // measured steering curvature to sharp alternating turns.
+                if(toward==null && MathF.Abs(y*pitch-offset*MathF.Tan(angle))>1.20f) return;
+                // An extra .10 rad of steering costs two short sections.
+                float strain=MathF.Max(0,yaw-.075f*forward);
+                if(toward!=null) cost+=600*strain*strain;
+            }
             if(best.TryGetValue(key,out var old) && old.Cost<=cost) return;
             var next=new Step {Cell=key,From=toward,Cost=cost,Position=new(x*forward,y*pitch)};
             best[key]=next;
@@ -403,6 +432,20 @@ internal sealed partial class TrailAtlas
             // Give the extra lateral travel around a wheel trap a chance
             // to beat the near-straight route before closing the section.
             open.Enqueue(next,(cost+(tyres!=null ? 1.5f : 2f)*remaining,++serial));
+        }
+        void NextPhase()
+        {
+            if(phase+1==offsets.Length+(wheelFormat>=5 ? NearOffsets.Length : 0)+(wheelFormat>=6 ? 2 : 0))
+            {Reason="Disconnected";return;}
+            // One parked survey, one probe/time allowance across all
+            // cross sections. Reuse ground but remeasure each heading.
+            stripPhase++;
+            Plans++;
+            priorFailures+=retired.Count;
+            closed.Clear();
+            best.Clear();
+            retired.Clear();
+            checkedEdges.Clear();
         }
         if(frames==1 || best.Count==0)
         {
@@ -416,20 +459,7 @@ internal sealed partial class TrailAtlas
         for(int i=0;i<480 && probes+reserve<=budget;i++)
         {
             if(probes+reserve>ProbeLimit || Expanded>=ExpansionLimit) {Reason="Budget";return;}
-            if(!open.TryDequeue(out var node,out _))
-            {
-                if(phase+1==offsets.Length) {Reason="Disconnected";return;}
-                // One parked survey, one probe/time allowance across all
-                // cross sections. Reuse ground but remeasure each heading.
-                stripPhase++;
-                Plans++;
-                priorFailures+=retired.Count;
-                closed.Clear();
-                best.Clear();
-                retired.Clear();
-                checkedEdges.Clear();
-                return;
-            }
+            if(!open.TryDequeue(out var node,out _)) {NextPhase();return;}
             var key=node.Cell;
             if(!ReferenceEquals(best[key],node) || !closed.Add(key)) continue;
             Expanded++;
@@ -468,7 +498,7 @@ internal sealed partial class TrailAtlas
                     if(!Ground(l) || !Ground(r) || !Ground(m) ||
                         MathF.Abs(l.Y-r.Y)>.44f*2*flank ||
                         2*MathF.Max(MathF.Abs(m.Y-previous.Y),MathF.Abs(center.Y-m.Y))>length*.62f ||
-                        !ContactCost(sample,node,prior,left.Y-right.Y,l.Y-r.Y))
+                        !ContactCost(sample,node,prior,left.Y-right.Y,l.Y-r.Y,near))
                     {retired.Add(key);continue;}
                 }
             }
@@ -492,8 +522,53 @@ internal sealed partial class TrailAtlas
                 step.Metres=before.Metres+Vector2.Distance(step.Position,before.Position);
                 path[x]=step;
             }
+            if(near && (!TracksCrawl(1.55f,.081f,.175f) || !TracksCrawl(1.75f,.070f,.245f)))
+            {
+                path=null;
+                NextPhase();
+                return;
+            }
             Reason="Measured";
             return;
+        }
+    }
+
+    // Re-run the same guidance and steering on a disposable projection at
+    // both ends of the observed steering response. This can only veto a
+    // proposal. It neither drives the car nor predicts traction or roll.
+    private bool TracksCrawl(float speed,float curvature,float response)
+    {
+        const float dt=.05f;
+        Span<float> delay=stackalloc float[3]; // .15 s observed input lag
+        delay.Clear();
+        var p=Vector2.Zero;
+        float yaw=entry,steer=0,step=dt*speed,decay=MathF.Exp(-dt/response);
+        int limit=(int)MathF.Ceiling(Length*1.5f/step);
+        try
+        {
+            for(int i=0;i<limit;i++)
+            {
+                if(Vector2.Distance(p,goal)<1.75f) return true;
+                if(!Guide(p,speed,out var aim,out _) || Offset>1.2f) return false;
+                var forward=new Vector2(MathF.Cos(yaw),MathF.Sin(yaw));
+                var direction=Vector2.Normalize(aim-p);
+                float error=MathF.Atan2(forward.X*direction.Y-forward.Y*direction.X,Vector2.Dot(forward,direction));
+                if(!(MathF.Abs(error)<1.45f)) return false;
+                int keys=TrailCrawl.Control(error,steer*curvature*speed,speed,speed);
+                int slot=i%delay.Length;
+                steer=steer*decay+delay[slot]*(1-decay);
+                delay[slot]=(keys&4)!=0 ? 1 : (keys&2)!=0 ? -1 : 0;
+                float turn=steer*curvature*step;
+                p+=new Vector2(MathF.Cos(yaw+turn*.5f),MathF.Sin(yaw+turn*.5f))*step;
+                yaw+=turn;
+            }
+            return false;
+        }
+        finally
+        {
+            // Physical progress starts at the parked pose, always.
+            segment=0;
+            high=Progress=Offset=0;
         }
     }
 
@@ -613,7 +688,8 @@ internal sealed partial class TrailAtlas
     internal void Write(BinaryWriter output)
     {
         if(!Done || record==null) throw new InvalidOperationException();
-        output.Write(tyres!=null ? 0x34414348 : Crawl ? 0x33414348 : Contour ? 0x32414348 : 0x31414348);
+        output.Write(wheelFormat==6 ? 0x36414348 : wheelFormat==5 ? 0x35414348 : tyres!=null ? 0x34414348 :
+            Crawl ? 0x33414348 : Contour ? 0x32414348 : 0x31414348);
         output.Write(distance);
         output.Write(entry);
         output.Write(exit);

@@ -101,6 +101,7 @@ param(
     [Parameter(ParameterSetName='Controls')][ValidateSet('Repair','Plank','Jack')][string]$Kit,
     [Parameter(ParameterSetName='Controls')][ValidateSet(3,4)][int]$Fleet,
     [Parameter(ParameterSetName='Controls')][switch]$FleetDrive,
+    [Parameter(ParameterSetName='Controls')][switch]$FleetWeather,
     [Parameter(ParameterSetName='Controls')][switch]$FleetHang,
     [Parameter(ParameterSetName='Controls')][switch]$FleetStack,
     [Parameter(ParameterSetName='Controls')][switch]$FleetCreep,
@@ -292,6 +293,11 @@ if ($PSBoundParameters.ContainsKey('FleetHang') -or $PSBoundParameters.ContainsK
         throw 'Use -Controls -Fleet 3 -FleetHang in a development checkout. Use -FleetThird only for the parked opposing-grip trial.'
     }
 }
+if ($PSBoundParameters.ContainsKey('FleetWeather') -and
+    (!$Controls -or !$FleetWeather -or $Fleet -ne 4 -or !(Test-Path -LiteralPath "$PSScriptRoot/../../.git") -or
+     @($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Fleet','FleetWeather','Verbose','ErrorAction' }).Count)) {
+    throw 'Use -Controls -Fleet 4 -FleetWeather alone in a development checkout.'
+}
 if ($FleetDrive -and ($Fleet -ne 4 -or $Garage -eq 'survey')) {
     throw 'Use -Controls -Fleet 4 -FleetDrive with the current vehicle or an owned garage selection.'
 }
@@ -306,7 +312,7 @@ if ($Garage) {
     if ($Garage.StartsWith('owned:') -and [long]$Garage.Substring(6) -gt [uint32]::MaxValue) {throw 'Invalid garage item ID.'}
 }
 if ($Fleet) {
-    $extras=@($PSBoundParameters.Keys | Where-Object {$_ -cnotin 'Controls','Fleet','FleetDrive','FleetHang','FleetStack','FleetCreep','FleetThird','Garage','Verbose','ErrorAction'})
+    $extras=@($PSBoundParameters.Keys | Where-Object {$_ -cnotin 'Controls','Fleet','FleetDrive','FleetWeather','FleetHang','FleetStack','FleetCreep','FleetThird','Garage','Verbose','ErrorAction'})
     if (!$Controls -or $extras.Count -or (Test-Path -LiteralPath "$PSScriptRoot/inventory.json")) {
         throw 'Use only -Controls -Fleet 3 or -Controls -Fleet 4 in a development checkout.'
     }
@@ -464,6 +470,7 @@ try {
             }
             [IO.File]::WriteAllText("$run/fleet","$Fleet")
             if ($FleetDrive) { [IO.File]::WriteAllText("$run/fleet-drive","Host") }
+            if ($FleetWeather) { [IO.File]::WriteAllText("$run/fleet-weather","4") }
             if ($FleetHang) { [IO.File]::WriteAllText("$run/fleet-hang",$(if ($FleetStack) {'Stack'} else {'Parked'})) }
             if ($FleetCreep) { [IO.File]::WriteAllText("$run/fleet-creep","Host") }
             if ($FleetThird) { [IO.File]::WriteAllText("$run/fleet-third","Third") }
@@ -538,6 +545,11 @@ try {
             if ($garageOnly) {
                 . "$PSScriptRoot/Proof/GarageSurvey.ps1"
                 $result.garageRoster=Wait-GarageRoster $run $result.garage $launched
+            }
+            if ($FleetWeather) {
+                . "$PSScriptRoot/Proof/FleetWeather.ps1"
+                $result.fleetWeather=Invoke-FleetWeather $run $launched $roles
+                if ($result.fleetWeather.status -cne 'PASS') {throw 'No four-way weather comparison.'}
             }
             if ($FleetDrive) {
                 . "$PSScriptRoot/Proof/FleetDrive.ps1"
@@ -705,7 +717,7 @@ try {
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
                     elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
                     elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}
-                    elseif ($garageOnly -or ($Fleet -and !$FleetHang -and (!$FleetDrive -or $result.ride.status -cne 'PASS')) -or $IgnitionDelivery -or $Survey -or $Terrain -ceq 'Survey' -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
+                    elseif ($garageOnly -or ($Fleet -and !$FleetHang -and !$FleetWeather -and (!$FleetDrive -or $result.ride.status -cne 'PASS')) -or $IgnitionDelivery -or $Survey -or $Terrain -ceq 'Survey' -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
                 $result.exitCodes=$exits
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges

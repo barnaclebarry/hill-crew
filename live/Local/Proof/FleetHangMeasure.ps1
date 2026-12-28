@@ -113,11 +113,9 @@ function Measure-HangStage($Tracks,$From,$Until,$Edges,$Key,[string[]]$Loaded,[i
                 if (!$live) {continue}
                 $hold=$a.hold
                 Assert-RoofHold $hold.grip $Key.current $Key.view.generation $e.point
-                Assert-TerrainPoint $hold.point
-                Assert-TerrainPoint $hold.feet
+                Assert-RoofHangGeometry $hold
                 if (!(Test-TerrainNumber $hold.palmError) -or $hold.palmError -lt 0 -or $hold.palmError -gt .06 -or
-                    $hold.feet.y-$e.ground -lt .05 -or $hold.feet.y-$e.ground -gt .37 -or
-                    [math]::Abs($hold.point.y-$hold.feet.y-1.77) -gt .055) {throw 'Suspended hands or feet drifted.'}
+                    $hold.feet.y-$e.ground -lt .05 -or $hold.feet.y-$e.ground -gt .37) {throw 'Suspended hands or feet drifted.'}
                 if ($name -ceq 'Host') {
                     Assert-HangForce $b $a
                     if ($a.result.lateral*$e.side -lt .4 -or (Get-TerrainGap $hold.point $a.result.contact) -gt .09) {

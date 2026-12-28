@@ -65,14 +65,16 @@ public sealed partial class UnityFootPort
         foreach (float y in samples)
         {
             var from=actor.Position with {Y=actor.Position.Y+y};
-            if (!Ray(from,dir,.43f,floorMask,ignore,out var hit)) continue;
+            // An uphill panel can put the rider farther out from the lip.
+            // TryReach still requires the feet at the measured launch point.
+            if (!Ray(from,dir,.76f,floorMask,ignore,out var hit)) continue;
             var body=Live.Get(hit,"rigidbody");
             if (!Live.Alive(body)) return false;
             foreach (var key in Tracked.Keys)
             {
                 if (!ReadBody(key,body,out var frame) || !GripHit(hit,frame,out var at)) continue;
                 var kind=Part(hit,frame,at);
-                if (kind!=GripPart.None && y>=1.87f &&
+                if (kind!=GripPart.None && y>=1.87f && FootMath.DistanceSquared(from,frame.World(at.LocalPoint))<=.43f*.43f &&
                     Inspect(frame,new(key,kind,at.LocalPoint,at.LocalNormal),out grip)) return true;
                 if (kind==GripPart.None && lip.Contact==default) LipGrip(frame,at,out lip);
                 break;

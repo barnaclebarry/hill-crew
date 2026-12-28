@@ -10,12 +10,20 @@ function Assert-SprayOptions($Bound,[bool]$Development) {
 
 function Test-SprayLane($p,[bool]$Finished) {
     if (!$p) {return $false}
-    foreach ($flag in $p.safe,$p.powered,$p.steered,$p.Started,$p.Released,$p.Cut,$p.neutral) {
+    foreach ($flag in $p.safe,$p.gas,$p.powered,$p.steered,$p.Started,$p.Released,$p.Cut,$p.neutral) {
         if ($flag -isnot [bool]) {return $false}
     }
-    foreach ($number in $p.gap,$p.minGap,$p.turn,$p.across,$p.ahead,$p.peak,$p.probes,$p.loose) {
+    foreach ($number in $p.gap,$p.minGap,$p.turn,$p.across,$p.ahead,$p.peak,$p.probes,$p.loose,$p.throttle,$p.brake,$p.steering) {
         if (!(Test-TerrainNumber $number)) {return $false}
     }
+    foreach ($count in $p.loaded,$p.minimum,$p.coasting,$p.coastMs,$p.settledMs) {
+        if ($count -isnot [int] -and $count -isnot [long] -or $count -lt 0) {return $false}
+    }
+    if ($p.loaded -ne 4 -or $p.minimum -notin 3,4 -or $p.gas -or $p.throttle -ne 0 -or
+        $p.brake -ne 0 -or [math]::Abs($p.steering) -ge .05 -or
+        ($p.coasting -gt 0) -ne ($p.minimum -eq 3) -or ($p.coastMs -gt 0) -ne ($p.coasting -gt 0) -or
+        $p.coastMs -gt 500 -or (!$Finished -and ($p.settledMs -ne 0 -or $p.coasting -ne 0)) -or
+        ($Finished -and $p.settledMs -lt 500)) {return $false}
     if (!$p.safe -or $p.probes -ne 180 -or $p.minGap -le .42 -or $p.gap -lt $p.minGap -or $p.Cut -or
         $p.Started -ne $Finished -or $p.Released -ne $Finished -or $p.neutral -ne $Finished -or
         $p.powered -ne $Finished -or $p.steered -ne $Finished) {return $false}
@@ -56,9 +64,10 @@ function Enter-SprayLane($Dir,$Start) {
     $p=$parked.Host.sprayLane
     if (!(Test-SprayLane $p $true) -or $p.grid -cne $lane.grid -or $p.patch -ne $lane.patch -or
         !(Test-FieldStill $before $parked $before.Guest.me)) {
-        throw "Rear wheel ended on $($p.rear). Travel $($p.ahead) m with lateral offset $($p.across) m. No observer drive."
+        throw "Rear wheel ended on $($p.rear). Travel $($p.ahead) m with lateral offset $($p.across) m. Safe=$($p.safe), throttle=$($p.powered), turn=$($p.steered), loaded=$($p.loaded) min=$($p.minimum), coast $($p.coastMs) ms, parked $($p.settledMs) ms. No observer drive."
     }
-    return @{status='PARKED';rear=$p.rear;forwardM=$p.ahead;rightM=$p.across;minimumGapM=$p.minGap;peakMps=$p.peak}
+    return @{status='PARKED';rear=$p.rear;forwardM=$p.ahead;rightM=$p.across;minimumGapM=$p.minGap;peakMps=$p.peak
+        powered=$p.powered;steered=$p.steered;minimumLoaded=$p.minimum;coastMs=$p.coastMs;parkedMs=$p.settledMs}
 }
 
 function Enter-SprayStation($Dir,$Pair) {
@@ -111,7 +120,7 @@ function Invoke-SprayPulse($Dir) {
     Send-FieldAction $Dir Host drive
     $stopped=Wait-FieldFact $Dir 'straight drive released with stationary observer' {param($s)
         $p=$s.Host.roof.spray
-        $p.Started -and $p.Released -and !$p.Cut -and $p.throttle -eq 0 -and
+        $p.Started -and $p.Released -and !$p.Cut -and !$p.gas -and $p.throttle -eq 0 -and
             (Test-FieldParked $s) -and (Test-ControlWalker $s Guest)
     } 18
     Save-RescueCheckpoint $Dir 'spray-stopped' $stopped
@@ -139,7 +148,7 @@ function Measure-SprayPilot([object[]]$Local,[object[]]$Peer,$Exposure) {
         foreach ($n in $b.speed,$b.ahead,$p.steering,$p.throttle,$p.brake,$p.rim,$p.loadN) {
             if (!(Test-TerrainNumber $n)) {throw 'Missing physical driver reading.'}
         }
-        foreach ($flag in $p.Started,$p.Released,$p.Cut,$p.safe,$p.clear) {
+        foreach ($flag in $p.Started,$p.Released,$p.Cut,$p.safe,$p.clear,$p.gas) {
             if ($flag -isnot [bool]) {throw 'Missing spray pilot flag.'}
         }
         Assert-TerrainPoint $b.center
@@ -158,7 +167,7 @@ function Measure-SprayPilot([object[]]$Local,[object[]]$Peer,$Exposure) {
         $peak=[math]::Max($peak,[double]$b.speed)
         $phase=$state
         $travel=$next
-        if ($p.Started -and $p.throttle -ge .5 -and $b.ahead -gt .4 -and $p.rim -ge .65) { $powered++ }
+        if ($p.Started -and $p.gas -and $p.throttle -ge .5 -and $b.ahead -gt .4 -and $p.rim -ge .65) { $powered++ }
     }
     foreach ($a in $Local) {
         if (!$a.roof.ground -or $a.roof.attached -or $a.exposure.Water -ne 0 -or $a.motion.input.x -or
@@ -168,7 +177,7 @@ function Measure-SprayPilot([object[]]$Local,[object[]]$Peer,$Exposure) {
     }
     $p=$Exposure.spray
     if ($phase -ne 2 -or $travel -lt .35 -or $powered -lt 2 -or $visible -lt 2 -or
-        $last.spray.throttle -ne 0 -or $last.speed -gt .12 -or $Local[-1].roof.speed -gt .12 -or
+        $last.spray.gas -or $last.spray.throttle -ne 0 -or $last.speed -gt .12 -or $Local[-1].roof.speed -gt .12 -or
         (Get-TerrainGap $last.center $Local[-1].roof.center) -gt .24 -or
         $Exposure.status -cne 'PASS' -or $Exposure.tireChanges -or $Exposure.sky.Count -or $Exposure.skyReads -lt 1 -or
         $Exposure.hits -lt 1 -or $p.lost -or !$p.driven -or $p.driven.wheel -ne $wheel -or

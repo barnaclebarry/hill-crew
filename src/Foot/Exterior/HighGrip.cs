@@ -11,7 +11,7 @@ internal sealed partial class FootMotor
     internal bool BeginReach(GripPoint p)
     {
         float rise=p.Hang.Y-Pose.Position.Y;
-        if (rise is <.09f or >.32f || !Grounded || OnDeck || climbing.HasValue ||
+        if (!RoofHang.Reachable(p.Contact.Part,rise) || 2*Gravity*rise>Launch*Launch || !Grounded || OnDeck || climbing.HasValue ||
             Pose.Crouched || Pose.Grip!=default || Pose.Carrying || Pose.BedSeated ||
             Pose.Water!=WaterMotion.Dry || Pose.SpeedMps>.1f || !p.Valid) return false;
         StopInput();
@@ -42,16 +42,17 @@ public sealed partial class WalkerModule
     private bool HighAccess(GripPoint p,out Vec launch)
     {
         launch=default;
-        if (!p.Valid || FootMath.DistanceSquared(p.Velocity,default)>.04f ||
+        if (!p.Valid || !p.SteadyForHop ||
             !ground.TryFloor(p.Hang,out var floor) || !ExitSolver.Walkable(floor) || floor.WaterDepth>0)
             return false;
         launch=p.Hang with {Y=floor.Height};
         float lift=p.Hang.Y-launch.Y;
-        if (!(lift is >=.09f and <=.32f)) return false;
+        if (!RoofHang.Reachable(p.Contact.Part,lift)) return false;
         // Check the recoverable patch below the hands and the free space
         // up to the final crown. MoveBody still sweeps the actual trajectory.
-        for (int i=0;i<=6;i++)
-            if (!ground.CanStand(launch with { Y=launch.Y+i*lift/6 },ExitSolver.Radius,ExitSolver.Height))
+        int sections=Math.Max(6,(int)MathF.Ceiling(lift/.05f));
+        for (int i=0;i<=sections;i++)
+            if (!ground.CanStand(launch with { Y=launch.Y+i*lift/sections },ExitSolver.Radius,ExitSolver.Height))
                 return false;
         return true;
     }
@@ -64,23 +65,43 @@ public sealed partial class WalkerModule
             FootMath.DistanceSquared(pose.Position,launch)<=.0049f;
     }
 
+    // Capture just the latest result for the local diagnostics. The
+    // decision is still made from this actor's input, contact and sweep.
+    internal string LastReach { get; private set; }
+    internal float LastReachSpeed { get; private set; }
+
     private void FinishReach(long now,HumanRig lifting)
     {
         var pin=reaching;
-        if (gripHeld && now-lastGripInput<350 && now-reachAt is >=0 and <=350 &&
-            Resolve(pin,out var p) && FootMath.DistanceSquared(p.Velocity,default)<=.04f)
+        LastReachSpeed=0;
+        if (!gripHeld || now-lastGripInput>=350 || now-reachAt is <0 or >350)
+            LastReach="Released";
+        else if (!Resolve(pin,out var p)) LastReach="Contact";
+        else
         {
-            if (motor.AboveReach)
+            float speedSquared=FootMath.DistanceSquared(p.Velocity,default);
+            LastReachSpeed=MathF.Sqrt(speedSquared);
+            if (!p.SteadyForHop) LastReach="Speed";
+            else if (motor.AboveReach)
             {
+                LastReach="Rising";
                 if (pin.Part==GripPart.RoofEdge) lifting?.ReachForEdge(p,motor.HandRise(p));
                 return;
             }
-            if (!motor.Grounded && motor.InReach(p,trail) &&
-                FootMath.DistanceSquared(motor.Pose.Position,p.Hang)<=.0064f &&
-                MathF.Abs(motor.Pose.Position.Y-p.Hang.Y)<=.035f && HighAccess(p,out _))
+            else if (motor.Grounded) LastReach="Grounded";
+            else if (!motor.InReach(p,trail)) LastReach="Reach";
+            else if (!(FootMath.DistanceSquared(motor.Pose.Position,p.Hang)<=.0064f &&
+                MathF.Abs(motor.Pose.Position.Y-p.Hang.Y)<=.035f)) LastReach="Apex";
+            else if (!HighAccess(p,out _)) LastReach="Clearance";
+            else
             {
                 motor.Hold(p,now);
-                if (!motor.FollowGrip(p,now,trail,port)) motor.DropGrip(true);
+                if (!motor.FollowGrip(p,now,trail,port))
+                {
+                    LastReach="Sweep";
+                    motor.DropGrip(true);
+                }
+                else LastReach="Held";
             }
         }
         reaching=offer=default;

@@ -392,6 +392,7 @@ public static partial class Program
     private static void HoldChecks()
     {
         RoofEdgeChecks();
+        BankedEdgeChecks();
         var hold=new GripContact(T1,GripPart.RoofRack,new(0,1.86f,.26f),new(0,0,-1));
         var pose=new Pose(1,default,0,0,false){Grip=hold,Hanging=true};
         var marker=new Vec(0,1.77f,.34f);
@@ -538,6 +539,101 @@ public static partial class Program
             for(int i=1;i<=rate/4;i++)
                 actor.Walk(new Pose(1,new(0,-MathF.Min(climb,4.905f*i*i*dt*dt),0),0,0,false),dt,default,true);
             Test(!actor.Hanging && actor.GripWeight==0,"both hands uncurl on release");
+        }
+    }
+
+    // Test the render envelope independently of the motor. In play the
+    // capsule still has to clear the whole path before we see any grip.
+    private static void BankedEdgeChecks()
+    {
+        var mesh=new TrailMesh(new HumanRig(1).Jacket);
+        var edge=new GripContact(T1,GripPart.RoofEdge,new(-.78f,1.88f,-1.41f),new(-1,0,0));
+        foreach(float bank in new[]{.176f,.226f,.25f,.30f})
+        foreach(float stand in bank>.29f ? new[]{.74f} :
+            bank>.24f ? new[]{.69f,.70f,.71f,.72f,.73f,.74f} :
+            bank>.2f ? new[]{.61f,.62f,.63f,.64f,.65f,.66f,.67f,.68f} :
+            new[]{.34f,.40f,.46f,.51f,.58f,.61f})
+        foreach(int hz in new[]{30,60,120})
+        {
+            float t=Math.Clamp((stand-.40f)/.21f,0,1);
+            float height=1.77f-.06f*t*t*(3-2*t)-.55f*MathF.Max(0,stand-.68f), dt=1f/hz;
+            var local=new HumanRig(1);
+            var peer=new HumanRig(2);
+            var pair=new[]{local,peer};
+            var free=new Pose(1,default,0,0,false);
+            local.Walk(free,dt);
+            peer.Walk(free,dt);
+            var target=new Vector3(0,height,stand);
+            local.ReachForEdge(new(edge,Game(target),new(0,bank,-MathF.Sqrt(1-bank*bank)),default),.92f);
+            local.Walk(free,dt,default,true);
+            Test(!local.Hanging && local.GripWeight==0 && V(local.RightPalm.World).Z<stand-.01f,
+                "preparation cannot latch to the rim");
+            bool bake=stand>=.58f && (hz==60 || bank>.2f && stand==.61f || bank>.29f);
+            float miss=0,closest=1,clearance=1,leather=0;
+            bool lengths=true,framed=true,wrapped=true,feetFree=true;
+            for(int i=0;i<hz*2;i++)
+            {
+                float age=dt*i, yaw=MathF.Max(0,age-.25f)*32;
+                // Start at one of the surveyed tilts. Then swing,
+                // accelerate and brake with both hands still carrying load.
+                float tilt=age<.25f ? bank : bank*MathF.Cos((age-.25f)*5);
+                var basePose=new Link(new Vector3(age*2,0,age),Turn(yaw:yaw));
+                var panel=new Link(basePose.Point(target),Turn(MathF.Asin(tilt)/Rad,yaw));
+                var normal=Game(Vector3.Transform(-Vector3.UnitZ,panel.Q));
+                var speed=Game(Vector3.Transform(new Vector3(4*MathF.Sin(5*age),0,5*MathF.Sin(3*age)),basePose.Q));
+                var eye=new Link(basePose.Point(0,1.55f,0),Turn(-MathF.Atan2(height-1.55f,stand)/Rad,yaw));
+                foreach(var rig in pair)
+                {
+                    rig.SetGrip(edge,Game(panel.P),normal,speed);
+                    rig.Walk(new Pose(rig.Player,Game(basePose.P),yaw,0,false){Grip=edge,Hanging=true},dt,default,true);
+                    if(rig==peer && (i+1)*dt<.08f) continue;
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        var palm=V((s<0?rig.LeftPalm:rig.RightPalm).World);
+                        var wrist=rig.Joints[(int)Side(s,Joint.WristL,Joint.WristR)].P;
+                        var elbow=rig.Joints[(int)Side(s,Joint.ElbowL,Joint.ElbowR)].P;
+                        var shoulder=rig.Joints[(int)Side(s,Joint.ShoulderL,Joint.ShoulderR)].P;
+                        lengths &= Near(Vector3.Distance(shoulder,elbow),.302f) && Near(Vector3.Distance(elbow,wrist),.288f);
+                        miss=MathF.Max(miss,Vector3.Distance(palm,panel.Point(s*.17f,0,0)));
+                        if(rig.GripWeight>.999f)
+                        {
+                            var sole=basePose.Local(V((s<0 ? rig.LeftBoot : rig.RightBoot).World));
+                            feetFree &= sole.Y is >=.10f and <=.35f && -sole.Z is >=.10f and <=.48f;
+                            for(int finger=0;finger<5;finger++)
+                            {
+                                var joint=rig.Joints[(int)Digit(s,finger)+2];
+                                var end=panel.Local(joint.Point(0,-Lengths(finger).Z,0));
+                                wrapped &= finger==0 ? end.Z<0 : end.Y is >.027f and <.045f && end.Z>.025f;
+                            }
+                        }
+                        var seen=eye.Local(palm);
+                        framed &= seen.Z>.1f && MathF.Abs(seen.X)<seen.Z*.67f && MathF.Abs(seen.Y)<seen.Z*.67f;
+                    }
+                    // Use the actual skinned clothing, including the raised
+                    // backs of the collar and the knees during the tuck.
+                    if(!bake || i*dt>.22f && i%(hz/5)!=0) continue;
+                    if(bank>.2f) foreach(var v in mesh.Skins[(int)Garment.Gloves].Data)
+                    {
+                        Vector3 At(Joint j)=>rig.Joints[(int)j].Point(v.P-Bind[(int)j]);
+                        var q=panel.Local(Vector3.Lerp(At(v.W.A),At(v.W.B),v.W.Blend));
+                        leather=MathF.Max(leather,MathF.Min(q.Z,MathF.Min(.027f-q.Y,.093f+q.Y)));
+                    }
+                    foreach(var v in mesh.Skins[(int)Garment.Body].Data)
+                    {
+                        Vector3 At(Joint j)=>rig.Joints[(int)j].Point(v.P-Bind[(int)j]);
+                        var w=Vector3.Lerp(At(v.W.A),At(v.W.B),v.W.Blend);
+                        closest=MathF.Min(closest,Vector3.Distance(eye.P,w));
+                        clearance=MathF.Min(clearance,-panel.Local(w).Z);
+                    }
+                }
+            }
+            Test(lengths && framed && miss<.001f,$"wide rim {stand} m at {hz} Hz, miss {miss*1000:F2} mm");
+            Test(wrapped && feetFree,$"fingers {wrapped} and raised soles {feetFree} at {stand} m / {hz} Hz");
+            if(bake)
+                Test(closest is >.075f and <1 && clearance is >0 and <1 && leather<.006f,
+                    $"lens {closest*1000:F1} mm, wall {clearance*1000:F1} mm, glove {leather*1000:F1} mm");
+            for(int i=0;i<hz/4;i++) local.Walk(free,dt,default,true);
+            Test(!local.Hanging && local.GripWeight==0,"wide edge releases to the free pose");
         }
     }
 

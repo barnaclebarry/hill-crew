@@ -83,11 +83,19 @@ internal static partial class RagdollTests
                 check(walker.GripOffer==default,"refuse unverified cap "+mode);
             }
             mode="Lip";
-            cap=2.20f;Next(7);
-            check(walker.GripOffer==default,"no overhead grab beyond natural reach");
+            cap=2.30f;Next(7);
+            check(walker.GripOffer==default,"refuse a 50 cm hop beyond the roof jump limit");
             cap=1.995f;body.speed=1;Next(7);
             check(walker.GripOffer==default,"no planted launch into a moving truck");
-            body.speed=0;
+            // A second walker saw rim motion up to .272 m/s on two live
+            // approaches while the truck itself stayed below .054 m/s.
+            body.speed=.05f;body.angularVelocity=new(0,.285f,0);Next(8);
+            check(walker.GripOffer.Part==GripPart.RoofEdge,"stationary truck rocking under the first rider");
+            body.speed=.10f;Next(8);
+            check(walker.GripOffer==default,"no wider motion window on an advancing chassis");
+            body.speed=.05f;body.angularVelocity=new(0,.36f,0);Next(8);
+            check(walker.GripOffer==default,"a fast rim is still unsafe on a slow truck");
+            body.speed=0;body.angularVelocity=default;
             Physics.Ceiling=1.90f;Next(7);
             check(walker.GripOffer==default,"no overhead grab through a low ceiling");
             Physics.Ceiling=prior;Next(7);
@@ -139,10 +147,29 @@ internal static partial class RagdollTests
                     loads.TryWeight(2,out var load) && load.Fraction==1 && MathF.Abs(load.Newtons-784.8f)<.01f,
                     "full hand-borne rider after upward aim and Z");
                 int before=body.Loads;
+                check(walker.LastGripStop==null,"fresh grip clears previous release diagnostic");
                 if(!rack) {mode="Wall";Next(2,hold:true);}
                 bus.Emit(new GripHold(false));Next(24);
                 check(body.Loads==before && walker.Grounded && !pose.Hanging && pose.Grip==default &&
                     drops==(rack?2:1) && off==drops,"release once on cap loss or key up");
+                check(walker.LastGripStop==(rack ? "KeyUp" : "LostEdge"),"release keeps first cause after key up");
+            }
+            mode="Lip";
+            // On the third real truck the required lift at a reachable
+            // downhill edge was 40.5–45.6 cm. Require a physical takeoff,
+            // one confirmed load, normal release and a return to the floor.
+            foreach (float roof in new[]{2.20f,2.253f})
+            {
+                cap=roof;Next(8);
+                check(walker.GripOffer.Part==GripPart.RoofEdge,"verified roof within jump range");
+                int before=body.Loads;
+                Next(5,hold:true);
+                check(!walker.Grounded && !pose.Hanging && body.Loads==before,"a higher lip requires a longer hop");
+                Next(19,hold:true);
+                check(pose.Hanging && MathF.Abs(pose.Position.Y-(cap-1.797f))<.003f &&
+                    loads.TryWeight(2,out var full) && MathF.Abs(full.Newtons-784.8f)<.01f,"catch at the measured height");
+                bus.Emit(new GripHold(false));Next(26);
+                check(walker.Grounded && !pose.Hanging && off==drops,"drop from a taller roof onto real support");
             }
         }
         finally { Physics.Exterior=old;Physics.Ceiling=prior; }

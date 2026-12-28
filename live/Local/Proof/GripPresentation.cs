@@ -123,7 +123,7 @@ internal static class GripPresentation
             var sole=V(boot);
             return new
             {
-                palmGap=Vector3.Distance(palm,target),faceGap=Vector3.Distance(palm,face.point),
+                palm=FieldSurvey.At(palm),palmGap=Vector3.Distance(palm,target),faceGap=Vector3.Distance(palm,face.point),
                 capRise=Vector3.Dot(cap.point-target,up),tip=Vector3.Dot(middle-cap.point,cap.normal),
                 outside=Vector3.Dot(thumb-face.point,face.normal),
                 raised=sole.y-feet.y,back=Vector3.Dot(sole-feet,new Vector3(n.x,0,n.z).normalized),
@@ -139,6 +139,7 @@ internal static class GripPresentation
             frame=requested,player=id,local=actor.Local,truck=grip.Truck.NetworkId,generation=grip.Truck.Generation,
             first=skin.First,mask=skin.Mask,shadow=skin.Shadow,weight,hang=Live.Get(actor.Rig,"Hanging"),
             visible,fit.DriftMm,left,right,shot=shot==requested,
+            eye=FieldSurvey.At(eye),forward=FieldSurvey.At(camera.transform.forward),
             eyeGap=Vector3.Distance(eye,feet+Vector3.up*1.55f),roll=Mathf.DeltaAngle(0,camera.transform.eulerAngles.z)
         };
     }

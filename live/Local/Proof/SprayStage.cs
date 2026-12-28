@@ -16,6 +16,62 @@ public sealed class SprayStage
 
     public const int Rows=7,Columns=5;
 
+    // Across this short two-driver approach the input authority's native
+    // current frame is authoritative. lastConfirmedInput can stay neutral
+    // even when both the driving action and the other client see throttle.
+    public bool Powered { get; private set; }
+    public bool Steered { get; private set; }
+    public int MinLoaded { get; private set; }=4;
+    public int CoastFrames { get; private set; }
+    public long SettledMs { get; private set; }
+    private long lastObserved,parked,unloadedAt;
+    public long CoastMs { get; private set; }
+    private bool failed;
+
+    public bool Observe(long now,bool envelope,int loaded,bool rear,bool busy,bool gas,
+        float steering,float brake,float throttle,float speed)
+    {
+        bool neutral=Released && !busy && !gas && MathF.Abs(steering)<.05f && throttle==0 && brake==0;
+        bool full=loaded==4 && rear;
+        bool fresh=now>0 && (lastObserved==0 || now-lastObserved is >=0 and <=225);
+        if (Started)
+        {
+            if (busy && !Released && gas && throttle>.50f)
+            {
+                Powered=true;
+                Steered|=steering>.10f;
+            }
+            MinLoaded=Math.Min(MinLoaded,loaded);
+            // Only passive runout between the two parked surveys can
+            // cross a loose seam on three corners. No contact exception
+            // under power, at rest, or on the separate observer drive.
+            bool coast=neutral && loaded==3 && !rear && speed is >.12f and <3.6f;
+            if (coast)
+            {
+                if (unloadedAt==0)
+                {
+                    if (CoastFrames>0 || lastObserved==0) failed=true;
+                    unloadedAt=lastObserved;
+                }
+                CoastFrames++;
+            }
+            // Include the unobserved tails of the interval. Half a second
+            // matches the initial and final stationary contact window.
+            if (unloadedAt!=0)
+            {
+                CoastMs=now-unloadedAt;
+                if (CoastMs>500 || !neutral) failed=true;
+                if (full) unloadedAt=0;
+            }
+            if (Cut || !fresh || !envelope || !full && !coast) failed=true;
+        }
+        if (!fresh || !neutral || !full || !(speed is >=0 and <.12f)) parked=0;
+        else if (parked==0) parked=now;
+        SettledMs=parked==0 ? 0 : now-parked;
+        lastObserved=now;
+        return envelope && full && fresh && !failed;
+    }
+
     // The loaded tire travels across a strip. A single test line can
     // graze its edge. Require at least twelve adjacent dry loose samples
     // spanning .50 m across and .90 m along the projected rear path.

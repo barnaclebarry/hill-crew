@@ -4,7 +4,30 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/RoofTrial.ps1"
 . "$PSScriptRoot/GripTrial.ps1"
 . "$PSScriptRoot/GripHang.ps1"
+. "$PSScriptRoot/Exercise.ps1"
+. "$PSScriptRoot/ViewTrial.ps1"
 . "$PSScriptRoot/FleetHang.ps1"
+
+& {
+    $plan=@{truck=103;generation=5;side=@{Third=1}}
+    $point=@{x=1;y=2;z=3}
+    $frame=@{mode='Walking';grip=@{down=$false;attempts=0;overhead=@{truck=103;generation=5
+        site=@{side=1;standing=$point};trim=$true}};view=@{worldYaw=-90.0}
+        motion=@{x=1.074;y=2;z=3;speed=0;grounded=$true}}
+    if (!(Test-HangTrim $plan Third $frame $point 270 .074)) {throw 'Lost a measured approach.'}
+    $json=$frame|ConvertTo-Json -Depth 10
+    foreach ($bad in @(
+        {$t.trim=$false},{$t.site.side=-1},{$t.generation++},{$t.truck--},{$t.site.standing.y+=.015},
+        {$r.view.worldYaw+=7},{$r.motion.x+=.015},{$r.motion.speed=.05},{$r.motion.grounded=$false},
+        {$r.grip.attempts++},{$r.grip.down=$true},{$r.mode='Driving'}
+    )) {
+        $r=$json|ConvertFrom-Json -AsHashtable; $t=$r.grip.overhead
+        & $bad
+        if (Test-HangTrim $plan Third $r $point 270 .074) {throw "Accepted a changed approach $bad"}
+    }
+    'PASS measured final grip trim and 12 rejected permits'
+}
+
 
 function New-HangFrame([int]$me,[int]$i,[int]$thirdSide,[switch]$Moving,[switch]$ThirdDriver) {
     $driver=if ($ThirdDriver) {2} else {4}
@@ -55,7 +78,8 @@ function New-HangFrame([int]$me,[int]$i,[int]$thirdSide,[switch]$Moving,[switch]
             $row.motion=@{owner=$id;grounded=(!$down -or $i -eq $start-2)}
         }
         if ($held) {
-            $actor.hold=@{feet=$feet;grip=$edge;point=@{x=$x;y=1.97;z=$z+$travel};palmError=.001}
+            $actor.hold=@{feet=$feet;grip=$edge;point=@{x=$x;y=1.97;z=$z+$travel};palmError=.001
+                normal=@{x=$x;y=0;z=0}}
             $weight+=784.8
             $bias+=500*$x
         }
@@ -113,8 +137,26 @@ foreach ($side in -1,1) {
     if ($result.status -cne 'PASS' -or ($result.trial -ceq 'Additive') -ne $stack -or $result.independentReleases -ne 2 -or
         [math]::Abs($result.addedN-784.8) -gt .01 -or $result.both.force -lt 1569.5) {throw 'Incorrect three-person measurement.'}
     $count++
-    if ($stack) {continue}
+    if ($stack) {
+        # Both climbers on the uphill panel, seen from all three clients.
+        foreach ($series in $tracks.Values) {
+            foreach ($sample in $series) {
+                foreach ($rider in $sample.riderLoad.riders.Where({$_.hold})) {
+                    $rider.hold.normal=@{x=.984306;y=.17647;z=0}
+                    $rider.hold.feet.x=1.605641
+                    $rider.hold.feet.y=.259924
+                }
+            }
+        }
+        $result=Measure-FleetHang $tracks $before $after $second -Stack
+        if ($result.status -cne 'PASS' -or $result.trial -cne 'Additive') {throw 'Lost uphill riders.'}
+        $count++
+        continue
+    }
     foreach ($bad in @(
+        @($tracks.Host[58].riderLoad.riders[1].hold,'normal',@{x=-.984306;y=.17647;z=0}),
+        @($tracks.Guest[58].riderLoad.riders[1].hold.feet,'x',-1.396),
+        @($tracks.Third[58].riderLoad.riders[0].hold,'normal',$null),
         @($tracks.Host[58].riderLoad.riders[1].result,'applications',$tracks.Host[57].riderLoad.riders[1].result.applications),
         @($tracks.Host[63].riderLoad.riders[0].result,'player',2),
         @($tracks.Guest[66].riderLoad.riders[1],'hanging',$false),

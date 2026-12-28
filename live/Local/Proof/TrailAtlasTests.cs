@@ -14,14 +14,14 @@ internal sealed partial class TrailAtlas
         if(data==null || data.Length>ProbeLimit*16+96) throw new InvalidDataException();
         using var input=new BinaryReader(new MemoryStream(data));
         int version=input.ReadInt32();
-        if(version is not (0x31414348 or 0x32414348 or 0x33414348 or 0x34414348)) throw new InvalidDataException();
+        if(version is not (0x31414348 or 0x32414348 or 0x33414348 or 0x34414348 or 0x35414348 or 0x36414348)) throw new InvalidDataException();
         var atlas=new TrailAtlas(input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),
-            contour:version!=0x31414348,crawl:version is 0x33414348 or 0x34414348);
-        if(version==0x34414348)
+            contour:version!=0x31414348,crawl:version is 0x33414348 or 0x34414348 or 0x35414348 or 0x36414348);
+        if(version is 0x34414348 or 0x35414348 or 0x36414348)
         {
             var wheels=new Vector2[4];
             for(int i=0;i<4;i++) wheels[i]=new(input.ReadSingle(),input.ReadSingle());
-            if(!atlas.FitWheels(wheels)) throw new InvalidDataException("Unusable wheel geometry.");
+            if(!atlas.FitWheels(wheels,(version>>24)-'0')) throw new InvalidDataException("Unusable wheel geometry.");
         }
         string reason=input.ReadString();
         int frames=input.ReadInt32(),expanded=input.ReadInt32(),points=input.ReadInt32();
@@ -69,6 +69,22 @@ internal sealed partial class TrailAtlas
             }
         }
         check(MathF.Abs(previous-Length)<.01f && !Guide(path[0].Position,1,out _,out _));
+    }
+
+    internal void CheckShelf(Action<bool> check,bool fitted=false)
+    {
+        check(wheelFormat>=5 && Reached && stripPhase>CrawlOffsets.Length);
+        if(fitted)
+        {
+            check(stripPhase==CrawlOffsets.Length+NearOffsets.Length+1);
+            check(path.Length==22 && MathF.Abs(path[^1].Position.X-distance+quarterTrack)<.001f);
+        }
+        for(int i=2;i<path.Length-1;i++) check(path[i].MeasuredTracks);
+        check(segment==0 && high==0 && Progress==0 && Offset==0);
+        check(TracksCrawl(1.55f,.081f,.175f) && TracksCrawl(1.75f,.070f,.245f));
+        check(!TracksCrawl(1.75f,0,.245f)); // A locked steering rack misses this bend.
+        check(segment==0 && high==0 && Progress==0 && Offset==0);
+        CheckPath(check,null);
     }
 
     internal void CheckTracks(Action<bool> check,bool gap,bool open)
@@ -220,6 +236,7 @@ public static class TrailAtlasTests
             {
                 var route=new TrailAtlas(58.6f,0,0,1.15f,true,true,true);
                 Check(!route.FitWheels(tyres.AsSpan(1)));
+                Check(!route.FitWheels(tyres,3) && !route.FitWheels(tyres,7));
                 foreach(var invalid in new[]{tyres[1],new Vector2(1.18f,-1.2f),
                     new Vector2(.78f,-2),new Vector2(float.NaN,-1.2f)})
                 {
@@ -239,6 +256,48 @@ public static class TrailAtlasTests
                 route.CheckTracks(Check,variant==1,variant==2);
                 RoundTrip(route);
             }
+            // The measured leg was 58.78 m, with entry/exit yaw -7/+5.5
+            // degrees, 1.51 m track and 2.53 m wheelbase. Exercise both
+            // directions on an invented shelf, never a copied height map.
+            Vector2[] mounts={new(-.75f,1.40f),new(.76f,1.40f),new(-.75f,-1.13f),new(.76f,-1.13f)};
+            Tile NarrowShelf(float x,float y)
+            {
+                float bend=-4.5f*MathF.Sin(x*MathF.PI/58.78f)+.95f*MathF.Sin(.4f*(x-30));
+                float half=x<24 || x>43 ? 2.15f : 1.34f;
+                return MathF.Abs(y*sign-bend)>half ? default : new Tile(-y*sign*.20f,.98f);
+            }
+            foreach(int format in new[]{4,5,6})
+            {
+                var narrowRoute=new TrailAtlas(58.78f,-.123f*sign,.096f*sign,1.15f,true,true,true);
+                Check(narrowRoute.FitWheels(mounts,format));
+                Run(narrowRoute,NarrowShelf);
+                if(format>=5) narrowRoute.CheckShelf(Check);
+                else Check(!narrowRoute.Reached && narrowRoute.Reason=="Disconnected");
+                RoundTrip(narrowRoute);
+            }
+            // An offset bend leaves a contact gap on every fixed strip.
+            // Changing the section spacing should resolve it without moving
+            // a wheel or accepting any invalid height.
+            Tile OffsetShelf(float x,float y)
+            {
+                float bend=-4.5f*MathF.Sin(x*MathF.PI/58.78f)+.85f*MathF.Sin(.4f*(x-30));
+                float half=x<24 || x>43 ? 2.15f : 1.30f;
+                return MathF.Abs(y*sign-bend)>half ? default : new Tile(-y*sign*.20f,.98f);
+            }
+            foreach(int format in new[]{5,6})
+            {
+                var fittedRoute=new TrailAtlas(58.78f,-.123f*sign,.096f*sign,1.15f,true,true,true);
+                Check(fittedRoute.FitWheels(mounts,format));
+                Run(fittedRoute,OffsetShelf);
+                if(format==6) fittedRoute.CheckShelf(Check,true);
+                else Check(!fittedRoute.Reached && fittedRoute.Reason=="Disconnected");
+                RoundTrip(fittedRoute);
+            }
+            var cut=new TrailAtlas(58.78f,-.123f*sign,.096f*sign,1.15f,true,true,true);
+            Check(cut.FitWheels(mounts));
+            Run(cut,(x,y)=>x is >28 and <33 ? default : NarrowShelf(x,y));
+            Check(!cut.Reached && cut.Reason is "Disconnected" or "Budget" && !cut.Guide(default,1,out _,out _));
+            RoundTrip(cut);
             foreach(var hazard in new[]{default(Tile),new Tile(0,.8049f),new Tile(40,1)})
             {
                 var split=new TrailAtlas(58.83f,-.137f*sign,.0956f*sign,1.15f,true,true);

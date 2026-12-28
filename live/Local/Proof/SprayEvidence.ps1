@@ -178,7 +178,7 @@ function Measure-CrewSprays($Local,$Peer,$Field,$Pairs) {
         if (!$roll.example -or ($u.framed -and !$roll.example.framed)) { $roll.example=$result }
         $pilot=$origin.pilot
         if (!$roll.driven -and $pilot -and $u.sight -and $u.framed -and $result.distanceM -gt .50 -and
-            $pilot.Started -and !$pilot.Cut -and $pilot.throttle -ge .5 -and $pilot.wheel -eq $e.wheel -and
+            $pilot.Started -and !$pilot.Cut -and $pilot.gas -and $pilot.throttle -ge .5 -and $pilot.wheel -eq $e.wheel -and
             ($pilot.material -creplace '^(Deep|Shallow)','') -ceq $e.kind -and $pilot.rim -ge .65 -and
             (Get-TerrainGap $pilot.contact $origin.source.contact) -le .15) {
             $roll.driven=$result

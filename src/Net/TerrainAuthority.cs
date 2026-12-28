@@ -149,14 +149,25 @@ internal sealed partial class CrewAuthority
         // The owner's surface can be ahead of the latest client sample.
         // Compensate only along measured velocity, never sideways or with
         // an arbitrary distance allowance in every direction.
-        float height=pose.Hanging ? 1.77f : pose.Crouched ? .83f : 1.22f;
+        bool edge=pin.Part==GripPart.RoofEdge;
+        var reach=RoofHang.At(pin.Part,normal.Y);
+        float height=pose.Hanging ? reach.Drop : pose.Crouched ? .83f : 1.22f;
+        var outboard=World(normal)*.34f;
+        if(edge)
+        {
+            if(!reach.ClearsPanel(normal.Y)) return false;
+            outboard=Vector3.Normalize(new Vector3(normal.X,0,normal.Z))*reach.Outward;
+        }
         if(speed.LengthSquared()>.01f)
         {
-            float seconds=Vector3.Dot(offset-Vector3.UnitY*height+World(normal)*.34f,speed)/speed.LengthSquared();
+            float seconds=Vector3.Dot(offset-Vector3.UnitY*height+outboard,speed)/speed.LengthSquared();
             offset-=speed*Math.Clamp(seconds,-.1f,.32f);
         }
         float y=offset.Y;
         offset.Y=0;
+        // A tilted roof gives more space only on its own uphill side.
+        // Use the observed direction as well as the measured height.
+        if(edge) return MathF.Abs(y-height)<=.11f && (offset+outboard).LengthSquared()<=.14f*.14f;
         float radius=offset.Length();
         if(pose.Hanging) return y is >=1.66f and <=1.88f && radius is >=.21f and <=.48f;
         return radius is >=.18f and <=.74f && (pose.Crouched ? y is >=.38f and <=1.28f : y is >=.76f and <=1.69f);

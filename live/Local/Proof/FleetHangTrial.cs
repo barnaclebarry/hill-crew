@@ -93,7 +93,7 @@ internal static class FleetHangTrial
         if (!pose.Hanging || pose.Grip==default || !walker.TryGetHuman(pose.Player,out var rig) ||
             !walker.ResolveGrip(pose.Grip,out var point,out var normal,out _)) return null;
         var actor=new GripTrial.Actor(walker,rig,pose,false,pose.Position);
-        return new { grip=GripTrial.Contact(pose.Grip), point=P(point), feet=P(pose.Position),
+        return new { grip=GripTrial.Contact(pose.Grip), point=P(point), normal=P(normal), feet=P(pose.Position),
             palmError=GripTrial.PalmError(actor,point,normal) };
     }
 }

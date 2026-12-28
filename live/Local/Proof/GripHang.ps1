@@ -141,6 +141,27 @@ function Assert-RoofHold($Contact,$Truck,$Generation,$Local) {
     }
 }
 
+# Check the body-relative contact above separately. A rolled truck's world
+# face, measured by this observer, determines the hanging capsule's offset.
+function Assert-RoofHangGeometry($Hold) {
+    Assert-TerrainPoint $Hold.point
+    Assert-TerrainPoint $Hold.feet
+    Assert-TerrainPoint $Hold.normal
+    $n=$Hold.normal
+    $horizontal=[math]::Sqrt($n.x*$n.x+$n.z*$n.z)
+    if ([math]::Abs($n.y) -ge .65 -or [math]::Abs($horizontal*$horizontal+$n.y*$n.y-1) -gt .02) {
+        throw 'Invalid measured roof face.'
+    }
+    $size=Get-RoofHangSize $n.y
+    $out=$size.out
+    $height=$size.drop
+    $dx=$Hold.feet.x-$Hold.point.x-$n.x*$out/$horizontal
+    $dz=$Hold.feet.z-$Hold.point.z-$n.z*$out/$horizontal
+    if ($dx*$dx+$dz*$dz -gt .055*.055 -or [math]::Abs($Hold.point.y-$Hold.feet.y-$height) -gt .055) {
+        throw 'Feet do not follow the measured roof face.'
+    }
+}
+
 function Measure-GripHang($Tracks,$Before,$After) {
     Set-StrictMode -Version Latest
     $h=$Before.Host; $g=$Before.Guest
@@ -203,11 +224,9 @@ function Measure-GripHang($Tracks,$Before,$After) {
                 $null -eq $v.grip.palmError -or $null -eq $p.grip.palmError) {continue}
             foreach ($row in $v,$p) {
                 Assert-RoofHold $row.grip.grip $truck $generation $localPoint
-                Assert-TerrainPoint $row.grip.point
-                Assert-TerrainPoint $row.grip.feet
+                Assert-RoofHangGeometry $row.grip
                 if (!(Test-TerrainNumber $row.grip.palmError) -or $row.grip.palmError -lt 0 -or
-                    $row.grip.palmError -gt .06 -or $row.riderLoad.speed -gt .2 -or
-                    [math]::Abs($row.grip.point.y-$row.grip.feet.y-1.77) -gt .055) {
+                    $row.grip.palmError -gt .06 -or $row.riderLoad.speed -gt .2) {
                     throw 'Suspended hands or feet left the grip.'
                 }
             }

@@ -202,20 +202,54 @@ function Compare-BankLoadPasses($Cases) {
     [ordered]@{status='PASS';comparison='Standing';empty=$Cases.Empty.result;deltas=$deltas}
 }
 
+# A terrain receipt is written before the clients close. It is not an exit
+# record, even when display cleanup later succeeded after a timeout.
+function Get-BankLoadReceipt($Dir,[string]$Revision,[string]$Plugin) {
+    Set-StrictMode -Version Latest
+    . "$PSScriptRoot/../FieldFiles.ps1"
+    . "$PSScriptRoot/../../../tools/Parallel/Candidate.ps1"
+    if (![IO.File]::Exists("$Dir/stop") -or [IO.File]::Exists("$Dir/close-timeout.json") -or
+        [IO.File]::Exists("$Dir/invalid-close.txt")) {
+        throw 'Excluded bank run.'
+    }
+    $after=[IO.File]::ReadAllText("$Dir/after.json")|ConvertFrom-Json -AsHashtable
+    if ($after.armed -isnot [bool] -or $after.armed -or $after.screenSettingsVerified -isnot [bool] -or
+        !$after.screenSettingsVerified) {throw 'Unverified bank cleanup.'}
+    foreach ($key in 'originalProfileFilesChanged','metadataChanged','newProfileFiles','disposableChanges',
+        'modChanges','configChanges','cloudCacheChanges') {
+        if ($after[$key] -isnot [long] -or $after[$key] -ne 0) { throw 'Missing or changed bank inventory.' }
+    }
+    Assert-FieldExit ([IO.File]::ReadAllText("$Dir/exits.json")|ConvertFrom-Json -AsHashtable) -Pair
+    $v=[IO.File]::ReadAllText("$Dir/verdict.json")|ConvertFrom-Json
+    Assert-FieldExit ($v.exitCodes|ConvertTo-Json -Compress|ConvertFrom-Json -AsHashtable) -Pair
+    $result=[IO.File]::ReadAllText("$Dir/terrain-result.json")|ConvertFrom-Json
+    if ($v.plugin -isnot [string] -or $v.plugin -cnotmatch '\A[0-9A-Fa-f]{64}\z' -or
+        $v.revision -isnot [string] -or $v.runId -isnot [string] -or $v.runId -cne $result.movement.run -or
+        $v.runId -cne (Split-Path -Leaf ([IO.Path]::TrimEndingDirectorySeparator($Dir))) -or
+        $v.steamBuild -cne '27598189' -or $v.screenSettingsRestored -ne $after.resolutionRestored -or
+        ($v.terrain|ConvertTo-Json -Depth 40 -Compress) -cne ($result|ConvertTo-Json -Depth 40 -Compress)) {
+        throw 'Wrong bank completion receipt.'
+    }
+    if (!$Plugin) { $Plugin=$v.plugin }
+    Assert-CrewPair $v $Revision $Plugin
+    @{plugin=$Plugin;result=$result}
+}
+
 # Offline, only after four stopped runs from the same revision. Recompute
 # directly from bounded paired streams, never from the reported means.
 function Compare-CrewBankLoad([string]$Empty,[string]$Center,[string]$Uphill,[string]$Downhill) {
     Set-StrictMode -Version Latest
     $ErrorActionPreference='Stop'
     $cases=@{}
+    $plugin=''
     foreach ($kind in 'Empty','Center','Uphill','Downhill') {
         $dir=Get-Variable -Name $kind -ValueOnly
         if (!$dir -or ![IO.File]::Exists("$dir/stop")) {throw 'The trial must be closed.'}
-        $after=[IO.File]::ReadAllText("$dir/after.json")|ConvertFrom-Json
-        if ($after.armed -isnot [bool] -or $after.armed) {throw 'The trial must be disarmed.'}
         $revision=[IO.File]::ReadAllText("$dir/revision.txt").Trim()
         if ($kind -ceq 'Empty') { $pin=$revision }
-        $result=[IO.File]::ReadAllText("$dir/terrain-result.json")|ConvertFrom-Json
+        $receipt=Get-BankLoadReceipt $dir $pin $plugin
+        $result=$receipt.result
+        $plugin=$receipt.plugin
         if ($revision -cnotmatch '^[a-f0-9]{40}$' -or $revision -cne $pin -or
             [IO.File]::ReadAllText("$dir/mode.txt") -cne 'Controls' -or [IO.File]::ReadAllText("$dir/terrain") -cne 'Roof' -or
             (Get-BankLoadCase $dir Host Roof) -cne $kind -or $result.status -cne 'PASS' -or
@@ -243,10 +277,42 @@ function Compare-CrewBankLoad([string]$Empty,[string]$Center,[string]$Uphill,[st
 function Test-BankLoadFixtures {
     Set-StrictMode -Version Latest
     $ErrorActionPreference='Stop'
+    . "$PSScriptRoot/Exercise.ps1"
+    . "$PSScriptRoot/Rescue.ps1"
+    . "$PSScriptRoot/CabinWalk.ps1"
     if (!('HillCrew.Local.BankLoadPilot' -as [type])) {
         Add-Type -LiteralPath "$PSScriptRoot/BankLoadPilot.cs"
     }
     $tests=0
+    # Signed cabin, front-corner approaches in the truck's horizontal frame.
+    # Center and Downhill turned early, reaching a wall at lateral 1.21 m.
+    # Uphill made a 0.434 m short step before reversing. Mirror both sides.
+    foreach ($sign in -1,1) {
+        $car=@{x=0;y=0;z=0;id=8;owner=1;stock=@{
+            right=@{x=.985;y=.173;z=-.003};facing=@{x=0;y=.018;z=.99984}}}
+        $survey=@{cars=@($car,@{x=-5*$sign;y=0;z=.02;owner=2;id=9});motion=@{x=-3.37*$sign;y=0;z=.17}}
+        $goal=@{x=1.55*$sign;y=0;z=1.38}
+        $plan=@{start=@{Guest=$survey};walker='Guest';owner=1;truck=8;socket=1;goal=$goal}
+        $ordinary=@(Get-CabinPath $plan)
+        $plan.bankAisle=$true
+        $path=@(Get-CabinPath $plan)
+        if ($path.Count -ne 3 -or $path[-1] -ne $goal -or $ordinary[-1] -ne $goal) {
+            throw 'Wrong measured bank approach.'
+        }
+        foreach ($pose in @(@(1.237,3.202),@(1.213,3.253),@(1.174,3.142))) {
+            $before=@{x=$pose[0]*$sign;z=$pose[1]}
+            $after=@{x=$before.x+.434*$sign;z=$before.z}
+            $step=if ($sign -lt 0) {'step-left'} else {'step-right'}
+            if (((Get-FieldDistanceM $before $ordinary[-2]) -le .36) -ne ($pose[0] -ne 1.174) -or
+                (Get-FieldDistanceM $before $path[-2]) -le .36 -or
+                (Get-RescueStep $before $path[-2] 0) -cne $step -or
+                (Get-FieldDistanceM $after $path[-2]) -gt .36 -or
+                (Get-RescueStep $after $path[-1] 0) -cne 'walk-back') {
+                throw 'Did not clear the bank corner before reversing.'
+            }
+            $tests++
+        }
+    }
     foreach ($case in 'wrong','stale','lost','start','drift','jump','speed','hold','nan') {
         $pilot=[HillCrew.Local.BankLoadPilot]::new()
         $pilot.Sample(1000,$true,0,0,0,-.024,.999,0,0)
@@ -347,6 +413,44 @@ function Test-BankLoadFixtures {
         $refused=$false
         try { $null=& $Check } catch { $refused=$true }
         if (!$refused) {throw "Bank case accepted $Edit."}
+    }
+    $id=[guid]::NewGuid().ToString('N')
+    $folder=Join-Path ([IO.Path]::GetTempPath()) $id
+    [void][IO.Directory]::CreateDirectory($folder)
+    try {
+        $pin='a'*40; $hash='c'*64
+        $clean=@{armed=$false;originalProfileFilesChanged=0;metadataChanged=0;newProfileFiles=0;disposableChanges=0
+            configChanges=0;modChanges=0;cloudCacheChanges=0;resolutionRestored=2;screenSettingsVerified=$true}
+        $v=@{status='PASS';revision=$pin;plugin=$hash;loopback=$true;area='R1A1_Valley';crew=$true;input=$true
+            dynamicBodies=2;exitCodes=@{Host=0;Guest=0};savesAndMods='unchanged';cloudCacheChanges=0
+            screenSettingsRestored=2;screenSettingsVerified=$true;steamBuild='27598189';runId=$id
+            terrain=@{status='PASS';movement=@{run=$id;case='Center'}}}
+        $files=@{'stop'='stop';'after.json'=($clean|ConvertTo-Json -Compress)
+            'exits.json'=($v.exitCodes|ConvertTo-Json -Compress);'verdict.json'=($v|ConvertTo-Json -Depth 6 -Compress)
+            'terrain-result.json'=($v.terrain|ConvertTo-Json -Compress)}
+        foreach ($k in $files.Keys) { [IO.File]::WriteAllText("$folder/$k",$files[$k]) }
+        if ((Get-BankLoadReceipt $folder $pin '').plugin -cne $hash) { throw 'Lost valid close.' }
+        $tests++
+        $clean.disposableChanges=1
+        $v.exitCodes.Guest=1
+        $bad=@{'close-timeout.json'='{}';'invalid-close.txt'='timeout';'exits.json'='{"Host":0,"Guest":"0"}'
+            'after.json'=($clean|ConvertTo-Json -Compress);'verdict.json'=($v|ConvertTo-Json -Depth 6 -Compress)
+            'terrain-result.json'=$files['terrain-result.json'].Replace('Center','Uphill')}
+        foreach ($k in $bad.Keys) {
+            [IO.File]::WriteAllText("$folder/$k",$bad[$k])
+            Reject $k {Get-BankLoadReceipt $folder $pin $hash}
+            [IO.File]::Delete("$folder/$k")
+            if ($files.Contains($k)) {[IO.File]::WriteAllText("$folder/$k",$files[$k])}
+            $tests++
+        }
+        Reject 'other DLL' {Get-BankLoadReceipt $folder $pin ('d'*64)}
+        [IO.File]::Delete("$folder/verdict.json")
+        Reject 'missing verdict' {Get-BankLoadReceipt $folder $pin $hash}
+        $tests+=2
+    } finally {
+        foreach ($k in 'stop','after.json','exits.json','terrain-result.json','verdict.json',
+            'close-timeout.json','invalid-close.txt') {[IO.File]::Delete("$folder/$k")}
+        [IO.Directory]::Delete($folder)
     }
     $t=New-BankTrack Uphill | ConvertTo-Json -Depth 20 -Compress | ConvertFrom-Json -AsHashtable
     foreach ($role in 'Guest','Host') { $t[$role]=@(Add-RiderRepeatFixture $t[$role] 6) }

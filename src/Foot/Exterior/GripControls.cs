@@ -7,6 +7,7 @@ public sealed partial class WalkerModule
 {
     private GripContact offer;
     private bool gripHeld;
+    internal string LastGripStop => motor.LastGripStop;
     private long nextGripCheck,lastGripInput;
 
     public GripContact GripOffer => !bodyOwner.HasValue || suspended ? default :
@@ -67,7 +68,7 @@ public sealed partial class WalkerModule
         {
             gripHeld=false;
             if (reaching!=default) reaching=offer=default;
-            motor.DropGrip(true);
+            motor.DropGrip(true,"KeyUp");
             nextGripCheck=0;
             return;
         }
@@ -76,7 +77,7 @@ public sealed partial class WalkerModule
         // a fresh edge and a new ray, even with the same part in reach.
         if (gripHeld)
         {
-            if (now-lastGripInput>=350) motor.DropGrip(true);
+            if (now-lastGripInput>=350) motor.DropGrip(true,"Heartbeat");
             lastGripInput=now;
             return;
         }
@@ -108,14 +109,16 @@ public sealed partial class WalkerModule
             if (!Eligible(actor))
             {
                 reaching=offer=default;
-                motor.DropGrip(true);
+                motor.DropGrip(true,"Unavailable");
                 return;
             }
             if (reaching!=default) { FinishReach(now,physics ? null : actor.Rig); return; }
             if (motor.Pose.Grip!=default)
             {
-                if (!gripHeld || now-lastGripInput>=350 || !Resolve(motor.Pose.Grip,out var p) ||
-                    !motor.FollowGrip(p,now,trail,port)) motor.DropGrip(true);
+                if (!gripHeld) motor.DropGrip(true,"KeyUp");
+                else if (now-lastGripInput>=350) motor.DropGrip(true,"Heartbeat");
+                else if (!Resolve(motor.Pose.Grip,out var p)) motor.DropGrip(true,"LostEdge");
+                else if (!motor.FollowGrip(p,now,trail,port)) motor.DropGrip(true);
                 return;
             }
             if (physics || now<nextGripCheck || gripHeld) return;

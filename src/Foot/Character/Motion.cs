@@ -210,7 +210,7 @@ public sealed partial class HumanRig
             grip=Vector3.Lerp(grip,ctr.Point(DeviceGrip),meter);
             rotation=Quaternion.Slerp(rotation,ctr.Q,meter);
         }
-        HoldHand(s,ref grip,ref rotation);
+        HoldHand(s,ref shoulder,ref grip,ref rotation);
         // Rotate the palm about the pull loop independently of the hook. With a
         // device the index follows its back edge, thumb on the near face.
         var fist=Turn(roll:-58*s*Smooth(hold)*(1-attempt));

@@ -8,8 +8,8 @@ using UnityEngine;
 
 namespace HillCrew.Local;
 
-// A separate disposable two-player route. The driver's last confirmed
-// Input, wheel contact and bumper clearance must agree before pressing W.
+// A separate disposable two-player route. Check the input owner's current
+// driving frame against wheel contact and bumper clearance before pressing W.
 internal static class SprayTrial
 {
     private static SprayPulse pulse;
@@ -99,7 +99,7 @@ internal static class SprayTrial
         var delta=target-r.Feet;
         if (!pulse.Started) station=r.Feet;
         bool aligned=Vector3.ProjectOnPlane(delta,Vector3.up).magnitude<.43f && MathF.Abs(delta.y)<.66f;
-        var input=player.lastConfirmedInput;
+        var input=player.CurrentFrameInput;
         safe=grounded==4 && material is ("Dirt" or "Gravel" or "Sand" or "DeepSand" or "Mud" or "DeepMud" or "Snow" or "ShallowSnow") &&
             r.Pose.SpeedMps<.12f && r.Pose.Water==WaterMotion.Dry && !r.Pose.Carrying &&
             Vector3.Distance(r.Feet,station)<.16f && Vector3.Dot(r.Feet-body.position,forward)<-2.1f &&
@@ -108,6 +108,7 @@ internal static class SprayTrial
         return new {safe,grounded,material,wheel=rear,contact=FieldSurvey.At(contact),rim,loadN,
             station=FieldSurvey.At(target),heading=FieldSurvey.At(forward),clear=Seen(r.Hip),
             throttle=input.Throttle,steering=input.Steering,brake=input.Brake,strip,
+            gas=GameInput.IsReady && GameInput.PlayerInputActions.m_Driving_Throttle.IsPressed(),
             pulse.Started,pulse.Released,pulse.Cut};
     }
 
@@ -121,7 +122,7 @@ internal static class SprayTrial
                 !obj.HasInputAuthority || body==null || body.isKinematic || StockExercise.Top<StateGame>()==null ||
                 !GameInput.IsMapActive(GameInput.Map.Driving)) return false;
             if (press) strip=ImpactApproach.Survey(origin,forward);
-            var input=driver.CachedFusionPlayer.lastConfirmedInput;
+            var input=driver.CachedFusionPlayer.CurrentFrameInput;
             var delta=body.position-origin;
             return pulse.Allow(now,press,safe && now-observed is >=0 and <=225 && strip==100,
                 input.Steering,input.Brake,input.Throttle,Vector3.Dot(body.rotation*Vector3.forward,forward),
