@@ -86,9 +86,10 @@ namespace UnityEngine
     {
         public GameObject owner;
         public Vector3 position, localPosition;
+        public Quaternion rotation, localRotation;
         public readonly List<GameObject> Children = new();
         public void SetParent(Transform parent, bool keepWorld) => parent.Children.Add(owner);
-        public void SetPositionAndRotation(Vector3 v, Quaternion q) => position = v;
+        public void SetPositionAndRotation(Vector3 v, Quaternion q) { position = v; rotation = q; }
     }
     public sealed class GameObject : Object
     {
@@ -156,10 +157,28 @@ internal static class Projection
                 equipment.Display(player, grip, rotation, p.ThumbPad, p.IndexPad);
             }
         }
+        void CheckHook()
+        {
+            var body = All<GameObject>().Single(o => o.name == "HillCrew Hook").transform;
+            var gate = All<GameObject>().Single(o => o.name == "HillCrew Gate");
+            var cable = All<LineRenderer>().Single();
+            Require(All<MeshRenderer>().Length == 2 && body.Children.Single() == gate &&
+                gate.transform.localPosition == new Vector3(-.086f, -.064f, 0), "one hook with one pinned latch");
+            Require(body.position == new Vector3(grip.X, grip.Y, grip.Z), "hook left the glove");
+            // Measure against the actual uploaded hook transform. Reading the
+            // equipment solver again would miss a one-frame stale placement.
+            var q = body.rotation;
+            var offset = System.Numerics.Vector3.Transform(new System.Numerics.Vector3(-.168f, -.019f, 0),
+                new System.Numerics.Quaternion(q.x, q.y, q.z, q.w));
+            var end = cable.Path[^1];
+            Require(cable.enabled && cable.positionCount == 13 && cable.Path[0] == new Vector3(0, .3f, 0) &&
+                MathF.Abs(end.x - grip.X - offset.X) < .0001f && MathF.Abs(end.y - grip.Y - offset.Y) < .0001f &&
+                MathF.Abs(end.z - grip.Z - offset.Z) < .0001f, "line pins miss the moving rope eye");
+        }
         Wait(1);
         Act(ActionKind.TakeHook);
         renderer.Show(hint);
-        Require(All<MeshRenderer>().Length == 1, "pickup reaches the glove before the next walking pose");
+        CheckHook(); // pickup reaches the glove before the next walking pose
         pose = pose with { Carrying = true };
         Wait(2);
         renderer.Hide(player);
@@ -173,9 +192,22 @@ internal static class Projection
         pose = pose with { Carrying = true };
         Wait(1);
         var line = All<LineRenderer>().Single();
-        Require(line.generateLightingData && line.Path[0].y == .3f &&
-            MathF.Abs(line.Path[12].z - (grip.Z - .102f)) < .0001f, "braided line pins");
-        Require(All<MeshRenderer>().Length == 1, "one hook");
+        Require(line.generateLightingData, "braided line shading");
+        for (int tick = 0; tick < 32; tick++)
+        {
+            bool near = tick is >= 6 and < 22;
+            equipment.ShowHook(player, near);
+            grip = grip with { X = .24f + .01f * tick, Y = 1.3f - .015f * tick };
+            rotation = System.Numerics.Quaternion.CreateFromYawPitchRoll(.035f * tick, .04f * tick, .15f);
+            pose = pose with { Crouched = tick >= 11 };
+            Wait(1);
+            renderer.Show(hint);
+            CheckHook();
+            float z = All<GameObject>().Single(o => o.name == "HillCrew Gate").transform.localRotation.z;
+            if (tick == 7) Require(z is > 0 and < .4f, "latch failed to move progressively");
+            if (tick == 17) Require(z > .4f, "latch did not swing inward");
+            if (tick == 29) Require(z == 0, "spring did not close the gate");
+        }
         // Match both observed endpoints while the partner moves and turns.
         if (partner)
         {
@@ -184,12 +216,7 @@ internal static class Projection
             rotation = System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitY, MathF.PI / 2);
             Wait(1);
             renderer.Show(hint);
-            var hook = All<GameObject>().Single(o => o.name == "HillCrew Hook");
-            Require(hook.transform.position == new Vector3(grip.X, grip.Y, grip.Z), "partner hook left the grip");
-            var tip = line.Path[12];
-            Require(line.enabled && line.positionCount == 13 && line.Path[0] == new Vector3(0, .3f, 0) &&
-                MathF.Abs(tip.x - grip.X + .102f) < .0001f && MathF.Abs(tip.y - grip.Y + .013f) < .0001f &&
-                MathF.Abs(tip.z - grip.Z) < .0001f, "partner line lost the moving swivel");
+            CheckHook();
         }
         Act(ActionKind.Clip);
         bus.Emit(new WinchReadback(truck, 8, true, 3, 0, false, false));

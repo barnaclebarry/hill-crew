@@ -56,19 +56,26 @@ public class EquipmentPlate {
         }
     }
 
-    public void Draw(bool hook, int x,int y, float scale,float yaw,float pitch,float roll) {
+    public void Draw(bool hook, int x,int y, float scale,float yaw,float pitch,float roll,bool open=false) {
         var flags=BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static;
         var kit=source.GetType("HillCrew.Hands.RecoveryKit");
         var part=source.GetType("HillCrew.Hands.GearPart");
+        var hinge=(Vector3)source.GetType("HillCrew.Hands.HandSpace").GetField("Hinge",flags).GetValue(null);
         var turn=Quaternion.CreateFromYawPitchRoll(yaw,pitch,roll);
         foreach(object p in Enum.GetValues(part)) {
-            if((p.ToString()=="Hook")!=hook) continue;
+            bool gate=p.ToString()=="Gate";
+            if((p.ToString()=="Hook" || gate)!=hook) continue;
             var mesh=kit.GetMethod("Create",flags).Invoke(null,new[]{p});
             IList Read(string field)=>(IList)mesh.GetType().GetField(field,flags).GetValue(mesh);
             var points=Read("Vertices"); var tints=Read("Tints"); var tris=Read("Triangles");
             var projected=new Vector3[points.Count];
             for(int i=0;i<points.Count;i++){
-                var v=Vector3.Transform((Vector3)points[i],turn)*scale;
+                var point=(Vector3)points[i];
+                if(gate) {
+                    if(open) point=Vector3.Transform(point,Quaternion.CreateFromAxisAngle(Vector3.UnitZ,.93f));
+                    point+=hinge;
+                }
+                var v=Vector3.Transform(point,turn)*scale;
                 projected[i]=new Vector3(x+v.X,y-v.Y,v.Z);
             }
             for(int i=0;i<tris.Count;i+=3) {
@@ -87,8 +94,8 @@ $renderer = [EquipmentPlate]::new($asm)
 $renderer.Draw($false, 250, 490, 5200, 0, 0, 0)
 $renderer.Draw($false, 635, 251, 2750, -.6, .23, -.16)
 $renderer.Draw($false, 627, 666, 2550, 2.61, -.05, .18)
-$renderer.Draw($true, 1255, 360, 2650, -.49, -.29, .05)
-$renderer.Draw($true, 1140, 745, 2630, 1.29, .26, -.05)
+$renderer.Draw($true, 1400, 94, 2550, -.32, -.28, .04)
+$renderer.Draw($true, 1180, 556, 2220, 1.17, .19, -.05, $true)
 $bitmap = [Drawing.Bitmap]::new(1600,900)
 try {
     $data = $bitmap.LockBits([Drawing.Rectangle]::new(0,0,1600,900),[Drawing.Imaging.ImageLockMode]::WriteOnly,

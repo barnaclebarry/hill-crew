@@ -53,7 +53,7 @@ internal sealed partial class Preview
         var chest=pose[(int)Joint.Chest];
         for(int k=0;k<mesh.Skins.Length;k++)
         {
-            if(close && k<2) continue;
+            if((eyes && k==(int)Garment.Head) || (close && !eyes && k<2)) continue;
             var section=mesh.Skins[k];
             var points=new Point[section.Data.Count];
             for(int i=0;i<section.Data.Count;i++)
