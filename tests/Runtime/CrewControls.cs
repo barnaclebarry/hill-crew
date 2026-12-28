@@ -388,7 +388,7 @@ internal static partial class Program
 
     private static void ObstructedReturn(bool menu)
     {
-        const string warning = "Walking surface lost. Returning home.";
+        const string warning = "Footing blocked. Move to clear ground or use Ctrl+Home.";
         bool Held() => Sample(Local) is { Steering: 0, Throttle: 0, Buttons.Mask: 2 };
         bool Guidance() => GUI.Text.Contains("Release WASD to resume driving");
         var pause = menu ? "menu" : "focus loss";
@@ -396,17 +396,20 @@ internal static partial class Program
         Plain(K.eKey);
         K.wKey.isPressed = K.dKey.isPressed = true;
         Frame();
-        // A blocked capsule must stay on foot until the 500 ms recovery threshold.
+        // Passing the old 500 ms threshold can never trigger a seat change.
         Physics.Obstacle = true;
         for (int i = 0; i < 24; i++) Frame();
         Assert(GameInput.CurrentMap == GameInput.Map.UIWithCameraZoomAndOrbit && Held(),
             $"blocked walker remains parked at 480 ms before {pause}");
-        Frame();
-        Physics.Obstacle = false;
-        Assert(GameInput.CurrentMap == GameInput.Map.Driving && Held() && Guidance() &&
-            Local.vehicleBase.vehicleInput.handbrakeState == VehicleInput.Brake.AutoHandbrake &&
+        for (int i = 0; i < 32; i++) Frame();
+        Assert(GameInput.CurrentMap == GameInput.Map.UIWithCameraZoomAndOrbit && Held() &&
             GUI.Text.Contains(warning) && Mod.LoggerInstance.Lines.Skip(logs).Count(s => s.Contains(warning)) == 1,
-            $"automatic return warns once and keeps held W+D neutral before {pause}");
+            $"blocked walker receives one warning and stays in control before {pause}");
+        Physics.Obstacle = false;
+        Tap(K.homeKey);
+        Assert(GameInput.CurrentMap == GameInput.Map.Driving && Held() && Guidance() &&
+            Local.vehicleBase.vehicleInput.handbrakeState == VehicleInput.Brake.AutoHandbrake,
+            $"deliberate return keeps held W+D neutral before {pause}");
 
         // Unreadable keys during a pause cannot count as a deliberate release.
         if (menu) GameInput.Covered = true;
