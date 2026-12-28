@@ -100,14 +100,15 @@ internal static class TrailPilot
                 start=time;
                 course=new(session.Host.Module<WalkerModule>(),car.cachedRigidbody,id,full,(survey,road)=>
                 {
-                    string extra=road.Fitted ? "-fit" : "";
+                    string extra=road.Refined ? "-fine" : road.Fitted ? "-fit" : "";
                     string output=Path.Combine(dir,$"{driver}.road-{survey}-{road.Width}{extra}.bin");
                     using var writer=new BinaryWriter(new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None));
                     road.Write(writer);
-                },(atlas,surfaces)=>
+                },(survey,atlas,surfaces)=>
                 {
                     if(surfaces.Length!=atlas.Probes) throw new InvalidDataException();
-                    string output=Path.Combine(dir,$"{driver}.approach.bin");
+                    string name=survey==1 ? "approach" : $"bend-{survey}";
+                    string output=Path.Combine(dir,$"{driver}.{name}.bin");
                     using var writer=new BinaryWriter(new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None));
                     atlas.Write(writer);
                     using var mask=new FileStream(Path.ChangeExtension(output,"mask"),FileMode.CreateNew,FileAccess.Write,FileShare.None);

@@ -10,15 +10,17 @@ internal sealed partial class TrailRoad
         if(data==null || data.Length>250000) throw new InvalidDataException();
         using var input=new BinaryReader(new MemoryStream(data));
         int version=input.ReadInt32();
-        if(version is not (0x31524348 or 0x32524348)) throw new InvalidDataException();
+        if(version is not (0x31524348 or 0x32524348 or 0x33524348)) throw new InvalidDataException();
         float length=input.ReadSingle(), heading=input.ReadSingle();
         int bend=input.ReadInt32(), width=input.ReadInt32(), rows=input.ReadInt32();
         bool reached=input.ReadBoolean();
         int missing=input.ReadInt32(), steep=input.ReadInt32(), clear=input.ReadInt32();
         if(width!=Near && width!=Wide) throw new InvalidDataException();
-        float grid=version==0x32524348 ? input.ReadSingle() : Spacing;
-        if(version==0x32524348 && grid is not (>=1.15f and <Spacing)) throw new InvalidDataException();
-        var road=new TrailRoad(length,0,heading,bend,width,false,grid);
+        bool refined=version==0x33524348;
+        float grid=version!=0x31524348 ? input.ReadSingle() : Spacing;
+        if(version!=0x31524348 && grid is not (>=1.15f and <Spacing) ||
+            refined && (width!=Wide || length>150)) throw new InvalidDataException();
+        var road=new TrailRoad(length,0,heading,bend,width,false,grid,refined);
         if(rows<0 || rows>road.Rows || reached!=(rows==road.Rows)) throw new InvalidDataException();
         var lane=new int[rows+1];
         for(int i=0;i<=rows;i++) lane[i]=input.ReadSByte();
@@ -30,7 +32,7 @@ internal sealed partial class TrailRoad
         while(!road.Finished)
         {
             if(road.Row>=tiles.GetLength(0)) throw new InvalidDataException("Route exceeded measured rows.");
-            road.Sample((_,across)=>tiles[road.Row,width+(int)MathF.Round(across/grid)]);
+            road.Sample((_,across)=>tiles[road.Row,width+(int)MathF.Round(across/road.Pitch)]);
         }
         if(road.Missing!=missing || road.Steep!=steep || road.ClearAtEnd!=clear ||
             road.Row!=rows || road.Reached!=reached || !lane.AsSpan().SequenceEqual(road.Lane))
@@ -64,7 +66,7 @@ public static class TrailRoadTests
             var bytes=stream.ToArray();
             var replay=TrailRoad.Replay(bytes);
             Check(replay.OriginY==0 && replay.Width==original.Width && replay.Row==original.Row &&
-                replay.Grid==original.Grid);
+                replay.Grid==original.Grid && replay.Pitch==original.Pitch);
             foreach(int i in new[]{0,25,original.Fitted ? 41 : 37})
             {
                 bytes[i]^=1;
@@ -182,6 +184,65 @@ public static class TrailRoadTests
                 Check(fit.Reached==(scenario is "offset" or "center"));
                 if(fit.Reached) Check(fit.Across(50)==(scenario=="offset" ? side*1.15f : 0));
                 RoundTrip(fit);
+            }
+
+            // A 58.6 m leg ran out of strips at 41.4 m. The preceding
+            // flank was obstructed at -5.75 m. Model the narrow channel
+            // on each side. Each pass must check both 1.15 m shoulders
+            // independently, including any obstacle between the tracks.
+            const float length=58.6f;
+            TrailRoad.Tile Chicane(float x,float y)
+            {
+                float r=side*y;
+                if(x>14 && x<23 && (r< -6.1f || r> -2.05f)) return default;
+                if(x>30 && x<33 && r> -4.17f || x>33 && x<36 && r< -6.1f) return default;
+                if(x>36 && x<40 && r< -5.60f) return default;
+                if(x>40 && x<42 && r> -3.86f) return new(1,.78f);
+                return new(0,1);
+            }
+            var bend=new TrailRoad(length,0,-.145f*side,record:true);
+            while(!bend.Finished) bend.Sample(Chicane);
+            Check(!bend.Reached && bend.Refine()==null);
+            var blockedLane=bend.Fit(1.79f,0);
+            Check(blockedLane.Refine()==null);
+            while(!blockedLane.Finished) blockedLane.Sample(Chicane);
+            Check(!blockedLane.Reached && blockedLane.Row==11 && blockedLane.Grid==1.15f);
+            foreach(var hazard in new[]{"none","wet","inside","bank","wide","grade"})
+            {
+                var dense=blockedLane.Refine();
+                Check(dense.Fitted && dense.Refined && dense.Grid==1.15f && dense.Pitch>.38f && dense.Pitch<.39f);
+                int count=0;
+                while(!dense.Finished)
+                {
+                    count=0;
+                    dense.Sample((x,y)=>
+                    {
+                        count++;
+                        float r=side*y;
+                        if(x>40 && x<42)
+                        {
+                            if(hazard=="wet" || hazard=="wide" && r< -5.99f ||
+                                hazard=="inside" && r> -5.62f && r< -4.16f) return default;
+                            if(hazard=="grade") return new(2.9f,1);
+                            if(hazard=="bank") return new(.45f*r,.91f);
+                        }
+                        return Chicane(x,y);
+                    });
+                    if(count>65) throw new InvalidOperationException("Probe budget.");
+                }
+                Check(dense.Refine()==null && dense.Wider()==null && dense.Reached==(hazard=="none"));
+                if(dense.Reached)
+                {
+                    Check(side*dense.Across(11*dense.Step)>=-4.45f &&
+                        side*dense.Across(12*dense.Step)<=-5.01f);
+                    for(int row=1;row<=dense.Row;row++)
+                    {
+                        float x=row*dense.Step,y=dense.Across(x);
+                        Check(Chicane(x,y).Up>=.805f && Chicane(x,y-1.15f).Up>=.805f &&
+                            Chicane(x,y+1.15f).Up>=.805f);
+                    }
+                }
+                RoundTrip(dense);
             }
         }
         // The signed survey found 47.55 degrees at 112.5 m on the direct

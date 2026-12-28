@@ -1,3 +1,4 @@
+using System.Linq;
 using HillCrew.Foot;
 using HillCrew.Hooks;
 using HillCrew.Host;
@@ -32,6 +33,7 @@ internal static partial class Program
                 session.RenderCamera();
             }
         }
+        bool Activity(string label)=>session.Lines().Any(line=>line.Contains("   /   "+label+"     "));
         void Press(Button button)
         {
             button.isPressed=true;
@@ -59,11 +61,13 @@ internal static partial class Program
             Press(K.eKey);
             Assert(seats.SuppressDriving && walker.Grounded && session.FirstPerson,
                 "normal dry exit starts in first person");
+            Assert(Activity("Walking"),"a dry exit clears submerged activity hints");
             camera.transform=new AimTransform {position=new(position.x,position.y,position.z-.3f)};
             WaterBodyRegistry.Surface=.45f;
             Tick(8);
             Assert(!session.Swimming && pose.Water==WaterMotion.Wading && view.Waterline==.45f &&
                 session.Offered?.Kind==ActionKind.TakeHook,"wading retains the aimed E socket");
+            Assert(Activity("Wading") && !Activity("Swimming"),"shallow feet show Wading without losing interactions");
             Press(K.eKey);
             Assert(hooks.Carrying && hooks.Preview.HasValue,"the offered hook can be held at the waterline");
             for(int i=0;i<3;i++)
@@ -73,6 +77,8 @@ internal static partial class Program
                 Assert(session.Swimming && !walker.Grounded && view.Waterline==1.45f &&
                     pose.Carrying && hooks.Carrying && hooks.Preview.HasValue && session.SwimHint=="WASD swim",
                     "submersion retains the real hook without promising an unsupported shore");
+                Assert(Activity("Swimming") && !Activity("Walking") &&
+                    session.Lines().Any(line=>line=="WASD swim"),"the waterline and swim controls agree in the HUD");
                 // Include a sudden 15 cm surface drop with a bed still
                 // deep enough to maintain the existing swim.
                 foreach(float level in new[]{1.30f,1.35f,1.30f})
@@ -127,9 +133,11 @@ internal static partial class Program
                 "losing a shackle during a swim cannot redirect the same E press to a door");
             Assert(session.Offered?.Kind==ActionKind.Board && session.UsePrompt.Contains("drive"),
                 "a near parked door in reach still offers E from the water");
+            Assert(Activity("Swimming") && session.Lines().Contains(session.UsePrompt), "an actual boarding prompt remains visible afloat");
             Press(K.eKey);
             Assert(!seats.SuppressDriving && !session.Swimming && view.Waterline==null,
                 "boarding clears the swim controls and camera surface");
+            Assert(Activity("Driving") && !Activity("Swimming"),"boarding restores the cabin activity label");
         }
         finally
         {

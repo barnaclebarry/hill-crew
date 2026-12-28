@@ -6,7 +6,7 @@ using Tile = HillCrew.Local.TrailRoad.Tile;
 
 namespace HillCrew.Local;
 
-// Optional long approach. Search measured ground in the original gate plane
+// Optional detour. Search measured ground in the original gate plane
 // before driving. Permit a lateral traverse or a short turn back around a
 // dead end. A complete track supplies guidance only, never a trail event.
 internal sealed partial class TrailAtlas
@@ -72,7 +72,7 @@ internal sealed partial class TrailAtlas
 
     internal TrailAtlas(float distance,float entry,float exit,float flank,bool capture=false)
     {
-        if(distance is not (>=90 and <=540) || entry is not (>=-.96f and <=.96f) ||
+        if(distance is not (>=24 and <=540) || entry is not (>=-.96f and <=.96f) ||
             exit is not (>=-1.5f and <=1.5f) || flank is not (>=1.15f and <=TrailRoad.Spacing))
             throw new ArgumentOutOfRangeException();
         this.distance=distance;

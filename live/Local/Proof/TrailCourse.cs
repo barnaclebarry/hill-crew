@@ -20,7 +20,7 @@ internal sealed class TrailCourse
     private readonly Vector3[] points;
     private readonly WalkerModule walker;
     private readonly Action<int,TrailRoad> report;
-    private readonly Action<TrailAtlas,byte[]> archive;
+    private readonly Action<int,TrailAtlas,byte[]> archive;
     // Same order as the relative survey. Keep the rejection type separate
     // from the original readings so a miss never becomes a surface.
     private enum Surface : byte { Clear, Missing, RigidBody, Steep, Water, Blocked }
@@ -31,6 +31,7 @@ internal sealed class TrailCourse
     private TrailRoad road;
     private TrailAtlas atlas;
     private object firstSurvey;
+    private string legSurvey;
     private float pathMark;
     private long lastAdvance;
     private long missing=-1;
@@ -47,7 +48,7 @@ internal sealed class TrailCourse
     private static float Gap(Vector3 a,Vector3 b)=>Flat(a-b).magnitude;
 
     internal TrailCourse(WalkerModule port,Rigidbody body,uint id,bool full=false,Action<int,TrailRoad> report=null,
-        Action<TrailAtlas,byte[]> archive=null)
+        Action<int,TrailAtlas,byte[]> archive=null)
     {
         walker=port;
         this.report=report;
@@ -113,6 +114,9 @@ internal sealed class TrailCourse
         }
         road=new(remaining,origin.y,Vector3.Dot(car,right)/forward,exit,record:report!=null);
         atlas=null;
+        legSurvey=null;
+        pathMark=0;
+        ResetSamples();
         if(surveys==1 && remaining>=90)
         {
             var info=body.GetComponent<VehicleCustomizationController>()?.CurrentCarInfo;
@@ -130,10 +134,36 @@ internal sealed class TrailCourse
         lastAdvance=Environment.TickCount64;
     }
 
+    // After a blocked strip, make a last search using real measurements at
+    // right angles to the actual curves. Keep the native waypoint centre.
+    private bool TryBend(Rigidbody body)
+    {
+        if(!full || legs.Leg==0 || !road.Refined || remaining is <24 or >150 ||
+            Gap(body.position,origin)>.45f || speed>.5f) return false;
+        var heading=Flat(body.rotation*Vector3.forward).normalized;
+        var future=legs.Leg+1<points.Length ? Flat(points[legs.Leg+1]-goal).normalized : ahead;
+        float entry=MathF.Atan2(Vector3.Dot(heading,right),Vector3.Dot(heading,ahead));
+        float exit=MathF.Atan2(Vector3.Dot(future,right),Vector3.Dot(future,ahead));
+        if(!(MathF.Abs(entry)<=.96f && MathF.Abs(exit)<=1.5f)) return false;
+        atlas=new(remaining,entry,exit,road.Grid,archive!=null);
+        ResetSamples();
+        return true;
+    }
+
+    private void ResetSamples()
+    {
+        surfaces.Clear();
+        Array.Clear(counts,0,counts.Length);
+    }
+
     // At most 65 cells per update. Dynamic objects and steep or water-covered
     // ground remain blocked. The first column can see the driver's own bumper.
     private TrailRoad.Tile Probe(float along,float across)
-        => Probe(along,across,out _);
+    {
+        var tile=Probe(along,across,out var surface);
+        counts[(int)surface]++;
+        return tile;
+    }
 
     private TrailRoad.Tile Probe(float along,float across,out Surface surface)
     {
@@ -241,17 +271,22 @@ internal sealed class TrailCourse
             else atlas.Sample(RelativeProbe);
             if(atlas.Done)
             {
-                archive?.Invoke(atlas,surfaces.ToArray());
-                firstSurvey=new {reason=atlas.Reason,plans=atlas.Plans,frames=atlas.Frames,
+                archive?.Invoke(surveys,atlas,surfaces.ToArray());
+                if(legs.Leg==0) firstSurvey=new {reason=atlas.Reason,plans=atlas.Plans,frames=atlas.Frames,
                     probes=atlas.Probes,expanded=atlas.Expanded,failed=atlas.FailedEdges,
                     flank=atlas.Flank,metres=atlas.Length,points=atlas.Points,turnsBack=atlas.TurnsBack,
                     absent=counts[(int)Surface.Missing],body=counts[(int)Surface.RigidBody],
                     steep=counts[(int)Surface.Steep],wet=counts[(int)Surface.Water],
                     blocked=counts[(int)Surface.Blocked],clear=counts[(int)Surface.Clear]};
+                else legSurvey=atlas.Reason;
                 // A late-loading map or a blocked search falls back to the
                 // original rolling scans at the parked truck. No steering
                 // from incomplete geometry or extra time for the attempt.
-                if(!atlas.Reached) atlas=null;
+                if(!atlas.Reached)
+                {
+                    if(legs.Leg==0) {atlas=null;ResetSamples();}
+                    else Issue="NoDryApproach";
+                }
                 lastAdvance=now;
             }
             return Halt();
@@ -269,6 +304,7 @@ internal sealed class TrailCourse
                     {
                         road=wide;
                         widened++;
+                        ResetSamples();
                         return Halt();
                     }
                     if (road.Row*road.Step<60)
@@ -278,9 +314,16 @@ internal sealed class TrailCourse
                             is TrailRoad fit)
                         {
                             road=fit;
+                            ResetSamples();
                             return Halt();
                         }
-                        Issue="NoDryApproach";
+                        if(full && legs.Leg>0 && road.Refine() is TrailRoad dense)
+                        {
+                            road=dense;
+                            ResetSamples();
+                            return Halt();
+                        }
+                        if(!TryBend(body)) Issue="NoDryApproach";
                     }
                 }
                 lastAdvance=now;
@@ -327,14 +370,16 @@ internal sealed class TrailCourse
     {
         id=Id, initial, gate=At(gate), target=At(goal), aim=At(aim), next=At(next),
         stage=Done ? "Stopped" : (legs.Finished || !full && checkpoint) ? "Braking" :
-            atlas?.Reached!=true && road?.Finished!=true ? "Survey" :
+            atlas is {Done:false} || atlas==null && road?.Finished!=true ? "Survey" :
             second ? "Checkpoint" : "Gate",
         firstSurvey,pathMark,
         full,leg=legs.Leg,confirmed=legs.Confirmed,terminal=legs.Finished,latest=legs.Index,
         reached=legs.Reached,started=legs.Started,firstMarker=legs.FirstMarker,firstIndex=legs.FirstIndex,
         remaining, best, speed, peak, error, start, second, attempt, index, checkpoint, surveys, probes,
         row=road?.Row, rows=road?.Rows, firstMissing, mapped=road?.Reached, widened,
-        halfWidth=road?.Width*road?.Grid,spacing=road?.Grid,fitted=road?.Fitted,
+        halfWidth=road?.Width*road?.Pitch,spacing=road?.Pitch,fitted=road?.Fitted,
+        legSurvey,flank=road?.Grid,wet=counts[(int)Surface.Water],blocked=counts[(int)Surface.Blocked],
+        absent=counts[(int)Surface.Missing],dynamicHits=counts[(int)Surface.RigidBody],
         clearLanes=road?.ClearAtEnd,lead=road?.ResurveyLead,
         missing=road?.Missing, steep=road?.Steep, banked=road?.Banked, descent, issue=Issue
     };

@@ -18,6 +18,7 @@ internal sealed class FieldCheck : IDisposable
     private readonly Action<string> log;
     private long next, until;
     private UnityKey modifier, key;
+    private RoofChord diagonal;
     private readonly bool motorRange;
     private object drumKeyboard;
     private UnityKey drumIn, drumOut;
@@ -95,7 +96,7 @@ internal sealed class FieldCheck : IDisposable
                 {
                     // QueueValueChange copies a whole device state. Releasing two keys
                     // in one frame can put one of them back down on the next update.
-                    if (now >= until) Finish(key.Up ? "released" : "release missed");
+                    if (now >= until) Finish(key.Up && (diagonal==null || modifier.Up) ? "released" : "release missed");
                     return;
                 }
                 bool motorKey = motorRange && (key == drumIn || key == drumOut);
@@ -129,7 +130,14 @@ internal sealed class FieldCheck : IDisposable
                 else if (held && now >= until)
                 {
                     MotorEdgeQueued = motorKey;
-                    if (!key.Down) Finish("missed");
+                    if (diagonal!=null)
+                    {
+                        if (!key.Down || !modifier.Down) { Finish("missed"); return; }
+                        diagonal.Release();
+                        releasing=true;
+                        until=now+80;
+                    }
+                    else if (!key.Down) Finish("missed");
                     else if (modifier == null && !motorKey) Finish("released");
                     else { key.Release(); releasing = true; until = now + 80; }
                 }
@@ -207,6 +215,7 @@ internal sealed class FieldCheck : IDisposable
             {
                 "drive" or "walk-forward" or "step-forward" => "wKey",
                 "roof-align" when controls && exercise && RoofTrial.CanAlign => "wKey",
+                "roof-vault" when controls && exercise && RoofTrial.CanVault => "spaceKey",
                 "reverse" when rescue && StockExercise.Top<StateGame>() != null =>
                     StockExercise.Binding(GameInput.PlayerInputActions.m_Driving_Brake),
                 "walk-back" or "step-back" => "sKey",
@@ -266,6 +275,16 @@ internal sealed class FieldCheck : IDisposable
                 key = request == "pay" ? drumOut : drumIn;
             }
             else key = new UnityKey(keyboard, field);
+            if (action=="roof-vault")
+            {
+                modifier=new UnityKey(keyboard,"wKey");
+                diagonal=new RoofChord(keyboard as Keyboard);
+                diagonal.Press();
+                held=true;
+                until=now+360;
+                log("check start "+action);
+                return;
+            }
             string chord = action switch
             {
                 "tools" or "winch-menu" => "qKey",
@@ -297,8 +316,13 @@ internal sealed class FieldCheck : IDisposable
 
     private void Finish(string reason)
     {
-        try { key?.Release(); }
-        finally { modifier?.Release(); }
+        try { diagonal?.Release(); }
+        finally
+        {
+            diagonal=null;
+            try { key?.Release(); }
+            finally { modifier?.Release(); }
+        }
         key = modifier = null;
         held = releasing = false;
         confirmingRear = false;

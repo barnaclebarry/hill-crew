@@ -141,6 +141,21 @@ public static class TrailAtlasTests
         foreach(var sign in new[]{1,-1})
         {
             Tile Open(float x,float y)=>new(-.131f*x,.9915f);
+            // A short leg can also need a pass beside a bank. Require
+            // measured flanks at right angles to the curves and a true
+            // return into the original checkpoint's 1.75 m window.
+            foreach(bool wet in new[]{false,true})
+            {
+                var bend=new TrailAtlas(58.6f,-.144f*sign,.073f*sign,1.15f,true);
+                Run(bend,(x,y)=>x>34 && x<42 && (wet || y*sign> -3.2f) ? default : Open(x,y));
+                Check(bend.Reached!=wet);
+                if(!wet)
+                {
+                    Check(bend.Length>58.6f && bend.Flank==1.15f);
+                    bend.CheckPath(Check,null);
+                }
+                RoundTrip(bend);
+            }
             var straight=new TrailAtlas(422.77f,.19f*sign,0,1.15f,true);
             Run(straight,Open);
             Check(straight.Reached && straight.Length<424 && straight.FailedEdges==0);

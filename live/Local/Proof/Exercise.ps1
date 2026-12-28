@@ -171,9 +171,9 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
             'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own',
             'use','menu','winch-menu','tools','view','crouch','map','light','push','sprint','stride','jump','vault','next','drop','pay',
-            'radio-wheel','ignition-wheel','wheel-screens','choose-repair','repair-use','roof-align')][string]$Action) {
+            'radio-wheel','ignition-wheel','wheel-screens','choose-repair','repair-use','roof-align','roof-vault')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
-    if ($Action -ceq 'roof-align' -and ($mode -cne 'Controls' -or ![IO.File]::Exists("$Dir/terrain") -or
+    if ($Action -cin 'roof-align','roof-vault' -and ($mode -cne 'Controls' -or ![IO.File]::Exists("$Dir/terrain") -or
         [IO.File]::ReadAllText("$Dir/terrain") -cne 'Roof' -or ![IO.File]::Exists("$Dir/watch") -or
         ![IO.File]::Exists("$Dir/live") -or [IO.File]::Exists("$Dir/stop"))) {throw 'Missing supervised roof pilot.'}
     if ($Action -ceq 'wheel-screens') {

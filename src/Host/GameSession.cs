@@ -387,7 +387,10 @@ public sealed partial class GameSession : IDisposable
         string Key(ActionKind kind) => settings.Keys[kind.ToString()];
         string use = Control(LocalButton.Use), menu = Control(LocalButton.Menu), viewKey = Control(LocalButton.View);
         string sprint = Control(LocalButton.Sprint), jump = Control(LocalButton.Jump), cancel = Control(LocalButton.Cancel);
-        lines.Add($"HILL CREW   /   {status}   /   P{world.Me}   /   {actor.Mode}     {settings.Help} help");
+        // Water motion changes the controls without ending the on-foot network role.
+        string activity = actor.Mode == Mode.Walking && water is WaterMotion.Swimming or WaterMotion.Wading
+            ? water.ToString() : actor.Mode.ToString();
+        lines.Add($"HILL CREW   /   {status}   /   P{world.Me}   /   {activity}     {settings.Help} help");
         if (buttons.Conflicts.Length > 0) lines.Add("Rebind in HillCrew.json   /   " + buttons.Conflicts);
         if (hooks.PortableUiActive)
         {
@@ -424,7 +427,7 @@ public sealed partial class GameSession : IDisposable
         {
             if (UsePrompt.Length != 0) lines.Add(UsePrompt);
             else if (hooks.Awaiting) lines.Add("Checking the hook...");
-            else if (!hooks.Carrying && !attached) lines.Add($"Look at a nearby door or hook     {use} use");
+            else if (!Swimming && !hooks.Carrying && !attached) lines.Add($"Look at a nearby door or hook     {use} use");
             if (PushHint.Length > 0) lines.Add(PushHint);
             if (hooks.Preview is { } line)
             {

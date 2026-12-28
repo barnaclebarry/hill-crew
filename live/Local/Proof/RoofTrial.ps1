@@ -207,13 +207,22 @@ function Get-TerrainAscent($Roof,[int]$Stuck) {
     if (!$guide -or !$Roof.ground -or $Stuck -lt 0 -or $Stuck -gt 3 -or
         !(Test-TerrainNumber $guide.distance) -or $guide.distance -gt 4 -or $guide.distance -lt .04 -or
         $guide.via -cnotin 'step','mantle','jump','align' -or
-        $guide.action -cne $(if ($guide.via -ceq 'step') {'step-forward'} elseif ($guide.via -ceq 'align') {'roof-align'} else {'vault'})) {
+        ($guide.action -cne 'roof-vault' -and
+         $guide.action -cne $(if ($guide.via -ceq 'step') {'step-forward'} elseif ($guide.via -ceq 'align') {'roof-align'} else {'vault'}))) {
         throw 'No supported next step toward an upper panel.'
     }
     $dir=$guide.direction
     Assert-TerrainPoint $dir
     if ([math]::Abs($dir.y) -gt .001 -or [math]::Abs(1-$dir.x*$dir.x-$dir.z*$dir.z) -gt .002) {
         throw 'Invalid ascent direction.'
+    }
+    if ($guide.action -ceq 'roof-vault') {
+        if ($guide.via -cne 'mantle' -or !$Roof.local -or $Roof.measured -or $Roof.attached -or
+            $Roof.survey.route.diagonal -isnot [bool] -or !$Roof.survey.route.diagonal -or
+            $guide.distance -lt .55 -or $guide.distance -gt 1.2 -or $guide.canVault -isnot [bool]) {
+            throw 'Unverified diagonal hood climb.'
+        }
+        return @{key='roof-vault';x=$dir.x;z=$dir.z;method='mantle'}
     }
     if ($guide.via -ceq 'align') {
         $s=$Roof.survey.route.start
@@ -253,11 +262,21 @@ function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair) {
         $before=$Pair[$Walker].roof
         $go=Get-TerrainAscent $before $stuck
         $heading=[math]::Atan2($go.x,$go.z)*180/[math]::PI
-        if ((Get-ViewDelta $Pair[$Walker].view.worldYaw $heading) -gt 2) {
+        if ($go.key -ceq 'roof-vault' -or (Get-ViewDelta $Pair[$Walker].view.worldYaw $heading) -gt 2) {
             Set-TerrainHeading $Dir $Walker $before.root $go.x $go.z
         }
+        if ($go.key -ceq 'roof-vault') {
+            $prior=$Pair[$Walker].tick
+            $Pair=Wait-FieldFact $Dir 'two hood contacts at the exact camera heading' {param($s)
+                $r=$s[$Walker].roof
+                $s[$Walker].tick -gt $prior -and $r.local -and $r.ground -and !$r.measured -and !$r.attached -and
+                    $r.truck -eq $before.truck -and $r.generation -eq $before.generation -and
+                    $r.guide -and $r.guide.action -ceq 'roof-vault' -and $r.guide.canVault -and
+                    (Get-TerrainGap $r.root $before.root) -lt .02 -and (Test-FieldParked $s)
+            }
+        }
         Send-FieldAction $Dir $Walker $go.key
-        $vault=$go.key -ceq 'vault' -and !$before.measured -and !$before.attached
+        $vault=$go.key -cin 'vault','roof-vault' -and !$before.measured -and !$before.attached
         $Pair=Wait-TerrainStep $Dir $Walker $Driver $Pair roof $vault
         if ($vault -and (Test-TerrainWall $before $Pair[$Walker].roof)) {
             Save-RescueCheckpoint $Dir "terrain-wall-$i" $Pair
@@ -430,6 +449,21 @@ function Test-CrewTerrainFixtures {
         $checks++
         try { $null=Get-TerrainAscent $v 0 } catch {continue}
         throw "Unverified hood adjustment: $fault"
+    }
+    # The second parked truck accepted a 1.27 m diagonal landing at rest,
+    # then both passenger attempts walked beyond it before Space arrived.
+    $edge=$trim.Clone()
+    $edge.guide=@{distance=.81389;via='mantle';action='roof-vault';canVault=$false;
+        direction=@{x=.49655554;y=0;z=-.8680049}}
+    if ((Get-TerrainAscent $edge 0).key -cne 'roof-vault') { throw 'Need one simultaneous W + Space edge.' }
+    $checks++
+    foreach ($fault in @({$v.measured=$true},{$v.attached=$true},{$v.local=$false},{$v.guide.via='jump'},
+        {$v.guide.distance=1.4},{$v.guide.canVault=1},{$v.survey=@{route=@{diagonal=$false}}})) {
+        $v=$edge.Clone();$v.guide=$edge.guide.Clone()
+        & $fault
+        $checks++
+        try { $null=Get-TerrainAscent $v 0 } catch {continue}
+        throw "Unverified diagonal chord: $fault"
     }
     $probe=@{ground=$true;measured=$false;guide=@{distance=.87;via='mantle';action='vault';direction=@{x=1;y=0;z=0}}}
     if ((Get-TerrainAscent $probe 0).key -cne 'vault' -or (Get-TerrainAscent $probe 2).key -cne 'step-back') {

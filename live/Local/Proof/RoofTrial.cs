@@ -41,7 +41,7 @@ internal static class RoofTrial
         release=default;
         survey=suggestion=null;
         surveyed=diagonal=false;
-        alignmentFrame=-1;
+        alignmentFrame=vaultFrame=-1;
         SwimTrial.Reset();
     }
 
@@ -252,7 +252,9 @@ internal static class RoofTrial
 
     private static Vector3 stance,bearing;
     private static bool diagonal;
-    private static int alignmentFrame=-1;
+    private static int alignmentFrame=-1,vaultFrame=-1;
+    internal static bool CanVault => ModeName=="Roof" && diagonal && vaultFrame>=0 &&
+        Time.frameCount-vaultFrame is >=0 and <20;
     internal static bool CanAlign => ModeName=="Roof" && diagonal && alignmentFrame>=0 &&
         Time.frameCount-alignmentFrame is >=0 and <25;
 
@@ -272,6 +274,7 @@ internal static class RoofTrial
 
     private static object Guide(Rider r,Rigidbody truck)
     {
+        vaultFrame=-1;
         if (ModeName!="Roof" || !surveyed || !r.Local || !r.Walker.Grounded ||
             r.Pose.SpeedMps>.1f || truck.linearVelocity.magnitude>.1f) return null;
         var p=r.Feet;
@@ -304,7 +307,19 @@ internal static class RoofTrial
                 return suggestion=new {direction=At(move.normalized),action="roof-align",via="align",distance=move.magnitude};
             }
             if (exact is Vector3 ready)
-                return suggestion=new {direction=At(ready),action="vault",via="mantle",distance};
+            {
+                // Test the rider's camera heading too. Even a tiny heading
+                // difference can lose the second hand on a cambered fender.
+                var camera=Camera.main;
+                if (camera!=null && !r.Pose.Crouched && !r.Pose.Carrying &&
+                    r.Pose.Support.Truck==default)
+                {
+                    var facing=Quaternion.AngleAxis(camera.transform.eulerAngles.y,Vector3.up)*Vector3.forward;
+                    if (Vector3.Dot(facing,ready)>.999f && OnHood(r,truck,feet,facing,out _))
+                        vaultFrame=Time.frameCount;
+                }
+                return suggestion=new {direction=At(ready),action="roof-vault",via="mantle",distance,canVault=CanVault};
+            }
         }
         if (distance<=1.7f)
         {
