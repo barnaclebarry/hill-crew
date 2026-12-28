@@ -236,10 +236,11 @@ internal static class ViewTrial
             bool pressed = present && (mouse.leftButton?.isPressed == true || mouse.rightButton?.isPressed == true);
             bool available = present && mouse.leftButton != null && mouse.rightButton != null && mouse.delta != null;
             if (!mouseStart.Ready(step == "Aim", value.ms - started, available, pressed)) return false;
-            float yaw, pitch, rate;
+            float yaw, pitch, rate, horizontal = 0;
             if (target.HasValue)
             {
                 var to = target.Value - Camera.main.transform.position;
+                horizontal = MathF.Sqrt(to.x*to.x + to.z*to.z);
                 if (to.sqrMagnitude < .0009f) throw new InvalidOperationException("target");
                 yaw = MathF.Atan2(to.x, to.z) * (180 / MathF.PI);
                 pitch = -MathF.Asin(Math.Clamp(to.normalized.y, -1, 1)) * (180 / MathF.PI);
@@ -257,6 +258,7 @@ internal static class ViewTrial
             float x = ViewAim.YawDelta(value.lookYaw, yaw, mounted: !target.HasValue);
             float y = value.lookPitch - pitch;
             if (MathF.Abs(x) < .25f && MathF.Abs(y) < .25f) return true;
+            if (target.HasValue) x=ViewAim.WalkingTurn(x,horizontal,FirstPersonEye.Forward(value.lookPitch));
             if (value.frame - sentFrame >= 2)
             {
                 if (!float.IsFinite(rate) || rate is < .08f or > .35f)

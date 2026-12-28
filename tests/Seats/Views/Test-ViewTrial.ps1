@@ -32,6 +32,22 @@ foreach ($side in -1,1) {
     if ([HillCrew.Local.ViewAim]::YawDelta(179*$side,-179*$side,$false) -ne 2*$side) {
         throw 'First-person aim took the long way around.'
     }
+    # Reproduce the close door oscillator seen on Emerald Lake at 77 degrees
+    # down. Turning about an advancing eye moves the target in the next frame.
+    foreach ($arm in 0.0,.08,.255) {
+        foreach ($gap in .055,.10,.24,1.1,4.0) {
+            $yaw=$side*6.65
+            for ($i=0;$i -lt 16;$i++) {
+                $r=$yaw*[math]::PI/180
+                $x=-($gap+$arm)*[math]::Sin($r)
+                $z=($gap+$arm)*[math]::Cos($r)-$arm
+                $errorDeg=[math]::Atan2($x,$z)*180/[math]::PI
+                $turn=[HillCrew.Local.ViewAim]::WalkingTurn($errorDeg,[math]::Sqrt($x*$x+$z*$z),$arm)
+                $yaw+=[math]::Clamp([double]$turn,-13.3,13.3)
+            }
+            if ([math]::Abs($errorDeg) -gt .25) { throw "Door aim did not settle on $side at $gap m." }
+        }
+    }
 }
 $dir=Join-Path $PSScriptRoot "../../../artifacts/view-fixtures/$([guid]::NewGuid().ToString('N'))"
 [void][IO.Directory]::CreateDirectory($dir)

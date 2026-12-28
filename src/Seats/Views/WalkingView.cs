@@ -87,7 +87,7 @@ internal sealed class WalkingView
     // remain under mouse control, even if a nearby wall shortens the slide.
     public float Advance(Vector3 point, Func<Vector3, Vector3, float, float> clearance)
     {
-        float desired = FirstPerson ? .255f * Smooth((Pitch - 24) / 48) : 0;
+        float desired = FirstPerson ? FirstPersonEye.Forward(Pitch) : 0;
         return desired > 0 ? Math.Clamp(clearance(point, Forward, desired), 0, desired) : 0;
     }
 

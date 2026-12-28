@@ -219,7 +219,14 @@ internal static partial class Spec
         var step=view.Place(low with { Y=down+.14f },dt,Open,true);
         Check(MathF.Abs(step.Position.Y-down-.14f)<.0001f && step.Yaw==90,
             "blocked stand cannot raise or freeze a mobile crouch");
-        view.Read(Play,new Pointer(0,-600,0,false,false));
+        view.Read(Play,new Pointer(0,-250,0,false,false));
+        var overCollar = view.Place(low,dt,Open,true);
+        Check(overCollar.Position.X is >2.08f and <2.11f && overCollar.Pitch==35,
+            "clear the jacket at the measured bumper pickup angle");
+        var limited = view.Place(low,dt,(_,_,_)=>.011f,true);
+        Check(MathF.Abs(limited.Position.X-2.011f)<.0001f && limited.Pitch==35,
+            "never advance the eye into a close panel to see the hook");
+        view.Read(Play,new Pointer(0,-350,0,false,false));
         var tilt=view.Place(low,dt,Open,true);
         Check(MathF.Abs(tilt.Position.X-2.255f)<.0001f && tilt.Yaw==90 && tilt.Pitch>80,
             "looking down clears the jacket in the direction of the current aim");

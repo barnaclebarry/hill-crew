@@ -116,7 +116,7 @@ internal sealed class HandMotion
         if (!actor.Carrying) angle = viewAngle;
         const float rad = MathF.PI / 180;
         var look = Quaternion.CreateFromYawPitchRoll(actor.Yaw * rad, angle * rad, 0);
-        float desired = .255f * Ease(Math.Clamp((angle - 24) / 48, 0, 1));
+        float desired = FirstPersonEye.Forward(angle);
         float advance = eyeAdvance is float z && float.IsFinite(z) ? Math.Clamp(z, 0, desired) : desired;
         var eyes = HandSpace.Point(actor.Position) + Vector3.UnitY * (1.55f - .49f * stance) +
             Vector3.Transform(new Vector3(0, 0, advance), Quaternion.CreateFromAxisAngle(Vector3.UnitY, actor.Yaw * rad));
