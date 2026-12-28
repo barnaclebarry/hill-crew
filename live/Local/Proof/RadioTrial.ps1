@@ -8,10 +8,14 @@ function Test-CabinCounters($Row,[string[]]$Names) {
     return $true
 }
 function Test-CabinWheel($Now,$Previous,[string]$Choice) {
+    return ((Test-CabinPaint $Now $Previous $Choice) -and
+        $Now.navigation.wheel.closed -eq $Previous.navigation.wheel.closed+1)
+}
+function Test-CabinPaint($Now,$Previous,[string]$Choice) {
     $w=$Now.navigation.wheel
     $before=$Previous.navigation.wheel
     return ((Test-CabinCounters $w @('opened','closed','frames','native')) -and
-        $w.opened -eq $before.opened+1 -and $w.closed -eq $before.closed+1 -and $w.mode -ceq $Now.mode -and
+        $w.opened -eq $before.opened+1 -and $w.mode -ceq $Now.mode -and
         $w.frames -ge 2 -and $w.native -eq $w.frames -and $w.neutral -is [bool] -and !$w.neutral -and
         $w.selected -ceq $Choice -and $w.painted -ceq $Choice -and $Choice -cin $w.enabled -and
         (($w.order|Sort-Object) -join ',') -ceq 'Camera,Compendium,Ignition,Map,Music,Photo,Tools,Winch')

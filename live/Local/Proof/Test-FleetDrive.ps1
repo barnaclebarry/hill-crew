@@ -404,6 +404,37 @@ foreach ($size in 4,2) {
             Assert-Convoy ($proof.menuFrames -eq 6) 'opening stack earns no menu credit'
         } else { Reject-Convoy {Measure-FleetIsolation $p $edge Fourth Third -Confirmed $confirmed} $case }
     }
+    # First Music stack observation had an unclosed but fully painted
+    # radial. A real close and pause followed 99 ms later.
+    foreach ($case in 'next','noClose','noRestore','extra','unpainted','fault','paused','late','wrongMap') {
+        $edge=New-DriveRecords $p $size '' Music
+        $pass=$edge.Fourth.frames
+        $pass[2].paused=$false
+        $pass[1].inputMap=$pass[2].inputMap='UIWithCameraZoomAndOrbit'
+        $w=$pass[2].navigation.wheel
+        $w.closed=0
+        $w.frames=$w.native=7
+        $w.restored=$false
+        $nextWheel=$pass[3].navigation.wheel
+        $nextWheel.restored=$true
+        $nextWheel.frames=$nextWheel.native=7
+        $pass[3].atMs=$pass[2].atMs+99
+        switch ($case) {
+            'noClose' { $nextWheel.closed=0 }
+            'noRestore' { $nextWheel.restored=$false }
+            'extra' { $nextWheel.opened++ }
+            'unpainted' { $w.painted='Neutral' }
+            'fault' { $w.fault=$true }
+            'paused' { $pass[2].paused=$true;$pass[2].inputMap='MusicMenu' }
+            'late' { $pass[3].atMs=$pass[2].atMs+176 }
+            'wrongMap' { $pass[3].inputMap='UIWithCameraZoomAndOrbit' }
+        }
+        if ($case -eq 'next') {
+            Assert-Convoy (!(Test-CabinWheel $pass[2] $pass[0] Music)) 'open radial earns no closed selection'
+            $proof=Measure-FleetIsolation $p $edge Fourth Third -Confirmed $confirmed
+            Assert-Convoy ($proof.menuFrames -eq 6) 'ignore the stack-only opening'
+        } else { Reject-Convoy {Measure-FleetIsolation $p $edge Fourth Third -Confirmed $confirmed} $case }
+    }
     $music.Fourth.frames[6].radio=@{error='WheelFailure'}
     $proof=Measure-FleetIsolation $p $music Fourth Third -Confirmed $confirmed
     Assert-Convoy ($proof.menuFrames -eq 6) 'split read receives no credit'

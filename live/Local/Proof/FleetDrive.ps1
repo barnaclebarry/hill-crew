@@ -512,6 +512,7 @@ function Measure-FleetIsolation($Plan,$Records,$Walker,$Driver,[switch]$Brake,$C
         $other=$role -cnotin $Walker,$Driver
         $previous=$null
         $openingAt=$null
+        $closeDue=$false
         foreach ($s in $Records[$role].frames) {
             $music=!$Brake -and $role -ceq $Walker -and $s.state -ceq 'StateMusicMenu'
             # The game can push the menu onto the stack one frame before
@@ -524,6 +525,16 @@ function Measure-FleetIsolation($Plan,$Records,$Walker,$Driver,[switch]$Brake,$C
                 $s.cabin.sequence -eq $before.cabin.sequence
             if ($null -ne $openingAt -and (!$music -or !$s.paused -or $s.radio.error -or
                 $s.atMs-$openingAt -gt 175)) { throw 'Music menu input map did not settle.' }
+            # The same transition may precede the radial's close callback.
+            # In the signed convoy its seventh painted frame still showed
+            # 1 open / 0 close. Require restoration and the matching close
+            # on the very next observation (99 ms in that trip).
+            $wheel=$s.navigation.wheel
+            if ($closeDue -and ($wheel.restored -isnot [bool] -or !$wheel.restored -or
+                $wheel.fault -ne $false -or !(Test-CabinWheel $s $before Music))) {
+                throw 'Radial did not close on entry to Music.'
+            }
+            $closeDue=$opening -and $wheel.closed -eq $before.navigation.wheel.closed
             $openingAt=if ($opening) { $s.atMs } else { $null }
             if (!(Test-FleetView $Plan $role $s -MusicMenu:$music -OpeningMusic:$opening) -or ($previous -and
                 ($s.atMs -le $previous.atMs -or $s.atMs-$previous.atMs -gt 350))) { throw "$role cabin interrupted." }
@@ -531,7 +542,11 @@ function Measure-FleetIsolation($Plan,$Records,$Walker,$Driver,[switch]$Brake,$C
             if ($music) {
                 # A split deck read can mask the busy flag for a frame. It
                 # cannot count as a real menu observation or a confirmation.
-                if ($menuClosed -or !(Test-CabinWheel $s $before Music) -or
+                $selection=if ($closeDue) {
+                    $wheel.restored -is [bool] -and !$wheel.restored -and $wheel.fault -eq $false -and
+                        (Test-CabinPaint $s $before Music)
+                } else { Test-CabinWheel $s $before Music }
+                if ($menuClosed -or !$selection -or
                     ($s.radio.error -cne 'WheelFailure' -and
                     ($s.radio.error -or $s.radio.busy -isnot [bool] -or !$s.radio.busy))) {
                     throw 'Unexpected passenger menu or second selection.'
