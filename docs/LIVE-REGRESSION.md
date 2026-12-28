@@ -2,6 +2,12 @@
 
 Start with a question the game can answer. For example, when a player cancels placement, what does the original game do to the item, selection, and existing anchor? Observe that before deciding what a test should expect.
 
+## Check the release package
+
+After reviewing the signed-in trips, run `./tools/Record-TestedBuild.ps1 -Directory artifacts/candidates/<id>` and commit the small build record. Use `./tools/Test-Candidate.ps1 -RunLab -RequireTestedPair -Json` on the proposed release commit. This checks that the packaged DLL matches a reviewed local pair on the target Steam build. Plain `-RunLab` also works on a new build before the first signed-in run.
+
+Read `matchesReviewedPair` for that package check. The separate `matchesRecordedPlugin` compares the DLL to the older replay fixtures in `live/Evidence/recorded`. A lab run alone leaves `signedIn` at `UNRUN`. Only a new game run can measure a new route.
+
 ## One case, from play to CI
 
 1. **Establish the reference.** On the approved disposable setup, run the ordinary single-player action with the mod's gameplay overrides inactive. Record the build, equipment, starting state, action, observable outcome and any side effects. Include refusal and cancellation. For behavior unique to Hill Crew, use the agreed co-op rule and observe both players in a real game. Keep the source of a rule explicit.
@@ -82,6 +88,33 @@ The first truck can appear before its radio finishes loading. Leaving the driver
 
 For a full candidate, run `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -RunTogether -Json` on the prepared, available desktop. Use `./tools/Parallel/Read-Field.ps1 -Controls -Recovery -Together -Json` to see the first unfinished stage. Keep the local observations in their private run directory. Preserve only the smallest reviewed constants, timings and regression cases in the repository.
 
+## Repeating the short live checks
+
+From a clean development checkout, select only the changed features and driver assignments. The first command prints the planned field flags without touching Steam. The second needs the prepared Windows pair and a free desktop. It opens one disposable trip at a time. A failed trip stops the list.
+
+```powershell
+./tools/Test-FieldCases.ps1 -Case TreeReuse,LitWalk,Zoom,Wheel,Shove,Roof,Swim,Trail
+./tools/Test-FieldCases.ps1 -Case TreeReuse,LitWalk -Driver Guest -Run
+```
+
+Keep CI and the isolated lab running alongside the pair as CPU and memory permit. Use `-Plugin` with the expected SHA-256 to pin the first launch. All later trips must use that same DLL, game build and revision. The runner rechecks both exit codes, the real action measurements and cleanup before writing the compact receipt to `artifacts/field-cases`. Leave the raw game logs on the test PC. Run `./tools/Parallel/Test-FieldCases.ps1` to check the receipt reader without launching Unity.
+
+## What the 0.7 live checks measure
+
+Use the named cases above to check both driver assignments. Repeat the relevant case whenever an update to the game changes the observations.
+
+| Case | Required live evidence | Quick check or follow-up |
+|---|---|---|
+| Wheel | Both native panels must be visible and ignore pointer input. Compare all eight projected sectors at rest and with Camera selected. The original empty ring passed a pure action check. | `./live/Local/Proof/Test-WheelScreens.ps1` exercises the image and lens checks with synthetic data. Keep actual game frames private. |
+| Photo within Wheel | A focused Polaroid screen once started at the eye, then moved 2.59 m onto the parked truck. Verify the actual lens, projected aim and Escape recovery through the whole focused interval. Only the test walker opens it. | `./Build.ps1 -Suite Runtime` replays delayed activation, ordinary aiming, a replacement camera and close. No shutter action is needed. |
+| Roof | Reach a measured panel using ordinary jump and walking inputs. Check the rider's contact as the truck moves, then require a free jump carrying the truck's velocity. | `Test-FieldCases.ps1` now checks both rendered tracks automatically on Roof and Swim, including resumed trips. Replay one result with `./tools/Measure-TerrainVisuals.ps1 -Run <closed-run-id>`. |
+| Roof presentation | On landing, one observer reported a 425 mm boot gap. Its next packet indicated deck contact while its skeleton still showed the last airborne pose. Capture the remote sample inside the frame dispatch before queued packets advance it. Require a fresh presentation frame, the same truck generation, valid contact, both boots and the measured hip on every scored row. | The replay reports `presentationFrames` and `nextPacketDetached`. A zero count for the former identifies a legacy recording. Do not use that recording to clear a contested landing. |
+| Swim | Enter from dry ground, wade, swim over a missing bottom, tread for 30 seconds, change views and return to the entry bank. | Use the same terrain reader for lens and head clearance, stroke frames and water effects. |
+| See a partner swimming | `./live/Local/Start.ps1 -Controls -Terrain Swim -SwimWitness -Driver Host` walks an observer down to the water. Require a clear face from the actual camera on the same frame as the saved picture, a swimmer at the measured waterline and an observer with firm footing. Both trucks must remain parked. | In the ordinary test the parked observer may be over 30 m away, with the swimmer outside the field of view. Passing the swim motion check alone cannot establish line of sight. Use `./live/Local/Proof/Test-SwimWitness.ps1` for the fast checks. |
+| Opposite shore | `./live/Local/Start.ps1 -Controls -Terrain Swim -Driver Host -FarBank` surveys a connected path beyond the deep point. A crossing needs both dry shores and two verified swims. An entry-bank return alone cannot pass. | `./live/Local/Proof/Test-FarBank.ps1` contains the saved-data checks. |
+| Trail and TrailFinish | Ride continuously through the stock gate and an independent waypoint trigger. A finish also needs the game's actual completion, the same passenger in the same seat, one session credit and a visible banner. | The initial selection of a waypoint cannot count as reaching it. The passenger tally does not modify the save. |
+| Slow trail approach | Add `-TrailCrawl` only to the [private finish command](../live/Local/README.md). A second route survey may accept a slower dry slope when the normal lane fails. Verify driver and truck identity, a clear nose, three or more loaded wheels and bounded tilt and speed. Stop when any guard fails. | A survey, a partial trail or a timeout cannot qualify as a finish. Keep the first missed gate and last real progress marker for replay. The private forecast samples straight segments. Missing terrain, water or a steep section there cannot predict the result of a driven detour. Only measured forward progress at crawl speed can extend the clock. |
+
 ## Cases calibrated in 0.3.0
 
 Repeat the [ordinary game traces and paired exercises](../live/Local/Proof/README.md) on a reviewed checkout when the game build changes. The [verification report](../sprint/VERIFICATION.md) separates those runs from offline results. Repeatable checks run in hosted CI on every branch.
@@ -89,6 +122,8 @@ Repeat the [ordinary game traces and paired exercises](../live/Local/Proof/READM
 | Observed in the game | What to vary offline | Fast command |
 |---|---|---|
 | A tree was eligible without a scene collider. The game queried its own terrain list using negative infinity and a zero vector. | Emit the same tree with a second plausible match, missing component, bad range or changed aim. Check socket identity and reject ambiguous targets. | `./Build.ps1 -Suite Hooks` |
+| A trigger volume intercepted the Guest’s linecast 1.052 m before a visible socket on a tipped truck. The walking player still saw a gold circle. | Hit the same trigger twice with and without a solid wall behind it. Require a fresh socket on the correct body for E and Q. | `./Build.ps1 -Suite Hooks` |
+| During the first pull, the simulated body led the displayed socket by 46.7 mm. The two stock endpoints and player stayed identical. | Reproduce the phase difference. Keep one cable ID, then actually move the slot or replace the player and reject the old input. Check the displayed, physical and local coordinates independently on both clients. | `./Build.ps1 -Suite Hooks` and `./live/Local/Proof/Test-RollSetup.ps1` |
 | On the measured portable point the hook hit was about 0.943 m above the registered rigidbody root. The native target endpoint was body-local. | Separate the collider, registered body and hook under a transform. Change one end, replace the registered object or present a different body at the same spot. | `./Build.ps1 -Suite Winch` |
 | Stock and walking placement both left the item equipped. Cancel spent nothing. Confirm consumed one use, created one anchor and left no spare. | Replay the actions in order. Change the item, owner, position, cost or registry record. Omit the cancel, duplicate a commit and check against both roles. | `./live/Local/Proof/Test-Route.ps1` |
 | An already populated input packet could change even when its setter returned false. Local detachment on a guest could also be predicted for just one tick. | Read back the same packet, require one release edge, preserve unrelated buttons, replace the cable mid-press and replay the rollback. | `./Build.ps1 -Suite Callbacks` and `./Build.ps1 -Suite Winch` |

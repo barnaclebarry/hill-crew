@@ -59,6 +59,8 @@ public sealed partial class GameSession
     }
     private readonly ContextInput buttons;
     private Vec? feet;
+    private WaterMotion water;
+    private float? waterline;
     private bool placementPress,hovering, nextHeld, previousHeld, mouseHeld;
     private int radialKeys;
     private bool holdingReel,holdingPay;
@@ -82,6 +84,10 @@ public sealed partial class GameSession
     public bool Scripted { get; set; }
     public bool FirstPerson => self?.Mode==Mode.Walking && view?.FirstPerson==true;
     public bool Crouched => self?.Mode==Mode.Walking && crouched;
+    public bool Swimming => self?.Mode==Mode.Walking && water==WaterMotion.Swimming;
+    public string SwimHint => !Swimming ? "" :
+        walker?.CanClimbShore==true && buttons.Bound(LocalButton.Jump)
+            ? $"WASD swim     W + {Control(LocalButton.Jump)} climb out" : "WASD swim";
     public string Control(LocalButton b) => buttons.Bound(b) ? settings.Controls[b.ToString()] : "(rebind "+b+")";
     public bool ShowCrosshair => !paused && !DisposedOrAway() && self?.Mode==Mode.Walking &&
         !hooks.PortableUiActive && Picker.Page!=PickerPage.Radial;
@@ -90,7 +96,9 @@ public sealed partial class GameSession
     public void RenderCamera()
     {
         if(DisposedOrAway()) return;
-        host.Bus.Emit(new RenderView { Crouched=Crouched });
+        PlacePhoto();
+        host.Bus.Emit(new RenderView { Crouched=Crouched,
+            Waterline=self?.Mode==Mode.Walking ? waterline : null });
         effects?.RenderPassenger(!paused && self?.Mode==Mode.Riding && seats?.PassengerEye==true);
     }
 
@@ -120,12 +128,26 @@ public sealed partial class GameSession
             if(!reply.Accepted && reply.Request.Epoch==bus.Current.Epoch &&
                 reply.Request.Sender==world.Me && pendingSeat==reply.Request.Intent) pendingSeat=null;
         });
-        bus.On<StanceChanged>(p=>{if(p.Player==world.Me) SetStance(p.Crouched);});
+        bus.On<StanceChanged>(p=>{if(p.Player==world.Me) SetStance(!Swimming && p.Crouched);});
         bus.On<LocalPose>(p=>
         {
-            if(p.Value.Player!=world.Me) return;
+            if(p.Value.Player!=world.Me || self?.Mode!=Mode.Walking) return;
             feet=p.Value.Position;
-            SetStance(p.Value.Crouched);
+            waterline=p.Value.Water!=WaterMotion.Dry && float.IsFinite(p.Value.SurfaceY) ?
+                p.Value.SurfaceY : null;
+            if(water!=p.Value.Water)
+            {
+                water=p.Value.Water;
+                nextOffer=0;
+                nearbyDoor=null;
+                ClearRings();
+                if(Swimming)
+                {
+                    StopPush();
+                    GroundButtons();
+                }
+            }
+            SetStance(!Swimming && p.Value.Crouched);
         });
         bus.On<LocalView>(v=>
         {
@@ -159,6 +181,7 @@ public sealed partial class GameSession
         CloseMenu();
         CloseMap();
         expectedScreen=null;
+        EndPhoto();
         EndLevers();
         offers.Clear();
         ClearRings();
@@ -167,6 +190,8 @@ public sealed partial class GameSession
         pendingSeat=null;
         displayed=null;
         feet=null;
+        water=WaterMotion.Dry;
+        waterline=null;
         crouched=false;
         view=null;
         nextOffer=0;
@@ -288,20 +313,29 @@ public sealed partial class GameSession
         else Inform("No hook or attached line selected.");
     }
 
+    private void GroundButtons()
+    {
+        buttons.Consume(LocalButton.Crouch);
+        buttons.Consume(LocalButton.Sprint);
+        buttons.Consume(LocalButton.Push);
+    }
+
     // Leave the driver's native Q, Space, V and gear-shift actions alone.
     private void BeforeFrame(bool hasPlayer)
     {
         ObserveScreen();
+        PlacePhoto();
         bool tools=hooks.PortableUiActive;
         bool background=!Scripted && InputMap?.Invoke()=="No focus";
         bool focus=hasPlayer && !paused;
         bool walking=self?.Mode==Mode.Walking;
-        bool preview=tools && walking && hasPlayer && !background &&
+        bool preview=tools && walking && !Swimming && hasPlayer && !background &&
             hooks.PortablePreview?.Placeable==true;
         var repair=tools && walking && hasPlayer && !background && !preview ? VehicleActions : null;
         bool repairing=repair!=null && (repair.ReadyToRepair || !string.IsNullOrEmpty(repair.RepairPrompt));
         buttons.Sample(focus || preview || repairing,key);
-        repairUse=repair?.ReadyToRepair==true && buttons.Press(LocalButton.Use);
+        if(Swimming) GroundButtons();
+        repairUse=!Swimming && repair?.ReadyToRepair==true && buttons.Press(LocalButton.Use);
         repairCancel=repairing && buttons.Press(LocalButton.Cancel);
         placementPress=preview && buttons.Press(LocalButton.Use);
         // Only a locally opened radial belongs in the passenger seat. A stale
@@ -416,6 +450,12 @@ public sealed partial class GameSession
             Picker.Aim(Axis(delta,"x"),Axis(delta,"y"),sector);
             installed?.Surface?.Select(Picker.Sector);
             if(!buttons.Release(LocalButton.Menu) && !confirm) return;
+            if(Swimming && Picker.Sector is WheelItem.Tools or WheelItem.Ignition)
+            {
+                CloseMenu();
+                Inform("Reach solid ground first.");
+                return;
+            }
             ChooseWheel(Picker.Sector);
             return;
         }
@@ -454,6 +494,8 @@ public sealed partial class GameSession
 
     private void AfterFrame(bool connected)
     {
+        // The motor can cross the waterline between sampling and dispatch.
+        if(Swimming) repairUse=placementPress=false;
         HandleRepair(connected);
         if(placementPress && connected && hooks.PortableUiActive &&
             hooks.PortablePreview?.Placeable==true) ConfirmPlacement();

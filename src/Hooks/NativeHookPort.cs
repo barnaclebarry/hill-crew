@@ -301,9 +301,23 @@ internal sealed class NativeHookPort : IHookPort
         if (collider == null) return upright && args[2] != null && TreeSurface(target, args[2]!);
         var struck = Live.Get(args[2], "collider");
         if (!Live.Alive(struck)) return false;
-        if (Live.Same(struck, collider) ||
-            Live.Call(struck, "GetInstanceID") is int id && Live.Call(collider, "GetInstanceID") is int expected && id == expected)
-            return true;
+        bool HitSocket(object hit) => Live.Same(hit, collider) ||
+            Live.Call(hit, "GetInstanceID") is int id && Live.Call(collider, "GetInstanceID") is int expected && id == expected;
+        if (HitSocket(struck)) return true;
+        // A remote truck can have a foliage sensor across an exposed
+        // socket after a rollover. Recast the same segment against solids.
+        // Keep the exact trigger when the first hit is the chosen socket.
+        if (vehicle && Live.Get(struck, "isTrigger") is true)
+        {
+            var query = Live.TypeOf("UnityEngine.QueryTriggerInteraction");
+            if (query == null || !Enum.IsDefined(query, "Ignore")) return false;
+            args = new object?[] { args[0], args[1], null, ~(1 << 2), Enum.Parse(query, "Ignore") };
+            if (!Live.Invoke(physics, "Linecast", out var next, args) || next is not bool solid) return false;
+            if (!solid) return true;
+            struck = Live.Get(args[2], "collider");
+            if (!Live.Alive(struck) || Live.Get(struck, "isTrigger") is true) return false;
+            if (HitSocket(struck)) return true;
+        }
         // The socket trigger and exposed bumper can be separate colliders on
         // the verified destination. Compare in three dimensions so the same
         // near-face test works on the roof or either side. A far-side strike

@@ -18,6 +18,7 @@ internal sealed class FieldCheck : IDisposable
     private readonly Action<string> log;
     private long next, until;
     private UnityKey modifier, key;
+    private RoofChord diagonal;
     private readonly bool motorRange;
     private object drumKeyboard;
     private UnityKey drumIn, drumOut;
@@ -95,16 +96,21 @@ internal sealed class FieldCheck : IDisposable
                 {
                     // QueueValueChange copies a whole device state. Releasing two keys
                     // in one frame can put one of them back down on the next update.
-                    if (now >= until) Finish(key.Up ? "released" : "release missed");
+                    if (now >= until) Finish(key.Up && (diagonal==null || modifier.Up) ? "released" : "release missed");
                     return;
                 }
                 bool motorKey = motorRange && (key == drumIn || key == drumOut);
-                if (!held && now >= until)
+                // The roof guide certifies the current stance. Waiting 100 ms after
+                // W can spend another 22 cm of that stance before Space. Press on
+                // the first observed W-down, retaining the original failure deadline.
+                if (!held && (now >= until ||
+                    action == "vault" && RoofTrial.ModeName == "Roof" && modifier?.Down == true))
                 {
                     if (confirmingRear && rear?.Valid != true)
                     { Finish("cancelled changed anchor"); return; }
                     if (action == "repair-use" && !RepairSetup.PermitE(true))
                     { Finish("cancelled changed repair"); return; }
+                    if (action=="roof-align" && !RoofTrial.CanAlign) { Finish("changed stance"); return; }
                     if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
                     key.Press();
                     MotorEdgeQueued = motorKey;
@@ -113,6 +119,7 @@ internal sealed class FieldCheck : IDisposable
                     {
                         "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" or "pay" => 850,
                         "jump" => 1350, "sprint" => 465, "stride" => 395,
+                        "vault" => 360, "roof-align" => 45,
                         "push" => 700,
                         "focus-wheel" => 480,
                         _ when action.StartsWith("walk-") => 700,
@@ -123,7 +130,14 @@ internal sealed class FieldCheck : IDisposable
                 else if (held && now >= until)
                 {
                     MotorEdgeQueued = motorKey;
-                    if (!key.Down) Finish("missed");
+                    if (diagonal!=null)
+                    {
+                        if (!key.Down || !modifier.Down) { Finish("missed"); return; }
+                        diagonal.Release();
+                        releasing=true;
+                        until=now+80;
+                    }
+                    else if (!key.Down) Finish("missed");
                     else if (modifier == null && !motorKey) Finish("released");
                     else { key.Release(); releasing = true; until = now + 80; }
                 }
@@ -200,6 +214,8 @@ internal sealed class FieldCheck : IDisposable
             string field = request switch
             {
                 "drive" or "walk-forward" or "step-forward" => "wKey",
+                "roof-align" when controls && exercise && RoofTrial.CanAlign => "wKey",
+                "roof-vault" when controls && exercise && RoofTrial.CanVault => "spaceKey",
                 "reverse" when rescue && StockExercise.Top<StateGame>() != null =>
                     StockExercise.Binding(GameInput.PlayerInputActions.m_Driving_Brake),
                 "walk-back" or "step-back" => "sKey",
@@ -217,7 +233,7 @@ internal sealed class FieldCheck : IDisposable
                 "light" when controls => "lKey",
                 "push" when controls => "hKey",
                 "sprint" or "stride" when controls => "wKey",
-                "jump" when controls => "spaceKey",
+                "jump" or "vault" when controls => "spaceKey",
                 "next" when controls => "tabKey",
                 "drop" when controls => "xKey",
                 "pay" when controls => "tKey",
@@ -259,10 +275,21 @@ internal sealed class FieldCheck : IDisposable
                 key = request == "pay" ? drumOut : drumIn;
             }
             else key = new UnityKey(keyboard, field);
+            if (action=="roof-vault")
+            {
+                modifier=new UnityKey(keyboard,"wKey");
+                diagonal=new RoofChord(keyboard as Keyboard);
+                diagonal.Press();
+                held=true;
+                until=now+360;
+                log("check start "+action);
+                return;
+            }
             string chord = action switch
             {
                 "tools" or "winch-menu" => "qKey",
                 "sprint" => "leftShiftKey",
+                "vault" => "wKey",
                 // Verify is the foreground switch check. Exercise plain E there with
                 // the real focus guard. Cabin and rescue still cover legacy Ctrl+E.
                 "exit" when !exercise => null,
@@ -289,8 +316,13 @@ internal sealed class FieldCheck : IDisposable
 
     private void Finish(string reason)
     {
-        try { key?.Release(); }
-        finally { modifier?.Release(); }
+        try { diagonal?.Release(); }
+        finally
+        {
+            diagonal=null;
+            try { key?.Release(); }
+            finally { modifier?.Release(); }
+        }
         key = modifier = null;
         held = releasing = false;
         confirmingRear = false;

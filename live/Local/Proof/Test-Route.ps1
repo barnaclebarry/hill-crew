@@ -699,7 +699,11 @@ try {
             Assert-Route (!(Test-RescueClip $pair $plan)) "reject $driver clip after $change"
         }
     }
+    & "$PSScriptRoot/Test-SwimWitness.ps1"
+    & "$PSScriptRoot/../../../tests/Foot/Test-TerrainVisuals.ps1"
     Test-StockFixtures $dir
+    . "$PSScriptRoot/RoofTrial.ps1"
+    Test-CrewTerrainFixtures
     & {
         $op='OpenRepairingUI'
         $a=@{local=$true;sent=$false;owner=3;vehicle=503;anchor=8;item=23;loaded=8;remaining=8;index=1;capacity=3;operation=$op}

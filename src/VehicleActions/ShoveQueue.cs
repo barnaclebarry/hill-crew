@@ -85,7 +85,10 @@ internal readonly record struct ShoveBody(float Impulse, float Cooldown, Vec Con
         Vec at=panel.Contact, normal=panel.Normal, feet=actor.Position;
         float x=at.X-feet.X, y=at.Y-feet.Y, z=at.Z-feet.Z;
         float gap=MathF.Sqrt(x*x+z*z);
-        if (actor.Carrying || !panel.Nearby(feet) || !(gap>=.30f && gap<=.90f) ||
+        // The arms must push against a body other than the one beneath
+        // the boots. Recheck both when offering H and on the physics owner.
+        if (actor.Support.Truck==panel.Vehicle.Truck || actor.Water==WaterMotion.Swimming ||
+            actor.Carrying || !panel.Nearby(feet) || !(gap>=.30f && gap<=.90f) ||
             !(y>=(actor.Crouched ? .45f : .55f) && y<=(actor.Crouched ? 1.16f : 1.66f)) ||
             !(MathF.Abs(normal.Y)<=.72f) || !(MathF.Abs(panel.Vehicle.SpeedMps)<=.35f) ||
             !(MathF.Abs(actor.SpeedMps)<=.35f)) return false;

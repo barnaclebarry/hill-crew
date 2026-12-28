@@ -101,11 +101,12 @@ public sealed partial class HumanRig
     {
         float dt=FootMath.Delta(elapsed);
         bool grounded=started && !Seated && !Airborne;
+        EnterWater(pose,airborne,dt);
         // The accepted pose owns the stance. A new or returning actor
         // starts at the received height, including a stationary late join.
-        if(!started || Seated) stanceTime=.22f;
+        if(!started || Seated || Water==WaterMotion.Swimming) stanceTime=.22f;
         else if(Crouched!=pose.Crouched) { stanceFrom=Crouch; stanceTime=0; }
-        Crouched=pose.Crouched;
+        Crouched=pose.Crouched && Water!=WaterMotion.Swimming;
         stanceTime=MathF.Min(.22f,stanceTime+dt);
         Crouch=stanceFrom+((Crouched?1:0)-stanceFrom)*Smooth(stanceTime/.22f);
         if(Seated) { exit=1; turn=gait=0; }
@@ -122,18 +123,20 @@ public sealed partial class HumanRig
         lastYaw=pose.Yaw;
         started=true;
         var facing=Turn(yaw:pose.Yaw);
+        var root=new Link(V(pose.Position),facing);
+        var strideRoot=DeckRoot(pose,root,dt);
         var distance=new Vector3(travel.X,0,travel.Z);
         if(distance.LengthSquared()>1e-9f)
             move=Vector3.Transform(Vector3.Normalize(distance),Quaternion.Conjugate(facing));
-        float speed=Math.Clamp(pose.SpeedMps,0,5.4f);
+        float speed=Water==WaterMotion.Swimming?0:Math.Clamp(pose.SpeedMps,0,5.4f);
         float run=Smooth((speed-2.15f)/3.25f);
-        bool pivoting=!airborne && mantle==0 && speed<.15f && dt>0;
+        bool pivoting=!airborne && mantle==0 && speed<.15f && dt>0 && Water!=WaterMotion.Swimming;
         stepTurn=Ease(stepTurn,pivoting?Math.Clamp(angle/(dt*52),-1,1):0,18,dt);
         if(pivoting) pivotPhase=(pivotPhase+MathF.Abs(angle)/84)%1;
         float side=move.X*move.X;
         float span=(1.24f+run*.89f)*(1-side*.15f)*(Crouched?1-Crouch*(.34f+side*.16f):1);
         if(!Crouched && shuffle.Active && speed>.04f)
-            shuffle.BeginRise(facing,V(pose.Position),move,speed*dt,span,run,ref phase);
+            shuffle.BeginRise(strideRoot.Q,strideRoot.P,move,speed*dt,span,run,ref phase);
         if(!airborne && mantle==0) phase=(phase+speed*dt/span)%1;
         gait=Ease(gait,airborne || mantle>0?0:MathF.Min(1,speed/.75f),23,dt);
         lift=Ease(lift,airborne?1:0,26,dt);
@@ -141,7 +144,6 @@ public sealed partial class HumanRig
         groundL=Ease(groundL,airborne?0:leftRise,23,dt);
         groundR=Ease(groundR,airborne?0:rightRise,23,dt);
         brace=Ease(brace,airborne || mantle>0?0:climb,11,dt);
-        var root=new Link(V(pose.Position),facing);
         // B changes the viewer, not the equipment or the player's reach.
         // Keep the prior eye contact in body space while the hand returns
         // to the regular pose, including when walking or turning.
@@ -155,10 +157,16 @@ public sealed partial class HumanRig
         var body=step>0?new Link(root.P,Quaternion.Slerp(facing,Turn(yaw:heading),step)):root;
         var left=Foot(-1,phase,run,span);
         var right=Foot(1,(phase+.5f)%1,run,span);
-        if((Crouched || shuffle.Active) && !airborne && step==0)
-            shuffle.Step(body,move,speed,dt,Crouched,groundL,groundR,grounded,
+        bool planting=Crouched || (OnDeck && speed<=.04f);
+        if((planting || shuffle.Active) && !airborne && step==0)
+            shuffle.Step(strideRoot,move,speed,dt,planting,groundL,groundR,grounded && !OnDeck,
                 Bone(Joint.AnkleL),Bone(Joint.AnkleR),ref left,ref right);
         else shuffle=default;
+        if(OnDeck)
+        {
+            left=DeckFoot(left,groundL);
+            right=DeckFoot(right,groundR);
+        }
         if(step>0)
         {
             left=MountFoot(-1,body,left);
@@ -183,9 +191,11 @@ public sealed partial class HumanRig
             float reach=.834f+.018f*run;
             return foot.P.Y+.004f+MathF.Sqrt(MathF.Max(.46f-.28f*step,reach*reach-dx*dx-dz*dz));
         }
+        Balance(ref hipY,ref tilt,ref roll);
         hipY=MathF.Min(hipY,MathF.Min(HeightCap(left,-1),HeightCap(right,1)));
         var pelvis=Put(Joint.Pelvis,body.At(sway,hipY,forward));
         float twist=(7+run*4)*MathF.Cos(period)*gait*move.Z-8*focus+step*7;
+        SwimPosture(root,ref pelvis,ref tilt,ref roll,ref twist);
         var chest=Spine(pelvis,tilt,roll,twist,turn,raised);
         Leg(-1,pelvis,World(body,left));
         Leg(1,pelvis,World(body,right));
@@ -205,6 +215,10 @@ public sealed partial class HumanRig
         eyeWeight=0;
         Crouched=false;
         shuffle=default;
+        ResetWater();
+        pendingDeck=default;
+        deck=default;
+        balance=0;
         groundL=groundR=climb=leftRise=rightRise=0;
         stepTurn=pivotPhase=mantle=height=heading=0;
         target=carryDisplay=lip=null;

@@ -1,6 +1,6 @@
-# Playtest Hill Crew 0.5.0
+# Playtest Hill Crew
 
-Use the [player controls](../QUICKSTART.md) with matching builds and wire protocol **7**. Record measured results in [verification](VERIFICATION.md). This is a procedure. A local game pair can show real vehicle movement and replicated controls. A two-PC Steam join needs its own result.
+Start with a disposable profile on each PC. Use the [controls for your release](../QUICKSTART.md) and compare the build ID and protocol printed by each installer. Both players need the same build. Check the [verification record](VERIFICATION.md) for measured results. A one-PC pair can test real vehicle movement and replicated controls. A two-PC Steam join needs a separate result.
 
 ## Quick route for two players
 
@@ -10,11 +10,27 @@ Park side by side on Emerald Lake with clear doors and a winchable tree nearby. 
 2. **Walk the hook.** Approach the other parked truck. Check broken white circles at a distance, solid white in reach and a larger gold ring with a dot on the aimed point. Press **E**. Check the glove, hook and moving rope in both views. Expect no pull. Press **X** once and check the glove and line both clear. Pick up again.
 3. **Attach and pull.** Check for new circles on eligible trees, stumps, anchors and another truck. Try an obstructed path, then approach a clear point and name the socket and target before pressing **E** at the clip prompt. Check both cable ends visually. Compare the driver number and length on both screens. Keep throttle at zero. Step clear of the cable and branches until you can see the remote. Hold **T**, release, hold **R**, release, then press **X**. Compare finger presses with the remote, actual line length, tension, movement toward the target above parked drift, neutral and final detachment on both screens.
 4. **Tow another truck.** Start fresh with both trucks stopped. Connect a free socket on one truck to a free point on the other. Try once by hand and once with **Q**. Cycle with **Tab** and confirm each end with **E**. Repeat the pull. Watch the cable endpoint follow the moving truck. Before detaching, check the same driver number on both screens and release both keys. Wait for **is winching** to clear. Have the other player take over with **R** or **T** on foot, or `[` or `]` in the driver seat of the truck with the winch. Confirm **X** inside the chooser only cancels selection. A moved or unavailable target must never silently select its neighbor.
-5. **Use the game's Tools.** Equip a charged portable anchor on the walking player's own truck. On foot hold **Q**, tap **D** and release **Q**. Try cancel and invalid ground, then place once with **E** on clear ground. Confirm one charge spent, the same anchor visible to both players and no extra cost to reuse it. Clip the rear hook to that anchor. A key held through placement must not run the winch.
+5. **Use the game's Tools.** Equip a charged portable anchor on the walking player's own truck. On foot hold **Q**, aim at **Tools** and release **Q**. Choose the portable anchor. Try cancel and invalid ground, then place once with **E** on clear ground. Confirm one charge spent, the same anchor visible to both players and no extra cost to reuse it. Clip the rear hook to that anchor. A key held through placement must not run the winch.
 6. **Climb and return.** Try a continuous bank and a low ledge with **W + Space**. Compare an empty hand with a carried hook. Test **S** to back down, a blocked landing and a steep face. Walking beyond 60 m should leave the walker on foot. The remote must stop out of range. Move back in range, release the keys and press again. Check **Ctrl+Home** and release movement keys before driving.
-7. **Ride together.** Aim at the other truck's right door and press **E**. Only the driver steers. Check independent passenger sightlines, occupied-seat refusal, blocked exit and a safe exit after stopping. Use the left door to drive your own truck. Inspect the hands, feet, seat, garment and gear in motion. Record any clipping or camera discomfort even if the automated checks pass.
+7. **Ride together.** Aim at the other truck's right door and press **E**. Only the driver steers. Check independent passenger sightlines, occupied-seat refusal, blocked exit and a safe exit after stopping. Use the left door to drive your own truck. Check that the seated body stays hidden. After stepping out, inspect the hands, feet, clothing and equipment in motion. Record any clipping or camera discomfort even if the automated checks pass.
 
 To check the portable anchor by hand, run `./live/Local/Start.ps1 -Rescue -Driver Host -Until Anchor -DirectUse` on a prepared test PC. Repeat with `-Driver Guest`. The walker places one anchor through Tools, cancels a Q preview and uses E at the other truck and the anchor. Verify one charge, the same registered anchor after X and a loaded pull. This opt-in route is separate from the release matrix.
+
+## Try the co-op fixes with a friend
+
+Take turns as the driver for these checks. For any blocked step, note the vehicle and which player saw the prompt. Use the build ID from the installer when reporting an issue.
+
+| Where to try it | What each person should see |
+|---|---|
+| Beside your truck | Hold **Q** to see the icons. Release over the centre, then walk immediately. The mouse should stay captured. Open Photo from the wheel. The view should start at your eyes, even when the truck is behind you. Close it without taking a photo. |
+| At a narrow exit | Check the occupied seat indicator. When one side is blocked, hold **E** through the alternate exit preview. After stepping out, face a gap, toggle **C**, walk through in a crouch and check your partner sees the crouch. A low ceiling should keep you down. |
+| On a slope | Jump at an edge and let yourself fall. Stay on foot. Look down in first person, then check your full shadow and your partner's view. Toggle **L** on foot and again as a passenger. Both players should see the beam. Listen for the switch, doors and different footfalls. |
+| In the same cabin | Let the passenger set the radio with **Q**, open the map with **M** and change its zoom. Compare the chosen station and map position. Check that the driver's controls and view stay available. Only the cabin occupants should share the radio. |
+| Beside a damaged truck | Bring a repair kit and face the other truck. Choose **Q → Tools → Repair kit**. Cancel once with **X**, then repeat and press **E** on the intended truck. Verify one kit from the helper and a matching repair. When hands are free, line up and hold **H** at the push prompt. |
+| At a recovery | Reuse a tree after your partner detaches. Visit a tipped truck, compare the exposed rings in both views and check the chosen socket stays attached as it rolls upright. Compare **E** with the Q selector. |
+| On a suitable roof | Jump or climb onto the parked truck. Have the driver start slowly. Walk, crouch and look around while the driver steers and brakes. Jump off. The rider should carry momentum once and return to walking. |
+| At a lake | Approach from a low bank. Swim, stop to tread for 30 seconds and switch between first person and follow with **B**. Ask your partner to watch from shore. Record an opposite-shore crossing separately from returning to the entry bank. |
+| At a challenge | Board before the start. Call out the marker numbers to each other and stay seated until the finish. Compare the notification with **F9** after it fades. Record the session tally and any saved reward separately. |
 
 ## Repeat a failing check
 

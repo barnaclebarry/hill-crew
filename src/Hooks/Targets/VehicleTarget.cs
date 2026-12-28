@@ -91,7 +91,12 @@ internal static class VehicleTarget
         return Live.Alive(marker) && Owner(marker!, out uint current, out int driver) &&
             current == target.Destination.NetworkId && (expectedPlayer == 0 || expectedPlayer == driver) &&
             Live.Same(slot, Live.Get(marker, "transform")) && Live.TryPosition(position, out world) &&
-            Live.TryPosition(Live.Call(system!.GetType(), "ToLocal", body, position), out var local) &&
+            Live.TryPosition(expectedBody == null
+                ? Live.Call(system!.GetType(), "ToLocal", body, position)
+                // During a pull, position is sampled from the rendered slot. Use
+                // its rendered parent at that same instant. The physics body
+                // can already be a simulation step ahead on the towing peer.
+                : Live.Call(Live.Get(body, "transform"), "InverseTransformPoint", position), out var local) &&
             HookPoints.Distance(local, target.DestinationLocal) <= (expectedBody == null
                 ? HookPoints.VehicleTolerance : .04f);
     }

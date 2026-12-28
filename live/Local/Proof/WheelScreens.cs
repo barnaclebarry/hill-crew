@@ -30,6 +30,8 @@ internal sealed partial class RadioTrial
         public string action {get;init;}
         public string state {get;set;}
         public int observed {get;set;}
+        public long neutralMs {get;set;}
+        public long highlightMs {get;set;}
         public string exitKey {get;set;}
         public int cancels {get;set;}
         public int releases {get;set;}
@@ -110,6 +112,7 @@ internal sealed partial class RadioTrial
         reading=new ScreenReading { step=screenStep+1,action=choice.ToString() };
         deadline=Environment.TickCount64+4800;
         route=ScreenRoute(choice).GetEnumerator();
+        if(choice==WheelItem.Photo) StartPhoto();
         return true;
     }
 
@@ -118,6 +121,7 @@ internal sealed partial class RadioTrial
     internal object Screens(GameSession active)
     {
         if(screenRole==null || !ReferenceEquals(session,active)) return null;
+        if(failure!=null) SavePhoto();
         ++checks;
         if(screenRole!=screenSubject)
         {
@@ -144,6 +148,7 @@ internal sealed partial class RadioTrial
                 {
                     if(reading.observed==0)
                     {
+                        photoFocus=Environment.TickCount64;
                         reading.originM=Vector3.Distance(priorOrigin,camera.transform.position);
                         reading.angle=Vector3.Angle(priorDirection,camera.transform.forward);
                     }
@@ -175,13 +180,46 @@ internal sealed partial class RadioTrial
         PhotoContext(out string actual,out _) && actual==reading.state :
         StockExercise.Top<StateCompendiumMenu>()?.contextUI!=null;
 
+    // The first Camera choice mimics someone reading the menu. The second
+    // still tests a quick selection. Never wait for a screenshot or commit
+    // a different highlight if the observed state changes during the hold.
+    private IEnumerable<string> ReadWheel(UnityKey q,UnityKey cancel,WheelItem item)
+    {
+        bool neutral=item==WheelItem.Neutral;
+        long start=Environment.TickCount64;
+        while (true)
+        {
+            bool wheel=q.Down && session.Picker.Page==PickerPage.Radial && !session.Paused &&
+                StockExercise.Top<StateGame>()!=null;
+            if (!wheel || session.Picker.Sector!=item || !NavigationTrial.Observed(session,item) ||
+                Live.Get(session,"StockWheelVisible") is not true)
+            {
+                if (wheel && session.Control(LocalButton.Cancel)=="X")
+                {
+                    Press(cancel);
+                    do { yield return "cancel changed wheel"; } while (!cancel.Down);
+                }
+                throw new WheelFailure("wheel changed while reading");
+            }
+            long elapsed=Environment.TickCount64-start;
+            if (elapsed>=(neutral ? 220 : 150))
+            {
+                if (neutral) reading.neutralMs=elapsed;
+                else reading.highlightMs=elapsed;
+                yield break;
+            }
+            yield return neutral ? "read centre" : "read camera";
+        }
+    }
+
     private IEnumerable<string> ScreenRoute(WheelItem item)
     {
-        foreach(var phase in Wheel(item)) yield return phase;
+        foreach(var phase in Wheel(item,screenStep==0 && item==WheelItem.Camera)) yield return phase;
         if(item is WheelItem.Photo or WheelItem.Compendium)
         {
             long by=Environment.TickCount64+2000;
-            while(!OnScreen(item) || reading.observed<2)
+            while(!OnScreen(item) || reading.observed<2 ||
+                item==WheelItem.Photo && Environment.TickCount64-photoFocus<360)
             {
                 if(Environment.TickCount64>by) throw new WheelFailure(item+" screen unavailable");
                 yield return "native "+item;
@@ -208,6 +246,12 @@ internal sealed partial class RadioTrial
             GameInput.IsMapActive(GameInput.Map.PhotoModeFreeCamera) || StateMapScreen.IsOpen ||
             Live.Get(Live.Get(keyboard,"anyKey"),"isPressed") is not false)
             throw new WheelFailure("input remained active");
+        if(item==WheelItem.Photo)
+        {
+            long tail=Environment.TickCount64+150;
+            while(Environment.TickCount64<tail) yield return "observe restored walking lens";
+            SavePhoto();
+        }
         ++screenStep;
     }
 }

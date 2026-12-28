@@ -10,6 +10,10 @@ public static class Ledge
 {
     public const float OneHandRise=.74f;
     public const float MaxRise=1.10f;
+    // Ground-to-hood survey on the lower fender found a 1.21 to 1.24 m
+    // lip and 1.27 to 1.30 m landing. Reserve the extra reach for two hands
+    // on a measured stationary deck, never a wall or an occupied hand.
+    public const float DeckRise=1.32f;
     internal const float Padding=.065f;
 
     public static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing) =>
@@ -22,14 +26,22 @@ public static class Ledge
     internal static bool TryPad(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge,
         bool hanging=false,float height=ExitSolver.Height)
     {
+        if (FindPad(world,from,direction,carrying,out landing,out edge,hanging,height,false)) return true;
+        return world is IRideGround && !carrying && !hanging && height==ExitSolver.Height &&
+            FindPad(world,from,direction,false,out landing,out edge,false,height,true);
+    }
+
+    private static bool FindPad(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge,
+        bool hanging,float height,bool deck)
+    {
         landing=edge=default;
         float length=MathF.Sqrt(direction.X*direction.X+direction.Z*direction.Z);
         if (!(length>.01f && float.IsFinite(length)) || !FootMath.Valid(from) ||
             !world.TryFloor(from,out var baseFloor) || !ExitSolver.Walkable(baseFloor) ||
             MathF.Abs(from.Y-baseFloor.Height)>(hanging ? .55f : .16f)) return false;
         float dx=direction.X/length,dz=direction.Z/length;
-        Vec At(float distance) => new(from.X+dx*distance,from.Y+.74f,from.Z+dz*distance);
-        float limit=carrying ? OneHandRise : MaxRise;
+        Vec At(float distance) => new(from.X+dx*distance,from.Y+(deck ? .90f : .74f),from.Z+dz*distance);
+        float limit=deck ? DeckRise : carrying ? OneHandRise : MaxRise;
         // The toe must meet a distinct step within reach. Continuous banks
         // use the slower slope movement instead. Never reach across a void.
         for (int i=0;i<4;i++)
@@ -46,11 +58,42 @@ public static class Ledge
                 MathF.Abs(top.Height-lip.Height)>.13f) return false;
             pad=pad with { Y=top.Height };
             if (!Supported(world,pad,height)) return false;
+            var contact=At(reach) with { Y=lip.Height };
+            if (deck && (MathF.Max(pad.Y,contact.Y)-from.Y<=MaxRise ||
+                !ParkedDeck(world,from,contact,pad,out _))) return false;
             landing=pad;
-            edge=At(reach) with { Y=lip.Height };
+            edge=contact;
             return true;
         }
         return false;
+    }
+
+    internal static bool OnTruck(IFootGround world,Vec lip,Vec pad) =>
+        world is IRideGround deck && (deck.TryDeck(pad,out _) || deck.TryDeck(lip,out _));
+
+    internal static bool ParkedDeck(IFootGround world,Vec from,Vec lip,Vec pad,out RideContact anchor)
+    {
+        anchor=default;
+        if (world is not IRideGround ground || !ground.TryDeck(pad,out var support) ||
+            !DeckPoint.Plausible(support.Contact)) return false;
+        bool Stable(DeckPoint p,Vec point) => p.Contact.Truck==support.Contact.Truck &&
+            ExitSolver.Walkable(new Floor(p.World.Y,p.Normal.Y)) &&
+            FootMath.DistanceSquared(p.World,point)<=.0064f &&
+            FootMath.DistanceSquared(p.Velocity,default)<=.12f*.12f;
+        if (!Stable(support,pad) || !ground.TryDeck(lip,out var edge) || !Stable(edge,lip)) return false;
+        float x=lip.X-from.X,z=lip.Z-from.Z;
+        float d=MathF.Sqrt(x*x+z*z);
+        if (d is <.38f or >.70f) return false;
+        for (int side=-1;side<=1;side+=2)
+        {
+            // The character's BracePalm targets are 174 mm to each side
+            // and 45 mm inboard of the measured edge.
+            var hand=lip with { X=lip.X+(.045f*x+side*.174f*z)/d,
+                Z=lip.Z+(.045f*z-side*.174f*x)/d };
+            if (!ground.TryDeck(hand,out var palm) || !Stable(palm,hand)) return false;
+        }
+        anchor=support.Contact;
+        return true;
     }
 
     internal static bool Supported(IFootGround world,Vec end,float height) =>
@@ -73,7 +116,7 @@ public static class Ledge
             from.Y+(end.Y+Padding-from.Y)*lift-Padding*down,from.Z+(end.Z-from.Z)*over);
     }
 
-    private static bool ClearPath(IFootGround world,Vec from,Vec end,float height)
+    internal static bool ClearPath(IFootGround world,Vec from,Vec end,float height)
     {
         const int steps=128;
         for (int i=0;i<=steps;i++)
@@ -133,7 +176,8 @@ internal struct ObservedLedge
 
 internal sealed partial class FootMotor
 {
-    private readonly record struct Climb(Vec From,Vec To,Vec Lip,float Duration,float Progress,bool Retreat);
+    private readonly record struct Climb(Vec From,Vec To,Vec Lip,float Duration,float Progress,bool Retreat,
+        float? Waterline=null,RideContact Anchor=default);
     private Climb? climbing;
     internal FootingSample Brace => climbing is Climb c
         ? FootingSample.Brace(c.From,c.To,c.Progress,c.Lip) : default;
@@ -143,9 +187,19 @@ internal sealed partial class FootMotor
         if (climbing is not Climb path)
         {
             bool hanging=Traversal.Phase==TraversalPhase.Hanging;
-            if ((!Grounded && !hanging) || buffered<=0 || axes.Forward<.45f ||
-                !Ledge.TryLanding(world,feet,desired,carrying,out var end,out var lip,hanging,BodyHeight)) return false;
-            path=new(feet,end,lip,carrying ? .94f : .82f,0,false);
+            if (buffered<=0 || axes.Forward<.45f) return false;
+            Vec end,lip;
+            RideContact anchor=default;
+            if (Swimming)
+            {
+                if (!Shore(world,feet,desired,carrying,out end,out lip,out anchor) ||
+                    !Ledge.ClearPath(world,feet,end,BodyHeight)) return false;
+            }
+            else if ((!Grounded && !hanging) ||
+                !Ledge.TryLanding(world,feet,desired,carrying,out end,out lip,hanging,BodyHeight)) return false;
+            bool high=!Swimming && MathF.Max(end.Y,lip.Y)-feet.Y>Ledge.MaxRise;
+            if (high && !Ledge.ParkedDeck(world,feet,lip,end,out anchor)) return false;
+            path=new(feet,end,lip,high ? .98f : carrying ? .94f : .82f,0,false,Swimming ? Pose.SurfaceY : null,anchor);
             if (port is UnityFootPort unity) unity.SetBank(false);
             Grounded=jumping=false;
             unsupportedFor=grace=vertical=0;
@@ -153,7 +207,12 @@ internal sealed partial class FootMotor
         }
         buffered=0;
         bool retreat=path.Retreat || axes.Forward<-.5f ||
-            (carrying && path.To.Y-path.From.Y>Ledge.OneHandRise) || !Ledge.Supported(world,path.To,BodyHeight);
+            (carrying && path.To.Y>(path.Waterline ?? path.From.Y+Ledge.OneHandRise)) ||
+            !Ledge.Supported(world,path.To,BodyHeight) ||
+            path.Waterline.HasValue && path.Anchor==default && Ledge.OnTruck(world,path.Lip,path.To) ||
+            path.Anchor!=default && (carrying && !path.Waterline.HasValue || Pose.Crouched ||
+                !Ledge.ParkedDeck(world,path.From,path.Lip,path.To,out var now) ||
+                now.Truck!=path.Anchor.Truck || FootMath.DistanceSquared(now.LocalPoint,path.Anchor.LocalPoint)>.0016f);
         float t=Math.Clamp(path.Progress+(retreat ? -dt : dt)/path.Duration,0,1);
         var next=Ledge.Along(path.From,path.To,t);
         bool clear=world.CanStand(next,ExitSolver.Radius,BodyHeight);
@@ -173,9 +232,17 @@ internal sealed partial class FootMotor
             retreat=true;
             t=path.Progress;
         }
+        if (path.Waterline.HasValue || Pose.Water!=WaterMotion.Dry)
+            Wet(Surface(world,feet),feet,false);
         if (t==0 || t==1 || !clear && path.Retreat)
         {
             climbing=null;
+            if (clear && t==0 && path.Waterline.HasValue && Surface(world,feet) is float level &&
+                MathF.Abs(level-path.Waterline.Value)<=.05f)
+            {
+                Wet(level,feet,true);
+                return true;
+            }
             if (clear && world.TryFloor(feet,out var support) && ExitSolver.Walkable(support) &&
                 MathF.Abs(support.Height-feet.Y)<=SupportSlack(support) &&
                 world.CanStand(feet,ExitSolver.Radius,BodyHeight))

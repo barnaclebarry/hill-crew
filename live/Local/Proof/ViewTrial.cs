@@ -28,7 +28,9 @@ internal static class ViewTrial
         float worldYaw, float bodyYaw, float yaw, float pitch, float roll, float eyeM,
         float fov, float near, Point lens, Point anchor, Point ground, bool groundHit,
         bool clear, bool wall, float speed, float steering, float slope, float dx, float dy,
-        bool w, bool a, bool s, bool d, float aimError);
+        bool w, bool a, bool s, bool d, float aimError,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        bool? shoreReleased);
 
     private static GameSession Session => Live.Get(Melon<CrewMod>.Instance, "session") as GameSession;
     private static readonly Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit> sideHits = new(64L);
@@ -197,7 +199,8 @@ internal static class ViewTrial
             ground, clear, wall, car.cachedRigidbody.linearVelocity.magnitude, player.lastConfirmedInput.Steering,
             Vector3.Angle(Vector3.up, root.up), delta.x, delta.y, keys?.wKey?.isPressed == true,
             keys?.aKey?.isPressed == true, keys?.sKey?.isPressed == true, keys?.dKey?.isPressed == true,
-            target.HasValue ? Vector3.Angle(ray, target.Value - from) : -1);
+            target.HasValue ? Vector3.Angle(ray, target.Value - from) : -1,
+            state.Mode==Mode.Driving ? SwimWitness.Released(keys,delta) : null);
     }
 
     private sealed class Capture
@@ -294,6 +297,8 @@ internal static class ViewTrial
                 // route a full five-second interval of direction changes.
                 if (value.ms - settled < (step switch { "Walking" => 5250, "Forward" => 2000, _ => 900 })) return;
                 ScreenCapture.CaptureScreenshot(file + ".png");
+                if (step == "Aim" && RoofTrial.ModeName == "Swim" && !SwimTrial.FarEnabled)
+                    SwimWitness.Observe(file,session,state,value.frame,value.ms);
                 Finish(null);
             }
             catch (InvalidOperationException e) when (e.Message is "mouse-held" or "mouse-lost" or
@@ -353,19 +358,33 @@ internal static class ViewTrial
 
     private static void WatchPicker(string request, bool allowed)
     {
-        var session = allowed && !pickerFrames.Complete ? Session : null;
+        var session = allowed && !(pickerFrames.Complete && pickerFrames.WheelComplete) ? Session : null;
         var host = session is { Scripted: true, Host.Complete: true } ? session.Host : null;
         if (host == pickerHost) return;
         pickerObserver?.Dispose();
+        pickerFrames.CloseWheel();
         pickerHost = host;
         // Observe the page rendered after input handling, never hold a key or wait
         // for a capture before allowing the next picker action.
         pickerObserver = host?.Bus.On<RenderView>(_ =>
         {
             var picker = session.Picker;
-            if (!picker.Open || current != null || session.Paused || !session.Scripted || session.Host != host ||
-                Live.Get(session, "self") is not CrewState { Mode: Mode.Walking } ||
-                (picker.Page != PickerPage.Radial && (!session.ShowCrosshair || picker.Index < 0))) return;
+            bool eligible=picker.Open && current==null && !session.Paused && session.Scripted && session.Host==host &&
+                Live.Get(session, "self") is CrewState { Mode: Mode.Walking };
+            if (eligible && picker.Page==PickerPage.Radial)
+            {
+                pickerFrames.Wheel(request,Environment.TickCount64,picker.Sector==WheelItem.Neutral,
+                    NavigationTrial.Observed(session,picker.Sector),file=>
+                    {
+                        ScreenCapture.CaptureScreenshot(file);
+                        if (!file.EndsWith(".picker.Radial.png",StringComparison.Ordinal))
+                            WheelLayers.Save(Live.Get(Live.Get(session,"installed"),"menu") as Il2Cpp.RadialMenu,
+                                picker.Sector.ToString(),file);
+                    });
+                return;
+            }
+            pickerFrames.CloseWheel();
+            if (!eligible || !session.ShowCrosshair || picker.Index<0) return;
             pickerFrames.Observe(request, picker.Page.ToString(), ScreenCapture.CaptureScreenshot);
         });
     }

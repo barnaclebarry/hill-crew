@@ -30,6 +30,7 @@ internal sealed class StockExercise : IDisposable
     internal bool KickMethod { get; init; }
     internal bool ReleasePark { get; init; }
     internal string Pilot { get; init; }
+    internal string StockWheelPath { get; init; }
     private UnityKey comparison;
     internal int KickCalls { get; private set; }
     private readonly string run;
@@ -269,7 +270,8 @@ internal sealed class StockExercise : IDisposable
             menu = Menu(tools);
             return Binding(action) != null || menu != null;
         }, 12000);
-        if (Binding(action) != null)
+        if (Binding(action) != null && (StockWheelPath == null || menu == null ||
+            Binding(Keys.m_RadialMenu_NavigationHoldAction) == null))
         {
             foreach (var wait in Press(action, tools ? "tools menu" : "winch menu", 100)) yield return wait;
             yield break;
@@ -284,7 +286,21 @@ internal sealed class StockExercise : IDisposable
         key.Press();
         yield return Until("open radial", () => key.Down && menu != null && menu.isActiveAndEnabled && menu.isOpen, 2200);
         RadialMaps(menu, tools, "open");
-        yield return Delay("radial UI", 300);
+        if (StockWheelPath != null && !System.IO.File.Exists(StockWheelPath))
+        {
+            yield return Delay("radial UI", 250);
+            if (key.Down && menu != null && menu.isOpen && menu.isActiveAndEnabled)
+            {
+                try
+                {
+                    ScreenCapture.CaptureScreenshot(StockWheelPath);
+                    WheelLayers.Save(menu, "Stock", StockWheelPath);
+                }
+                catch (Exception) { /* Leave the game in charge of the held action. */ }
+            }
+            yield return Delay("radial paint", 50);
+        }
+        else yield return Delay("radial UI", 300);
         if (!key.Down || !menu.isOpen || !menu.isActiveAndEnabled || !Live.Same(menu.localPlayerCarWinchSystem, winch) ||
             !Live.Same(menu.localPlayerVehicleInput, winch.vehicleInput)) throw new InvalidOperationException();
         RadialMaps(menu, tools, "before action");

@@ -2,6 +2,7 @@
 # Revalidate receipts without launching a game, the lab or a network request.
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Continuation.ps1"
+. "$PSScriptRoot/FieldCases.ps1"
 $testRoot=Join-Path $PSScriptRoot "../../artifacts/parallel/continue-$([guid]::NewGuid().ToString('N'))"
 $first='a'*32
 $next='b'*32
@@ -43,4 +44,38 @@ foreach ($route in 'Controls-Full-Host','Controls-Picker-Guest','Drive-Guest','A
     $cases+=3
 }
 if ($state.restored.Count -ne 11) { throw 'Continuation count.' }
-"PASS $cases continuation checks across eleven route cases."
+# Feature sessions may also continue. They never read from the baseline folder.
+$group=Join-Path $testRoot "artifacts/field-cases/$first"
+$rechecked=Join-Path $testRoot "artifacts/field-cases/$next"
+$null=[IO.Directory]::CreateDirectory($group)
+$null=[IO.Directory]::CreateDirectory($rechecked)
+$plugin='b'*64
+$commit='c'*40
+$key="feature-v1|$commit|$plugin"
+$features=New-CrewContinuation $testRoot $first $key -FieldCases
+foreach ($invalid in 'Survey-Host','RollQ-Host','Swim-Third','Roof-guest','Repair-Host','../Roof-Guest') {
+    Assert-Refused { Restore-CrewRoute $features $invalid $rechecked }
+}
+$runner=Join-Path $PSScriptRoot '../Test-FieldCases.ps1'
+Assert-Refused { & $runner -Case Roof -ResumeFrom $first -Plugin $plugin }
+Assert-Refused { Assert-CrewFeatureContinuation $first $true '' 2 }
+Assert-Refused { Assert-CrewFeatureContinuation $first $true $plugin 1 }
+Assert-CrewFeatureContinuation $first $true $plugin 2
+Assert-CrewFeatureContinuation '' $true '' 1
+foreach ($name in 'Roof-Host','Swim-Guest','RollQ-Guest') {
+    [IO.File]::WriteAllText("$group/$name.log","pending $name")
+    if (Restore-CrewRoute $features $name $rechecked) { throw 'Missing receipt reused.' }
+    Save-CrewRoute $features $name $group
+    Assert-Refused { Restore-CrewRoute $state $name $rechecked }
+    foreach ($changed in $key.Replace('c'*40,'e'*40),$key.Replace('b'*64,'d'*64)) {
+        $different=New-CrewContinuation $testRoot $first $changed -FieldCases
+        Assert-Refused { Restore-CrewRoute $different $name $rechecked }
+    }
+    if (!(Restore-CrewRoute $features $name $rechecked) -or
+        [IO.File]::ReadAllText("$rechecked/$name.log") -cne "pending $name") {throw 'Feature restore changed input.'}
+    [IO.File]::AppendAllText("$group/$name.log",'changed')
+    Assert-Refused { Restore-CrewRoute $features $name $dest }
+    $cases+=2
+}
+if ($features.restored.Count -ne 3) {throw 'Feature continuation count.'}
+"PASS $cases continuation checks across baseline and feature trips."

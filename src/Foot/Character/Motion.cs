@@ -50,8 +50,12 @@ public sealed partial class HumanRig
 
     // The solved sole includes turns, the low shuffle and landing. Compare
     // to the smoothed support of this foot, not the other foot on a bank.
-    internal float SoleGap(bool left,float rootHeight) =>
-        (left?LeftBoot:RightBoot).World.Y-rootHeight-(left?groundL:groundR);
+    internal float SoleGap(bool left,float rootHeight)
+    {
+        var point=(left?LeftBoot:RightBoot).World;
+        return OnDeck ? Vector3.Dot(V(point)-deckBase,deckUp) :
+            point.Y-rootHeight-(left?groundL:groundR);
+    }
     internal bool OnLedge=>mantle>0;
     private Link Foot(int s,float t,float run,float span)
     {
@@ -65,7 +69,7 @@ public sealed partial class HumanRig
         float x=s*(.100f+.159f*side*gait)+offset*move.X;
         float z=offset*move.Z+lift*(.032f+s*.092f);
         float rise=s<0?groundL:groundR;
-        float liftHeight=MathF.Min(.116f+.146f*run+.083f*brace,.364f-MathF.Max(0,rise)*.86f);
+        float liftHeight=MathF.Min(.116f+.146f*run+.083f*brace+.082f*wading,.364f-MathF.Max(0,rise)*.86f);
         float y=.10f+rise+sole*liftHeight+lift*(.152f+s*.042f);
         float pitch=Curves.Toe(gaitTime)*move.Z*gait*(.58f+run*.84f)+lift*(s<0?13:-9);
         float pivot=(pivotPhase+(s>0?.5f:0))%1;
@@ -77,6 +81,7 @@ public sealed partial class HumanRig
 
     private void Leg(int s,Link pelvis,Link foot)
     {
+        if(floating>0) WaterLeg(s,ref foot);
         BraceLeg(s,ref pelvis,ref foot);
         var start=pelvis.Point(s*.099f,-.004f,0);
         var pole=Vector3.Transform(new Vector3((.18f+.12f*Crouch)*s+move.X*(.32f-.24f*Crouch)*gait,0,1),pelvis.Q);
@@ -142,6 +147,13 @@ public sealed partial class HumanRig
             idle=Vector3.Lerp(idle,bracePalm.P,Crouch);
             rotation=Quaternion.Slerp(rotation,bracePalm.Q,Crouch);
         }
+        if(wading>0 && !Seated)
+        {
+            var steady=root.At(s*.392f,1.028f-.32f*Crouch+.052f*motion,.307f,-59,s*13,-s*19);
+            idle=Vector3.Lerp(idle,steady.P,wading);
+            rotation=Quaternion.Slerp(rotation,steady.Q,wading);
+        }
+        if(floating>0) WaterReach(s,ref idle,ref rotation);
         Vector3 grip=idle;
         if(Seated)
         {
@@ -152,7 +164,8 @@ public sealed partial class HumanRig
         }
         else if(right)
         {
-            var held=root.At(.244f,1.164f-.49f*Crouch+.009f*MathF.Cos(period*2)*gait,.454f,-19,10,7);
+            float above=MathF.Max(1.164f-.49f*Crouch,Immersion+.113f);
+            var held=root.At(.244f,above+.009f*MathF.Cos(period*2)*gait,.454f,-19,10,7);
             float blend=Smooth(hold);
             rotation=Quaternion.Slerp(rotation,held.Q,blend);
             grip=Vector3.Lerp(idle,held.P,blend);
@@ -177,7 +190,15 @@ public sealed partial class HumanRig
         {
             float weight=Smooth(hold)*Smooth(eyeWeight)*(1-attempt);
             grip=Vector3.Lerp(grip,root.Point(localCarry),weight);
-            rotation=Quaternion.Slerp(rotation,root.Q*Turn(localPitch)*Turn(-19,10,7),weight);
+            var hook=Turn(-19,10,7);
+            if(floating>0)
+            {
+                // The chest rolls underneath the carrying arm on every
+                // stroke. Turn the strap over with the glove at steep pitch.
+                float down=Smooth(localPitch/85);
+                hook=Quaternion.Slerp(hook,Turn(-27,14+40*down,7-46*down),FloatWeight);
+            }
+            rotation=Quaternion.Slerp(rotation,root.Q*Turn(localPitch)*hook,weight);
         }
         if(meter>0)
         {
@@ -194,6 +215,9 @@ public sealed partial class HumanRig
         var desired=grip-local;
         var wrist=Limit(shoulder.P,desired,.589f);
         var pole=Vector3.Transform(new Vector3(s*(.34f+.87f*Crouch),-.89f,-.51f),chest.Q);
+        // Keep the elbow behind the closed glove while the other arm pulls.
+        if(s>0 && Carrying && floating>0)
+            pole+=Vector3.Transform(Vector3.UnitY,palm)*FloatWeight;
         var elbow=Bend(shoulder.P,wrist,pole,.302f,.288f);
         var upper=Aim(elbow-shoulder.P,chest.Q);
         var lower=Aim(wrist-elbow,chest.Q);

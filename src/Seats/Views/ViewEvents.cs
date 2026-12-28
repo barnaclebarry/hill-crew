@@ -11,6 +11,8 @@ public readonly record struct ViewInput(bool Focused, bool Ui, bool Toggle)
 public readonly record struct RenderView()
 {
     public bool Crouched { get; init; } = false;
+    // Measured at the local walker. Dry, seated and disconnected views have no plane.
+    public float? Waterline { get; init; } = null;
 }
 public readonly record struct LocalView(float Yaw, bool FirstPerson, bool Steer, float Pitch = 0)
 {

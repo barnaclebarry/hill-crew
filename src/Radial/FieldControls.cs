@@ -28,12 +28,13 @@ public sealed partial class GameSession
         {
             var actions=VehicleActions;
             if(string.IsNullOrEmpty(actions?.RepairPrompt)) return "";
+            if(Swimming) return $"Reach ground to repair     {Control(LocalButton.Cancel)} cancel";
             string prefix=actions.ReadyToRepair ? $"{Control(LocalButton.Use)}   " : "";
             return $"{prefix}{actions.RepairPrompt}     {Control(LocalButton.Cancel)} cancel";
         }
     }
 
-    private bool CanBrace => !paused && self?.Mode==Mode.Walking && !Picker.Open &&
+    private bool CanBrace => !Swimming && !paused && self?.Mode==Mode.Walking && !Picker.Open &&
         !hooks.Carrying && !hooks.Awaiting && !hooks.PortableUiActive && buttons.Bound(LocalButton.Push);
 
     private void ConnectFieldControls(CrewBus bus)

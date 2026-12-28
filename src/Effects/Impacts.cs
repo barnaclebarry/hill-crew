@@ -3,7 +3,7 @@ using HillCrew.V1;
 
 namespace HillCrew.Effects;
 
-internal enum Impact { Foot, Landing, Door, Switch }
+internal enum Impact { Foot, Landing, Door, Switch, Stroke, Splash }
 internal readonly record struct Hit(Impact Cue, GroundKind Ground, Vec World, float Strength, int Variant);
 
 // Original mono effects. A material profile controls the contact transient,
@@ -43,7 +43,11 @@ internal static class Impacts
 
     internal static float[] Make(Impact cue, GroundKind kind, int variant)
     {
-        int length = cue switch { Impact.Switch => 65, Impact.Door => 440, Impact.Landing => 330, _ => 235 };
+        int length = cue switch
+        {
+            Impact.Switch => 65, Impact.Door => 440, Impact.Landing => 330,
+            Impact.Stroke => 300, Impact.Splash => 430, _ => 235
+        };
         var samples = new float[Rate * length / 1000];
         var random = new Scatter(0xA4301u + 7381u * (uint)kind + 349u * (uint)cue + 9829u * (uint)(variant & 3));
         float pitch = .95f + .10f * random.Next();
@@ -95,6 +99,23 @@ internal static class Impacts
             Ring(1, .29f, 1300, 3);
             Burst(12, .46f, 4, .79f);
             Ring(12, .31f, 620, 5);
+        }
+        else if (cue is Impact.Stroke or Impact.Splash)
+        {
+            // A moving hand catches the surface and draws a trail of air
+            // bubbles. Entry has a broader wash and a second sheet of spray.
+            bool entry = cue == Impact.Splash;
+            Burst(0, .78f, 23, .43f);
+            Burst(16, .82f, entry ? 115 : 71, .14f);
+            Burst(25, .44f, 50, .72f);
+            if (entry) Burst(63, .85f, 60, .55f);
+            for (int i = 0; i < (entry ? 45 : 23); ++i)
+            {
+                float at = 13 + (entry ? 280 : 195) * random.Next() * random.Next();
+                float gain = .07f + .15f * random.Next();
+                Burst(at, gain, 3 + 5 * random.Next(), .85f);
+                Ring(at, gain * .46f, 385 + 2290 * random.Next(), 4 + 8 * random.Next());
+            }
         }
         else
         {

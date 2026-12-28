@@ -5,6 +5,23 @@ It separates an icon the player can select, an action the game accepted and an
 effect both players could observe. Each live row refers to a specific earlier
 test revision. The table does not certify a later package or a two-PC session.
 
+## Q visibility in 0.7
+
+In 0.6 the icons could be selectable inside an empty ring. The stock car
+has two separate panels. One paints the backdrop. The other contains all
+eight icons. On the affected build the individual images were active at
+full opacity, but every icon inherited zero opacity from its parent.
+
+On foot and in a passenger seat, Hill Crew now shows both idle panels
+together. It leaves the car controller closed and turns off pointer input on
+both panels until release. If either is missing, inactive or mid-fade, the
+wheel uses text labels. The game still controls the driver’s entire menu.
+
+A private stock capture on the same game build establishes the icon layout
+and opacity. Check the settled frame and Camera selection against that layout
+as well as confirming the actions. Neither a control callback nor an opaque
+image tint proves a player can see the icon.
+
 ## What the driver and walker see
 
 The stock seat checks (`18f833b`, regular and tools routes) each recorded four
@@ -33,7 +50,7 @@ actor, seat, binding or game state invalidates the pending handoff.
 
 | Stock sector | On foot and as a passenger | What has been verified |
 |---|---|---|
-| Photo | Request the game's photo menu when available. The game decides whether photo mode is allowed. | `5d22a44` opened the native Polaroid menu from the guest walker's eye. Initial offset was 0 m and 0°. One Escape restored the view and no shutter input was sent. A photo save was outside this check. |
+| Photo | Open the game's own photo menu when available. Hill Crew gives it the player's viewpoint once and leaves aiming and zoom to the game. | The earlier first-frame check missed a switch to the truck roof. In the 0.7.0 guest walker's Polaroid test, the corrected lens stayed at the requested origin across 23 renders and 23 completed frames. Escape restored the walking view. No shutter or photo save was tested. |
 | Compendium | Open the local journal through the registered menu. | `5d22a44` opened the native journal on foot and returned to walking using one Escape. The matched driver stayed in control. |
 | Map | Open a read-only inset centered on the walker or occupied truck. **M** toggles it. Scroll changes scale. The driver keeps the stock map. | `91fb4d0` used **M** as a passenger. Fog and terrain tracked 5.57 m of travel across 33 moving repaints, with maximum inverse error below 1 mm. That pilot ended with a game analytics error at shutdown, so it was diagnostic only. `5d22a44` also opened and closed the inset with two walking Q releases. Map edges, bends and custom waypoints remain open. |
 | Music | Use the native selector. A passenger can change the cabin selection. | `73cd18d` showed Music in 7 of 7 borrowed-canvas frames, one stock song selection, both native decks agreeing and no extra edits. Solo selection on foot remains open. |

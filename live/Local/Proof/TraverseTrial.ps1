@@ -549,12 +549,25 @@ function Get-ClimbDriveSample($Course,$Car,$Confirmed=$Car,[double]$YawRate=0,$A
     # The guided lookahead can reach the outside of a bend just as speed
     # falls below 4.3 m/s. Hold a coast through the first peak waypoint
     # instead of adding a short throttle burst. Steering stays independent.
-    if ($Rolling -and $guided -and $along -lt -6 -and $Car.speed -gt 3.8) {
+    if ($guided -and $along -lt -6 -and $Car.speed -gt 3.8) {
         $peak=[int][math]::Round($index)
         $g=$Course.truckGuide
-        if ($peak -gt 0 -and $peak+1 -lt $g.Count -and
+        if ($Rolling -and $peak -gt 0 -and $peak+1 -lt $g.Count -and
             [math]::Abs($g[$peak]) -gt [math]::Abs($g[$peak-1]) -and
             [math]::Abs($g[$peak]) -ge [math]::Abs($g[$peak+1])) { $coast=$true }
+        # Two equal outer points hid the return bend until the nose had
+        # already drifted out. If still pointed outward and rotating under
+        # .09 rad/s, lead steering by one measured lateral sample at the
+        # second point. Preserve aim telemetry and pedals.
+        if ($peak -ge 2 -and $peak+1 -lt $g.Count -and $heading -gt 0 -and [math]::Abs($YawRate) -lt .09 -and
+            [math]::Abs($g[$peak]-$g[$peak-1]) -lt .001 -and ($f.x*$a.z-$f.z*$a.x)*$g[$peak] -gt 0 -and
+            [math]::Abs($g[$peak]) -gt [math]::Abs($g[$peak-2]) -and
+            [math]::Abs($g[$peak]) -gt [math]::Abs($g[$peak+1])) {
+            $delta=$g[$peak+1]-$shift
+            $u=$tx+$delta*$a.z
+            $v=$tz-$delta*$a.x
+            $turn=[math]::Atan2($u*$f.z-$v*$f.x,$u*$f.x+$v*$f.z)-$lead*$YawRate
+        }
     }
     $straight=$along -gt -1.55 -and $side -lt 1.15 -and $heading -gt .98 -and [math]::Abs($YawRate) -lt .6
     $command=if ($straight) { 'ahead' }

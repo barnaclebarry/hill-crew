@@ -80,16 +80,18 @@ internal sealed partial class RadioTrial
     private bool performed, cancelled, returned;
     private string binding;
     private int menus, changes;
-    private readonly record struct Station(int album,int track,int index,int count,bool playing);
+    private int incomplete;
+    private static TrialStation ReadDeck() => InspectDeck() ?? throw new WheelFailure("unsettled stock deck");
 
-    private static Station ReadDeck()
+    private static TrialStation? InspectDeck()
     {
         var deck = InGameMusicManager.Instance;
         int album = deck.CurrentAlbumIndex, track = deck.CurrentTrackNumber, index = deck.currentTrackIx;
         var value = deck.GetCurrentAlbum();
-        if (value == null || album < 0 || album >= deck.albums.Count || !Live.Same(value,deck.albums[album]) ||
-            index < 0 || index >= value.TrackNames.Count || track-index is <0 or >1) throw new InvalidOperationException();
-        return new(album,track,index,value.TrackNames.Count,deck.IsMusicOn);
+        if (value == null || album < 0 || album >= deck.albums.Count || !Live.Same(value,deck.albums[album]))
+            return null;
+        var station=new TrialStation(album,track,index,value.TrackNames.Count,deck.IsMusicOn);
+        return station.Valid ? station : null;
     }
 
     internal object Sample(GameSession active)
@@ -131,7 +133,7 @@ internal sealed partial class RadioTrial
                 deck=ReadDeck(), receipts, sequenceSeen=last.Sequence, player=last.Player, snapshot=last.Snapshot,
                 truck=choice.Truck.NetworkId, incarnation=choice.Truck.Generation, album=choice.Album,
                 track=choice.Track, playing=choice.Playing, restart=choice.Restart,
-                menus, binding, performed, changes, cancelled, returned, busy=Busy
+                menus, binding, performed, changes, cancelled, returned, incomplete, busy=Busy
             };
         }
         catch (Exception ex) { return new {error=ex.GetBaseException().GetType().Name}; }
@@ -318,7 +320,7 @@ internal sealed partial class RadioTrial
         return key;
     }
 
-    private IEnumerable<string> Wheel(WheelItem item)
+    private IEnumerable<string> Wheel(WheelItem item,bool linger=false)
     {
         var q = new UnityKey(keyboard,"qKey");
         var cancel = new UnityKey(keyboard,"xKey");
@@ -343,6 +345,8 @@ internal sealed partial class RadioTrial
         }
         if (Live.Get(session,"StockWheelVisible") is not true)
             throw new WheelFailure("missing surface "+(Live.Get(Live.Get(session,"installed"),"SurfaceIssue")??"unbound"));
+        if (linger)
+            foreach (var phase in ReadWheel(q,cancel,WheelItem.Neutral)) yield return phase;
         // Installed wheel order is measured clockwise from up. A diagonal
         // requires two arrow downs. Aim stays selected on arrow key-up.
         for (int i=0;i<=octant%2;i++)
@@ -368,6 +372,8 @@ internal sealed partial class RadioTrial
             }
             yield return "highlight";
         }
+        if (linger)
+            foreach (var phase in ReadWheel(q,cancel,item)) yield return phase;
         while (down.Count > 1)
         {
             var arrow = Release();
@@ -439,7 +445,7 @@ internal sealed partial class RadioTrial
 
     private IEnumerable<string> Run()
     {
-        Station initial = ReadDeck();
+        var initial = ReadDeck();
         foreach (var name in Wheel(WheelItem.Music)) yield return name;
         StateMusicMenu menu;
         while ((menu = StockExercise.Top<StateMusicMenu>()) == null || !Music(menu)) yield return "music menu";
@@ -458,16 +464,21 @@ internal sealed partial class RadioTrial
         performed = Music(menu) && song.enabled && song.WasPerformedThisFrame();
         Release();
         do { yield return "song up"; } while (!choose.Up);
-        if (!performed) throw new InvalidOperationException();
-        while (Music(menu) && (menu.isChangingSongs || ReadDeck() == initial)) yield return "song change";
-        var picked = ReadDeck();
-        if (!Music(menu) || picked.album != initial.album || picked.track == initial.track ||
-            !input.m_MusicMenu_Cancel.enabled) throw new InvalidOperationException();
+        if (!performed) throw new WheelFailure("native song action missing");
+        var observed=new SongWindow(initial,Environment.TickCount64);
+        while (true)
+        {
+            if (!Music(menu) || !session.Paused) throw new WheelFailure("music menu lost");
+            bool changing=menu.isChangingSongs;
+            bool settled;
+            try { settled=observed.Read(changing ? null : InspectDeck(),changing,Environment.TickCount64); }
+            catch (InvalidOperationException ex) { throw new WheelFailure(ex.Message); }
+            incomplete=observed.Incomplete;
+            if (settled && input.m_MusicMenu_Cancel.enabled) break;
+            yield return "confirming selection";
+        }
+        var picked=observed.Selected.Value;
         changes++;
-        // Give CabinRadio at least two read opportunities before closing.
-        ready = Environment.TickCount64+300;
-        while (Environment.TickCount64 < ready) yield return "confirming selection";
-        if (!Music(menu) || ReadDeck() != picked) throw new InvalidOperationException();
         var cancel = new UnityKey(keyboard,StockExercise.Binding(input.m_MusicMenu_Cancel) ??
             throw new MissingMemberException());
         Press(cancel);

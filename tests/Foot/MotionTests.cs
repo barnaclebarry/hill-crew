@@ -4,7 +4,7 @@ using HillCrew.V1;
 
 namespace HillCrew.Foot.Tests
 {
-    internal sealed class Scene : Surface, IFootPort
+    internal class Scene : Surface, IFootPort
     {
         public bool Active, LayoutMissing, Fault, Stuck;
         public int Starts,Stops;
@@ -83,6 +83,272 @@ namespace HillCrew.Foot.Tests
             TrailTests();
             MantleTests();
             SurfaceLossTests();
+            RideTests();
+        }
+
+        private sealed class MovingDeck : Scene,IRideGround,IWaterSurface
+        {
+            internal Truck Truck=T1;
+            internal Vec Origin,Velocity;
+            internal System.Numerics.Quaternion Attitude=System.Numerics.Quaternion.Identity;
+            internal bool Water,Present=true;
+            internal float Road=-2.10f;
+            internal MovingDeck()
+            {
+                FloorAt=p=>At(p,out var hit) ? new Floor(hit.World.Y,hit.Normal.Y) :
+                    Water ? null : new Floor(Road,1);
+                Room=(_,_)=>true;
+            }
+            private static Vec Rotate(Vec v,System.Numerics.Quaternion q)
+            {
+                var p=System.Numerics.Vector3.Transform(new(v.X,v.Y,v.Z),q);
+                return new Vec(p.X,p.Y,p.Z);
+            }
+            internal Vec World(Vec at) => DeckPoint.Add(Origin,Rotate(at,Attitude));
+            internal RideContact Anchor(Vec at) => new(Truck,at,new Vec(0,1,0));
+            private bool At(Vec near,out DeckPoint hit)
+            {
+                hit=default;
+                var normal=Rotate(new Vec(0,1,0),Attitude);
+                if (!Present || normal.Y<.75f) return false;
+                var local=DeckPoint.Subtract(near,Origin);
+                local=local with {Y=-(normal.X*local.X+normal.Z*local.Z)/normal.Y};
+                var p=Rotate(local,System.Numerics.Quaternion.Conjugate(Attitude));
+                return Locate(Anchor(p with {Y=0}),out hit);
+            }
+            public bool TryDeck(Vec feet,out DeckPoint hit) => At(feet,out hit) && MathF.Abs(hit.World.Y-feet.Y)<=.1f;
+            public bool Locate(RideContact contact,out DeckPoint hit,bool verify=true)
+            {
+                var p=contact.LocalPoint;
+                hit=new(contact,World(p),Rotate(contact.LocalNormal,Attitude),Velocity);
+                return Present && contact.Truck==Truck && MathF.Abs(p.X)<=1.15f && MathF.Abs(p.Z)<=2 &&
+                    MathF.Abs(p.Y)<=.03f && hit.Normal.Y>=.75f;
+            }
+            public bool TryWaterSurface(Vec near,out float y)
+            {
+                y=-1.45f;
+                return Water && !At(near,out _);
+            }
+        }
+
+        private static void RideTests()
+        {
+            foreach (int hz in new[]{30,60,120})
+            {
+                RidePose(hz);
+                DeckTraction(hz);
+                RideLeap(hz,false);
+                RideLeap(hz,true);
+            }
+            FenderMantle();
+            RideObserver();
+            RideBus();
+        }
+
+        // Measured low fender, 0.32 m inboard, on a rolled cabin vehicle.
+        // A normal climb cannot use this height. Both hands need this truck.
+        private static void FenderMantle()
+        {
+            MovingDeck Fender(float rise=1.235f,float grade=.176f)
+            {
+                float tilt=MathF.Atan(grade),center=.455f+2*MathF.Cos(tilt);
+                var deck=new MovingDeck
+                {
+                    Road=0,Origin=new Vec(0,rise+(center-.49f)*grade,center),
+                    Attitude=System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitX,-tilt)
+                };
+                var terrain=deck.FloorAt;
+                deck.FloorAt=p=>terrain(p) is Floor f && p.Y+.48f>=f.Height && p.Y-1.46f<=f.Height ? f : null;
+                deck.Clear=p=>p.Z<=.155f || p.Y>=rise-.08f;
+                deck.SetBody(true,default);
+                return deck;
+            }
+            var facing=new Vec(0,0,1);
+            bool Reach(MovingDeck deck)=>Ledge.TryLanding(deck,default,facing,false,out _);
+            var measured=Fender();
+            Test(Ledge.TryLanding(measured,default,facing,false,out var pad,out var lip) &&
+                Near(lip.Y,1.235f) && Near(pad.Y,1.29132f),"measured rolled fender supports a parked two-handed climb");
+            Test(Reach(Fender(1.32f,0)) && !Reach(Fender(1.321f,0)),"upper truck lip is finite");
+            Test(!Ledge.TryLanding(measured,default,facing,true,out _) &&
+                !Ledge.TryLanding(measured,default,facing,false,out _,out _,false,ExitSolver.CrouchHeight) &&
+                !Ledge.TryLanding(measured,default,facing,false,out _,out _,true),
+                "no extended reach with an occupied hand, crouched or hanging");
+            var wall=Fender();
+            wall.Present=false;
+            wall.FloorAt=measured.FloorAt;
+            Test(!Reach(wall),"same slope without a confirmed truck is a wall");
+            var side=Fender();
+            side.Origin=side.Origin with {X=1.07f};
+            side.FloorAt=measured.FloorAt;
+            Test(!Reach(side),"a side ledge cannot use one palm and a different floor");
+            var roof=Fender();
+            roof.Clear=p=>p.Y<.63f || p.Z>.01f;
+            Test(!Reach(roof),"truck mantle checks the entire overhead sweep");
+            var rolling=Fender();
+            rolling.Velocity=new Vec(.13f,0,0);
+            Test(!Reach(rolling),"no extended mantle on a rolling vehicle");
+            foreach (int hz in new[]{30,60,120})
+            foreach (int interrupted in new[]{0,1,2,3})
+            {
+                var d=Fender();
+                var motor=new FootMotor();
+                motor.Start(2,default,0);
+                bool seen=false,back=false;
+                for(int i=0;i<hz+4;i++)
+                {
+                    if(i==hz/4)
+                    {
+                        if(interrupted==1) d.Velocity=new Vec(1,0,0);
+                        if(interrupted==2) d.Truck=new Truck(T1.NetworkId,T1.Generation+1);
+                        if(interrupted==3) d.Origin=d.Origin with {X=.07f};
+                    }
+                    motor.Step(1f/hz,new WalkAxes(0,i==0 ? 1 : 0,0,false,i==0),false,d,d,0);
+                    seen|=motor.Traversal.Phase==TraversalPhase.Mantle;
+                    back|=motor.Traversal.Reason=="Retreat";
+                }
+                Test(seen && motor.Grounded && back==(interrupted!=0) && (interrupted==0 ?
+                    motor.Pose.Support.Truck==T1 && FootMath.DistanceSquared(pad,d.Feet)<.001f :
+                    motor.Pose.Support==default && FootMath.DistanceSquared(d.Feet,default)<.001f),
+                    $"fender continuity {hz} Hz, disruption {interrupted}");
+            }
+        }
+
+        private static void RidePose(int hz)
+        {
+            var motor=new FootMotor();
+            var deck=new MovingDeck();
+            var at=new Vec(.55f,0,.75f);
+            motor.Start(1,at,73);
+            deck.SetBody(true,at);
+            int releases=0;
+            motor.Released=_=>releases++;
+            float dt=1f/hz;
+            Pose Step(WalkAxes input=default) => motor.Step(dt,input,false,deck,deck,73);
+            Test(Step().Support==deck.Anchor(at),"standing on a tracked roof stores truck-local metres");
+            for (int i=1;i<=hz*2;i++)
+            {
+                float t=i*dt;
+                deck.Origin=new Vec(2*MathF.Sin(t*3),.13f*MathF.Sin(t*8),t<1 ? 3*t : 3*(2-t));
+                deck.Attitude=System.Numerics.Quaternion.CreateFromYawPitchRoll(1.6f*t,.1f*MathF.Sin(t*5),.16f*MathF.Sin(t*2));
+                motor.Follow(deck,deck,true);
+                var after=deck.Feet;
+                var pose=Step();
+                Test(FootMath.DistanceSquared(deck.World(at),pose.Position)<.000001f &&
+                    FootMath.DistanceSquared(after,pose.Position)<.000001f && pose.Yaw==73 &&
+                    pose.SpeedMps<.001f && pose.Support.Truck==T1 && motor.Grounded,
+                    "bend, pitch, reversing and braking move the deck once without rotating aim or adding footsteps");
+            }
+            Test(motor.Toggle(deck,deck),"crouch on the moving panel");
+            deck.Room=(_,height)=>height<1.5f;
+            for (int i=0;i<hz/4;i++)
+            {
+                deck.Origin=deck.Origin with {X=deck.Origin.X+.01f};
+                var pose=Step(new WalkAxes(0,1,0));
+                Test(pose.Crouched && pose.Support.Truck==T1 && Near(pose.SpeedMps,1.25f),
+                    "crouched stride is relative to a moving support");
+            }
+            Test(!motor.Toggle(deck,deck) && motor.Pose.Crouched && motor.Pose.Support.Truck==T1,
+                "blocked headroom preserves the contact and stance");
+            deck.Room=(_,_)=>true;
+            Test(motor.Toggle(deck,deck),"unblocked rise on deck");
+            for (int i=0;i<hz/3;i++) Step();
+            Test(!motor.Pose.Crouched && motor.Pose.Support.Truck==T1 && releases==0,
+                "supported rise retains contact");
+            var last=deck.Feet;
+            deck.Origin=deck.Origin with {X=deck.Origin.X+.35f};
+            deck.Clear=p=>p.X<=last.X+.1f;
+            motor.Follow(deck,deck,true);
+            Test(releases==1 && motor.Pose.Support==default && !motor.Grounded && deck.Feet==last,
+                "a solid obstruction detaches instead of moving through rock");
+            motor.Follow(deck,deck,true);
+            Test(releases==1,"no duplicate support release");
+        }
+
+        private static void RideLeap(int hz,bool water)
+        {
+            var deck=new MovingDeck { Water=water, Velocity=new Vec(2.4f,.4f,0) };
+            float dt=1f/hz;
+            var motor=new FootMotor();
+            deck.SetBody(true,default);
+            motor.Start(1,default,0);
+            var releases=new System.Collections.Generic.List<SupportReleased>();
+            motor.Released=releases.Add;
+            Pose Step(WalkAxes input=default) => motor.Step(dt,input,true,deck,deck);
+            Step();
+            Step(new WalkAxes(0,0,0,false,true));
+            deck.Present=false;
+            for (int i=1;i<hz/10;i++) Step();
+            Test(releases.Count==1 && releases[0].Jumped && releases[0].Velocity==deck.Velocity &&
+                motor.Pose.Position.X is >.18f and <.25f && Near(motor.Pose.Position.Y,.51f),
+                "one launch inherits the actual point velocity including heave");
+            for (int i=0;i<hz*2;i++) Step();
+            Test(releases.Count==1 && motor.Pose.Support==default && motor.Pose.Carrying &&
+                (water ? !motor.Grounded && motor.Pose.Water==WaterMotion.Swimming && Near(motor.Pose.Position.Y,-2.8f) :
+                    motor.Grounded && Near(motor.Pose.Position.Y,deck.Road)),
+                "swept landing on known lower terrain or deep water after leaving the roof");
+            deck.Water=false;
+            deck.Present=true;
+            var at=new Vec(1,0,0);
+            deck.SetBody(true,at);
+            motor.Start(1,at,0);
+            Step();
+            for (int i=0;i<hz;i++) Step(new WalkAxes(1,0,0));
+            Test(releases.Count==2 && !releases[1].Jumped && motor.Grounded &&
+                motor.Pose.Support==default && Near(motor.Pose.Position.Y,deck.Road),
+                "walking over the edge dismounts over a verified lower road");
+        }
+
+        private static void RideObserver()
+        {
+            var remote=new RemoteMotion();
+            var deck=new MovingDeck();
+            var local=new Vec(.50f,0,.1f);
+            var pose=new Pose(2,local,47,0,false){Support=deck.Anchor(local)};
+            remote.Start(pose);
+            Test(remote.Accept(pose,10,deck),"first supported sample");
+            deck.Origin=new Vec(3,.18f,-4);
+            deck.Attitude=System.Numerics.Quaternion.CreateFromYawPitchRoll(1.3f,.15f,0);
+            Test(remote.Sample(58).Position==deck.World(local) && remote.Sample(58).Yaw==47,
+                "between samples the rider follows current truck transform and preserves aim");
+            Test(remote.Accept(pose,110,deck) && remote.Travel==default && !remote.Airborne(131),
+                "truck-only travel causes no peer stride or jump");
+            var next=local with {X=.70f};
+            remote.Accept(pose with {Support=deck.Anchor(next),SpeedMps=2},210,deck);
+            deck.Origin=new Vec(4,.20f,-6);
+            var halfway=remote.Sample(260);
+            Test(Near(halfway.Support.LocalPoint.X,.60f) &&
+                FootMath.DistanceSquared(halfway.Position,deck.World(local with {X=.6f}))<.00001f,
+                "late peer interpolates a stride once in local space");
+            deck.Origin=new Vec(2,.20f,-9);
+            Test(remote.Sample(620).Position==deck.World(next) && remote.Sample(620).SpeedMps==0,
+                "missing poses stop the stride without abandoning the support");
+            deck.Truck=T1 with {Generation=2};
+            Test(remote.Sample(630).Support==default,"replacement truck cannot inherit a stale remote anchor");
+        }
+
+        private static void RideBus()
+        {
+            var bus=new Bus();
+            var deck=new MovingDeck {Present=false,Road=0};
+            using var walker=new WalkerModule(deck);
+            walker.Bind(bus);
+            bus.Emit(View);
+            bus.Emit(new CrewState(2,Mode.Walking,T2,T2,-1,default));
+            bus.Tick();
+            deck.Present=true;
+            bus.Tick();
+            deck.Origin=new Vec(.2f,0,0);
+            deck.Velocity=new Vec(10,0,0);
+            walker.FixedSupport();
+            var shift=bus.Last<SupportMotion>();
+            Test(shift.Player==2 && shift.Contact.Truck==T1 && shift.World==deck.Origin &&
+                shift.Velocity==deck.Velocity && shift.Delta==deck.Origin,"support event carries measured anchor motion");
+            bus.Tick();
+            Test(bus.Last<LocalPose>().Value.Position==deck.Origin && bus.Count<Intent>()==0 &&
+                bus.Count<SupportReleased>()==0,"no extra seat or launch on a duplicate render pass");
+            bus.Emit(new TruckLost(T1));
+            Test(bus.Count<SupportReleased>()==1 && !bus.Last<SupportReleased>().Jumped && !walker.Grounded,
+                "lost truck releases the contact immediately on the owning client");
         }
 
         private static void HangTests()

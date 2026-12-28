@@ -214,6 +214,54 @@ internal static partial class Spec
                 "Passenger can leave a stopped truck while home truck is towed, with no brake write");
             bus.Emit(actor);
             Check(Clean(),"Passenger lease released once");
+
+            // The brake can lose its positive readback while the host's
+            // approval is in flight. Retain that exact confirmed trip only.
+            bus.Emit(home);
+            foreach(bool board in new[]{false,true})
+            {
+                var trip=board ? passenger : actor with { Mode=Mode.Walking, Seat=-1 };
+                var intent=board ? new Intent(ActionKind.Board,other.Truck,1) :
+                    new Intent(ActionKind.Exit,actor.Home,0,new Target(0,TargetKind.None,trip.Position));
+                braking.handbrakeState=VehicleInput.Brake.Disengaged;
+                int before=sent.Count;
+                Check(seats.PrepareExit(actor,()=>intent) && sent.Count==before+1 &&
+                    sent.Last()==intent && braking.handbrakeState==VehicleInput.Brake.ExternallyEngaged,
+                    "Preflight is still required before either departure");
+                var token=GameInput.Maps.Single();
+                braking.handbrakeState=VehicleInput.Brake.AutoHandbrake;
+                braking.Fail=true;
+                int start=braking.Parks;
+                bus.Emit(trip);
+                bus.Emit(trip);
+                Tick(250); Tick(750);
+                Check(sent.Count==before+1 && seats.SuppressDriving && camera.parent!=original &&
+                    GameInput.Maps.SetEquals(new[]{token}) && braking.Parks==start+2 &&
+                    braking.handbrakeState==VehicleInput.Brake.AutoHandbrake &&
+                    target.CachedFusionPlayer.vehicleInput.Parks==0,
+                    "Refused repark maintains the confirmed lease and retries only on home, once per second");
+                braking.Delay=true;
+                braking.Fail=false;
+                Tick(1000);
+                Check(braking.Parks==start+3 && braking.Requested && seats.SuppressDriving,
+                    "Repark may complete on a later simulation tick");
+                braking.SimulationTick();
+                Tick(1250);
+                Check(sent.Count==before+1 && braking.Parks==start+3 && seats.SuppressDriving &&
+                    braking.handbrakeState==VehicleInput.Brake.ExternallyEngaged &&
+                    GameInput.Maps.SetEquals(new[]{token}),"Reconfirmed without a fresh lease or recall");
+                braking.Delay=false;
+                bus.Emit(actor);
+                Check(Clean() && braking.handbrakeState==VehicleInput.Brake.Disengaged,
+                    "Restore original pre-trip mode after recovery");
+            }
+            Check(seats.PrepareExit(actor,()=>new Intent(ActionKind.Board,other.Truck,1)),
+                "Outstanding direct boarding request");
+            braking.handbrakeState=VehicleInput.Brake.AutoHandbrake;
+            bus.Emit(actor with { Mode=Mode.Walking, Seat=-1 });
+            Check(sent.Last().Kind==ActionKind.ReturnHome && GameInput.Maps.Count==0 && camera.parent==original,
+                "An unrelated assignment cannot inherit the approved trip's repark path");
+            bus.Emit(actor);
             CameraFollowUpdater.ActiveCameraUpdater=null;
         }
     }

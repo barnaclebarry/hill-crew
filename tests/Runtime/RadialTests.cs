@@ -66,7 +66,7 @@ namespace Il2Cpp
         }
         public Emitter OpenCloseAudioEmitter=new(),SelectAudioEmitter=new(),ConfirmAudioEmitter=new();
         public object OpenEventRef=new(),CloseEventRef=new();
-        public Visual canvasGroupToActivate=new(),selectorHighlightImage=new();
+        public Visual canvasGroupToActivate=new(),canvasGroupToFade=new(),selectorHighlightImage=new();
         public int TweenReads;
         public object canvasGroupFadeTweenId
         {
@@ -104,19 +104,23 @@ internal static partial class Program
 {
     private static void RadialTests()
     {
+        PhotoOriginTests();
         var home=Local.vehicleBase;
         var menu=new RadialMenu {localPlayerCarWinchSystem=home.winch,localPlayerVehicleInput=home.vehicleInput};
         var group=menu.canvasGroupToActivate;
+        var content=menu.canvasGroupToFade;
         var toggle=menu.OpenCloseAudioEmitter;
         var idle=toggle.Event;
         var original=menu.musicMenuItem.icon.color;
         bool Closed() => !Session.Picker.Open && !menu.isOpen && group.alpha==0 && group.blocksRaycasts &&
-            group.interactable && menu.selectorHighlightImage.enabled && toggle.Event==idle &&
+            group.interactable && content.alpha==0 && content.interactable && content.blocksRaycasts &&
+            menu.selectorHighlightImage.enabled && toggle.Event==idle &&
             original==menu.musicMenuItem.icon.color && GameInput.CurrentMap==GameInput.Map.UIWithCameraZoomAndOrbit;
         void Hold()
         {
             K.qKey.isPressed=true; Frame();
             Assert(Session.StockWheelVisible && group.alpha==1 && !group.blocksRaycasts && !group.interactable &&
+                content.alpha==1 && !content.blocksRaycasts && !content.interactable &&
                 !menu.isOpen && Session.Picker.Sector==WheelItem.Neutral &&
                 Session.Picker.Order[0]==WheelItem.Tools && Session.Picker.Order[4]==WheelItem.Winch &&
                 GameInput.CurrentMap==GameInput.Map.UIWithCameraZoomAndOrbit,"native canvas borrows visuals and actual order only");
@@ -145,6 +149,23 @@ internal static partial class Program
                 menu.SelectAudioEmitter.Played.Count==0,"the stock icon follows input without invoking an emitter");
             Application.isFocused=false; Release(); Application.isFocused=true; Frame();
             Assert(Closed() && menu.Music==0,"focus loss cannot send a hovered action");
+            foreach(bool removed in new[]{false,true})
+            {
+                Hold(); K.rightArrowKey.isPressed=true; Frame();
+                try
+                {
+                    if(removed) K.added=false;
+                    else K.enabled=false;
+                    Frame();
+                    Assert(Session.Paused && !Session.Picker.Open && group.alpha==0 && menu.Opens==0,
+                        "a missing input device cancels the displayed choice without interpreting Q-up");
+                }
+                finally { K.added=K.enabled=true; }
+                Frame(); Frame();
+                Assert(Closed() && menu.Opens==0,"restoring the keyboard with Q still held does not reopen the wheel");
+                Release();
+                Assert(Closed() && menu.Music==0,"a late release cannot dispatch the interrupted menu");
+            }
             Hold(); K.rightArrowKey.isPressed=true; Frame();
             K.xKey.isPressed=true; Frame();
             K.xKey.isPressed=false; Frame();
@@ -195,6 +216,30 @@ internal static partial class Program
                 "an active stock fade keeps its own canvas and falls back to labels");
             Release();
             group.alpha=0;
+            content.alpha=.3f;
+            K.qKey.isPressed=true; Frame();
+            Assert(!Session.StockWheelVisible && group.alpha==0 && content.alpha==.3f && Issue()=="fade" &&
+                group.blocksRaycasts && group.interactable,"the icon fade cannot leave a ring without actions");
+            Release();
+            content.alpha=0;
+            content.enabled=false;
+            K.qKey.isPressed=true; Frame();
+            Assert(!Session.StockWheelVisible && Issue()=="parent" && content.alpha==0 && group.alpha==0,
+                "an inactive content layer uses the labeled wheel");
+            Release();
+            content.enabled=true;
+            menu.canvasGroupToFade=null;
+            K.qKey.isPressed=true; Frame();
+            Assert(!Session.StockWheelVisible && Issue()=="canvas" && group.alpha==0,
+                "missing content never exposes an unlabelled backdrop");
+            Release();
+            menu.canvasGroupToFade=content;
+            Hold();
+            content.alpha=.6f;
+            Release();
+            Assert(content.alpha==.6f && content.interactable && content.blocksRaycasts && group.alpha==0,
+                "release respects an intervening native opacity change");
+            content.alpha=0;
             group.interactable=false;
             K.qKey.isPressed=true; Frame();
             Assert(!Session.StockWheelVisible && group.alpha==0 && group.blocksRaycasts && !group.interactable &&
@@ -204,6 +249,7 @@ internal static partial class Program
             menu.musicMenuItem.icon.enabled=false;
             K.qKey.isPressed=true; Frame();
             Assert(!Session.StockWheelVisible && group.alpha==0 && group.blocksRaycasts && group.interactable &&
+                content.alpha==0 && content.interactable && content.blocksRaycasts &&
                 menu.selectorHighlightImage.enabled && Issue()=="icon Music",
                 "a missing visual restores the borrowed canvas and identifies the unpainted sector");
             Release();

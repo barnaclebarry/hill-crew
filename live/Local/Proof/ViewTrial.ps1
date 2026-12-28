@@ -4,13 +4,13 @@
 # The probe observes Unity cursor setters and mouse warps. A crosshair is
 # drawn by the game. Its presence is independent of the system pointer.
 function Test-CursorTrace {
-    param([Parameter(Mandatory)][string]$Dir,[switch]$RequireWheel)
+    param([Parameter(Mandatory)][string]$Dir,[switch]$RequireWheel,[switch]$RequireLook)
     $result=[ordered]@{}
     $processes=@()
     foreach ($role in 'Guest','Host') {
         $previous=$null
         $count=$idle=$moved=$repairs=0
-        $hoodRun=$wheelFrames=$openings=$afterWheel=0
+        $hoodRun=$wheelFrames=$openings=$afterWheel=$afterMotion=0
         $wheelClosed=$false
         $lastEye=$lastIdle=$false
         $file=Join-Path $Dir "$role.cursor.ndjson"
@@ -77,7 +77,10 @@ function Test-CursorTrace {
                 }
                 if ($row.frame -gt $previous.frame) {
                     $count++
-                    if ($row.moved) { $moved++ }
+                    if ($row.moved) {
+                        $moved++
+                        if ($wheelClosed -and !$wheel -and $previous.page -ceq 'Closed') { $afterMotion++ }
+                    }
                 }
             }
             if ($blur -and $lastIdle) {
@@ -94,9 +97,12 @@ function Test-CursorTrace {
         if ($RequireWheel -and ($openings -ne 1 -or $wheelFrames -lt 2 -or $afterWheel -lt 2)) {
             throw "$role did not return directly to walking after one centered wheel."
         }
+        if ($RequireLook -and (!$RequireWheel -or $afterMotion -lt 1)) {
+            throw "Missing unscripted $role mouse movement after the wheel closed."
+        }
         $processes+=$previous.pid
         $result[$role]=[ordered]@{walkingFrames=$count;pausedFrames=$idle;mouseDeltaFrames=$moved;
-            radialFrames=$wheelFrames;afterWheel=$afterWheel;repairs=$repairs}
+            radialFrames=$wheelFrames;afterWheel=$afterWheel;afterMotion=$afterMotion;repairs=$repairs}
     }
     return $result
 }

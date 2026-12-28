@@ -444,6 +444,32 @@ foreach ($sign in 1,-1) {
             throw 'Held coast below speed floor, past the shoulder or on approach.'
         }
     }
+    # Two distinct misses. In one, the steering stayed neutral while the
+    # nose pointed out. In the other it wound farther out under coast.
+    # Keep the observed pedal in each case and mirror the entire bend.
+    $inward=if ($sign -gt 0) {'left'} else {'right'}
+    foreach ($row in @(
+        @(-22.653,1.799,4.018,27.098,-.040,$true,$inward),
+        @(-22.300,1.988,4.017,27.166,-.006,$false,$inward),
+        @(-22.725,1.909,4.558,14.562,-.194,$true,$roll),
+        @(-22.287,2.028,4.501,14.693,-.053,$true,'coast'),
+        @(-22.645,1.799,4.024,26.321,-.019,$true,$inward),
+        @(-22.653,1.799,3.800,27.098,-.040,$true,'ahead')
+    )) {
+        $z,$x,$speed,$yaw,$rate,$rolling,$expected=$row
+        $r=$sign*$yaw*[math]::PI/180
+        $car=@{x=$x*$sign;y=0;z=$z;speed=$speed;throttle=0;steering=0
+            stock=@{facing=@{x=[math]::Sin($r);y=0;z=[math]::Cos($r)}}}
+        $step=Get-ClimbDriveSample $arc $car $car ($sign*$rate) -Rolling $rolling
+        if ($step.command -cne $expected -or $step.stopped -or $step.entered -or $step.crossed) {
+            throw "Incorrect approach at the second peak ($sign, $z m) $($step.command)."
+        }
+    }
+    $car.speed=4.018
+    $arc.truckGuide[21]=$sign*3.92
+    if ((Get-ClimbDriveSample $arc $car $car ($sign*-.040) -Rolling $true).command -cne 'ahead') {
+        throw 'Turned early without a measured return bend.'
+    }
 }
 Write-Output 'PASS mirrored guide peaks, low-speed restart and unrestricted bank approach.'
 

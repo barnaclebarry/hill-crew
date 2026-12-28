@@ -197,7 +197,7 @@ public sealed partial class NetworkModule
         {
             case Request r: authority!.Submit(sender,r,now); break;
             case Pose p: authority!.Walk(sender,p); break;
-            case LampAim or Footstep or Shove or ToolUse or IgnitionRequest or RadioChoice:
+            case LampAim or Footstep or Shove or ToolUse or IgnitionRequest or RadioChoice or TrailSignal:
                 authority!.Activity(sender,value,now);
                 break;
             case WinchReadback w when views.TryGetValue(w.Truck,out var v) &&

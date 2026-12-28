@@ -32,21 +32,30 @@ internal sealed class WheelSurface
     private bool Present(Dictionary<WheelItem,object> items,Func<WheelItem,bool> available,out string issue)
     {
         issue="canvas";
-        var group=Live.Get(menu,"canvasGroupToActivate");
-        var root=Live.Get(group,"gameObject");
-        if(!Live.Alive(group) || !Live.Alive(root) || Live.Get(menu,"isOpen") is not false) return false;
-        // The installed disabled wheel leaves its panel in the active
-        // hierarchy with zero opacity. Do not wake an inactive object,
-        // inspect boxed tween identifiers or write through a changing fade.
-        issue="fade";
-        if(Live.Get(group,"alpha") is not 0f || Live.Get(menu,"isActiveAndEnabled") is not false) return false;
-        issue="parent";
-        if(Live.Get(root,"activeSelf") is not true || Live.Get(root,"activeInHierarchy") is not true ||
-            Live.Get(group,"blocksRaycasts") is not true || Live.Get(group,"interactable") is not true) return false;
+        // In the installed game the backdrop and the icons are siblings.
+        // Every icon inherits the second group's alpha even when its own
+        // Image and CanvasRenderer are opaque. Verify both before writing.
+        var backdrop=Live.Get(menu,"canvasGroupToActivate");
+        var content=Live.Get(menu,"canvasGroupToFade");
+        if(!Live.Alive(backdrop) || !Live.Alive(content) || Live.Get(menu,"isOpen") is not false) return false;
+        var groups=Live.Same(backdrop,content) ? new[]{backdrop} : new[]{backdrop,content};
+        foreach(var panel in groups)
+        {
+            var root=Live.Get(panel,"gameObject");
+            issue="fade";
+            if(Live.Get(panel,"alpha") is not 0f || Live.Get(menu,"isActiveAndEnabled") is not false) return false;
+            issue="parent";
+            if(!Live.Alive(root) || Live.Get(root,"activeSelf") is not true || Live.Get(root,"activeInHierarchy") is not true ||
+                Live.Get(panel,"enabled") is not true || Live.Get(panel,"blocksRaycasts") is not true ||
+                Live.Get(panel,"interactable") is not true) return false;
+        }
         issue="properties";
-        Borrow(group,"blocksRaycasts",false);
-        Borrow(group,"interactable",false);
-        Borrow(group,"alpha",1f);
+        foreach(var panel in groups)
+        {
+            Borrow(panel,"blocksRaycasts",false);
+            Borrow(panel,"interactable",false);
+            Borrow(panel,"alpha",1f);
+        }
         var wedge=Live.Get(menu,"selectorHighlightImage");
         if(Live.Alive(wedge)) Borrow(wedge,"enabled",false);
         var disabled=Live.Get(menu,"tutorialDisabledItemColor") ??

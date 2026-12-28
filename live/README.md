@@ -16,15 +16,48 @@ The optional per-player CPU limit accepts 1 through 6 and defaults to 6. The lau
 
 **Candidate checks** run offline CI and Duo concurrently with `./tools/Test-Candidate.ps1 -RunLab -Json`. With approval for signed-in testing on a prepared Windows PC, the coordinator can add `-RunField` for the cabin route and a comparison of all three DLL hashes. Reserve the desktop, both private game copies and disposable Player5 for the entire signed-in run. GitHub Actions runs synthetic checks of the field rules.
 
-For a **0.5.0 release candidate**, run the combined check from a clean, reviewed checkout.
+For a release candidate, run the combined check from a clean, reviewed checkout.
 
 ```powershell
-./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -Json
+./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -RunTogether -Json
 ```
 
-All three switches include `-RunField`. The cabin route runs once alongside CI and Duo. The launcher then runs each signed-in pair separately. `-RunControls` adds two Full runs with the other truck's winch and a tree, then two Picker runs with the walker's own winch and a portable anchor. `-RunRescue` adds four recoveries covering both drivers and both anchor types. `-RunRecovery` adds four real truck-to-truck tows, two walks and one uphill comparison. A full pass includes a loaded standing tree and a distinct stump, both fingers on X, independent native cable measurements and motor cutoff while the operator stays on foot. Each pair must close and pass its cleanup checks. Run the [stock comparison](Local/Proof/README.md), `-FocusCheck` and `-FocusedWalker` separately. These commands describe required tests. They confer no signed-in result on an untested revision.
+`-RunTogether` adds a paid repair in each direction and checks radio, remote ignition, passenger map, shove, lights and footsteps during the Full routes. The default distance brings the total to 18 signed-in trips. The cabin route runs once alongside CI and Duo. The launcher then runs each signed-in pair separately. `-RunControls` adds two Full runs with the other truck's winch and a tree, then two Picker runs with the walker's own winch and a portable anchor. `-RunRescue` adds four recoveries covering both drivers and both anchor types. `-RunRecovery` adds four real truck-to-truck tows, two walks and one uphill comparison. A full pass includes a loaded standing tree and a distinct stump, both fingers on X, independent native cable measurements and motor cutoff while the operator stays on foot. Each pair must close and pass its cleanup checks. Run the [stock comparison](Local/Proof/README.md), `-FocusCheck` and `-FocusedWalker` separately. These commands describe required tests. They confer no signed-in result on an untested revision.
 
 Use the [live regression procedure](../docs/LIVE-REGRESSION.md) to decide what to capture, replay, vary and recheck in the game. The [verification record](../sprint/VERIFICATION.md) lists measured results and remaining playtests.
+
+## Repeat a feature on the real map
+
+Preview the named trips first. Add `-Run` to start the signed-in copies on the available desktop. Omitting `-Driver` repeats each trip with both hosts and guests driving. Use PowerShell array syntax from the project root.
+
+```powershell
+./tools/Test-FieldCases.ps1 -Case Map,Shove,Roof,Swim,Trail
+./tools/Test-FieldCases.ps1 -Case RollHand,RollQ -Driver Guest
+./tools/Test-FieldCases.ps1 -Case TrailFinish -Driver Host
+./tools/Test-FieldCases.ps1 -Case Map,Shove -Driver Host -Run
+./tools/Test-FieldCases.ps1 -Case Roof,Swim,Trail -Run
+```
+
+For a release, pass `-Plugin` with the SHA-256 of the DLL from the reviewed package. Each fresh run uses the same commit, DLL, Steam build and game version. The selector stops on the first failed trip. Inspect only that trip’s private log under `artifacts/field-cases/`, then run its name and driver again. Each summary lists fresh trips under `live` and previously completed trips under `rechecked`. Use each receipt’s `runId` to find its private pair of recordings or replay a terrain measurement. This is extra evidence alongside the complete candidate check.
+
+To finish an interrupted set on the same commit, repeat its command with `-Plugin` and `-ResumeFrom` followed by the 32-character field-cases ID. Each reused report must have the original hash, role, action measurements and clean shutdown. The final trip always runs again to confirm the installed game version. A single-case command is always fresh and takes no continuation ID. Omit `-ResumeFrom` after a fix.
+
+* **Map** follows the passenger's marker under a real throttle input. **Zoom** adds a parked 4× → 8× → 4× → 2× → 4× cycle before the moving check. **Shove** measures two independent pushes in one hold.
+* **Roof** measures movement, jump and release on a real vehicle. **Swim** requires deep water, a 30-second tread, and a return to land.
+* **Trail** requires a real gate and the first paired checkpoint. **TrailFinish** continues through the native finish. The driver’s progress and the passenger’s notifications must agree. The passenger must keep exactly one session credit after the banner fades. Personal rewards remain a separate check on eligible profiles.
+* **RollHand** and **RollQ** use Guest as the winch truck. A single test impulse tips the host truck before the operator exits. Both game clients must report that truck on its side or roof at the first loaded connection. The rest uses the usual E or Q route, native winch motor and a sustained release.
+
+Use `./tools/Parallel/Test-FieldCases.ps1` without a game to check the selector, evidence rejection and role reversal. The moving map, joint push and roof cases use small values from the signed trials.
+
+For a closed **Controls Full** run, use `./tools/Measure-FieldAudio.ps1 -Run $id`. It joins the same foot and door events by player, sequence and contact type. It counts playback only if both games report a matching unpaused FMOD channel with advancing playback, positive audibility and no virtualization. No desktop or microphone audio is recorded. This verifies mixer activity. Speaker output and sound quality still need a listening check.
+
+For a closer look at a completed **Roof** or **Swim** trip, copy the replay command printed above its final result. The same command accepts multiple private run IDs.
+
+```powershell
+./tools/Measure-TerrainVisuals.ps1 -Run $swimId,$roofId
+```
+
+The replay reads both stopped recordings. It checks the rider’s body and shadow meshes, then reports camera clearance, strokes and particles in water or foot placement on a moving truck. The visual sample covers all supported movement, including the landing after a jump. It can span more frames than the timed driving leg. A rendered mesh outside the camera frame can still pass its pose check. Keep the raw traces, identifiers and game captures on the test PC.
 
 ## Choose the smallest useful test
 

@@ -96,6 +96,9 @@ namespace HillCrew.V1
     // Radio transmits only a selection of already installed content.
     public readonly record struct RadioChoice(Truck Truck, int Album, int Track, bool Playing, bool Restart);
     public readonly record struct RadioState(int Player, uint Sequence, RadioChoice Value, bool Snapshot);
+    public enum TrailStep : byte { Start, Waypoint, Restart, Abandon, Finish, Progress }
+    public readonly record struct TrailSignal(Truck Truck,uint Trail,uint Attempt,TrailStep Step,int Index,int Count,int ElapsedMs);
+    public readonly record struct TrailState(int Driver,uint Sequence,TrailSignal Value,bool Snapshot);
     public readonly record struct CameraTarget(Vec World, float Yaw);
     public readonly record struct SeatPose(Truck Truck, int Seat, Vec World, Vec EulerDegrees);
     public readonly record struct ExitCheck(Truck Truck, int Seat, bool Safe, Vec Ground);
@@ -116,9 +119,20 @@ namespace HillCrew.V1
     public readonly record struct Control(Truck Truck, uint Cable, uint Grant, int Operator);
     public readonly record struct DriveWinch(Truck Truck, uint Cable, uint Grant, Direction Direction,
         long ExpiresLocalMs);
+    // The server resolves the local point against the current rigid body.
+    // Release velocity is a local observation and never supplied by a peer.
+    public readonly record struct RideContact(Truck Truck, Vec LocalPoint, Vec LocalNormal);
+    public readonly record struct SupportMotion(int Player, RideContact Contact, Vec World, Vec Velocity, Vec Delta);
+    public readonly record struct SupportReleased(int Player, RideContact Contact, Vec Velocity, bool Jumped);
+    public enum WaterMotion : byte { Dry, Wading, Swimming }
     public readonly record struct Pose(int Player, Vec Position, float Yaw, float SpeedMps, bool Carrying)
     {
         public bool Crouched { get; init; } = false;
+        public RideContact Support { get; init; } = default;
+        public WaterMotion Water { get; init; } = WaterMotion.Dry;
+        public float SurfaceY { get; init; } = 0;
+        public float Stroke { get; init; } = 0;
+        public Vec SwimDirection { get; init; } = default;
     }
     public readonly record struct LocalPose(Pose Value);
     public readonly record struct RemotePose(Pose Value);

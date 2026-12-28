@@ -25,7 +25,7 @@ options and raw logs. Without this switch every route starts fresh.
 [CmdletBinding()]
 param([switch]$RunLab,[switch]$SinglePlayer,[switch]$RunField,[switch]$RunRescue,[switch]$RunControls,
       [switch]$RunRecovery,[switch]$RunTogether,[ValidateSet(50,65,250,1000)][int]$DistanceM=65,
-      [ValidatePattern('\A[a-f0-9]{32}\z')][string]$ResumeFrom,[switch]$Json)
+      [ValidatePattern('\A[a-f0-9]{32}\z')][string]$ResumeFrom,[switch]$Json,[switch]$RequireTestedPair)
 if ($RunTogether) { $RunControls=$true }
 if ($RunRescue -or $RunControls -or $RunRecovery) { $RunField = $true }
 $ErrorActionPreference = 'Stop'
@@ -137,6 +137,11 @@ try {
     $publish = Join-Path $root 'artifacts/publish'
     if ([IO.File]::GetLastWriteTimeUtc("$publish/SHA256SUMS.txt") -lt $started) { throw $phase }
     $build = & "$PSScriptRoot/Test-Release.ps1" -Path "$publish/HillCrew-win-x64.zip" -ExpectedRevision $revision
+    $reviewedPair=Test-CrewPackagePair $build
+    if ($RequireTestedPair -and !$reviewedPair) {
+        $phase='Missing reviewed local pair evidence for the packaged DLL and target Steam build'
+        throw $phase
+    }
     $phase = 'Missing or stale lab output'
     $lines = @(Get-Content -LiteralPath "$dir/Lab.log" | Where-Object { $_ -match '^\{.*\}$' })
     if ($lines.Count -ne 1) { throw $phase }
@@ -322,6 +327,7 @@ try {
     $elapsed = [math]::Round($timer.Elapsed.TotalSeconds,1)
     $result | Add-Member -NotePropertyName elapsedSeconds -NotePropertyValue $elapsed
     $result | Add-Member -NotePropertyName matchesRecordedPlugin -NotePropertyValue $build.recorded.samePlugin
+    $result | Add-Member -NotePropertyName matchesReviewedPair -NotePropertyValue $reviewedPair
     if ($Json) { $result | ConvertTo-Json -Compress -Depth 6 }
     else {
         $label=if ($SinglePlayer) { 'Duo UNRUN' } else { "Duo $($result.duoChecks) | $($result.packets) packets" }

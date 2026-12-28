@@ -1,31 +1,66 @@
-# RV Over the Hill Yet?
+# Hill Crew
 
-[![Windows build and regression](https://github.com/barnaclebarry/rv-over-the-hill-yet/actions/workflows/release.yml/badge.svg?branch=master)](https://github.com/barnaclebarry/rv-over-the-hill-yet/actions/workflows/release.yml)
+![Two helpers at a lakeside recovery, one carrying an orange hook from a truck and the other crouched near the line](docs/images/rescue.png)
 
-**Hill Crew** is an experimental Windows x64 co-op mod for *over the hill*. Step out in first person, walk a hook from one truck to another and work the winch from the ground. Each truck has room for a driver and one passenger. Friends can ride along and use each other's winches without a permission prompt.
+Walk a winch line between trucks, pick your own anchor and ride shotgun in *over the hill* with this experimental co-op mod for Windows x64.
 
-## Install or update on both PCs
+**[Download Install-HillCrew.cmd](https://github.com/barnaclebarry/hill-crew/releases/latest/download/Install-HillCrew.cmd)** · [Setup and rollback](QUICKSTART.md) · [Latest release](https://github.com/barnaclebarry/hill-crew/releases/latest)
 
-**Already have an installer from 0.4.0 or 0.5.0?** Download a fresh copy once. The installer from 0.5.1 onward recognizes the same GitHub project under its planned name, `hill-crew`.
+*Original [offline illustrations](art/Character/FieldGuide/README.md) use the mod’s character and equipment meshes with staged poses, trucks and scenery.*
 
-1. Close the game. [Download Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) on each PC. No GitHub login is required.
-2. Double-click the file to update the usual Steam copy. For a separate test copy, [set the target folder in PowerShell](QUICKSTART.md#install-or-update-on-windows-x64) first. The installer checks downloads, adds missing dependencies and keeps compatible loaders, settings and other mods, including Wheel Tuning.
-3. Start the game, use a disposable save and invite your friend to a private session. Press **F9** in each truck. Look for **Host** and **Guest** and check both versions. For an exact match, compare the ten-character build IDs printed by the installers.
+## Install on both PCs
 
-This guide covers **0.6.0** (wire protocol **9**). The installer always follows the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). If it reports an earlier version, use the guide bundled with that build. See the [installer source](installer/Install-HillCrew.ps1) and [setup, controls and rollback](QUICKSTART.md).
+1. Close the game. Back up your saves and plan to use a disposable profile.
+2. Each player downloads a fresh installer and double-clicks it. Choose `over the hill.exe` if asked. The [script](installer/Install-HillCrew.ps1) verifies downloads and keeps compatible settings and mods, including Wheel Tuning. No GitHub login is required. [Using a separate game copy?](QUICKSTART.md#install-or-update-on-windows-x64)
+3. Match the ten-character build IDs printed by the installers. Launch through Steam and invite your friend to a private session. Press **F9** in each truck. Look for **Host**, **Guest** and rising input counts.
 
-## Try a recovery
+This guide covers **0.7.0** (wire protocol **10**). The installer follows the latest published release. If versions differ, use the guide bundled with your build.
 
-- **Park and step out with E.** Walk with **WASD**, sprint with **Left Shift**, jump with **Space** and crouch with **C**. Hold **W** and tap **Space** at a low ledge to climb. **B** toggles first person and follow on foot, or hood and exterior in a seat.
-- **Aim at a bumper circle.** Move closer until it turns gold with a dot. Press **E** to take the hook. The rope follows your glove. Walk to a marked tree, stump, placed anchor or free point on a second truck and press **E** once at the clip prompt. For distant points, hold **Q**, choose **Winch** with **W** and release **Q**.
-- **Look for the remote and cable length.** If you see **E take** at the second truck, that prompt is for its own hook. Check the winch truck’s number and stand clear. Hold **R** to pull or **T** to pay out on the handheld remote. Release to stop. **X** cancels a selection, drops a loose hook or detaches the selected line.
-- **Ride home.** Check the seat labels, aim at your friend's right door and press **E**. Use your own left door to drive again. When a door is blocked and a safe alternate exit appears, hold **E** for one second. Walking away won't recall you. **Ctrl+Home** returns you to your truck.
+## Your first rescue in a minute
+
+1. **Park both trucks** a few metres apart with a clear path between the bumpers. Press **E** to step out in first person.
+2. **Face a free bumper circle** on either truck. Move closer until it turns gold with a dot. Press **E** at the pickup prompt.
+3. **Walk the hook to the other truck.** Press **E** once at the clip prompt. Look for the remote, winch truck’s **P** number and cable length. You may also see **E take** for the second truck’s own hook.
+4. **Stand clear of the truck and line.** Hold **R** for a short pull. Release to stop. Press **X** to detach.
+
+| Carry the hook | Run the winch |
+|---|---|
+| ![Gloved hand holding the pull strap above the spring gate and the orange cable](docs/images/hook.png) | ![Thumb pressing OUT on the remote beside the IN button and above the red release](docs/images/winch.png) |
+| Press **E** at a marked tree, stump, placed anchor or free point on another truck. Stay within cable length. | **R** reels in. **T** pays out. Release both before reversing. A slack line can show **0%** tension. |
+
+## On the trail
+
+| Light the way | Ride outside |
+|---|---|
+| ![A helper on foot illuminating the grille of a parked truck at night](docs/images/light.png) | ![A crouched rider balanced on the roof of a truck](docs/images/roof.png) |
+| Press **L** on foot or as a passenger. Turn to aim the beam. | Find a reachable, stable roof. **C** toggles crouch. Your cabin seat stays free. |
+
+| Default keys | Action |
+|---|---|
+| **WASD**, **Left Shift**, **Space** | Walk, sprint and jump. Press **W + Space** at a low ledge. In deep water, move to swim or pause to tread. |
+| **C** | Crouch, then press again to stand with enough headroom. Stand before sprinting or jumping. |
+| **E** | Aim at your friend’s right door to ride or your own left door to drive. Hold for one second if a blocked exit offers an alternate. |
+| **B** | Toggle first person and follow, or hood and exterior in a seat. In follow view, left-drag to orbit and scroll to zoom. |
+| **Q** | Hold to open the wheel. Choose **Winch** for distant points or **Tools** for an equipped anchor. Release **Q** to confirm. |
+| **X** | Cancel selection, drop a loose hook or detach. |
+| **H**, **M** | Hold **H** at a push prompt with hands free. Press **M** to toggle the map when available. |
+| **Ctrl+Home** | Return to your truck. Distance alone won’t recall you. |
+
+## Compatibility and troubleshooting
+
+Both players need matching builds. The target is Steam build `27598189`, Windows x64, keyboard and mouse. The installer adds MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 Windows build 2 if missing. Wheel Tuning is optional.
+
+- **No circles?** Close the truck’s winch menu and face a free socket within arm’s reach.
+- **Waiting for a compatible host?** Check installer IDs and framework notices. Both Windows builds report 1.2.0. [Check for build 2 and reconnect](QUICKSTART.md#if-something-goes-wrong).
+- **Winch unresponsive?** Release both keys after a menu or focus change and try again in range. [Check key bindings](QUICKSTART.md#settings-and-manual-install).
 
 ## Work together
 
 - **Hold H for a push.** Put down the hook, walk up to the bodywork and face the direction you want the truck to move. Hold when you see **Push vehicle**. The push acts where your hands meet the truck.
 - **Spend your own repair kit.** Face a damaged truck, hold **Q**, choose **Tools** and select a repair kit. Check the target before pressing **E** to use it. **X** cancels.
 - **Light the trail with L.** Aim the beam on foot or from the passenger seat. In the cab, press **M** to follow the map while your friend drives or choose music with **Q** for everyone on board.
+
+- **Navigate a challenge together.** Board before the start and watch the checkpoints from the passenger seat. Stay aboard through the finish to count the ride in Hill Crew. Check **F9** between trails for your session total. The game handles saved rewards.
 
 ## Try both players on one PC
 
@@ -34,6 +69,8 @@ On a [prepared development PC](live/Local/README.md), open Steam and double-clic
 The one-PC pair exercises the game's vehicles and physics. A private Steam session on two separate PCs still needs a playtest. See the [verification record](sprint/VERIFICATION.md) and [playtest route](sprint/PLAYTEST.md).
 
 ## Build from a clean checkout
+
+[![Windows build and regression](https://github.com/barnaclebarry/hill-crew/actions/workflows/release.yml/badge.svg?branch=master)](https://github.com/barnaclebarry/hill-crew/actions/workflows/release.yml)
 
 Use Git and x64 PowerShell 7.2 or later on Windows. The first run downloads checksum-pinned .NET 6 tools, loader references and a framework fixture. It requires no Steam installation.
 

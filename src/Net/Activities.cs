@@ -21,11 +21,13 @@ internal sealed partial class CrewAuthority
     internal bool Activity(int player,object input,long now)
     {
         if (now<time || !members.TryGetValue(player,out var actor)) return false;
-        bool walking=actor.Mode==Mode.Walking;
+        bool walking=actor.Mode==Mode.Walking && !Swimming(player);
         bool Approachable(Truck key,Vec contact) => walking && trucks.TryGetValue(key,out var target) &&
             Finite(contact) && Near(actor.Position,contact,ReachM) && Near(contact,target.Position,6);
         switch (input)
         {
+            case TrailSignal trail:
+                return ObserveTrail(actor,trail,now);
             case LampAim lamp:
                 if (actor.Mode==Mode.Driving || !Finite(lamp.Direction) || lamp.On && !Unit(lamp.Direction)) return false;
                 if (lamp.On)
@@ -37,9 +39,18 @@ internal sealed partial class CrewAuthority
                 send(null,new LampState(player,lamp,false));
                 return true;
             case Footstep foot:
-                if (!walking || foot.Kind>GroundKind.ShallowWater ||
+                bool swimming=actor.Mode==Mode.Walking && Swimming(player);
+                if ((!walking && !swimming) || foot.Kind>GroundKind.ShallowWater ||
                     !(foot.Strength is >0 and <=1.5f) || !Near(actor.Position,foot.World,2.25f) ||
-                    lastStep.TryGetValue(player,out var previous) && now-previous<45) return false;
+                    lastStep.TryGetValue(player,out var previous) && now-previous<(swimming ? 180 : 45)) return false;
+                if (swimming)
+                {
+                    var pose=poses[player];
+                    // Only hand impacts beside the swimmer at the observed waterline.
+                    if (foot.Kind!=GroundKind.ShallowWater || foot.Landing || foot.Strength>1 ||
+                        MathF.Abs(foot.World.Y-pose.SurfaceY)>.15f ||
+                        !Near(foot.World with {Y=pose.Position.Y},pose.Position,1)) return false;
+                }
                 lastStep[player]=now;
                 send(null,new StepHeard(player,foot,NextActivity()));
                 return true;
@@ -77,7 +88,8 @@ internal sealed partial class CrewAuthority
                 send(car.Driver,new IgnitionAccepted(player,NextActivity(),starter.Truck));
                 return true;
             case RadioChoice choice:
-                if (walking || actor.Current!=choice.Truck || !trucks.ContainsKey(choice.Truck) ||
+                if (actor.Mode is not (Mode.Driving or Mode.Riding) ||
+                    actor.Current!=choice.Truck || !trucks.ContainsKey(choice.Truck) ||
                     choice.Album is <0 or >1023 || choice.Track is <0 or >4095) return false;
                 if (radios.TryGetValue(choice.Truck,out var current) && !choice.Restart &&
                     (current.Value with {Restart=false})==choice) return false;
@@ -123,6 +135,7 @@ internal sealed partial class CrewAuthority
 
     private void ClearActivities(int player,Truck truck)
     {
+        attempts.Remove(truck);
         EndLight(player);
         lastStep.Remove(player);
         lastTool.Remove(player);
@@ -137,6 +150,8 @@ internal sealed partial class CrewAuthority
     private void ActivityTransition(CrewState before,CrewState after)
     {
         if (before.Mode==after.Mode && before.Current==after.Current && before.Seat==after.Seat) return;
+        if (before.Mode==Mode.Driving) EndTrail(before.Current);
+        if (after.Mode==Mode.Riding) ShowTrail(after);
         if (pushes.TryGetValue(after.Player,out var previous)) EndPush(after.Player,previous.push.Value.Truck);
         if (after.Mode==Mode.Driving) EndLight(after.Player);
         bool entering=after.Mode!=Mode.Walking;
@@ -151,6 +166,7 @@ internal sealed partial class CrewAuthority
 
     private void ActivitySnapshot(int player)
     {
+        if(members.TryGetValue(player,out var rider)) ShowTrail(rider);
         foreach (var light in lights) send(player,new LampState(light.Key,light.Value.aim,true));
         if (members.TryGetValue(player,out var actor) && actor.Mode!=Mode.Walking &&
             radios.TryGetValue(actor.Current,out var radio)) send(player,Snapshot(radio));
@@ -171,6 +187,7 @@ public sealed partial class NetworkModule
         }));
         subscriptions.Add(crew.On<IgnitionRequest>(LocalActivity));
         subscriptions.Add(crew.On<RadioChoice>(LocalActivity));
+        subscriptions.Add(crew.On<TrailSignal>(LocalActivity));
     }
 
     private void LocalActivity<T>(T value) where T:struct

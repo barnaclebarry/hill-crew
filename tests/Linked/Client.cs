@@ -105,6 +105,7 @@ public static partial class Client
     public static void Key(string name, bool value)
     {
         if (name == "longRangeFixture") { SetRangeFixture(value); return; }
+        if (name.StartsWith("seat/")) { SetSeatFixture(name,value); return; }
         if (name == "replaceScenery")
         {
             Truck(driver).vehicleBase.winch.WorldAnchorPoints[0] = new VehicleWinchSystem.Anchor
@@ -173,6 +174,8 @@ public static partial class Client
         {
             "mode" => h == null ? "inactive" : h.Module<SeatModule>().SuppressDriving ? GameInput.CurrentMap.ToString() : "drive",
             "hud" => string.Join(" / ", GUI.Text),
+            "actor" => Live.Get(Session,"self") is HillCrew.V1.CrewState s ? s.Mode.ToString() : "missing",
+            "lease" => $"{departures}/{brakeChanges}/{returns}",
             "bits" => sample.Buttons.Mask.ToString(),
             "steering" => sample.Steering > 0 ? "yes" : "no",
             "axes" => sample.Steering == .73f && sample.Throttle == .4f ? "stock" :

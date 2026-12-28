@@ -39,7 +39,7 @@ try {
     foreach ($key in $defaults.Keys) {
         if ($settings.Controls.$key -cne $defaults[$key]) { throw "Unexpected default binding for $key." }
     }
-    if ($build.version -cne '0.6.0' -or $build.wireVersion -ne 9) { throw 'Unexpected multiplayer protocol version.' }
+    if ($build.version -cne '0.7.0' -or $build.wireVersion -ne 10) { throw 'Unexpected multiplayer protocol version.' }
     $tested=@(Read-CrewCompatibilityFile (Split-Path -Parent $PSScriptRoot) $build.pluginSHA256)
     if ($build.testedGameBuilds -isnot [array] -or
         (ConvertTo-Json -InputObject $tested -Compress -Depth 5) -cne

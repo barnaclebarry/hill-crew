@@ -12,7 +12,8 @@ internal static partial class Wire
     private enum Event : byte
     {
         Engine=64,
-        Lamp=0, Light, Step, Heard, Door, Push, Applied, Tool, Grant, Ignition, Accepted, Select, Radio
+        Lamp=0, Light, Step, Heard, Door, Push, Applied, Tool, Grant, Ignition, Accepted, Select, Radio,
+        TrailObservation, TrailNotice
     }
 
     private static void WriteActivity(BinaryWriter w,object value)
@@ -25,6 +26,11 @@ internal static partial class Wire
         void Push(Shove v) { Key(v.Truck); Point(v.Contact); Point(v.Direction); w.Write(v.Active); }
         void Tool(ToolUse v) { Key(v.Inventory); Key(v.Target); w.Write(v.Item); Point(v.Origin); Point(v.Contact); w.Write(v.Attempt); }
         void Radio(RadioChoice v) { Key(v.Truck); w.Write(v.Album); w.Write(v.Track); w.Write(v.Playing); w.Write(v.Restart); }
+        void Trail(TrailSignal v)
+        {
+            Key(v.Truck); w.Write(v.Trail); w.Write(v.Attempt); w.Write((byte)v.Step);
+            w.Write(v.Index); w.Write(v.Count); w.Write(v.ElapsedMs);
+        }
         w.Write((byte)Tag.Activity);
         switch (value)
         {
@@ -43,6 +49,8 @@ internal static partial class Wire
             case IgnitionAccepted i: Head(Event.Accepted,i.Player,i.Sequence); Key(i.Truck); break;
             case RadioChoice r: w.Write((byte)Event.Select); Radio(r); break;
             case RadioState s: Head(Event.Radio,s.Player,s.Sequence); Radio(s.Value); w.Write(s.Snapshot); break;
+            case TrailSignal t: w.Write((byte)Event.TrailObservation); Trail(t); break;
+            case TrailState t: Head(Event.TrailNotice,t.Driver,t.Sequence); Trail(t.Value); w.Write(t.Snapshot); break;
             default: throw new ArgumentException("Unsupported network message");
         }
     }
@@ -60,6 +68,7 @@ internal static partial class Wire
         Shove Push() => new(Key(),Point(),Point(),Flag());
         ToolUse Tool() => new(Key(),Key(),UInt(),Point(),Point()) { Attempt=UInt() };
         RadioChoice Radio() => new(Key(),Int(),Int(),Flag(),Flag());
+        TrailSignal Trail() => new(Key(),UInt(),UInt(),(TrailStep)r.ReadByte(),Int(),Int(),Int());
         DoorClosed Door(int actor,uint seq) => new(actor,Key(),Int(),Flag(),seq);
         StepHeard Heard(int actor,uint seq) => new(actor,Step(),seq);
         return (Event)r.ReadByte() switch
@@ -72,6 +81,7 @@ internal static partial class Wire
             Event.Engine => new EngineReading(Key(),UInt(),Flag(),Flag()),
             Event.Ignition => new IgnitionRequest(Key()), Event.Accepted => new IgnitionAccepted(Int(),UInt(),Key()),
             Event.Select => Radio(), Event.Radio => new RadioState(Int(),UInt(),Radio(),Flag()),
+            Event.TrailObservation => Trail(), Event.TrailNotice => new TrailState(Int(),UInt(),Trail(),Flag()),
             _ => null
         };
     }

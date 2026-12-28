@@ -1,7 +1,7 @@
 #Requires -Version 7.2
 # Keep a verified local build independent of checkout/branch changes.
 [CmdletBinding()]
-param()
+param([switch]$VerifyRelease)
 $ErrorActionPreference='Stop'
 if (!$IsWindows -or $env:GITHUB_ACTIONS) { throw 'Use your Windows development PC.' }
 . "$PSScriptRoot/FieldFiles.ps1"
@@ -66,6 +66,24 @@ $path=Join-Path $desktop 'Over the Hill - Local Co-op.lnk'
 $cmd='-NoLogo -NoProfile -NonInteractive -STA -WindowStyle Hidden -File "'
 $folder=Join-Path $base 'launcher'
 $argsLine=$cmd+(Join-Path $deploy 'live/Local/Desktop.ps1')+'"'
+# A release update can first exercise the exact deployed files in the two
+# private game windows. Leave the previous shortcut in place on any failure.
+$plugin=Get-LabSha "$deploy/artifacts/field/crew/HillCrew.dll"
+$verified=$false
+if ($VerifyRelease) {
+    . "$source/tools/Parallel/Shortcut.ps1"
+    $records=Get-Content "$source/sprint/tested-builds.json" -Raw | ConvertFrom-Json -AsHashtable
+    $steam=Split-Path -Leaf $base
+    $game=Get-ReviewedShortcutGame $records $plugin $steam
+    $lines=@(& "$deploy/live/Local/Start.ps1" -Check)
+    Assert-ShortcutLaunch $lines $sha $plugin $steam $game
+    Assert-LabClosed
+    if ((Get-LabSha "$deploy/artifacts/field/crew/HillCrew.dll") -cne $plugin -or
+        (git -C $source rev-parse HEAD) -cne $sha -or (git -C $source status --porcelain)) {
+        throw 'Build changed during the launch check.'
+    }
+    $verified=$true
+}
 $ws=New-Object -ComObject WScript.Shell
 $link=$ws.CreateShortcut($path)
 if (Test-Path -LiteralPath $path) {
@@ -83,4 +101,4 @@ $saved=$ws.CreateShortcut($path)
 if ($saved.TargetPath -ine $shell -or $saved.Arguments -cne $argsLine -or $saved.WorkingDirectory -ine $deploy) {
     throw 'Desktop launch verification failed.'
 }
-[pscustomobject]@{Shortcut=$path;Revision=$sha;Plugin=Get-LabSha "$deploy/artifacts/field/crew/HillCrew.dll"}
+[pscustomobject]@{Shortcut=$path;Revision=$sha;Plugin=$plugin;LaunchVerified=$verified}

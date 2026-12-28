@@ -111,6 +111,31 @@ Write-CursorCase Guest $open
 Write-CursorCase Host $open
 $wheel=Test-CursorTrace -Dir $dir -RequireWheel
 if ($wheel.Guest.radialFrames -ne 2 -or $wheel.Host.afterWheel -ne 2) { throw 'Missing wheel transition.' }
+# A movement while selecting, or on the first frame of release, is not
+# evidence of normal mouse input after the wheel.
+foreach ($role in 'Guest','Host') {
+    Write-CursorCase $role {
+        param($r)
+        & $open $r
+        $r[6].moved=$true
+    }
+}
+$turn=Test-CursorTrace -Dir $dir -RequireWheel -RequireLook
+if ($turn.Guest.afterMotion -ne 1 -or $turn.Host.afterMotion -ne 1) { throw 'Missing motion after Q.' }
+foreach ($motionIndex in 2,3,4,5) {
+    Write-CursorCase Host {
+        param($r)
+        & $open $r
+        foreach ($item in $r) { $item.moved=$false }
+        $r[$motionIndex].moved=$true
+    }
+    $blocked=$false
+    try { $null=Test-CursorTrace -Dir $dir -RequireWheel -RequireLook }
+    catch { if ($_.Exception.Message -notlike 'Missing unscripted Host mouse movement*') {throw}; $blocked=$true }
+    if (!$blocked) { throw "Accepted only a pre-release delta on $motionIndex." }
+}
+Write-CursorCase Guest $open
+Write-Output 'PASS post-wheel mouse movement on both clients.'
 Write-CursorCase Host {
     param($r)
     & $open $r
@@ -218,7 +243,10 @@ $record=[Action[string]]{ param($name) $images.Add($name) }
 $request="$dir/Guest.view"
 function Test-PrivatePickerGuard {
     $probe=[HillCrew.Local.ViewPickerFrames]::new()
-    $probe.Observe($request,'Radial',$record)
+    $probe.Wheel($request,10,$true,$true,$record)
+    $probe.Wheel($request,100,$true,$true,$record)
+    $probe.Wheel($request,160,$true,$true,$record)
+    $probe.Wheel($request,210,$false,$true,$record)
     if ($images.Count) { throw 'Unsupervised menu capture permitted.' }
 }
 foreach ($mode in 'Live','Rescue','Verify') {
@@ -240,6 +268,39 @@ foreach ($page in 'Radial','Sockets','Points','Radial','Sockets','Points') {
 $expected=@('Radial','Sockets','Points') | ForEach-Object { "$dir/Guest.picker.$_.png" }
 if (!$frames.Complete -or ($images -join '|') -cne ($expected -join '|')) {
     throw 'Wrong count, location or order for private Q frames.'
+}
+$images.Clear()
+$wheel=[HillCrew.Local.ViewPickerFrames]::new()
+$wheel.Wheel($request,10,$true,$false,$record)
+$wheel.Wheel($request,90,$true,$true,$record)
+$wheel.Wheel($request,129,$true,$true,$record)
+$wheel.CloseWheel()
+$wheel.Wheel($request,500,$true,$true,$record)
+$wheel.Wheel($request,570,$true,$true,$record)
+$wheel.Wheel($request,680,$false,$false,$record)
+if ($images.Count -ne 1 -or $images[0] -cne "$dir/Guest.picker.Radial.png") {
+    throw 'Opening lost or unobserved sector counted.'
+}
+$wheel.Wheel($request,690,$true,$true,$record)
+$wheel.Wheel($request,690,$false,$true,$record)
+if ($images.Count -ne 2 -or $images[1] -cne "$dir/Guest.picker.Settled.png") {throw 'Missing the settled centre.'}
+$wheel.Wheel($request,750,$false,$true,$record)
+$wheel.CloseWheel()
+foreach ($at in 900,975,1075) { $wheel.Wheel($request,$at,$false,$true,$record) }
+if (!$wheel.WheelComplete -or $images.Count -ne 3 -or $images[2] -cne "$dir/Guest.picker.Selected.png") {
+    throw 'Failed to record exactly one observed selection per game.'
+}
+foreach ($hz in 30,60,120) {
+    $images.Clear()
+    $held=[HillCrew.Local.ViewPickerFrames]::new()
+    for ($tick=0; $tick*1000/$hz -le 370; $tick++) {
+        $time=[long]($tick*1000/$hz)
+        $held.Wheel($request,$time,($time -lt 220),($tick -gt 0),$record)
+    }
+    $expected='Radial','Settled','Selected' | ForEach-Object { "$dir/Guest.picker.$_.png" }
+    if (!$held.WheelComplete -or ($images -join ',') -cne ($expected -join ',')) {
+        throw "Missing observed centre or highlight in the held wheel at $hz Hz."
+    }
 }
 $images.Clear()
 $failed=[HillCrew.Local.ViewPickerFrames]::new()

@@ -39,6 +39,7 @@ public sealed partial class GameSession : IDisposable
     private Equipment equipment;
     private FieldEffects effects;
     private CabinRadio radio;
+    private HillCrew.Challenges.ChallengeModule trails;
     private TruckIgnition starter;
     public EngineReading? EngineReadback(uint networkId) => starter?.Find(networkId);
     public object CabinReadback() => new
@@ -51,7 +52,12 @@ public sealed partial class GameSession : IDisposable
     private WinchModule winch;
     private HookModule hooks;
     private VehicleActionsModule actions;
-    internal void Simulate() { if (host?.Complete == true) actions?.Simulate(); }
+    internal void Simulate()
+    {
+        if (host?.Complete != true) return;
+        walker?.FixedSupport();
+        actions?.Simulate();
+    }
 
     public INetworkTransport Network { get; set; }
     public object Runner => world.Runner;
@@ -96,7 +102,9 @@ public sealed partial class GameSession : IDisposable
         lastLog = row;
         lastLogMs = last;
         log(row);
-        if (component is "Seat" or "Seats" && (message.Contains("home=") || message.StartsWith("Crossed "))) return;
+        if (component is "Seat" or "Seats" &&
+            (message.Contains("home=") || message.StartsWith("Crossed ", StringComparison.Ordinal) ||
+             message.StartsWith("Brake confirmed after ", StringComparison.Ordinal))) return;
         Inform(message);
     }
 
@@ -129,6 +137,7 @@ public sealed partial class GameSession : IDisposable
         bus.Register(equipment = new Equipment(bus));
         bus.Register(effects = new FieldEffects(bus));
         bus.Register(radio = new CabinRadio(bus));
+        bus.Register(trails = new HillCrew.Challenges.ChallengeModule(bus));
         bus.Register(starter = new TruckIgnition(bus));
         // Before the hook renderer handles Hand, publish the glove contacts
         // from this frame. The original interaction position is left intact.
@@ -192,6 +201,7 @@ public sealed partial class GameSession : IDisposable
         seats = host.Module<SeatModule>();
         walker.PrepareExit = seats.PrepareExit;
         host.Module<NetworkModule>().ValidateExit = walker.ValidateExit;
+        host.Module<NetworkModule>().SetTerrain(walker.ResolveSupport,walker.TryWaterSurface);
         walker.Notice = Inform;
         PreviewEmergencyExit = () => walker.EmergencyGround;
         TryEmergencyExit = walker.EmergencyExit;
@@ -217,6 +227,11 @@ public sealed partial class GameSession : IDisposable
         // Opening Tools can change the input map halfway through the same sample.
         // Preserve key-up events so a held lever always returns to neutral.
         if (input.Held && hooks?.PortableUiActive == true) return;
+        if (input.Held && input.Kind == ActionKind.Plant && Swimming)
+        {
+            Inform("Reach ground before using tools.");
+            return;
+        }
         if (input.Held && input.Kind == ActionKind.Plant &&
             host.Bus.GetService(typeof(IPortablePort)) == null)
         {
@@ -364,13 +379,18 @@ public sealed partial class GameSession : IDisposable
             if (host != null && notice.Length > 0 && last - lastNotice < 5000) lines.Add(notice);
             return lines;
         }
+        if (trails?.Caption is { Length:>0 } trail) lines.Add(trail);
+        else if (Detailed && trails?.SessionCaption is { Length:>0 } rides) lines.Add(rides);
         bool show = Detailed || settings.ShowHints || releaseWalkKeys || last - lastNotice < 3300 && notice.Length != 0;
         if (!show && !Picker.Open && !hooks.PortableUiActive) return lines;
         var actor = self.Value;
         string Key(ActionKind kind) => settings.Keys[kind.ToString()];
         string use = Control(LocalButton.Use), menu = Control(LocalButton.Menu), viewKey = Control(LocalButton.View);
         string sprint = Control(LocalButton.Sprint), jump = Control(LocalButton.Jump), cancel = Control(LocalButton.Cancel);
-        lines.Add($"HILL CREW   /   {status}   /   P{world.Me}   /   {actor.Mode}     {settings.Help} help");
+        // Water motion changes the controls without ending the on-foot network role.
+        string activity = actor.Mode == Mode.Walking && water is WaterMotion.Swimming or WaterMotion.Wading
+            ? water.ToString() : actor.Mode.ToString();
+        lines.Add($"HILL CREW   /   {status}   /   P{world.Me}   /   {activity}     {settings.Help} help");
         if (buttons.Conflicts.Length > 0) lines.Add("Rebind in HillCrew.json   /   " + buttons.Conflicts);
         if (hooks.PortableUiActive)
         {
@@ -407,7 +427,7 @@ public sealed partial class GameSession : IDisposable
         {
             if (UsePrompt.Length != 0) lines.Add(UsePrompt);
             else if (hooks.Awaiting) lines.Add("Checking the hook...");
-            else if (!hooks.Carrying && !attached) lines.Add($"Look at a nearby door or hook     {use} use");
+            else if (!Swimming && !hooks.Carrying && !attached) lines.Add($"Look at a nearby door or hook     {use} use");
             if (PushHint.Length > 0) lines.Add(PushHint);
             if (hooks.Preview is { } line)
             {
@@ -421,7 +441,8 @@ public sealed partial class GameSession : IDisposable
                 if (hint.Length != 0) lines.Add(hint);
                 lines.Add($"{line.RemainingMetres:0.0} m left     {cancel} drop hook");
             }
-            lines.Add($"WASD walk     {sprint} sprint     {jump} jump     {Control(LocalButton.Crouch)} {(Crouched ? "stand" : "crouch")}");
+            lines.Add(Swimming ? SwimHint :
+                $"WASD walk     {sprint} sprint     {jump} jump     {Control(LocalButton.Crouch)} {(Crouched ? "stand" : "crouch")}");
             lines.Add($"{menu} wheel     {viewKey} {(FirstPerson ? "third person" : "first person")}     {Control(LocalButton.Flashlight)} light {(FlashlightOn ? "off" : "on")}");
         }
         else
@@ -498,6 +519,8 @@ public sealed partial class GameSession : IDisposable
             starter = null;
             radio?.Dispose();
             radio = null;
+            trails?.Dispose();
+            trails = null;
             effects?.Dispose();
             effects = null;
             equipment?.Dispose();

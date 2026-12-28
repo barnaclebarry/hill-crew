@@ -33,6 +33,44 @@ $sample=@{
     }
 }
 $cases=0
+. "$PSScriptRoot/FieldCases.ps1"
+foreach ($caseName in 'RollHand','RollQ') {
+    $plan=Get-CrewFieldParameters $caseName Guest
+    if (!$plan.Tow -or !$plan.RollTarget -or $plan.Driver -cne 'Guest' -or
+        $plan.ContainsKey('Controls') -or $plan.ContainsKey('Hand') -ne ($caseName -ceq 'RollHand')) {
+        throw 'Unsupervised or misdirected rollover plan.'
+    }
+    $caught=$false
+    try {Get-CrewFieldParameters $caseName Host} catch { $caught=$true }
+    if (!$caught) {throw 'Invalid source accepted for the roll.'}
+    $example=$sample|ConvertTo-Json -Depth 15|ConvertFrom-Json -AsHashtable
+    $example.seconds=129
+    $example.steamBuild='27598189'
+    $example.gameBuild='26.12.22_4754739'
+    $example.exitCodes=@{Host=0;Guest=0}
+    $example.tow.driver='Guest'
+    $example.tow.operator='Host'
+    $example.tow.route=if ($caseName -ceq 'RollHand') {'Hand'} else {'Walker'}
+    $example.tow.roll=@{setup='One lab impulse';truck=13
+        Host=@{tick=2703;up=-.061;socket=3;disabled=$false;finalUp=.986;cable=1;attachedSamples=121;uprightSamples=14}
+        Guest=@{tick=2706;up=-.062;socket=3;disabled=$false;finalUp=.986;cable=1;attachedSamples=120;uprightSamples=15}}
+    $null=Get-CrewFieldProof $caseName Guest $example $revision $hash
+    $cases++
+    foreach ($change in @(
+        {$r.Host.up=.92},{$r.Guest.up=.62},{$r.Host.up='-.1'},{$r.Host.up=[double]::NaN},
+        {$r.truck++},{$r.Guest.socket++},{$r.Host.disabled=@{}},{$r.Guest.tick=0},
+        {$r.Host.cable=0},{$r.Guest.cable=2},{$r.Guest.finalUp=-.061},{$r.Host.finalUp=$false},
+        {$r.Host.uprightSamples=4},{$r.Guest.attachedSamples='120'},
+        {$r.setup='manual'},{$row.tow.peers.Guest.peak=0},{$row.exitCodes.Host=1}
+    )) {
+        $row=$example|ConvertTo-Json -Depth 15|ConvertFrom-Json -AsHashtable
+        $r=$row.tow.roll
+        & $change
+        try { $null=Get-CrewFieldProof $caseName Guest $row $revision $hash }
+        catch { $cases++; continue }
+        throw "Accepted invalid rolled tow $change"
+    }
+}
 foreach ($visibility in 'Visible','OutsideFrame','NotVisible') {
     $v=$sample|ConvertTo-Json -Depth 7|ConvertFrom-Json
     $v.traverse.farPeer=$visibility

@@ -267,6 +267,52 @@ internal static partial class Spec
         Check(rising.Position.Y>thirdLow.Position.Y && rising.Position.Y<thirdHigh.Position.Y &&
             MathF.Abs(thirdHigh.Position.Y-thirdLow.Position.Y-(up-down))<.002f &&
             thirdHigh.Yaw==thirdLow.Yaw,"follow pivot rises smoothly through the same height change");
+
+        view.Exit(15);
+        view.Place(low,dt,Open,true);
+        var surfaced=view.Place(high,dt,Open,waterline:1.35f);
+        Check(surfaced.Position.Y>=1.47f && surfaced.Position.Y<=up && surfaced.Yaw==15,
+            "automatic rise at swim depth cannot leave the eyes submerged");
+        view.Read(Play,default);
+        view.Read(Play,new Pointer(0,330,0,false,false));
+        view.Read(Play with {Toggle=true},default);
+        var dry=view.Place(high,dt,Open,waterline:float.NaN);
+        Check(dry.Position.Y<1.35f && dry.Pitch<0,"missing surface leaves follow free to tilt");
+        var wall=view.Place(high,dt,(_,_,_)=>.10f,waterline:1.35f);
+        var anchor=new V(high.X,1.47f,high.Z);
+        Check(wall.Position.Y>=1.47f && V.Distance(wall.Position,anchor)<=.1001f &&
+            wall.Pitch==dry.Pitch && wall.Yaw==dry.Yaw && view.Distance==4.25f,
+            "follow waterline and solid clearance both hold without zoom or aim changes");
+        for(int i=0;i<rate;i++)
+        {
+            var follow=view.Place(high,dt,Open,waterline:1.35f);
+            Check(follow.Position.Y>=1.47f && follow.Pitch==dry.Pitch,
+                "recovery stays above the current, not smoothed, water plane");
+        }
+        Check(view.Place(high,dt,Open).Position.Y<1.35f,"dry shore releases the follow limit");
+    }
+
+    private static void DeckViews(int rate)
+    {
+        float dt=1f/rate;
+        var camera=new WalkingView();
+        camera.Exit(34);
+        camera.Read(Play,default);
+        camera.Read(Play,new Pointer(100,-50,0,false,false));
+        float yaw=camera.Yaw,pitch=camera.Pitch;
+        for (int i=0;i<rate*2;i++)
+        {
+            // The motor supplies eyes after the rigid contact has moved.
+            // The truck's turn and heave must not supply extra mouse motion.
+            float t=i*dt, bend=1.6f*t;
+            var eye=new Vec(2*MathF.Sin(bend),3+.14f*MathF.Cos(9*t),3*(t<1 ? t : 2-t)+MathF.Cos(bend));
+            camera.Read(Play with {Toggle=i==rate},default);
+            var lens=camera.Place(eye,dt,(_,_,distance)=>MathF.Min(distance,1.5f));
+            var origin=new V(eye.X,eye.Y-(camera.FirstPerson ? 0 : .15f),eye.Z);
+            Check(lens.Yaw==yaw && lens.Pitch==pitch &&
+                V.Distance(lens.Position,origin)<=(camera.FirstPerson ? .0001f : 1.501f),
+                "deck bend, bump and reverse preserve independent aim and collision distance");
+        }
     }
 
     private static void ViewTests()
@@ -276,6 +322,7 @@ internal static partial class Spec
         {
             FollowAdapter(rate);
             StanceViews(rate);
+            DeckViews(rate);
             float dt = 1f / rate;
             var view = new WalkingView();
             view.Exit(17);

@@ -11,7 +11,7 @@ namespace HillCrew.Foot
     }
 
     // Resolve only the Unity projections already loaded by the host. No game files required.
-    public sealed partial class UnityFootPort : IFootPort, ISurfaceProbe
+    public sealed partial class UnityFootPort : IFootPort, ISurfaceProbe, IWaterSurface
     {
         private readonly ICrew bus;
         private readonly IWaterProbe water;
@@ -120,20 +120,38 @@ namespace HillCrew.Foot
             return result is true;
         }
 
+        public bool TryWaterSurface(Vec near,out float y)
+        {
+            y=0;
+            if (!FootMath.Valid(near)) return false;
+            if (water is IWaterSurface provider)
+                return provider.TryWaterSurface(near,out y) && float.IsFinite(y);
+            return ReadSurface(waterRegistry,near,out y)==true && float.IsFinite(y);
+        }
+
+        // false is an explicit dry result. null means no binding, which
+        // still permits the conservative layer fallback for exit tests.
+        internal static bool? ReadSurface(Type registry,Vec near,out float y)
+        {
+            y=float.NaN;
+            if (registry==null) return null;
+            object[] query={Live.Vector(near),0f};
+            if (!Live.Invoke(registry,"TryGetWaterSurface",out var result,query)) return null;
+            if (result is false) return false;
+            if (result is true && query[1] is float level) y=level;
+            return true;
+        }
+
         private bool WaterDepth(Vec feet,out float depth)
         {
             depth=0;
             if (water!=null) return water.TryDepth(feet,out depth);
-            if (waterRegistry!=null)
+            if (ReadSurface(waterRegistry,feet,out float y) is bool present)
             {
-                object[] query={Live.Vector(feet),0f};
-                if (Live.Invoke(waterRegistry,"TryGetWaterSurface",out var result,query))
-                {
-                    if (result is false) return true;
-                    if (result is not true || query[1] is not float y || !float.IsFinite(y)) return false;
-                    depth=MathF.Max(0,y-feet.Y);
-                    return float.IsFinite(depth);
-                }
+                if (!present) return true;
+                if (!float.IsFinite(y)) return false;
+                depth=MathF.Max(0,y-feet.Y);
+                return float.IsFinite(depth);
             }
             if (waterMask==0 || collide==null) return false;
             // A ray catches surface meshes. A short overlap also catches fully submerged volumes.
@@ -150,14 +168,17 @@ namespace HillCrew.Foot
         public bool TryFloor(Vec near,out Floor floor) => FloorAt(near,1.94f,out floor);
         internal bool TryDrop(Vec near,out Floor floor) => FloorAt(near,4.49f,out floor);
 
-        private bool FloorAt(Vec near,float range,out Floor floor)
+        internal bool WalkFloor(Vec near,float range,out Floor floor) => FloorAt(near,range,out floor,true);
+
+        private bool FloorAt(Vec near,float range,out Floor floor,bool allowDeck=false)
         {
             floor=default;
             if (!Masks() || !Ray(near with {Y=near.Y+.48f},range,floorMask,ignore,out var hit) ||
-                Live.Alive(Live.Get(hit,"rigidbody")) ||
                 !Live.TryPosition(Live.Get(hit,"point"),out var point) ||
                 !Live.TryPosition(Live.Get(hit,"normal"),out var normal) ||
                 !WaterDepth(point,out float depth)) return false;
+            var support=Live.Get(hit,"rigidbody");
+            if (support!=null && (!allowDeck || !Identify(support,point,normal,out _))) return false;
             floor=new Floor(point.Y,normal.Y,depth);
             return true;
         }
@@ -173,8 +194,10 @@ namespace HillCrew.Foot
             // A capsule tangent to a bank sits r/cos(angle) above the point
             // beneath its centre. Keep the ordinary exit and wall bound unless
             // the ground under the body is an independently supported bank.
-            if (overlap is not true || !TryFloor(feet,out var floor) || ExitSolver.Walkable(floor) ||
-                !Trail.Standable(this,feet,floor) || MathF.Abs(feet.Y-floor.Height)>.24f) return false;
+            if (overlap is not true || !TryFloor(feet,out var floor) || MathF.Abs(feet.Y-floor.Height)>.24f) return false;
+            if (floor.WaterDepth>ExitSolver.MaxWaterDepth && TryWaterSurface(feet,out var level))
+                floor=Trail.ForWalker(floor,level);
+            if (ExitSolver.Walkable(floor) || !Trail.Standable(this,feet,floor)) return false;
             if (BankClearance(feet,radius,height,floor.NormalY)) return true;
             // A 43.5 to 46.4 degree transition on the cabin hill contacts
             // the steeper surface about 6 cm before the centre ray crosses
@@ -314,6 +337,11 @@ namespace HillCrew.Foot
                     break;
                 }
             }
+            return MoveController(delta);
+        }
+
+        private Vec MoveController(Vec delta)
+        {
             Require(Live.Alive(controller) && Live.Invoke(controller,"Move",out _,Live.Vector(delta)),
                 "CharacterController.Move");
             Require(Live.TryPosition(Live.Get(transform,"position"),out var feet),"controller position");

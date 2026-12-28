@@ -9,8 +9,8 @@ namespace HillCrew.Net;
 // Do not serialize local references or local monotonic clock values.
 internal static partial class Wire
 {
-    // v9 adds cabin actions, field tools and short-lived presentation events.
-    public const byte Version = 9;
+    // v10 adds vehicle-relative contact, water motion and cabin trail state.
+    public const byte Version = 10;
     public const int MaxBytes = 256;
     internal enum Phase : byte { Challenge, Reply, Ready, Probe, KeepAlive }
     internal readonly record struct Hello(Phase Phase, long Token = 0);
@@ -66,7 +66,16 @@ internal static partial class Wire
                 w.Write(a.LengthM); w.Write(a.NormalizedTension); w.Write(a.Stalled); w.Write(a.Slipping); break;
             case Pose p:
                 w.Write((byte)Tag.Pose); w.Write(p.Player); Point(p.Position);
-                w.Write(p.Yaw); w.Write(p.SpeedMps); w.Write(p.Carrying); w.Write(p.Crouched); break;
+                w.Write(p.Yaw); w.Write(p.SpeedMps); w.Write(p.Carrying); w.Write(p.Crouched);
+                w.Write(p.Support!=default);
+                if(p.Support!=default)
+                {
+                    TruckId(p.Support.Truck); Point(p.Support.LocalPoint); Point(p.Support.LocalNormal);
+                }
+                w.Write((byte)p.Water);
+                if(p.Water!=WaterMotion.Dry) w.Write(p.SurfaceY);
+                if(p.Water==WaterMotion.Swimming) { w.Write(p.Stroke); Point(p.SwimDirection); }
+                break;
             default: WriteActivity(w,packet.Value); break;
         }
         if (stream.Length > MaxBytes) throw new ArgumentException("Oversized network message");
@@ -83,6 +92,17 @@ internal static partial class Wire
         float Float() => rd.ReadSingle();
         Truck TruckId() => new(UInt(),UInt());
         Vec Point() => new(Float(),Float(),Float());
+        Pose ReadPose()
+        {
+            bool Bit() => rd.ReadByte() switch { 0=>false, 1=>true, _=>throw new FormatException() };
+            var pose=new Pose(Int(),Point(),Float(),Float(),Bit()){Crouched=Bit()};
+            if(Bit()) pose=pose with {Support=new RideContact(TruckId(),Point(),Point())};
+            var water=(WaterMotion)rd.ReadByte();
+            if(water>WaterMotion.Swimming) throw new FormatException();
+            if(water!=WaterMotion.Dry) pose=pose with {Water=water,SurfaceY=Float()};
+            if(water==WaterMotion.Swimming) pose=pose with {Stroke=Float(),SwimDirection=Point()};
+            return pose;
+        }
         try
         {
             rd.ReadByte();
@@ -106,7 +126,7 @@ internal static partial class Wire
                 Tag.Audit => new Audit(Stroke(),rd.ReadBoolean()),
                 Tag.Motor => new DriveWinch(TruckId(),UInt(),UInt(),(Direction)rd.ReadByte(),0),
                 Tag.Cable => new WinchReadback(TruckId(),UInt(),rd.ReadBoolean(),Float(),Float(),rd.ReadBoolean(),rd.ReadBoolean()),
-                Tag.Pose => new Pose(Int(),Point(),Float(),Float(),rd.ReadBoolean()) { Crouched=rd.ReadBoolean() },
+                Tag.Pose => ReadPose(),
                 Tag.Activity => ReadActivity(rd),
                 _ => null
             };

@@ -144,6 +144,7 @@ internal static partial class Program
         WinchMounts();
         OverlandNetworkRunner.Instance.SpawnedCharacters.Add(Runner.LocalPlayer, Local.Object);
         PlacementControls();
+        WaterInteractionTests();
         var camera = CameraFollowUpdater.ActiveCameraUpdater;
         var original = camera.parent;
         var winch = Local.vehicleBase.winch;
@@ -302,6 +303,7 @@ internal static partial class Program
         Frame();
         RadialTests();
         NavigationTests();
+        ChallengeTests();
         ClipByMenu();
         Tap(K.fKey);
         Assert(Session.Host.Module<SeatModule>().SuppressDriving, "stock Feedback shortcut cannot board");
@@ -340,6 +342,7 @@ internal static partial class Program
         passes += HandTests.Run();
         passes += VehicleActionTests.Run();
         passes += EffectsTests.Run();
+        passes += SwimPresentationTests.Run();
         passes += CabinTests.Run();
         Console.WriteLine($"PASS {passes} projected loader checks (offline)");
     }

@@ -84,6 +84,7 @@ Test-BindingSet UnityEngine.PhysicsModule @(
     'UnityEngine.Collider get_enabled()'
 )
 Test-BindingSet UnityEngine.CoreModule @(
+    'Unity.Collections.NativeArray`1 Dispose()'
     'UnityEngine.Camera get_main() get_fieldOfView() set_fieldOfView(Single) get_nearClipPlane() set_nearClipPlane(Single) WorldToScreenPoint(Vector3)'
     'UnityEngine.Transform get_position() set_position(Vector3) get_eulerAngles() set_eulerAngles(Vector3) set_rotation(Quaternion)'
     'UnityEngine.Transform get_forward() get_right() get_up() TransformPoint(Vector3) InverseTransformPoint(Vector3) InverseTransformDirection(Vector3) IsChildOf(Transform)'
@@ -118,9 +119,12 @@ Test-BindingSet UnityEngine.IMGUIModule @(
 Test-BindingSet Unity.InputSystem @(
     'UnityEngine.InputSystem.Mouse get_current() get_leftButton() get_rightButton() get_scroll()'
     'UnityEngine.InputSystem.Pointer get_delta() get_position()'
-    'UnityEngine.InputSystem.InputDevice get_added() get_enabled()'
+    'UnityEngine.InputSystem.InputDevice get_added() get_enabled() get_deviceId()'
     'UnityEngine.InputSystem.InputControl`1 ReadValue()'
-    'UnityEngine.InputSystem.InputControlExtensions QueueValueChange(InputControl<TValue>,TValue,Double)'
+    'UnityEngine.InputSystem.InputControlExtensions QueueValueChange(InputControl<TValue>,TValue,Double) WriteValueIntoEvent(InputControl<TValue>,TValue,InputEventPtr)'
+    'UnityEngine.InputSystem.LowLevel.StateEvent From(InputDevice,InputEventPtr&,Allocator)'
+    'UnityEngine.InputSystem.LowLevel.InputEventPtr get_valid() get_deviceId()'
+    'UnityEngine.InputSystem.InputSystem QueueEvent(InputEventPtr)'
     'UnityEngine.InputSystem.Controls.ButtonControl get_isPressed()'
     'UnityEngine.InputSystem.Keyboard get_current() get_wKey() get_aKey() get_sKey() get_dKey() get_spaceKey() get_leftShiftKey() get_eKey() get_qKey() get_bKey()'
     'UnityEngine.InputSystem.InputAction get_controls() get_enabled()'

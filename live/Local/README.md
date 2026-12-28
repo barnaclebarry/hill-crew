@@ -15,7 +15,13 @@
 | Recover | **Ctrl+Home** returns to your own truck when safe. **F9** shows the current controls. |
 | Finish | Close either game window. Allow both to quit before starting Steam play or another local session. The launcher restores the original screen settings and checks the files. |
 
-These are the 0.5.0 defaults. The [controls guide](../../QUICKSTART.md) also covers shortcuts. The desktop shortcut runs a pinned build. It works while the checkout changes branches or the ordinary installation gains or loses other mods. Re-run `./live/Local/New-Shortcut.ps1` on a reviewed clean revision to update it. [Play-OverTheHill.cmd](../../Play-OverTheHill.cmd) instead rebuilds the current clean checkout. [Play-HillCrew.cmd](../../Play-HillCrew.cmd) opens the separate simulated practice yard.
+The [controls guide](../../QUICKSTART.md) also covers shortcuts. The desktop shortcut runs a pinned build. It works while the checkout changes branches or the ordinary installation gains or loses other mods. Re-run `./live/Local/New-Shortcut.ps1` on a reviewed clean revision to update it. [Play-OverTheHill.cmd](../../Play-OverTheHill.cmd) instead rebuilds the current clean checkout. [Play-HillCrew.cmd](../../Play-HillCrew.cmd) opens the separate simulated practice yard.
+
+### Update the local shortcut to a tested release
+
+With the desktop reserved for testing, run `./live/Local/New-Shortcut.ps1 -VerifyRelease` from the clean release revision. It matches the DLL against the recorded game build and opens the two private copies from the new pinned folder. Both must connect, send input and close cleanly before the shortcut switches. If the check fails, the previous shortcut remains selected. A successful update reports `LaunchVerified = True`. The command without the switch still supports untested development builds without launching Steam play.
+
+This shortcut is for one-PC testing. For two PCs, both people use the regular [release installer](../../QUICKSTART.md#install-or-update-on-windows).
 
 ## First setup for a developer
 
@@ -39,6 +45,7 @@ Only the authorized coordinator runs these checks, one at a time, with the norma
 |---|---|
 | `./live/Local/Start.ps1 -Check` | Verify two distinct game processes, one loopback host, the correct map, nearby trucks, both drivers, the Hill Crew handshake, outgoing input and HUD. Close and verify cleanup. |
 | `./live/Local/Start.ps1 -FocusCheck` | Select Guest, wait for the E exit and Ctrl+Home return, then select Host when prompted. In-process Unity key presses use the normal focus checks. The other window must pause its controls and stay seated. |
+| `./live/Local/Start.ps1 -FocusCheck -MouseLook` | Follow the same sequence. When prompted after Q, move the mouse horizontally in the active game. Each walking player must turn at least 2° and register mouse movement after the wheel has closed. The check times out after 60 seconds per turn. |
 | `./live/Local/Start.ps1 -Exercise` | Run the cabin route unattended. Check walking, direct boarding, passenger input isolation, driver and passenger motion, hook pickup and cancellation, return and independent Guest driving. Verify both copies agree. |
 | `./live/Local/Start.ps1 -Controls -Driver Host -Trial Full` | Guest walks, sprints and jumps, uses aimed E prompts, boards Host's truck, tests both parked hood views and uses Q to connect Host's winch to a tree. |
 | `./live/Local/Start.ps1 -Controls -Driver Host -Trial Picker -Own -Portable` | Guest places an equipped portable anchor and uses the winch on Guest's own parked truck. Repeat both Controls commands with `-Driver Guest` to put Host on foot. |
@@ -50,6 +57,9 @@ Only the authorized coordinator runs these checks, one at a time, with the norma
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Clip -DirectUse` | Use plain E to exit, aim at a truck's physical hook, pick it up and clip a tree by hand. Use `-Until Drive` for the loaded R/T/X recovery and passenger ride. Reverse the driver to check the other walker. |
 | `./live/Local/Start.ps1 -Rescue -Driver Guest -Until Anchor` | Cancel and place a portable anchor via stock Tools. Verify exactly one charge, both registries and the exhausted item. Clip the rear hook to that body and repeat the pull. `-Until Portable` ends after the inventory check. |
 | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Pull -FocusedWalker` | When prompted, click Guest and leave it focused. The background driver must relay the physical stroke while its local controls stay paused. |
+| `./tools/Test-FieldCases.ps1 -Case RollHand,RollQ -Driver Guest` | Test a tipped truck with E and Q in separate disposable sessions. The lab rolls the target once with a physics impulse, then leaves both vehicles to the game. Require an exit, the same exposed socket on both screens while still tipped, a loaded pull, payout and release of that cable. |
+| `./tools/Test-FieldCases.ps1 -Case TrailFinish -Driver Host` | Follow a passenger from before the first gate through the native finish. Require an uninterrupted seat, independently observed checkpoints, one session credit and a visible message that expires with the total intact. Game rewards stay unverified. |
+| `./live/Local/Start.ps1 -Controls -Trial Cabin -Driver Host -Trail -TrailDrive -TrailFinish -TrailCrawl` | Supervise an optional slow approach to a sloping trail. Use a source checkout, disposable slot and a free desktop. The pilot measures the bank before driving. A blocked lane or lost wheel contact can end the trial early. |
 | `./live/Local/Start.ps1` | Manual play from a clean checkout. Check the final JSON for `CLOSED`. It earns no scripted route result. |
 
 For the **0.5.0 candidate** use the combined command from a clean, reviewed checkout.
@@ -68,6 +78,7 @@ The automated routes send short-lived Unity input events inside each game. Ordin
 
 - Both games initialize the installed Steam account normally. They use stock game libraries, the real level, game vehicles, physics and Fusion Host/Client replication. [FieldLink](Link/) adapts the [OTH-LAN](https://github.com/Sergaris/over-the-hill-lan-coop) transport for a private session over `127.0.0.1`. See the [MIT notice](OTH-LAN-LICENSE.txt). The two player numbers belong to this game session. No second Steam identity, public lobby or port forwarding is involved.
 - The launcher checks the build, makes a private backup, selects Player5 in memory and suppresses game save writes in both copies. Progress is disposable. A copied game still has access to shared Windows and Steam state. Keep the original game closed, allow cleanup to finish and retain the backups.
+- Find the matching private snapshot under `%LOCALAPPDATA%\HillCrew\Lab\native\<id>`. Profiles, mods and Steam Cloud data remain ordinary files under `backup`. Only the many small files below `saves/Unity/` go into `Unity-files.zip` next to `before.json`. The launcher reopens the archive and compares every path and SHA256 digest before it checks the source inventory again. Keep all three together.
 - Private copies, launchers and run summaries are under `%LOCALAPPDATA%\HillCrew\Field\27598189`. Look in the newest `runs\<id>` for `ready.json`, `after.json` and `verdict.json`. A missing verdict means the run did not complete. If a window hangs, close it normally. If any profile changes, keep the backup and review the difference before retrying. The launcher does not overwrite a Steam Cloud save.
 - A Controls run can leave game screenshots, input samples, coordinates and peer identifiers in the private run folder. Cleanup restores screen settings and checks saves and mods. It leaves the captures available for review. Keep those files and the raw candidate logs out of Git, releases and public reports. Share only reviewed measurements.
 - The desktop shortcut rechecks game code, the Steam library, the plugin hashes and changed bulk assets. Use `./live/Local/Prepare.ps1 -Full` from the source checkout for a full verification. After a game update, validate a new capture before claiming results for the new build.

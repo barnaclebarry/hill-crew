@@ -1,3 +1,37 @@
+# Hill Crew 0.7.0 alpha verification
+
+We tested **Over the Hill 26.12.22_4754739** on Steam build `27598189` for Windows x64. Both copies used wire protocol **10**, MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). The matching `pluginSHA256` in `BUILD.json` is `41a4dac5cb70c0b60d44dfa9ff0186d7768385aeca10773842353e51f9ca07fc`.
+
+## What the game windows confirmed
+
+We used Emerald Lake on one PC with signed-in Steam, disposable slot 5 and local loopback. All 18 baseline trips and 11 extra trips passed with the same plugin. The Guest Q trial needed a retry. One sample still showed the release button 101 ms after detachment, while both winches were already off. We retained that failed run for diagnosis, rechecked the previous ten passing receipts and repeated the original check before continuing. After each trip the launcher checked the exit codes, display settings, saves, installed mods, game configuration and local Steam Cloud cache.
+
+| Check | Observed in game |
+|---|---|
+| Use Q on foot | Seven available icons and one muted ignition matched the stock car layout. A deliberate selection changed 217–218 pixels inside Camera from cream to gold. Quick presses returned to first person, opened and closed the map and entered the compendium and Polaroid screens. |
+| Keep Photo at the walker | The initial test missed a shift onto the truck roof. The corrected camera held the walker’s position across 28 rendered frames for the Guest and 26 for the Host. The largest measured turn was under 0.00002°. We did not trigger the shutter. |
+| Recover a tipped truck | Both the E carry and Q selector found socket 4 on the overturned host’s vehicle. A setup impulse tipped each target. The up-vector alignment rose from −0.062 on its side to 0.987 upright in both runs. The truck travelled 0.894 m and 0.843 m toward the winch. |
+| Ride a moving roof | The trucks went 2.06 and 3.31 m with a rider on top. Jumps rose 0.70 and 0.78 m. The midpoint between the soles stayed within 6.3 mm of the measured support height across 229 rider and observer frames. |
+| Wade, swim and come ashore | The two swimmers reached 16.26 m and 9.06 m, treaded water for over 32.8 seconds each and returned to their starting banks. The lowest camera position measured 12 cm above the surface to the nearest centimetre. These runs recorded 182 paired deep-water samples. A third trip reached dry land 73.28 m away. The Host swam 57.80 m out and 57.39 m back, treading for over 32.6 seconds on each leg. Across the two legs we recorded 908 paired deep-water samples and a maximum position difference of 39 cm, rounded up. The fourth trip put an observer in the shallows. They took one sidestep around a rock to see the Guest’s face 3.52 m away. The face cleared the water by 19.5 cm. |
+| Walk with a partner | Both walkers covered at least 65.4 m. Across both runs, 233 foot contacts matched. The 95th percentile delays were 172 and 186 ms. One additional climb gained 4.30 m over a 46.4° slope. |
+| Check sound playback | The game reported all 76 paired sources playing, including 20 door events and 56 grass or gravel contacts. These are mixer readings. Listening quality remains a human check. |
+| Operate the winch | All four E and Q trips, with both players driving in turn, pulled the other truck 0.396–0.417 m toward the source. The stock line reeled in 0.450–0.472 m and paid out 0.574–0.630 m. Both drivers also pulled against fixed points under load. The direct-use trials found a standing tree and a stump. |
+| Share the cabin | Each passenger used the game’s Music panel once. Both radios reported the same selection without a second edit. The maps kept their fog and recorded 37 and 41 repaints. Each driver received one shove. In two additional trips the person on foot spent one repair kit from their own inventory. Damage on the other truck went from 20 to zero, confirmed on both clients. |
+
+## Guest exits
+
+A two-player replay reproduced the unwanted return when the parking brake changed after confirmation and just before the host’s decision arrived. The original input lock and camera now stay in place for that matching, approved departure. Hill Crew asks the game to restore the brake. An unconfirmed or moving departure still fails. We replayed the timing change with both roles. In the two signed cabin runs the clients agreed on all 20 accepted transitions. Each rider exited five times, once from the passenger seat. Each of the six returns matched a deliberate key press. The eight recorded exits from a driver’s seat retained their input and camera state. The late brake change did not occur during these runs.
+
+## Challenge progress
+
+The Host drove the 423 m approach to a trail. In 123 seconds the driver and passenger registered the start and the first checkpoint together. In a separate attempt at a full trail, the driver reached the real start volume and the first following trigger 44.71 m farther on. The passenger saw the same start, 2/11 and 3/11. All 423 observer samples kept the same rider and visible caption over 40.13 seconds. The driver then stopped on a slope with only two wheels under load. The session count stayed unchanged. This is evidence of progress only. The finish remains unverified. We found no verified way to grant saved progress to individual passengers on this build. Hill Crew never edits mission state, achievements or saves. Checking persistent rewards requires two independent eligible profiles.
+
+## Repeat the checks
+
+The Windows build passed 15,548 offline assertions and 47 fixture scripts. The isolated lab passed six startup checks, 68 engine checks and 120 two-player checks with 67 dropped messages. The tests here do not establish behavior across the internet. No separate two-PC Steam session was run.
+
+Run `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -RunTogether -Json` in a [prepared local lab](../live/Local/README.md). Run the extra checks with `./tools/Test-FieldCases.ps1 -Case RollHand,RollQ -Driver Guest -Run` and `./tools/Test-FieldCases.ps1 -Case Roof,Swim,Wheel -Run`, followed by `./tools/Test-FieldCases.ps1 -Case Trail -Driver Host -Run`. All live runs require a disposable slot 5. See the [calibration notes](../docs/LIVE-REGRESSION.md) for the separate `-FarBank -Driver Guest` and `-SwimWitness -Driver Host` swim routes and the optional full trail.
+
 # Hill Crew 0.6.0 alpha verification
 
 We tested **Over the Hill 26.12.22_4754739** on Steam build `27598189` for Windows x64. Both games used wire protocol **9**, MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). Compare `pluginSHA256` in the release’s `BUILD.json` with `839e106c0329a2159ea1814869f6790535f42182aabb33e32990c1fefa7f5d14`.

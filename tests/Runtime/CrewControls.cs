@@ -144,6 +144,13 @@ internal static partial class Program
         Settle(15);
         Assert(seat.SuppressDriving && Session.FirstPerson && !hooks.Carrying,
             "a fresh E after menu close exits once into first person without picking up a hook");
+        Assert(!Session.Lines().Any(s=>s.Contains("Brake confirmed after")),
+            "a clean exit keeps brake sampling details off the player's display");
+        Session.Host.Bus.Report("Seats","Park before boarding.");
+        Session.Host.Bus.Report("Seats","Brake confirmed after 40 ms, speed=0.003 m/s.");
+        Assert(Session.Lines().Contains("Park before boarding.") &&
+            !Session.Lines().Any(s=>s.Contains("Brake confirmed after")),
+            "brake telemetry cannot replace an actionable boarding message");
         K.eKey.isPressed=false;
         Frame();
         var walker=Session.Host.Module<WalkerModule>();

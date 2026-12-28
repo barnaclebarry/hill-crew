@@ -48,6 +48,8 @@ public sealed partial class FieldEffects : IDisposable
         listeners.Add(bus.On<CrewState>(State));
         listeners.Add(bus.On<StepHeard>(Step));
         listeners.Add(bus.On<DoorClosed>(Door));
+        listeners.Add(bus.On<RemotePose>(p => ObserveWater(p.Value)));
+        listeners.Add(bus.On<Frame>(UpdateRipples));
         BindVisuals();
     }
 
@@ -56,6 +58,7 @@ public sealed partial class FieldEffects : IDisposable
     private void State(CrewState next)
     {
         people[next.Player] = next;
+        if (next.Mode != Mode.Walking) swimming.Remove(next.Player);
         if (next.Player == bus.Current.Me && audio is SpatialAudio sound) sound.Warm();
         if (next.Mode != Mode.Walking && next.Player == bus.Current.Me)
         {
@@ -82,8 +85,14 @@ public sealed partial class FieldEffects : IDisposable
             (byte)step.Kind > (byte)GroundKind.ShallowWater || !Fresh(steps, heard.Player, heard.Sequence)) return;
         ++AcceptedSteps;
         int variant = (int)(heard.Sequence + (uint)heard.Player) & 3;
-        if (!audio.Play(new(step.Landing ? Impact.Landing : Impact.Foot, step.Kind, step.World,
-            step.Strength, variant))) return;
+        var cue = step.Landing ? Impact.Landing : Impact.Foot;
+        if (step.Kind == GroundKind.ShallowWater)
+        {
+            if (!step.Landing && swimming.Contains(heard.Player))
+                cue = step.Strength >= .9f ? Impact.Splash : Impact.Stroke;
+            SurfaceContact(heard, person.Home, cue);
+        }
+        if (!audio.Play(new(cue, step.Kind, step.World, step.Strength, variant))) return;
         LastStep = heard;
         StepAudio = (audio as SpatialAudio)?.LastStart;
         LastStepMs = bus.Current.NowMs;
@@ -124,6 +133,7 @@ public sealed partial class FieldEffects : IDisposable
         if (disposed) return;
         if (pose.Player == bus.Current.Me) prepared = pose;
         PrepareVisuals(rig, pose, eye, pitch, eyeAdvance);
+        PrepareSurface(rig, pose);
     }
 
     public void Observe(HumanRig rig)
@@ -146,6 +156,7 @@ public sealed partial class FieldEffects : IDisposable
         people.Remove(player);
         steps.Remove(player);
         doors.Remove(player);
+        swimming.Remove(player);
         if (player == bus.Current.Me) { prepared = null; boots.Clear(); }
         ForgetVisuals(player);
     }
@@ -166,6 +177,7 @@ public sealed partial class FieldEffects : IDisposable
         LastDoor = null;
         DoorAudio = StepAudio = null;
         DoorPosition = default;
+        ClearRipples();
         ClearVisuals();
     }
 

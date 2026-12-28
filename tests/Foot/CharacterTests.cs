@@ -207,6 +207,150 @@ public static partial class Program
         }
     }
 
+    private static void SwimChecks()
+    {
+        foreach(int fps in new[]{30,60,120})
+        foreach(bool moving in new[]{false,true})
+        foreach(bool carrying in new[]{false,true})
+        {
+            float dt=1f/fps;
+            var rig=new HumanRig(2);
+            var floor=new StepFloor { Supported=false };
+            var sound=new BootContacts();
+            var pose=new Pose(2,new(4,2,6),0,moving?1.65f:0,carrying)
+            {
+                Water=WaterMotion.Swimming, SurfaceY=3.35f,
+                SwimDirection=moving?new(0,0,1):default
+            };
+            int left=0,right=0,screen=0;
+            float freeboard=1,high=-1,low=1,kick=0,retained=1;
+            bool valid=true;
+            for(int i=0;i<fps*6;i++)
+            {
+                float t=.073f+i*dt*(moving?.85f:.35f);
+                pose=pose with {Stroke=t%1,Position=new(4,2,6+i*dt*pose.SpeedMps)};
+                rig.SetLamp(new(0,0,1),1,0,true,0,null);
+                rig.Walk(pose,dt);
+                var fingers=V(rig.LeftPalm.World)-V(pose.Position);
+                float water=fingers.Y-rig.Immersion;
+                freeboard=MathF.Min(freeboard,MathF.Min(rig.Joints[(int)Joint.EyeL].P.Y,
+                    rig.Joints[(int)Joint.EyeR].P.Y)-pose.SurfaceY);
+                high=MathF.Max(high,water);
+                low=MathF.Min(low,water);
+                kick=MathF.Max(kick,MathF.Abs(rig.LeftBoot.World.Y-rig.RightBoot.World.Y));
+                if(carrying && i>=fps/3) retained=MathF.Min(retained,rig.Hand.Y-pose.SurfaceY);
+                if(fingers.Z>.10f && MathF.Abs(fingers.X)<.87f*fingers.Z &&
+                    MathF.Abs(fingers.Y-1.55f)<.64f*fingers.Z) screen++;
+                valid &= rig.LampDock==1 && rig.Water==WaterMotion.Swimming &&
+                    !rig.Airborne && !rig.Crouched && !rig.Seated;
+                if(!sound.Sample(rig,pose,dt,floor,out var stroke)) continue;
+                if(stroke.Left) left++; else right++;
+                var hand=(stroke.Left?rig.LeftPalm:rig.RightPalm).World;
+                valid &= !stroke.Landing && stroke.Kind==GroundKind.ShallowWater &&
+                    stroke.World==(hand with {Y=pose.SurfaceY}) &&
+                    stroke.Strength==(moving?.68f:.34f) && MathF.Abs(hand.Y-pose.SurfaceY)<.055f;
+            }
+            int cycles=moving?5:2;
+            Test(valid && floor.Probes==0 && left==cycles && right==(carrying?0:cycles),
+                $"stroke phase follows real empty hands, {fps} Hz, moving {moving}, hook {carrying}, {left}/{right}");
+            Test(freeboard>.10f && kick>.15f && low<-.12f && high>(moving?.08f:-.01f) &&
+                screen>fps/3 && retained>.05f,
+                $"eyes {freeboard:F3}, kick {kick:F3}, reach {low:F3}/{high:F3}, hand in frame {screen}, held {retained:F3}");
+        }
+
+        var coast=new HumanRig(2);
+        var contacts=new BootContacts();
+        var sand=new StepFloor {Material=GroundKind.Sand};
+        var walk=new Pose(2,default,0,1.2f,false){Water=WaterMotion.Wading,SurfaceY=.46f};
+        int splashes=0;
+        for(int i=0;i<120;i++)
+        {
+            walk=walk with {Position=new(0,0,i*.02f)};
+            coast.Walk(walk,1/60f);
+            if(contacts.Sample(coast,walk,1/60f,sand,out var step) &&
+                step.Kind==GroundKind.ShallowWater && step.World.Y==.46f) splashes++;
+        }
+        Test(splashes>=3,"wading strikes disturb the measured surface over a solid bottom");
+        var deep=walk with {Water=WaterMotion.Swimming,SurfaceY=1.35f,Crouched=true};
+        int entry=0;
+        for(int i=0;i<24;i++)
+        {
+            coast.Walk(deep,1/60f);
+            if(contacts.Sample(coast,deep,1/60f,null,out var hit) &&
+                hit is {Kind:GroundKind.ShallowWater,Strength:1,Landing:false}) entry++;
+        }
+        Test(entry==1 && !coast.Crouched,"one entry effect even over open water, standing clearance restored");
+        contacts.Clear();
+        coast.Walk(deep,1/60f);
+        Test(!contacts.Sample(coast,deep,1/60f,null,out _),"a late join starts in the water without replaying entry");
+        coast.SetFooting(0,0,1,.35f,1.42f,0,new(0,1.42f,2.78f));
+        coast.Walk(walk,1/60f);
+        Test(coast.OnLedge && coast.Water==WaterMotion.Wading && !contacts.Sample(coast,walk,1/60f,sand,out _),
+            "a measured bank takes over the hands and silences the stroke");
+        coast.SetFooting(0,0,0);
+        for(int i=0;i<30;i++) coast.Walk(walk with {Water=WaterMotion.Dry},1/60f);
+        Test(coast.Immersion==0 && coast.LampDock==0 && !coast.OnLedge,"normal footing and grip return on shore");
+    }
+
+    private static void DeckChecks()
+    {
+        foreach(int fps in new[]{30,60,120})
+        foreach(bool look in new[]{false,true})
+        {
+            var local=new HumanRig(0);
+            var peer=new HumanRig(0);
+            var point=new Vector3(.18f,1.8f,.56f);
+            var contact=new RideContact(T1,Game(point),new(0,1,0));
+            float dt=1f/fps,up=1,gap=0,slip=0;
+            Vector3 a=default,b=default;
+            bool both=true;
+            Pose pose=default;
+            for(int frame=0;frame<fps*3;frame++)
+            {
+                float t=frame*dt;
+                var origin=new Vector3(3+6*t,.22f*MathF.Sin(5*t),4-t*t);
+                var angles=new Vec(13*MathF.Sin(t*4),35*t,-7);
+                var q=Turn(angles.X,angles.Y,angles.Z);
+                var normal=Vector3.Transform(Vector3.UnitY,q);
+                float facing=look?18*MathF.Cos(t*3):angles.Y;
+                pose=new Pose(0,Game(origin+Vector3.Transform(point,q)),facing,0,false)
+                    {Support=contact,Crouched=t is >.50f and <2.1f};
+                foreach(var rig in new[]{local,peer})
+                {
+                    rig.SetDeck(contact,Game(normal),angles);
+                    rig.SetFooting(.014f,-.012f,0);
+                    rig.Walk(pose,dt);
+                }
+                both &= local.OnDeck && !local.Seated && local.LeftBoot==peer.LeftBoot &&
+                    local.RightBoot==peer.RightBoot && local.Crouch==peer.Crouch;
+                Vector3 Read(RigContact foot)
+                {
+                    up=MathF.Min(up,Vector3.Dot(Vector3.Transform(Vector3.UnitY,foot.Rotation),normal));
+                    return Vector3.Transform(V(foot.World)-origin,Quaternion.Conjugate(q));
+                }
+                var left=Read(local.LeftBoot);
+                var right=Read(local.RightBoot);
+                gap=MathF.Max(gap,MathF.Min(MathF.Abs(left.Y-point.Y),MathF.Abs(right.Y-point.Y)));
+                if(frame==0) { a=left; b=right; }
+                slip=MathF.Max(slip,MathF.Max(Vector3.Distance(a,left),Vector3.Distance(b,right)));
+            }
+            Test(both && up>.999f && gap<.001f,
+                $"standing and crouching on one moving support, independent look {look}, contact {gap:F4}");
+            Test(look?slip>.04f:slip<.001f,
+                $"planted in truck coordinates while facing forward, step on a turn ({look}, {slip:F4})");
+            local.SetDeck(contact,new(0,1,0),default);
+            local.Walk(pose with {Support=contact with {Truck=T2}},dt);
+            Test(!local.OnDeck,"stale deck measurement cannot borrow a new truck generation");
+            local.SetDeck(contact,new(0,1,0),default);
+            local.Walk(pose,dt,default,true);
+            Test(!local.OnDeck && local.Airborne,"jump releases the feet without moving the actor");
+            local.SetDeck(contact,new(0,1,0),default);
+            local.Walk(pose,dt);
+            local.Walk(pose,dt);
+            Test(!local.OnDeck,"missing support sample falls back to ordinary footing");
+        }
+    }
+
     private static void LampChecks()
     {
         foreach(int fps in new[]{30,60,120})
@@ -451,6 +595,8 @@ public static partial class Program
         MountChecks();
         CrouchChecks();
         PanelChecks();
+        DeckChecks();
+        SwimChecks();
         LampChecks();
         FootstepChecks();
         static float Distance(Vec a,Vec b)=>Vector3.Distance(V(a),V(b));

@@ -204,6 +204,9 @@ namespace UnityEngine
         public int GetInstanceID() => GetHashCode();
         public bool QuarterTurn;
         public int Roll;
+        public Transform? Display;
+        public Transform transform => Display ?? this;
+        public Vector3 InverseTransformPoint(Vector3 world) => Il2Cpp.VehicleWinchSystem.ToLocal(this, world);
         public Il2Cpp.CarWinchPoint? Marker;
         public object? GetComponent(Type type) => type == typeof(Il2Cpp.CarWinchPoint) ? Marker : null;
     }
@@ -212,8 +215,10 @@ namespace UnityEngine
         public static Camera main { get; } = new();
         public Transform transform { get; } = new();
     }
+    public enum QueryTriggerInteraction { UseGlobal, Ignore, Collide }
     public class Collider : Object
     {
+        public bool isTrigger { get; set; }
         public object? attachedRigidbody { get; set; }
         public Transform? transform;
         public virtual object? GetComponent(Type type) => transform?.GetComponent(type);
@@ -224,6 +229,14 @@ namespace UnityEngine
         internal static Collider? Blocker;
         internal static Func<Vector3,Vector3,RaycastHit>? Contact;
         internal static Vector3? BlockFrom;
+        internal static RaycastHit? Solid;
+        public static bool Linecast(Vector3 a, Vector3 b, out RaycastHit hit, int mask, QueryTriggerInteraction triggers)
+        {
+            if (mask!=~(1<<2) || triggers!=QueryTriggerInteraction.Ignore)
+                throw new InvalidOperationException("Wrong Unity obstruction query");
+            hit=Solid ?? default;
+            return hit.collider!=null;
+        }
         public static bool Linecast(Vector3 a, Vector3 b, out RaycastHit hit)
         {
             hit = Contact?.Invoke(a,b) ?? new RaycastHit(BlockFrom == null || BlockFrom == a ? Blocker : null);

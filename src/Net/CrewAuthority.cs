@@ -151,6 +151,8 @@ internal sealed partial class CrewAuthority
     private void ClearAssignments(int player)
     {
         travel.Remove(player);
+        carriedSpeed.Remove(player);
+        swimBudget.Remove(player);
         poses.Remove(player);
         Drop(player);
         foreach (var pair in strokes.ToArray())

@@ -1,0 +1,110 @@
+using System;
+
+namespace HillCrew.Local;
+
+public static class TrailCrawlTests
+{
+    public static int Check()
+    {
+        int count=0;
+        void Test(bool ok)
+        {
+            if(!ok) throw new InvalidOperationException("Low-speed drive check "+count);
+            count++;
+        }
+        var role=new TrailCrawl.Source(3,28,1);
+        var good=new TrailCrawl.Reading(3,28,1,true,-24.73f,19,1.76f,.38f,3,true,true,true);
+        var live=new TrailCrawl(role);
+        Test(!live.Active);
+        live.Read(good,1000);
+        Test(live.Active && live.Failure=="" && !live.Braking(1005,3));
+        live.End();
+        Test(!live.Active);
+        void Reject(TrailCrawl.Reading value,string reason)
+        {
+            var trip=new TrailCrawl(role);
+            trip.Read(good,1000);
+            trip.Read(value,1016);
+            Test(trip.Failure=="Crawl"+reason);
+            Test(trip.Braking(1016,2)==(reason!="Source"));
+            Test(!trip.Braking(1016,-2) && !trip.Braking(1050,1.1f) && !trip.Braking(2316,1.9f));
+            trip.Read(good with {Authority=false},1100);
+            Test(!trip.Braking(1110,2) && trip.Failure=="Crawl"+reason);
+        }
+        Reject(good with {Driver=2},"Source");
+        Reject(good with {Truck=29},"Source");
+        Reject(good with {Generation=2},"Source");
+        Reject(good with {Authority=false},"Source");
+        Reject(good with {Clear=false},"Blocked");
+        Reject(good with {Loaded=2},"Load");
+        Reject(good with {Pitch=25.01f},"Pitch");
+        Reject(good with {Roll=-25.01f},"Roll");
+        Reject(good with {Speed=3.51f},"Speed");
+        Reject(good with {Offset=1.21f},"Drift");
+        Reject(good with {Roll=float.NaN},"Invalid");
+        Reject(good with {Pitch=float.PositiveInfinity},"Invalid");
+        Reject(good with {Offset=-1},"Invalid");
+        Reject(good with {Speed=-1},"Invalid");
+        Reject(good with {Progress=float.NaN},"Invalid");
+        Reject(good with {Progress=201},"Invalid");
+        var trip=new TrailCrawl(role);
+        Test(trip.BonusMs==0);
+        trip.Read(good with {Progress=25.75f},10);
+        Test(trip.BonusMs==10000);
+        trip.Read(good with {Progress=8},20);
+        trip.Read(good with {Progress=25.75f},30);
+        trip.Read(good with {Speed=0,Progress=27},40);
+        Test(trip.BonusMs==10000);
+        trip.End();
+        trip.Read(good with {Progress=2.5f},50);
+        Test(trip.BonusMs==11200);
+        for(int i=1;i<=6;i++) {trip.Read(good with {Progress=130},50+i);trip.End();}
+        Test(trip.BonusMs==240000);
+        Test(TrailCrawl.Control(0,0,1.5f,1.5f)==1);
+        Test(TrailCrawl.Control(0,0,1.8f,1.8f)==0);
+        Test(TrailCrawl.Control(.22f,0,2.3f,2.3f)==12);
+        Test(TrailCrawl.Control(-.6f,0,1.7f,1.69f)==10);
+        Test(TrailCrawl.Control(.22f,0,3.45f,-2)==4);
+        // A short rise under the advance probe while the bumper itself
+        // remains clear. Values relative to the ground at the near end.
+        float[] ramp={0,.03f,.06f,.09f,.12f,.15f,.18f,.21f,.25f};
+        bool Valid(float near=.67f,float far=.56f,float hit=.25f,float up=.95f,float span=.94f)=>
+            TrailCrawl.Profile(span,near,far,hit,up,ramp);
+        Test(Valid() && Valid(.51f,.37f));
+        Test(!Valid(near:.40f) && !Valid(far:.2f) && !Valid(far:2f));
+        Test(!Valid(up:.80f) && !Valid(up:float.NaN));
+        Test(!Valid(hit:.4f) && !Valid(hit:float.NaN)); // shared collider above turf
+        Test(!Valid(span:.34f) && !Valid(span:2) && !Valid(span:.54f));
+        Test(!TrailCrawl.Profile(.94f,.67f,.56f,.25f,.95f,ramp.AsSpan(0,8)));
+        foreach(float obstacle in new[] { .25f,-.1f,float.NaN })
+        {
+            ramp[4]=obstacle;
+            Test(!Valid());
+        }
+        ramp[4]=.12f;
+        Array.Reverse(ramp);
+        Test(!Valid(hit:0));
+        var scan=new TrailForecast(new[]{new TrailForecast.Segment(12,-52.2f)},1.15f);
+        scan.Sample((i,u,s)=>new(TrailForecast.Surface.Missing,0));
+        Test(!scan.Complete);
+        while(!scan.Complete)
+            scan.Sample((i,u,s)=>new(TrailForecast.Surface.Clear,u*16f+s*.5f));
+        using var report=System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(scan.Summary()));
+        var row=report.RootElement.GetProperty("legs")[0];
+        Test(row.GetProperty("missing").GetInt32()==6 && row.GetProperty("dry").GetInt32()==6);
+        Test(row.GetProperty("bank").GetInt32()==6 && row.GetProperty("grade").GetInt32()==5);
+        var longCourse=new TrailForecast.Segment[47];
+        Array.Fill(longCourse,new(150,0));
+        var budget=new TrailForecast(longCourse,1.15f);
+        int pulses=0,queries=0;
+        while(!budget.Complete && ++pulses<=400)
+        {
+            int start=queries;
+            budget.Sample((i,u,s)=>{queries++;return new(TrailForecast.Surface.Water,0);});
+            if(queries-start>6) throw new InvalidOperationException("Preview exceeded its update cap.");
+        }
+        Test(budget.Complete && queries<=2400 && queries>=2300);
+        budget.Sample((i,u,s)=>throw new InvalidOperationException("Repeated passive survey."));
+        return count;
+    }
+}

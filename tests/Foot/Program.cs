@@ -20,7 +20,7 @@ namespace HillCrew.Foot.Tests
             radius >= .29f && Room(feet,height) && Clear(feet);
     }
 
-    internal sealed class Bus : ICrew
+    internal class Bus : ICrew
     {
         private sealed class Token : IDisposable
         {
@@ -247,6 +247,7 @@ namespace HillCrew.Foot.Tests
         public static void Main()
         {
             GroundTests();
+            SwimTests();
             ExitTests();
             EscapeTests();
             WalkTests();
