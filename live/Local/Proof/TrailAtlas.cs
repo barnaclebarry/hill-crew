@@ -11,7 +11,9 @@ namespace HillCrew.Local;
 // dead end. A complete track supplies guidance only, never a trail event.
 internal sealed partial class TrailAtlas
 {
-    private const float Grid=1.7f;
+    // Candidate centres are closer than the rolling survey spacing so a
+    // turn can fit between two banks. Never scale the truck to this grid.
+    private const float Grid=1.27f;
     private const int ProbeLimit=45000, ExpansionLimit=180000;
     private static readonly (int x,int y)[] Directions={
         (-1,-2),(0,-2),(1,-2),(2,-2),(2,-1),(2,0),(2,1),(2,2),(1,2),(0,2),(-1,2)
@@ -71,13 +73,15 @@ internal sealed partial class TrailAtlas
     internal TrailAtlas(float distance,float entry,float exit,float flank,bool capture=false)
     {
         if(distance is not (>=90 and <=540) || entry is not (>=-.96f and <=.96f) ||
-            exit is not (>=-1.5f and <=1.5f) || flank is not (>=1.15f and <=Grid))
+            exit is not (>=-1.5f and <=1.5f) || flank is not (>=1.15f and <=TrailRoad.Spacing))
             throw new ArgumentOutOfRangeException();
         this.distance=distance;
         this.entry=entry;
         this.exit=exit;
         this.flank=flank;
-        rows=2*(int)MathF.Ceiling(distance/(2*Grid));
+        // The first sample must clear the parked nose. Three initial
+        // intervals then pairs of intervals allow a straight approach.
+        rows=1+2*(int)MathF.Ceiling((distance/Grid-1)*.5f);
         width=Math.Min(96,(int)MathF.Ceiling(.40f*rows));
         spacing=distance/rows;
         nx=(rows+3)/4;
@@ -176,6 +180,7 @@ internal sealed partial class TrailAtlas
     {
         var move=Directions[h];
         int x=source.Cell.X+move.x,y=source.Cell.Y+move.y;
+        if(source.From==null && x==2) x=3;
         if(x<2 || x>rows || Math.Abs(y)>width) return;
         // A bank can cross the centre while the next strip lies inside
         // the same gate. Steering may use one adjacent measured lane.
@@ -194,9 +199,10 @@ internal sealed partial class TrailAtlas
         if(metres>distance*1.55f) return;
         float turn=MathF.Abs(Angle(h)-(source.From==null ? entry : Angle(source.Cell.Heading)));
         if(turn>.50f) return;
-        float cost=source.Cost+length+7.2f*turn;
+        // Shorter edges need a stronger preference for gradual steering.
+        float cost=source.Cost+length+11f*turn;
         if(source.From!=null && source.From.Cell.Heading!=source.Cell.Heading && h!=source.Cell.Heading)
-            cost+=4;
+            cost+=6;
         if(best.TryGetValue(cell,out var previous) && previous.Cost<=cost) return;
         var center=Read(sample,point);
         if(!Ground(center) || MathF.Abs(center.Y-source.Elevation)>length*.62f) return;
@@ -221,7 +227,7 @@ internal sealed partial class TrailAtlas
         // Prefer room to round a corner beyond the exact tyre clearance.
         if(!Ground(Read(sample,new((x-2*sx)*spacing,(y-2*sy)*Grid))) ||
            !Ground(Read(sample,new((x+2*sx)*spacing,(y+2*sy)*Grid)))) cost+=5;
-        if(final) cost+=3*Math.Abs(y)+16*MathF.Abs(Angle(h)-exit);
+        if(final) cost+=28*Math.Abs(y)+16*MathF.Abs(Angle(h)-exit);
         if(previous!=null && previous.Cost<=cost) return;
         var target=new Step {Cell=cell,From=source,Position=point,Cost=cost,Metres=metres,
             Elevation=center.Y};
@@ -232,7 +238,7 @@ internal sealed partial class TrailAtlas
         float future=Estimate(beyond)+horizon+
             MathF.Max(0,beyond.X-distance)+MathF.Max(0,MathF.Abs(beyond.Y)-width*Grid);
         float estimate=.48f*Estimate(point)+.52f*future;
-        open.Enqueue(target,(cost+(retired.Count>=10 ? 2.2f : 1.48f)*estimate,++serial));
+        open.Enqueue(target,(cost+(retired.Count>=10 ? 2.4f : 1.7f)*estimate,++serial));
     }
 
     // Measure the real centre and both projected flanks. The first three
@@ -260,7 +266,7 @@ internal sealed partial class TrailAtlas
             if(!Ground(r)) return false;
             float cross=MathF.Max(MathF.Abs(l.Y-center.Y),MathF.Abs(r.Y-center.Y));
             float bank=MathF.Abs(l.Y-r.Y)/(2*flank);
-            if(cross>.75f*(flank/Grid) || bank>.41f) {Banked++;return false;}
+            if(cross>.75f*(flank/TrailRoad.Spacing) || bank>.41f) {Banked++;return false;}
             if(grade<-.285f || bank>.30f && grade<-.19f) end.Slow=true;
             elevation=center.Y;
         }
@@ -304,10 +310,10 @@ internal sealed partial class TrailAtlas
             }
             if(!open.TryDequeue(out var node,out _)) {Reason="Disconnected";return;}
             if(!ReferenceEquals(best[node.Cell],node) || !closed.Add(node.Cell)) continue;
-            // Check the final bank before planning a complete route into
-            // it. On repeated failures inspect neighbors of a failed
-            // segment early. Retire only the exact failed edge.
-            if(node.From!=null && (node.Cell.X>rows-15 || Plans>1 && retired.Count>=10 &&
+            // Limit early checks to the gate and previously blocked
+            // sections. The final pass still checks every edge.
+            bool nearGate=node.Cell.X>rows-15 && Math.Abs(node.Cell.Y)<15;
+            if(node.From!=null && (nearGate || Plans>1 && retired.Count>=10 &&
                 recheck.Contains((node.Cell.X,node.Cell.Y))) && !Verify(sample,node))
             {
                 retired.Add(node.Cell);

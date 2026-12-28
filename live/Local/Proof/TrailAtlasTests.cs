@@ -169,6 +169,31 @@ public static class TrailAtlasTests
             posts.CheckPath(Check,null);
             RoundTrip(posts);
 
+            // A narrow strip between the former candidate centres.
+            // Both flanks of the measured truck have to fit it. A
+            // wider truck or a tall lip on just one edge must fail.
+            Tile Cut(float x,float right,bool ledge)
+            {
+                if(x<3) return default;
+                if(x<48 || x>83) return Open(x,right);
+                float y=right*sign;
+                if(y<0 || y>2.55f) return default;
+                var t=Open(x,right);
+                return ledge && y>2 ? new Tile(t.Y+.58f,t.Up) : t;
+            }
+            var through=new TrailAtlas(136,0,0,1.15f,true);
+            Run(through,(x,y)=>Cut(x,y,false));
+            Check(through.Reached && through.Length>136);
+            through.CheckPath(Check);
+            RoundTrip(through);
+            foreach(bool lip in new[]{false,true})
+            {
+                var closed=new TrailAtlas(136,0,0,lip ? 1.15f : 1.5f,true);
+                Run(closed,(x,y)=>Cut(x,y,lip));
+                Check(!closed.Reached && (!lip || closed.Banked>0));
+                RoundTrip(closed);
+            }
+
             // The measured approach reached a blockage after about 210 m.
             // These long barriers and their far-side openings are synthetic.
             foreach(var width in new[]{6,19,42,70})
