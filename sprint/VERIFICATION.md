@@ -1,3 +1,45 @@
+# Hill Crew 0.8.0 alpha verification
+
+We tested **Over the Hill 26.12.22_4754739** on Steam build `27598189` for Windows x64. The games used protocol **11**, MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). The tested `pluginSHA256` is `a248bd913e2a2a9df379acc325903d4a05c009714e84980d4c17670c0b0ae30c`.
+
+## What we rode in
+
+We connected **four game windows on one PC**. The crew split into two pairs. All four players saw each E press put the passenger in seat 1 of the intended truck. Both trucks moved under driver input, covering 5.47 m and 3.20 m. The hood and passenger cameras remained clear through 104 moving observations. Each passenger selected music from the radial menu. Two different selections stayed with the intended pair. The other cabin kept its own selection.
+
+We then checked each of the three owned vehicles using the stock garage. The starter truck’s 307 active parts included 53 batched renderers. The garage survey read all 53 shared mesh references without copying the models. None of the three vehicles provided enough evidence of a second cabin row. The seat indicator offered two slots. Among 21 catalog entries, four advertised a bed and none of those four were in the test inventory. We did not buy, unlock or borrow one.
+
+In a separate Unity course, a synthetic truck carried four crew IDs in slots 0 through 3, then offered only the two front seats when the rear row was hidden. On a moving test bed the rider stood, walked, contacted a rail, crouched, sat and got up again. These checks used one Unity process and test geometry. A drive with four people in one cabin and a ride in a real pickup bed both remain open.
+
+## On the road
+
+| Check | Observation |
+|---|---|
+| Passenger handbrake | With the Guest riding, an 815 ms G hold slowed the truck from 2.47 m/s. With the Host riding, an 805 ms hold slowed it from 2.10 m/s. Both games measured each stop below 0.01 m/s. Both holds renewed seven times and the last brake confirmation cleared within 349 ms. |
+| Grab and release | On the slope each player tried a door hold with their boots on the ground while a friend drove. The doors traveled 0.228 m and 0.258 m during the holds. After release, the two drives reached 5.48 m and 3.19 m respectively. Hanging is a separate test. |
+| Other checks | Both clients played all 77 matched sound events across the two full control trips, including 20 door sounds and 57 steps on grass and gravel. We saw the passenger map in both roles. Four stock winch pulls moved the target truck 0.405 to 0.417 m. |
+
+The Host’s view of a Guest-driven truck can have an empty last-confirmed input packet. The initial moving brake test stopped at setup. The revised observer reads the current frame on the authority and the local driver. Other observers use the confirmed packet. A driver’s real brake, the passenger’s G key, both displays and the truck’s motion have to agree. The observer never sets a brake value.
+
+## Passenger challenges
+
+In an additional trip, the passenger’s game showed the stock challenge at waypoint 3 of 11 with the passenger still enrolled in seat 1. The test driver could not find a continuous dry approach to the next gate. The trip ended there and is excluded from the completed totals. We have not demonstrated a finish or saved passenger rewards.
+
+We replayed the 40 observed updates from a trip to waypoint 3 of 11, checking each passenger seat separately. We also tested swapping drivers, two trucks on the same trail, late boarding, disconnects and a fresh retry. A partial trip must not count as a finish. Hill Crew stores ride credit in memory for the session. The game awards saved progress according to its own rules.
+
+## Lab and repeat runs
+
+In the isolated Unity lab we blocked the side exits with temporary curbs. Drivers and passengers tried a short press, a cancellation and a full one-second hold. All four held exits landed using the alternate route. That extra run covered 1,214 steps, seats 0 and 1 and both driver assignments. It does not establish a rear-door exit or an obstruction on stock terrain.
+
+We repeated the 18 baseline trips and seven additional checks on the same game and plugin. The extra checks consisted of two stationary and two moving brake runs, two separate moving door holds and one four-window convoy. Each of the 52 game processes across those 25 trips had a clean exit. The signed-in trials took 3,256 seconds. Startup accounted for 1,648 seconds across the 24 trips with a separate startup measurement. The release review read each original local game verdict, exit record and post-run comparison again. No changes to the profiles, metadata, mod files, game configuration or Steam Cloud cache were recorded in these runs. Display settings matched after each run.
+
+The four-client test pairs trucks by their positions, which can vary with the order people join. An earlier test measured the driver releasing the handbrake after 245 ms. The passenger’s copy confirmed release after 487 ms, outside our 450 ms target. The trace now continues through both players’ release windows, and we limit only this timed four-window test to 768 × 432 per window on large displays. Interactive play keeps the normal window layout. One further test saw a clear brake after 455 ms. We now take a fresh observation on any intervening input confirmation, whether pressed or released. The two passengers in the final convoy pressed G while parked for 806 and 829 ms. The drivers measured release after 189 and 244 ms. Passenger confirmations cleared after 415 and 429 ms. The other vehicle had no brake events from those inputs.
+
+The stock music screen appeared 99 ms before one radial finished closing. That transition earns no menu credit. The test checks the painted option and requires the wheel to finish closing by the next observation within 175 ms. Another trial completed the driving checks and then a private Guest hung in the game’s quit callback. We stopped that unresponsive copy after six minutes and two normal window close requests. We verified the backup and the display settings and excluded the entire run. The fresh four-client result above includes four normal exits.
+
+The first two spare-vehicle surveys changed the disposable profile’s truck picture. We restored the previous image from the private backup and added a private guard for the game’s separate thumbnail writer. Each repeat blocked one attempted write. The profiles, metadata, game configuration, installed mods, display settings and local Steam Cloud cache matched their pre-trip checks for both repeats. The first two surveys are excluded.
+
+See the [local setup](../live/Local/README.md) and [checklist](../docs/LIVE-REGRESSION.md). Use a disposable slot 5. For the moving brake and grips, run `./tools/Test-FieldCases.ps1 -Case BrakeDrive,GripMove -Run`. Inspect a parked four-client fleet with `./live/Local/Start.ps1 -Controls -Fleet 4 -Garage survey`. Add `-Controls -Fleet 4 -FleetDrive` to a separate field launch for the two paired rides. Repeat the isolated cabin and bed course with `./live/Engine/Run-Cabin.ps1 -Json`. The signed-in trials used local loopback on one PC. We have not verified independent profiles, saved passenger rewards or internet play.
+
 # Hill Crew 0.7.0 alpha verification
 
 We tested **Over the Hill 26.12.22_4754739** on Steam build `27598189` for Windows x64. Both copies used wire protocol **10**, MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). The matching `pluginSHA256` in `BUILD.json` is `41a4dac5cb70c0b60d44dfa9ff0186d7768385aeca10773842353e51f9ca07fc`.
