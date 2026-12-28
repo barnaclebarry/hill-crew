@@ -393,6 +393,8 @@ public sealed partial class GameSession : IDisposable
         else
         {
             if (releaseWalkKeys) lines.Add("Release WASD to resume driving");
+            var seatsLabel = SeatStatus(actor.Current);
+            if (seatsLabel.Length > 0) lines.Add(seatsLabel);
             string door = seats.CanExit is false ? "Stop and check door clearance" : $"{use} get out";
             lines.Add($"{door}     {viewKey} hood / exterior");
         }
