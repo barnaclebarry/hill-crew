@@ -1,0 +1,69 @@
+[
+  {
+    "lane": "vehicle-tools",
+    "paths": [
+      "src/VehicleActions",
+      "src/Hooks/NativePortablePort.cs",
+      "src/Hooks/PlacementUse.cs",
+      "src/Hooks/PortablePlacement.cs",
+      "src/Hooks/Portable.cs",
+      "tests/Hooks/NativePortableTests.cs",
+      "tests/Hooks/PortableTests.cs",
+      "tests/Hooks/PlacementKeyTests.cs",
+      "tests/Hooks/PlacementAim.Tests.ps1",
+      "tests/Runtime/VehicleActionTests.cs",
+      "tests/Runtime/PlacementControls.cs",
+      "live/Local/Proof/VehicleActionTrial.cs",
+      "live/Local/Proof/Placement.ps1",
+      "src/Foot/SurfaceProbe.cs",
+      "src/Foot/UnityFootPort.cs",
+      "tests/Foot/SurfaceProbeTests.cs"
+    ],
+    "task": "Prove who supplies a kit and which truck receives the repair through the stock action. Check both push contributions, authority handoff and the actual contact surface. Cover duplicate input and an unavailable kit."
+  },
+  {
+    "lane": "wheel",
+    "paths": [
+      "src/Host/Interaction.cs",
+      "src/Host/PickerMenu.cs",
+      "src/Host/UnityOverlay.cs",
+      "src/Host/ContextInput.cs",
+      "src/Host/Controls.cs",
+      "src/Host/InputCapture.cs",
+      "src/Navigation",
+      "src/Radial",
+      "tests/Host/ContextChecks.cs",
+      "tests/Host/PickerChecks.cs",
+      "tests/Host/OverlayChecks.cs",
+      "tests/Host/InputCaptureTests.cs",
+      "tests/Runtime/RadialTests.cs",
+      "tests/Runtime/NavigationTests.cs",
+      "live/Local/Proof/PickerTrial.cs",
+      "live/Local/Proof/PickerTrial.ps1",
+      "live/Local/Proof/NavigationTrial.cs"
+    ],
+    "task": "Compare all eight wheel actions against the installed wheel. Verify the passenger inset, actual fog, moving marker and zoom. Preserve camera and controls after closing a native menu, switching seat or losing focus."
+  },
+  {
+    "lane": "lighting",
+    "paths": [
+      "src/Hands",
+      "src/Foot/Character",
+      "src/Foot/UnityHumanView.cs",
+      "src/Effects",
+      "art/Character",
+      "art/Effects",
+      "tests/Foot/CharacterTests.cs",
+      "tests/Runtime/HandTests.cs",
+      "tests/Runtime/Test-Hands.ps1",
+      "tests/Runtime/EffectsTests.cs",
+      "live/Local/Proof/HandsTrial.cs",
+      "live/Local/Proof/HandsTrial.ps1",
+      "live/Local/Proof/NightTrial.cs",
+      "tests/Foot/FootstepTests.cs",
+      "tests/Runtime/FootstepTests.cs",
+      "live/Local/Proof/FootstepTrial.cs"
+    ],
+    "task": "Verify matched hand poses, beam, click and stow transitions on foot and as a passenger. Emit one spatial door sound per transition. Verify terrain and boot contacts, silence off the ground and reconnect behavior."
+  }
+]

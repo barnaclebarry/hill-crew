@@ -151,6 +151,57 @@ function Start-FieldGame([string]$Base,[string]$Directory,[ValidateSet('Host','G
     $child.Id | Set-Content -LiteralPath "$Directory/$Role.pid"
     return $child
 }
+# The copies share a native analytics database. Let one game finish quitting
+# before asking the next to leave. Guest and Host watch each other's PIDs,
+# so the guest of the original pair is the final client to depart.
+function Close-FieldGames([string]$Directory,[System.Collections.IDictionary]$Children) {
+    $codes=[ordered]@{}
+    $order=@('Fourth','Third','Guest','Host')
+    try {
+        if (@($Children.Keys|Where-Object { $_ -cnotin $order }).Count) { throw 'Unexpected field role.' }
+        foreach ($role in $order) {
+            if (!$Children.Contains($role)) {continue}
+            $child=$Children[$role]
+            if (!$child.HasExited) {
+                [IO.File]::WriteAllText("$Directory/$role.stop",'end')
+                $clock=[Diagnostics.Stopwatch]::StartNew()
+                while (!$child.WaitForExit(500)) {
+                    if ($clock.Elapsed.TotalSeconds -ge 45) {break}
+                    if ([IO.File]::Exists("$Directory/watch")) {
+                        [IO.File]::SetLastWriteTimeUtc("$Directory/watch",[DateTime]::UtcNow)
+                    }
+                }
+            }
+            if (!$child.HasExited) { break }
+            $codes[$role]=$child.ExitCode
+        }
+    } finally {
+        # The shared stop is still honored immediately on cancellation or error.
+        [IO.File]::WriteAllText("$Directory/stop","stop")
+    }
+    foreach ($role in $Children.Keys) {
+        if ($codes.Contains($role)) { continue }
+        if (!$Children[$role].WaitForExit(45000)) {
+            throw 'Close the remaining game window normally, then check the private run log.'
+        }
+        $codes[$role]=$Children[$role].ExitCode
+    }
+    [IO.File]::WriteAllText("$Directory/exits.json",($codes|ConvertTo-Json -Compress))
+    return $codes
+}
+
+function Assert-FieldExit($Codes,[switch]$Pair) {
+    if ($Pair -and ($Codes -isnot [System.Collections.IDictionary] -or $Codes.Count -ne 2 -or
+        'Host' -cnotin $Codes.Keys -or 'Guest' -cnotin $Codes.Keys)) {
+        throw 'Missing exit codes for the signed-in pair.'
+    }
+    foreach ($role in $Codes.Keys) {
+        if (($Codes[$role] -isnot [int] -and $Codes[$role] -isnot [long]) -or $Codes[$role] -ne 0) {
+            throw "Abnormal $role game exit ($($Codes[$role])). Review the closed player log and repeat this route."
+        }
+    }
+}
+
 function Complete-FieldTrip([string]$Directory) {
     # WaitForExit can return slightly before the game's entry disappears from
     # the system process list. Never touch shared settings while a game is open.

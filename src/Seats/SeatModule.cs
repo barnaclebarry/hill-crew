@@ -20,6 +20,7 @@ public sealed partial class SeatModule : IModule
     private SeatControls? controls;
     private ISeatVisual? visual;
     private UnitySeatPort? runtime;
+    public bool PassengerEye => runtime?.PassengerEye == true;
     private long nextTripCheck;
     private bool disposed, recovering, brakeWarning;
     private sealed record Departure(CrewState Source, Func<Intent?> Recheck, long Start, Intent? Submitted = null);

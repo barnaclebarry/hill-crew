@@ -207,6 +207,132 @@ public static partial class Program
         }
     }
 
+    private static void LampChecks()
+    {
+        foreach(int fps in new[]{30,60,120})
+        foreach(bool eye in new[]{false,true})
+        foreach(float pitch in new[]{-75,0,45,85})
+        {
+            float dt=1f/fps, pad=0, axis=1, reach=0;
+            var normal=new HumanRig(0);
+            var lit=new HumanRig(0);
+            var direction=Vector3.Transform(Vector3.UnitZ,Turn(pitch,57));
+            for(int i=0;i<fps;i++)
+            {
+                bool crouch=i>=fps/4 && i<fps*2/3;
+                var pose=new Pose(0,new(5,7,11),57,1.25f,true){Crouched=crouch};
+                float press=i%10*.1f;
+                if(i==fps-1) press=1;
+                lit.SetLamp(Game(direction),1,press,eye,pitch,null);
+                normal.Walk(pose,dt);
+                lit.Walk(pose,dt);
+                var grip=new Link(V(lit.LampDisplay.World),lit.LampDisplay.Rotation);
+                var click=HumanRig.Switch(press)+Vector3.UnitY*(.008f*(1-press));
+                pad=MathF.Max(pad,Vector3.Distance(grip.Point(click),V(lit.LeftThumbPad.World)));
+                axis=MathF.Min(axis,Vector3.Dot(Vector3.Transform(Vector3.UnitZ,grip.Q),direction));
+                reach=MathF.Max(reach,Vector3.Distance(V(normal.Hand),V(lit.Hand)));
+            }
+            Test(pad<.001f && axis>.9999f && reach<.0001f,
+                $"light pad, aim and unmodified cable reach at {fps} Hz, {pitch} degrees, eye {eye}");
+            lit.SetLamp(default,0,0,false,0,null);
+            var released=new Pose(0,default,0,0,false);
+            lit.Walk(released,dt);
+            normal.Walk(released,dt);
+            Test(lit.LeftWrist==normal.LeftWrist && lit.LeftThumbPad==normal.LeftThumbPad,
+                "stowing returns the free hand to the normal walk");
+        }
+        var low=new HumanRig(0);
+        var contact=new Pose(0,default,0,0,false){Crouched=true};
+        low.SetLamp(new(0,0,1),1,0,true,0,0);
+        for(int i=0;i<24;i++)
+        {
+            low.SetPush(contact,new Shove(T1,new(0,.70f,.72f),new(0,0,1),true),1/60f);
+            low.Walk(contact,1/60f);
+        }
+        Test(low.LampDock==1 && low.LampDisplay.World.Z<.70f &&
+            MathF.Abs(low.LeftPalm.World.Z-.72f)+MathF.Abs(low.RightPalm.World.Z-.72f)<.001f,
+            "torch goes to jacket so both hands can reach the truck");
+        for(int i=0;i<24;i++) { low.SetPush(contact,null,1/60f); low.Walk(contact,1/60f); }
+        Test(low.LampDock==0 && Vector3.Distance(V(low.LampDisplay.World),V(low.LeftPalm.World))<.001f,
+            "light returns to the same glove after release");
+        low.SetFooting(0,0,1,.5f,.58f,0,new(0,.58f,.53f));
+        low.Walk(contact,1/60f);
+        Test(low.LampDock>.98f,"a ledge also needs the left palm");
+        var poseRoot=new Link(new(2,3,4),Turn(18,90));
+        using(var sleeve=new UnityHumanView.LampSleeve(low.Jacket))
+        {
+            sleeve.Draw(low,poseRoot);
+            var root=Object3D.All.Single(o=>!o.Dead && o.Name=="HillCrew.PassengerLamp");
+            var parts=root.transform.Children.SelectMany(t=>t.Components.OfType<SkinRenderer>()).ToList();
+            Test(root.active && parts.Count==2 && parts.All(s=>s.shadowCastingMode==Shadows.Off &&
+                s.sharedMesh.vertices.Length>100 && s.sharedMesh.vertices.All(v=>v.x<0)) &&
+                root.transform.Children.Any(t=>t.Name=="Gloves") &&
+                root.transform.Children.Any(t=>t.Name=="Sleeves"),
+                "the passenger has one isolated left sleeve and glove without an extra body or shadow");
+            sleeve.Hide();
+            Test(!root.active && !sleeve.Visible,"returning to vehicle orbit hides the cabin glove");
+        }
+        Test(Object3D.All.All(o=>o.Dead || o.Name!="HillCrew.PassengerLamp"),"passenger prop cleanup");
+    }
+
+    private static void PanelChecks()
+    {
+        var gloves=new TrailMesh(new HumanRig(0).Jacket).Skins[(int)Garment.Gloves];
+        foreach(int fps in new[]{30,60,120})
+        foreach(bool low in new[]{false,true})
+        foreach(float d in new[]{.30f,.65f,.90f})
+        foreach(float h in low?new[]{.45f,.70f,1.16f}:new[]{.55f,.95f,1.66f})
+        {
+            float dt=1f/fps;
+            var pose=new Pose(0,new(4,2,-3),37,0,false){Crouched=low};
+            var normal=new HumanRig(0);
+            var rig=new HumanRig(0);
+            var center=V(pose.Position)+new Vector3(d,h,0);
+            var action=new Shove(T1,Game(center),new(1,0,0),true);
+            float reach=0;
+            void Frame(Shove? command)
+            {
+                rig.SetPush(pose,command,dt);
+                rig.Walk(pose,dt);
+                normal.Walk(pose,dt);
+                reach=MathF.Max(reach,Vector3.Distance(V(rig.Hand),V(normal.Hand)));
+            }
+            for(int n=0;n<fps/4;n++) Frame(action);
+            var left=V(rig.LeftBoot.World);
+            var right=V(rig.RightBoot.World);
+            Frame(action);
+            Test(rig.PushWeight==1 &&
+                Vector3.Distance(V(rig.LeftPalm.World),center+.178f*Vector3.UnitZ)<.001f &&
+                Vector3.Distance(V(rig.RightPalm.World),center-.178f*Vector3.UnitZ)<.001f,
+                $"both palms meet the panel at {d} m, height {h}, crouch {low}");
+            Test(MathF.Abs(left.Y-2)+MathF.Abs(right.Y-2)<.001f && right.X>left.X &&
+                Vector3.Distance(V(rig.LeftBoot.World),left)+Vector3.Distance(V(rig.RightBoot.World),right)<.001f,
+                "staggered boots support the load without sliding");
+            float frontLeft=-1,frontRight=-1;
+            foreach(var v in gloves.Data)
+            {
+                int a=(int)v.W.A,b=(int)v.W.B;
+                var p=Vector3.Lerp(rig.Joints[a].Point(v.P-Bind[a]),rig.Joints[b].Point(v.P-Bind[b]),v.W.Blend);
+                if(p.Z>center.Z) frontLeft=MathF.Max(frontLeft,p.X-center.X);
+                else frontRight=MathF.Max(frontRight,p.X-center.X);
+            }
+            Test(MathF.Abs(frontLeft)<.003f && MathF.Abs(frontRight)<.003f,
+                "leather on each side touches the surface without punching through");
+            if(d==.65f)
+            {
+                var next=center+.025f*Vector3.UnitX;
+                Frame(action with { Contact=Game(next) });
+                Test(Vector3.Distance(V(rig.RightPalm.World),next-.178f*Vector3.UnitZ)<.001f &&
+                    Vector3.Distance(V(rig.LeftBoot.World),left)+Vector3.Distance(V(rig.RightBoot.World),right)<.001f,
+                    "a small panel movement loads the legs without dragging the boots");
+            }
+            for(int n=0;n<fps/4;n++) Frame(null);
+            Test(reach<.001f && rig.PushWeight==0 && rig.LeftBoot==normal.LeftBoot &&
+                rig.RightBoot==normal.RightBoot && rig.LeftWrist==normal.LeftWrist,
+                "visual effort leaves interaction reach and the released pose alone");
+        }
+    }
+
     private static void CrouchChecks()
     {
         var cap=new TrailMesh(new HumanRig(0).Jacket).Skins[(int)Garment.Head].Data;
@@ -324,6 +450,9 @@ public static partial class Program
         StrideChecks();
         MountChecks();
         CrouchChecks();
+        PanelChecks();
+        LampChecks();
+        FootstepChecks();
         static float Distance(Vec a,Vec b)=>Vector3.Distance(V(a),V(b));
         static bool Finite(Link link) =>
             FootMath.Valid(Game(link.P)) && MathF.Abs(link.Q.LengthSquared()-1)<.0002f;

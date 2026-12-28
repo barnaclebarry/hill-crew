@@ -36,8 +36,10 @@ namespace JoofOTHFramework
         public static void Unregister(string channel) => Handlers.Remove(channel);
         internal static int Hidden = -1;
         internal static bool CompatibleHost = true;
-        public static bool PlayerHas(int id,string channel) => id != Hidden && Handlers.ContainsKey(channel);
-        public static bool HostHas(string channel) => CompatibleHost && Handlers.ContainsKey(channel);
+        internal static bool Grouping = true;
+        private static bool Has(string channel) => Handlers.ContainsKey(channel) && (Grouping || channel!="HillCrew.view.v1");
+        public static bool PlayerHas(int id,string channel) => id != Hidden && Has(channel);
+        public static bool HostHas(string channel) => CompatibleHost && Has(channel);
         public static void SendToHost(string channel,object payload)
             => Sent.Add((OverlandSessionPlayers.HostPlayerRef.PlayerId,channel,payload));
         public static void SendTo(Player peer,string channel,object payload)
@@ -56,7 +58,7 @@ namespace NetworkTests
             var runner = new Runner {Pointer=new IntPtr(775)};
             var log = new List<string>();
             var bridge = HillNetTransport.TryCreate(() => runner,log.Add)!;
-            Check(bridge != null && HillNet.Handlers.Count == 2,"optional adapter binds both channels");
+            Check(bridge != null && HillNet.Handlers.Count == 3,"optional adapter binds pose, command and frame channels");
             Check(bridge!.HostId == 1 && bridge.Peers.SequenceEqual(new[] {1,2,28}),"use RawEncoded or positive fallback");
             HillNet.CompatibleHost = false;
             bridge.Send(1,new byte[] {1},false);
@@ -106,6 +108,7 @@ namespace NetworkTests
             Check(HillNet.Sent.Last().peer == 1,"send to peer");
             bridge.Dispose();
             Check(HillNet.Handlers.Count == 0 && !log.Any(),"callbacks unregistered");
+            PresentationTests();
             Console.WriteLine("Late-bound HillNet signature double: positive crew IDs, roster, sender, pose priority, unload PASS");
         }
     }

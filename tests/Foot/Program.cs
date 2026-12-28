@@ -253,6 +253,7 @@ namespace HillCrew.Foot.Tests
             JumpTests();
             InputTests();
             StanceTests();
+            SurfaceProbeTests();
             RigTests();
             AnimationTests();
             PlayerTests();

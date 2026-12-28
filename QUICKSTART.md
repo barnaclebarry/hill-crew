@@ -1,6 +1,6 @@
-# Hill Crew 0.5.1 alpha
+# Hill Crew 0.6.0 alpha
 
-**Both PCs need the same build.** This guide covers wire protocol **8** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
+**Both PCs need the same build.** This guide covers wire protocol **9** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
 
 ## Install or update on Windows x64
 
@@ -27,11 +27,24 @@ The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hi
 | **E** | Stop with a clear door and step out in first person. Aim at your friend's right door to ride or your own left door to drive. Press once at the prompt. Each truck has one passenger seat. |
 | **Hold E** | If a blocked door has a safe alternate exit, hold for one second while the preview stays in place. Releasing the key or losing the preview cancels. |
 | **C** | Crouch and walk under obstacles. Press again to stand when you have room overhead. The collision capsule stays low while crouched. Stand to sprint or jump. |
+| **Q** | Hold to open the wheel on foot or as a passenger. Point and release to choose. Release in the center to close it. In the driver's seat the game's own wheel stays in charge. |
+| **H** | Face a truck on foot with empty hands. Hold when the push prompt appears to shove at the contact point. |
+| **Q → Tools → Repair kit** | Face the damaged truck. Select your kit and check the target. **E** spends your kit on that truck. **X** cancels. |
+| **L** | Toggle a shared flashlight on foot or from the passenger seat. Turn your view to aim the beam. |
+| **M** | Open or close navigation. In the passenger seat the small map leaves the road visible. |
 | **WASD**, **Left Shift**, **Space** | Walk with **WASD**, hold **Left Shift** to sprint or tap **Space** to jump. On a continuous steep bank, keep walking to scramble up. |
 | **W + Space** | Face a low ledge, hold forward and tap jump. You need room overhead and a clear landing. Press **S** during the lift to back down. Carrying a hook reduces your reach. |
 | **B** | Switch between first person and follow on foot. Left-drag to orbit, right-drag to turn and scroll to zoom in follow view. In either seat, toggle hood and exterior. In hood view, move the mouse toward your door (left for the driver, right for the passenger), then look down. Tall grass can hide the ground. |
 | **Ctrl+Home** | Return to your original truck. Walking away alone won't recall you. Release movement keys before driving. |
 | **F9** | Toggle details, current controls, version and input count. |
+
+### Using the wheel outside
+
+Hold **Q** and point at the named segment. Release **Q** over it to act, or move back to the center before releasing to cancel. An unavailable action shows why it is disabled. Check the vehicle number before changing ignition. The wheel reads the engine state from the host, since the guest's stock dashboard and RPM can lag or disagree. Wait for a fresh status before trying again.
+
+### Riding shotgun
+
+Use **Q** and choose music to change the selection for everyone in that vehicle. Each player hears their own installed game audio at their own volume. Press **M** for the map and scroll to zoom. You can leave the inset open while the driver steers and looks around.
 
 ## Winch by hand
 
@@ -48,11 +61,11 @@ The remote works within **60 m of the truck with the winch**. The truck’s cabl
 
 ### Choose points from a distance
 
-Hold **Q**, point up or tap **W** for **Winch**, then release **Q**. A quick tap or a centered release cancels. Aim, scroll or use **A**, **D** or **Tab** to cycle. The top label names the current choice. A gold dot marks it in view. White circles show alternatives, even beyond hand reach. Press **E** or left-click to confirm the selected truck socket, then the destination. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
+Hold **Q**, point at **Winch** or tap **W**, then release **Q**. A quick tap or a centered release cancels. Aim, scroll or use **A**, **D** or **Tab** to cycle. The top label names the current choice. A gold dot marks it in view. White circles show alternatives, even beyond hand reach. Press **E** or left-click to confirm the selected truck socket, then the destination. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
 
 ### Place a portable anchor
 
-Equip a charged anchor on **your own truck**, even when you plan to use a friend's winch. Hold **Q**, point right or tap **D** for **Tools**, then release **Q**. Select the anchor in the game's menu. Aim at clear ground and tap **E** once on a valid preview or use the game's cancel control. Placement spends one charge. Connect by hand or with **Q**. Reusing the point costs nothing.
+Equip a charged anchor on **your own truck**, even when you plan to use a friend's winch. Hold **Q**, point at **Tools** or tap **D**, then release **Q**. Select the anchor in the game's menu. Aim at clear ground and tap **E** once on a valid preview or use the game's cancel control. Placement spends one charge. Connect by hand or with **Q**. Reusing the point costs nothing.
 
 **While seated**, the driver keeps the game's controls and **Q** wheel. Hold `[` to reel or `]` to pay out. Release to stop. **Ctrl+X** detaches.
 
@@ -73,7 +86,8 @@ With the game closed, edit `UserData/HillCrew.json`. Set `ShowHints` to false fo
 {
   "Controls": {
     "Use": "E", "Menu": "Q", "View": "B", "Sprint": "LeftShift",
-    "Jump": "Space", "Reel": "R", "Pay": "T", "Cancel": "X"
+    "Jump": "Space", "Reel": "R", "Pay": "T", "Cancel": "X",
+    "Crouch": "C", "Flashlight": "L", "Map": "M", "Push": "H"
   }
 }
 ```

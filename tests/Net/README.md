@@ -25,7 +25,11 @@ The host and the driver use separate monotonic clocks. Motion expires at 400 ms 
 | TransportTests | Both driving assignments run 70 seconds apart on their local clocks. Version 6 challenges and replies trigger a single mismatch notice in the version 7 receiver. Only the driver receives motor pulses. A refresh waiting in the queue at expiry cannot restart the motor. |
 | Tour | Both assignments board and walk a hook to a tree or registered portable. Synthetic readback starts and ends the cable. A late join sees the carry without replaying physical actions. |
 | Lifecycle and StrokeTests | Departure, rejoin, replacement, migrated host, missing stop, command blackout, delayed audit, invalid poses and stale controls. |
-| HillNetDouble | Registration, per-channel discovery, runner identity, sender, queue priority and disposal using managed stand-ins. |
+| HillNetDouble and PresentationTests | Registration, per-channel discovery, bounded frame delivery, fallback, runner identity, sender, queue priority and disposal using managed stand-ins. |
+
+The optional `HillCrew.view.v1` channel shares one HillNet envelope between up to ten observations for one recipient, within the existing 256-byte binary limit. Poses, steps, active lamp aim and engine readbacks keep their original sequence numbers. An ordinary action flushes earlier observations immediately. A pose or the first network tick after 100 ms flushes remaining observations. Both original channels remain available when the peer lacks the optional channel. A session change clears pending data.
+
+The rate fixture runs one and three simultaneous walkers, five footsteps per second apiece, with two engine readings per vehicle per second. It checks exact delivery and grouping using the managed adapter. Actual time to reach the other game still needs a signed run. Match repeated step IDs across field samples by subtracting `effects.ms - effects.step.ms` from `atMs` on each side. Compare their receipt times alongside the actual local and remote hips. The linked outage tests split mixed frames only during fault injection so every logical pose is still exposed to independent loss.
 
 ## Transport
 

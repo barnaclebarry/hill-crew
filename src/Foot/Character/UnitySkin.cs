@@ -23,7 +23,7 @@ internal sealed class UnitySkin : IDisposable
     private static Type Unity(string name)=>Live.TypeOf("UnityEngine."+name) ??
         throw new MissingMemberException("UnityEngine."+name);
 
-    internal UnitySkin(uint jacket)
+    internal UnitySkin(uint jacket,bool leftArmOnly=false)
     {
         shader=FindShader();
         Place=PoseWriter();
@@ -34,12 +34,36 @@ internal sealed class UnitySkin : IDisposable
             var bind=Bindposes();
             for(int i=0;i<meshes.Length;i++)
             {
+                if(leftArmOnly && i<(int)Garment.Sleeves) continue;
                 var mesh=meshes[i]=Activator.CreateInstance(Unity("Mesh"));
                 Live.Set(mesh,"name","HillCrew."+((Garment)i));
-                Upload(mesh,source.Skins[i],bind);
+                Upload(mesh,leftArmOnly?LeftArm(source.Skins[i]):source.Skins[i],bind);
             }
         }
         catch { Dispose(); throw; }
+    }
+
+    // The passenger camera may be out over the bonnet. Project only
+    // the left sleeve and glove from their original bind pose. Do not
+    // enable the seated body, the other hand, or an extra shadow.
+    internal static Pattern LeftArm(Pattern source)
+    {
+        var arm=new Pattern();
+        int[] index=new int[source.Data.Count];
+        for(int i=0;i<source.Data.Count;i++)
+        {
+            var v=source.Data[i];
+            if(v.P.X>=0) continue;
+            index[i]=arm.Data.Count+1;
+            arm.Data.Add(v);
+        }
+        for(int i=0;i<source.Faces.Count;i+=3)
+        {
+            int a=index[source.Faces[i]], b=index[source.Faces[i+1]], c=index[source.Faces[i+2]];
+            if(a==0 || b==0 || c==0) continue;
+            arm.Faces.Add(a-1); arm.Faces.Add(b-1); arm.Faces.Add(c-1);
+        }
+        return arm;
     }
 
     // The projected vector and quaternion are value types. Bind the public

@@ -11,7 +11,7 @@ namespace HillCrew.Foot
     }
 
     // Resolve only the Unity projections already loaded by the host. No game files required.
-    public sealed class UnityFootPort : IFootPort
+    public sealed partial class UnityFootPort : IFootPort, ISurfaceProbe
     {
         private readonly ICrew bus;
         private readonly IWaterProbe water;
@@ -43,6 +43,7 @@ namespace HillCrew.Foot
         public UnityFootPort(ICrew bus)
         {
             this.bus=bus;
+            surfaces=new SurfaceProbe(bus);
             water=(bus as IServiceProvider)?.GetService(typeof(IWaterProbe)) as IWaterProbe;
         }
 
@@ -325,7 +326,7 @@ namespace HillCrew.Foot
         public void Dispose()
         {
             try { SetBody(false,default); }
-            finally { view.Dispose(); }
+            finally { surfaces.Dispose(); view.Dispose(); }
         }
     }
 }

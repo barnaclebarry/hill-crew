@@ -12,7 +12,7 @@
 2. Double-click the file to update the usual Steam copy. For a separate test copy, [set the target folder in PowerShell](QUICKSTART.md#install-or-update-on-windows-x64) first. The installer checks downloads, adds missing dependencies and keeps compatible loaders, settings and other mods, including Wheel Tuning.
 3. Start the game, use a disposable save and invite your friend to a private session. Press **F9** in each truck. Look for **Host** and **Guest** and check both versions. For an exact match, compare the ten-character build IDs printed by the installers.
 
-This guide covers **0.5.1** (wire protocol **8**). The installer always follows the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). If it reports an earlier version, use the guide bundled with that build. See the [installer source](installer/Install-HillCrew.ps1) and [setup, controls and rollback](QUICKSTART.md).
+This guide covers **0.6.0** (wire protocol **9**). The installer always follows the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). If it reports an earlier version, use the guide bundled with that build. See the [installer source](installer/Install-HillCrew.ps1) and [setup, controls and rollback](QUICKSTART.md).
 
 ## Try a recovery
 
@@ -20,6 +20,12 @@ This guide covers **0.5.1** (wire protocol **8**). The installer always follows 
 - **Aim at a bumper circle.** Move closer until it turns gold with a dot. Press **E** to take the hook. The rope follows your glove. Walk to a marked tree, stump, placed anchor or free point on a second truck and press **E** once at the clip prompt. For distant points, hold **Q**, choose **Winch** with **W** and release **Q**.
 - **Look for the remote and cable length.** If you see **E take** at the second truck, that prompt is for its own hook. Check the winch truck’s number and stand clear. Hold **R** to pull or **T** to pay out on the handheld remote. Release to stop. **X** cancels a selection, drops a loose hook or detaches the selected line.
 - **Ride home.** Check the seat labels, aim at your friend's right door and press **E**. Use your own left door to drive again. When a door is blocked and a safe alternate exit appears, hold **E** for one second. Walking away won't recall you. **Ctrl+Home** returns you to your truck.
+
+## Work together
+
+- **Hold H for a push.** Put down the hook, walk up to the bodywork and face the direction you want the truck to move. Hold when you see **Push vehicle**. The push acts where your hands meet the truck.
+- **Spend your own repair kit.** Face a damaged truck, hold **Q**, choose **Tools** and select a repair kit. Check the target before pressing **E** to use it. **X** cancels.
+- **Light the trail with L.** Aim the beam on foot or from the passenger seat. In the cab, press **M** to follow the map while your friend drives or choose music with **Q** for everyone on board.
 
 ## Try both players on one PC
 

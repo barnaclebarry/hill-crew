@@ -1,6 +1,294 @@
 #Requires -Version 7.2
-# -Controls only. Source Exercise.ps1, Rescue.ps1 and StockReference.ps1
-# first. The predicates below take a walker view or a synchronized pair.
+# Source StockReference.ps1 first. Read an explicitly closed, seated stock
+# observation. Expose actions seen, never infer success of unexercised items.
+function Read-StockWheel([Parameter(Mandatory)][string]$Dir) {
+    if (!(Test-Path -LiteralPath "$Dir/stop" -PathType Leaf) -or
+        !(Test-Path -LiteralPath "$Dir/after.json" -PathType Leaf)) { throw 'Stock run is not closed.' }
+    $after=Get-Content -LiteralPath "$Dir/after.json" -Raw|ConvertFrom-Json -AsHashtable
+    if ($after.armed -isnot [bool] -or $after.armed -or
+        (Get-Content -LiteralPath "$Dir/mode.txt" -Raw).Trim() -cnotin 'Stock','StockTools','StockGround') {
+        throw 'Use a disarmed, supervised stock run.'
+    }
+    $r=Get-Content -LiteralPath "$Dir/Host.stock.json" -Raw|ConvertFrom-Json -AsHashtable
+    if ($r.run -cne (Split-Path -Leaf $Dir) -or $r.mode -cne 'Single' -or $r.area -cne 'R1A1_Valley' -or
+        $r.truck -le 0 -or $r.owner -le 0 -or $r.pid -le 0 -or $r.firstTick -ge $r.tick -or
+        $r.completeTrace -isnot [bool] -or !$r.completeTrace -or $r.issue -or
+        $r.gameplayDisabled -isnot [bool] -or !$r.gameplayDisabled) { throw 'Missing seated stock reference.' }
+    $events=@(Read-EquipmentTrace "$Dir/Host.stock.ndjson" $r)
+    $rows=@($events|Where-Object action -CEQ 'stock wheel')
+    $closing=@($rows|Where-Object { $_.data.phase -ceq 'closing' })
+    $maps=@($events|Where-Object { $_.action -ceq 'radial maps' -and $_.data.phase -ceq 'before action' -and
+        $_.data.open -and $_.data.held -and $_.data.active -and $_.data.bound })
+    if (!$rows.Count -or !$closing.Count -or !$maps.Count -or $events[-1].action -cne 'finished' -or
+        $events[-1].data.issue -or $events[-1].tick -ne $r.tick) { throw 'No complete stock wheel observation.' }
+    foreach ($row in $rows) {
+        $d=$row.data
+        if ($d.error -or $d.phase -cnotin 'open','select','closing','closed') { throw 'Incomplete stock wheel event.' }
+        if ($d.phase -cne 'closing') { continue }
+        if ($d.execute -isnot [bool] -or $d.execute -or !$d.open -or $d.items.Count -ne 8 -or
+            (($d.items.action|Sort-Object) -join ',') -cne 'Camera,Compendium,Ignition,Map,Music,Photo,Tools,Winch') {
+            throw 'Stock order, close intent or menu state is unresolved.'
+        }
+    }
+    [pscustomobject]@{
+        opened=@($rows|Where-Object { $_.data.phase -ceq 'open' }).Count
+        closed=@($rows|Where-Object { $_.data.phase -ceq 'closed' -and !$_.data.open }).Count
+        performed=@($events|Where-Object action -CIn 'PerformWinchAction','PerformToolsMenuAction' |
+            ForEach-Object { $_.action })
+        transitions=@($rows|ForEach-Object { [pscustomobject]@{atMs=$_.atMs; data=$_.data} })
+    }
+}
+
+function Test-NavigationInset($View) {
+    $map=$View.navigation.inset
+    if (!$map -or $map.error -or $map.truck -ne $View.current -or $map.generation -ne $View.view.generation) {
+        return $false
+    }
+    foreach ($flag in 'texture','fog','inFrame') {
+        if ($map.$flag -isnot [bool] -or !$map.$flag) { return $false }
+    }
+    foreach ($key in 'x','y','size','errorM','errorUv','aligned','crop','paints','ageMs') {
+        $v=$map.$key
+        if (($v -isnot [double] -and $v -isnot [long] -and $v -isnot [int]) -or
+            ![double]::IsFinite($v) -or $v -lt 0) { return $false }
+    }
+    return ($map.size -in .125,.25,.5,1 -and $map.x+$map.size -le 1.000001 -and
+        $map.y+$map.size -le 1.000001 -and $map.errorM -le .15 -and $map.errorUv -le .0002 -and
+        $map.aligned -ge .999 -and $map.aligned -le 1.000001 -and $map.crop -le .00001 -and
+        $map.paints -isnot [double] -and $map.paints -ge 2 -and $map.ageMs -le 300)
+}
+
+function Test-NavigationPair($Pair,[string]$Walker,[string]$Driver,[bool]$Open,$Initial) {
+    if ($Walker -eq $Driver -or !(Test-FieldParked $Pair) -or
+        !(Test-ControlMount $Pair[$Walker] Riding $true) -or !(Test-ControlMount $Pair[$Driver] Driving $true) -or
+        $Pair[$Walker].current -ne $Pair[$Driver].current -or
+        $Pair[$Walker].view.generation -ne $Pair[$Driver].view.generation) { return $false }
+    foreach ($role in $Walker,$Driver) {
+        $v=$Pair[$role]
+        $nav=$v.navigation
+        if ($v.state -cne 'StateGame' -or $v.crew -ne $true -or !$nav -or $nav.error -or
+            $nav.open -isnot [bool] -or $nav.open -ne ($Open -and $role -eq $Walker) -or
+            $nav.modal -isnot [bool] -or $nav.modal -or $nav.stage -cne 'Closed' -or
+            !$nav.wheel -or $nav.wheel.fault -or !$nav.top -or
+            ($role -eq $Walker -and ($nav.orbit -isnot [bool] -or !$nav.orbit)) -or
+            ($role -eq $Driver -and ($nav.driving -isnot [bool] -or !$nav.driving))) { return $false }
+        if ($nav.open) {
+            if (!(Test-NavigationInset $v)) { return $false }
+        } elseif ($nav.inset) { return $false }
+        if (!$Initial) { continue }
+        $a=$Initial[$role]
+        if ($v.run -cne $a.run -or $v.pid -ne $a.pid -or $v.me -ne $a.me -or $v.tick -le $a.tick -or
+            $v.samples -le $a.samples -or $v.atMs -le $a.atMs -or $v.current -ne $a.current -or
+            $v.view.generation -ne $a.view.generation -or $nav.top -cne $a.navigation.top -or
+            !(Test-FieldStill $Initial $Pair $a.me)) { return $false }
+        $w=$nav.wheel
+        $delta=[int]($role -eq $Walker)
+        if ($w.opened -ne $a.navigation.wheel.opened+$delta -or
+            $w.closed -ne $a.navigation.wheel.closed+$delta) { return $false }
+        if ($role -ne $Walker) { continue }
+        if ($w.mode -cne 'Riding' -or $w.frames -lt 1 -or $w.native -ne $w.frames -or
+            $w.neutral -isnot [bool] -or !$w.neutral -or $w.selected -cne 'Neutral' -or
+            $w.restored -isnot [bool] -or !$w.restored -or
+            (($w.order|Sort-Object) -join ',') -cne 'Camera,Compendium,Ignition,Map,Music,Photo,Tools,Winch' -or
+            'Camera' -cnotin $w.enabled -or 'Map' -cnotin $w.enabled -or
+            'Winch' -cin $w.enabled -or 'Tools' -cin $w.enabled -or 'Ignition' -cin $w.enabled) { return $false }
+    }
+    return $true
+}
+
+# Opt-in supervised Controls after both hood views are confirmed. A parked
+# check cannot establish moving alignment, zoom, or waypoint placement.
+function Invoke-NavigationTrial([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[ValidateSet('Host','Guest')]$Driver) {
+    if ($Walker -eq $Driver -or !(Test-Path -LiteralPath "$Dir/live" -PathType Leaf) -or
+        !(Test-Path -LiteralPath "$Dir/watch" -PathType Leaf) -or (Test-Path -LiteralPath "$Dir/stop") -or
+        [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls') {
+        throw 'Passenger navigation requires an active supervised Controls pair.'
+    }
+    $before=Wait-FieldFact $Dir 'parked occupants and closed maps' {param($s)
+        Test-NavigationPair $s $Walker $Driver $false $null
+    }
+    Save-RescueCheckpoint $Dir 'map-before' $before
+    Send-FieldAction $Dir $Walker menu
+    $neutral=Wait-FieldFact $Dir 'neutral Q and restored stock canvas on passenger only' {param($s)
+        Test-NavigationPair $s $Walker $Driver $false $before
+    }
+    Save-RescueCheckpoint $Dir 'map-neutral' $neutral
+    Send-FieldAction $Dir $Walker map
+    $open=Wait-FieldFact $Dir 'drawn local inset agrees with stock position, heading and fog' {param($s)
+        $s[$Walker].atMs -ge $neutral[$Walker].atMs+300 -and (Test-NavigationPair $s $Walker $Driver $true $before)
+    }
+    Save-RescueCheckpoint $Dir 'map-visible' $open
+    Request-FieldPortrait $Dir $Walker PassengerMap
+    $shown=Wait-FieldFact $Dir 'new paired samples and continued repaints' {param($s)
+        $s[$Walker].atMs -ge $open[$Walker].atMs+450 -and $s[$Driver].atMs -gt $open[$Driver].atMs -and
+            (Test-NavigationPair $s $Walker $Driver $true $before) -and
+            $s[$Walker].navigation.inset.paints -gt $open[$Walker].navigation.inset.paints
+    }
+    $zoom='UNRUN'
+    if ([IO.File]::Exists("$Dir/zoom-map")) {
+        . "$PSScriptRoot/MapZoomTrial.ps1"
+        $zoom=Invoke-MapZoomTrial $Dir $Walker $Driver $shown
+    }
+    Send-FieldAction $Dir $Walker map
+    $closed=Wait-FieldFact $Dir 'passenger map closed, camera and input retained' {param($s)
+        $s[$Walker].atMs -gt $shown[$Walker].atMs -and $s[$Driver].atMs -gt $shown[$Driver].atMs -and
+            (Test-NavigationPair $s $Walker $Driver $false $before)
+    }
+    Save-RescueCheckpoint $Dir 'map-after' $closed
+    $data=$shown[$Walker].navigation
+    return [ordered]@{status='PASS'; passenger=$Walker; driver=$Driver; truck=$shown[$Walker].current
+        generation=$shown[$Walker].view.generation; neutralFrames=$data.wheel.native; order=$data.wheel.order
+        paints=$data.inset.paints; aligned=$data.inset.aligned; errorM=$data.inset.errorM
+        crop=$data.inset.crop; fog=$data.inset.fog; closed=$true; moving='UNRUN'; zoom=$zoom}
+}
+
+# Separate from the initial parked map proof. The second M-open stays active
+# for one finite ordinary driver pulse. Neither camera nor game map is set.
+function Measure-MapDrive($Rows,$Start,$Finish,[string]$Role,[string]$Driver) {
+    $passenger=$Role -cne $Driver
+    $a=$Start[$Role]
+    $b=$Finish[$Role]
+    $route=$a.navigation
+    $origin=@($a.cars|Where-Object id -eq $a.current)
+    $park=@($a.cars|Where-Object id -ne $a.current)
+    if ($origin.Count -ne 1 -or $park.Count -ne 1 -or $Rows.Count -lt 5 -or
+        $Rows[0].atMs -ne $a.atMs -or $Rows[-1].atMs -ne $b.atMs -or $a.tick -ge $b.tick) {
+        throw 'Missing map drive interval.'
+    }
+    $mode=if ($passenger) {'Riding'} else {'Driving'}
+    $previous=$previousCar=$null
+    $advance=$inputFrames=$repaints=$confirmed=0
+    $gas=$false
+    $presses=0
+    $lastPaint=-1
+    $errorM=$crop=0.0
+    $alignment=1.0
+    $shift=0.0
+    foreach ($v in $Rows) {
+        $n=$v.navigation
+        $truck=@($v.cars|Where-Object id -eq $a.current)
+        $other=@($v.cars|Where-Object id -eq $park[0].id)
+        if ($v.run -cne $a.run -or $v.pid -ne $a.pid -or $v.me -ne $a.me -or $v.current -ne $a.current -or
+            !$v.both -or !$v.crew -or $v.current -ne $Start[$Driver].current -or $v.view.generation -ne $Start[$Driver].view.generation -or
+            $v.state -cne 'StateGame' -or $v.paused -ne $false -or $v.view.generation -ne $a.view.generation -or
+            !(Test-ControlMount $v $mode $true) -or $v.cars.Count -ne 2 -or $truck.Count -ne 1 -or $other.Count -ne 1 -or
+            $truck[0].owner -ne $Start[$Driver].me -or $truck[0].local -ne (!$passenger) -or
+            $other[0].owner -ne $park[0].owner -or (Get-FieldDistanceM $park[0] $other[0]) -gt .25 -or
+            $n.error -or $n.top -cne $route.top -or $n.stage -cne 'Closed' -or $n.modal -isnot [bool] -or $n.modal -or
+            $n.open -isnot [bool] -or $n.open -ne $passenger -or $n.requests -ne $route.requests -or
+            $n.wheel.fault -or $n.wheel.opened -ne $route.wheel.opened -or $n.wheel.closed -ne $route.wheel.closed -or
+            ($previous -and ($v.atMs -le $previous.atMs -or $v.atMs-$previous.atMs -gt 300 -or $v.tick -lt $previous.tick))) {
+            throw "The $Role map, occupants, scene or observation stream changed while driving."
+        }
+        $car=$truck[0]
+        if (!(Test-RescuePoint $car) -or !(Test-RescuePoint $other[0])) { throw 'Missing vehicle position.' }
+        if (($car.throttle -isnot [long] -and $car.throttle -isnot [int] -and $car.throttle -isnot [double]) -or
+            ![double]::IsFinite($car.throttle) -or [math]::Abs($car.throttle) -gt 1.001) {throw 'Missing confirmed input sample.'}
+        if ($car.throttle -gt .2) {$confirmed++}
+        $moving=$previousCar -and $v.tick -gt $previous.tick -and (Get-FieldDistanceM $previousCar $car) -gt .05
+        if ($moving) { $advance++ }
+        if ($passenger) {
+            $map=$n.inset
+            foreach ($key in 'u','v','span') {
+                $value=$map.$key
+                if (($value -isnot [double] -and $value -isnot [long] -and $value -isnot [int]) -or
+                    ![double]::IsFinite($value)) { throw 'Missing stock map coordinates.' }
+            }
+            if ($n.orbit -isnot [bool] -or !$n.orbit -or !(Test-NavigationInset $v) -or
+                $map.size -ne $route.inset.size -or $map.source -cne $route.inset.source -or $map.paints -lt $lastPaint -or
+                $map.source -cnotin 'native-grid','native-view' -or $map.span -ne $route.inset.span -or $map.span -le 0 -or
+                $map.u -lt $map.x -or $map.u -gt $map.x+$map.size -or
+                $map.v -lt $map.y -or $map.v -gt $map.y+$map.size) { throw 'Missing or displaced moving map.' }
+            if ($moving -and $map.paints -gt $lastPaint) { $repaints++ }
+            $lastPaint=$map.paints
+            $errorM=[math]::Max($errorM,[double]$map.errorM)
+            $crop=[math]::Max($crop,[double]$map.crop)
+            $alignment=[math]::Min($alignment,[double]$map.aligned)
+            $dx=$map.u-$route.inset.u; $dy=$map.v-$route.inset.v
+            $shift=[math]::Sqrt($dx*$dx+$dy*$dy)*$map.span
+        } else {
+            if ($n.driving -isnot [bool] -or !$n.driving -or $n.inset) { throw 'Driver lost independent controls.' }
+            $power=$n.frameThrottle
+            if ($n.throttlePressed -isnot [bool] -or
+                ($power -isnot [long] -and $power -isnot [int] -and $power -isnot [double]) -or
+                ![double]::IsFinite($power) -or $power -lt 0 -or $power -gt 1.001) {
+                throw 'Missing local driver action or consumed input.'
+            }
+            if ($n.throttlePressed -and !$gas) {$presses++}
+            $gas=$n.throttlePressed
+            if ($gas -and $power -gt .2 -and $previous -and $v.tick -gt $previous.tick) {$inputFrames++}
+            if ((!$previous -or $v.atMs -eq $b.atMs) -and ($gas -or $power -gt .01)) {throw 'Driver throttle was not released.'}
+        }
+        $previous=$v
+        $previousCar=$car
+    }
+    $travel=Get-FieldDistanceM $origin[0] $previousCar
+    if ($advance -lt 3 -or $travel -lt 2 -or (!$passenger -and ($inputFrames -lt 2 -or $presses -ne 1)) -or
+        ($passenger -and ($repaints -lt 3 -or $shift -lt 2 -or [math]::Abs($travel-$shift) -gt .30))) {
+        throw "Missing independent $Role input, travel or map tracking."
+    }
+    if (!$passenger) { return [ordered]@{frames=$Rows.Count;metres=$travel;throttle=$inputFrames
+        presses=$presses;released=$true;lastConfirmed=$confirmed} }
+    return [ordered]@{frames=$Rows.Count;metres=$travel;mapM=$shift;movingRepaints=$repaints;lastConfirmed=$confirmed
+        inverseErrorM=$errorM;crop=$crop;minAlignment=$alignment}
+}
+
+function Invoke-MapDriveTrial([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[ValidateSet('Host','Guest')]$Driver) {
+    if ($Walker -eq $Driver -or ![IO.File]::Exists("$Dir/map-drive") -or ![IO.File]::Exists("$Dir/live") -or
+        ![IO.File]::Exists("$Dir/watch") -or [IO.File]::Exists("$Dir/stop") -or
+        [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls' -or
+        [IO.File]::ReadAllText("$Dir/map-drive").Trim() -cne $Driver -or ![IO.File]::Exists("$Dir/map-after.json")) {
+        throw 'Moving map needs a parked map proof and an explicit supervised driver.'
+    }
+    . "$PSScriptRoot/TowTrial.ps1"
+    $park=Get-Content -LiteralPath "$Dir/map-after.json" -Raw|ConvertFrom-Json -AsHashtable -Depth 15
+    $ready=Wait-FieldFact $Dir 'same parked pair after M closed' {param($s)
+        if (!(Test-NavigationPair $s $Walker $Driver $false $null)) { return $false }
+        foreach ($side in $Walker,$Driver) {
+            if ($s[$side].run -cne $park[$side].run -or $s[$side].pid -ne $park[$side].pid -or
+                $s[$side].me -ne $park[$side].me -or $s[$side].current -ne $park[$side].current -or
+                $s[$side].view.generation -ne $park[$side].view.generation -or
+                !(Test-FieldStill $park $s $s[$side].me)) { return $false }
+        }
+        return $true
+    }
+    Send-FieldAction $Dir $Walker map
+    $start=Wait-FieldFact $Dir 'second verified passenger map opening' {param($s)
+        (Test-NavigationPair $s $Walker $Driver $true $null) -and
+            $s[$Walker].navigation.requests -eq $ready[$Walker].navigation.requests+1
+    }
+    foreach ($role in $Driver,$Walker) {
+        if ($start[$role].run -cne $ready[$role].run -or $start[$role].pid -ne $ready[$role].pid -or
+            $start[$role].me -ne $ready[$role].me -or $start[$role].current -ne $ready[$role].current -or
+            $start[$role].view.generation -ne $ready[$role].view.generation -or
+            !(Test-FieldStill $ready $start $start[$role].me)) { throw 'Map open changed the pair.' }
+    }
+    Save-RescueCheckpoint $Dir 'map-drive-open' $start
+    $drive=Invoke-FieldDrive $Dir $Driver
+    $stop=Wait-FieldFact $Dir 'same seated pair, active map and parked again' {param($s)
+        (Test-NavigationPair $s $Walker $Driver $true $null) -and
+            $s[$Walker].navigation.inset.paints -gt $start[$Walker].navigation.inset.paints
+    }
+    Save-RescueCheckpoint $Dir 'map-drive-stopped' $stop
+    Send-FieldAction $Dir $Walker map
+    $closed=Wait-FieldFact $Dir 'moving map closed after stop' {param($s)
+        (Test-NavigationPair $s $Walker $Driver $false $null) -and
+            $s[$Walker].navigation.requests -eq $start[$Walker].navigation.requests+1
+    }
+    $report=[ordered]@{status='PASS';driver=$Driver;passenger=$Walker;truck=$start[$Driver].current
+        generation=$start[$Driver].view.generation;maxGapM=$drive.maxGapM;zoom='UNRUN'}
+    foreach ($role in $Driver,$Walker) {
+        if ($closed[$role].run -cne $start[$role].run -or $closed[$role].pid -ne $start[$role].pid -or
+            $closed[$role].current -ne $start[$role].current -or $closed[$role].view.generation -ne $start[$role].view.generation -or
+            !(Test-FieldStill $stop $closed $start[$role].me)) { throw 'Map close changed the pair.' }
+        $rows=@(Read-TowTrace $Dir $role $start[$role] $stop[$role])
+        $report[$role]=Measure-MapDrive $rows $start $stop $role $Driver
+    }
+    Save-RescueCheckpoint $Dir 'map-drive-done' $report
+    return $report
+}
+
+# -Controls helpers. Also source Exercise.ps1 and Rescue.ps1.
 function Test-PickerTarget($Actual,$Expected) {
     return ($Actual.truck -eq $Expected.truck -and $Actual.generation -eq $Expected.generation -and
         $Actual.socket -eq $Expected.socket -and $Actual.kind -ceq $Expected.kind -and
@@ -198,6 +486,7 @@ function Get-PickerChoice($View,$Plan) {
     $matching=@($p.targets | Where-Object {
         $_.kind -ceq $chosen.kind -and $_.objectId -eq $chosen.objectId -and $_.objectId -eq $Plan.anchor -and
         (!$Plan.standing -or ($_.kind -ceq 'Tree' -and $_.stump -is [bool] -and !$_.stump)) -and
+        (!$Plan.Contains('repeatAt') -or (Test-PickerTarget $_ $Plan.repeatAt)) -and
         (Get-RescueDistance $_.end $chosen.end) -le .002 -and (Test-PickerCandidate $View $_)
     })
     if ($matching.Count -eq 1) { return $matching[0] }
@@ -227,7 +516,8 @@ function Select-PickerPoint([string]$Dir,$Plan) {
         $target=Get-PickerChoice $view $Plan
         if ($target) { return $page }
         if ($i -eq $limit -or !@($view.picker.targets | Where-Object {
-            $_.objectId -eq $Plan.anchor -and (!$Plan.standing -or
+            $_.objectId -eq $Plan.anchor -and (!$Plan.Contains('repeatAt') -or (Test-PickerTarget $_ $Plan.repeatAt)) -and
+                (!$Plan.standing -or
                 ($_.kind -ceq 'Tree' -and $_.stump -is [bool] -and !$_.stump)) -and (Test-PickerCandidate $view $_)
         }).Count) { throw 'No unambiguous eligible point beyond hand reach for this socket.' }
         Send-FieldAction $Dir $walker next
@@ -417,7 +707,7 @@ function Test-PickerStart($Pair,[string]$Walker,[string]$Peer) {
 # Begin after exit near two stationary starter trucks. Driver always denotes
 # the selected truck's input owner, including the operator's own parked truck.
 function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$Walker,
-        [ValidateSet('Host','Guest')][string]$Driver,[switch]$Portable,[switch]$HoldOnly,[switch]$Standing) {
+        [ValidateSet('Host','Guest')][string]$Driver,[switch]$Portable,[switch]$HoldOnly,[switch]$Standing,$RepeatAt) {
     if ($Standing -and ($Portable -or $HoldOnly)) { throw 'Choose exactly one field target.' }
     if ($HoldOnly -and ($Portable -or $Driver -cne $Walker -or ![IO.File]::Exists("$Dir/traverse"))) {
         throw 'A held test cable requires a traversal run and the walking player''s own truck.'
@@ -438,6 +728,13 @@ function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$W
             requests=$start[$Walker].picker.requests;people=@{Host=$start.Host.me;Guest=$start.Guest.me}
             pids=@{Host=$start.Host.pid;Guest=$start.Guest.pid};focusedWalker=$false
             peerCharges=$start[$peer].tools.charges;peerPlacements=$start[$peer].tools.placements}
+        if ($RepeatAt) {
+            if ($Portable -or $HoldOnly -or $RepeatAt.kind -cne 'Tree' -or $RepeatAt.truck -ne $plan.truck -or
+                $RepeatAt.generation -ne $plan.generation -or !(Test-RescuePoint $RepeatAt.end)) {
+                throw 'The original vehicle and winch point must still be present.'
+            }
+            $plan.repeatAt=$RepeatAt
+        }
         Save-RescueCheckpoint $Dir "$tag-start" $start
         $open=$start
         if ($Portable) {
@@ -493,6 +790,7 @@ function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$W
         $stroke=Invoke-PickerStroke $Dir $plan $before $target
         return [ordered]@{status='PASS';operator=$Walker;driver=$Driver;truck=$plan.truck;cable=$plan.cable
             socket=$plan.socket;kind=$kind;objectId=$plan.anchor;distanceM=$target.distance;handM=$target.handDistance
+            generation=$plan.generation;end=$target.end;startedMs=$start.Host.atMs;finishedMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             point=if ($Portable) { 'Portable' } elseif ($target.stump -isnot [bool]) { 'Unknown' }
                 elseif ($target.stump) { 'Stump' } else { 'Standing' }
             cancel='PASS';placement=if ($Portable) { 'PASS' } else { 'UNRUN' }

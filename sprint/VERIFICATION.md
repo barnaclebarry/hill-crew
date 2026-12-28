@@ -1,3 +1,30 @@
+# Hill Crew 0.6.0 alpha verification
+
+We tested **Over the Hill 26.12.22_4754739** on Steam build `27598189` for Windows x64. Both games used wire protocol **9**, MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). Compare `pluginSHA256` in the release’s `BUILD.json` with `839e106c0329a2159ea1814869f6790535f42182aabb33e32990c1fefa7f5d14`.
+
+## What the two game windows confirmed
+
+On December 28 we tested Emerald Lake on one PC with signed-in Steam, disposable slot 5 and local loopback. All 18 baseline trips and 13 additional checks passed with this DLL. The repeat after a delayed exit receipt included a new cabin run and both portable picker routes. We checked clean game exits, restoration of screen settings, the regular saves, installed mods and Steam Cloud cache.
+
+| Check | Result |
+|---|---|
+| Repair a friend’s truck | Each person spent one kit on the other truck from under 2 m away. Both games observed the damage drop from 20 to 0 each time. |
+| Lights and sound | Both players toggled a 26 m beam on foot and in the passenger seat. Both clients registered matching footfalls on grass and gravel. The cabin recorded distinct entrance and exit events. Listening quality still needs a human check. |
+| Sprint and return | The walkers reached 65.35 m and 65.41 m. Their peers matched 115 and 119 footstep events. The 95th percentile delay was 181 ms and 169 ms. The climb gained 4.31 m on a 46.4° bank where the truck stalled. |
+| Passenger controls | Both music decks read back the passenger’s selection once per change. The two cabin checks rendered 43 and 33 inset map frames with the game’s fog intact. |
+| Winching | Four vehicle pulls with E and Q closed the gap by 0.40–0.42 m. Both operators reeled in, paid out and detached. A standing tree, a stump and two portable anchors took real loads. |
+| Reuse a standing tree | Two walkers took turns using the same tree and truck socket. With the host’s truck both pulls reached 25.0 kN. With the guest’s truck they reached 11.34 and 10.56 kN. The anchor positions matched on both attempts. |
+| Push a truck together | Each player applied a measured push to the rear panel. Both windows saw the movement. We recorded 283.6 and 281.7 N·s total across the two driver assignments, with two separate contributions each time. |
+| Flashlight while running | Across two 65 m runs the observing game saw the beam aligned for 294 of 294 and 291 of 291 paired samples. |
+| Walking wheel | Each player changed camera twice, opened and closed the map, opened the Compendium and entered photo mode. The stock photo camera started at the walker’s measured position and angle. No shutter was triggered. |
+| Passenger map | Each passenger scrolled through 4×, 8×, 4×, 2× and 4× while parked. The driver registered zero scrolls. With the inset open again, the trucks drove 5.60 m and 3.20 m with 33 and 20 moving map updates. We did not change zoom during motion. |
+| Foreground Q | We switched from Guest to Host and used E, Q and Ctrl+Home in each active window. We measured 103 and 105 focused walking frames, including 26 and 27 wheel frames. The pointer stayed hidden with one corrected confinement change on Host. No mouse delta was recorded during this pass. |
+| Foreground remote | With the other game in the background the guest reeled in 0.61 m and the host reeled in 0.71 m. Both paid out 0.62 m and detached. Peak tension reached 25.0 kN and 20.63 kN. |
+
+We ran 11,315 offline assertions, 6 boot checks and 68 engine checks. Two clients in the isolated network simulation passed 120 checks in 980 steps, including 67 dropped packets. The [regression guide](../docs/LIVE-REGRESSION.md) explains what each environment measures.
+
+**Known limits.** Both wheels displayed the host’s ignition reading and the driver’s truck received two presses and returned to its initial state. With the host driving we observed disagreement in the guest game’s own engine state. This can also happen with the game’s native ignition key. The cab radio test checks the selection on each deck. It does not measure sample synchronization or speaker volume. Separate computers, online latency, late join and Steam invitations remain unverified.
+
 # Hill Crew 0.5.1 alpha verification
 
 Tested with *over the hill* `26.12.22_4754739` for Windows x64, Steam build `27598189`, MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). Both clients used wire protocol **8**. Match the `pluginSHA256` in the release's `BUILD.json` to `b24f90209d1f4e64f20a5e42a1641ed0f852553f7108073a3f03f1b5243a7cac`.

@@ -12,7 +12,7 @@ namespace HillCrew.Host;
 /// <summary>Only loader entry point. The game and any co-op framework are optional runtime projections.</summary>
 public sealed partial class CrewMod : MelonMod
 {
-    internal const string ReleaseVersion = "0.5.1";
+    internal const string ReleaseVersion = "0.6.0";
     private static readonly string[] Projections =
     {
         "Assembly-CSharp", "Fusion.Runtime", "Il2CppFusion.Runtime", "UnityEngine.CoreModule",
@@ -26,7 +26,7 @@ public sealed partial class CrewMod : MelonMod
     public override void OnInitializeMelon()
     {
         if (running) return;
-        if (CrewHost.Discover().Count != 5)
+        if (CrewHost.Discover().Count != CrewHost.ModuleCount)
         {
             LoggerInstance.Error("Incomplete Hill Crew build. Controls disabled.");
             return;
@@ -38,7 +38,7 @@ public sealed partial class CrewMod : MelonMod
         }
         clock.Start();
         running = true;
-        LoggerInstance.Msg($"Hill Crew {ReleaseVersion} | five modules loaded | waiting for a local vehicle.");
+        LoggerInstance.Msg($"Hill Crew {ReleaseVersion} | {CrewHost.ModuleCount} modules loaded | waiting for a local vehicle.");
         try { Initialize(); }
         catch (Exception e) { Failed(e); }
     }
@@ -53,6 +53,13 @@ public sealed partial class CrewMod : MelonMod
     {
         if (!running) return;
         try { UpdateSession(Now); }
+        catch (Exception e) { Failed(e); }
+    }
+
+    public override void OnFixedUpdate()
+    {
+        if (!running) return;
+        try { session?.Simulate(); }
         catch (Exception e) { Failed(e); }
     }
 

@@ -1,10 +1,27 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text.Json;
+using HillCrew.Net;
 
 internal static partial class Program
 {
     private readonly record struct Msg(int From, int To, string Channel, string Payload);
+    // Fault injection works on individual logical poses, even when the
+    // adapter sends them in one frame with ordered sounds or lamp commands.
+    private static bool SplitPresentation(string channel,string body,Action<string,string> route)
+    {
+        if (channel!="HillCrew.view.v1") return false;
+        var frame=JsonSerializer.Deserialize<HillNetTransport.Envelope>(body);
+        if (!HillNetTransport.TryUnpack(frame,out var parts)) throw new Exception("Malformed display frame");
+        foreach (var part in parts)
+        {
+            var packet=new HillNetTransport.Envelope{Data=Convert.ToBase64String(part.Bytes)};
+            route(part.Pose ? "HillCrew.pose.v1" : "HillCrew.v1",JsonSerializer.Serialize(packet));
+        }
+        return true;
+    }
+
     private static void RunStress(int driver, int seed, int cycles)
     {
         var watch = Stopwatch.StartNew();
@@ -19,6 +36,7 @@ internal static partial class Program
         {
             if (from == to || to < 1 || to > 2) throw new Exception("Wrong peer");
             if (offline) { interrupted++; return; }
+            if (SplitPresentation(ch,body,(c,b)=>Route(from,to,c,b))) return;
             bool pose = ch.Contains("pose");
             if (pose) { poses++; if (rng.NextDouble() < .20) { lost++; return; } }
             int tick = frame + rng.Next(1, 5);

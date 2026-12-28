@@ -65,6 +65,15 @@ try {
     Invoke-FixtureGit update-ref refs/remotes/origin/master $base
     $a = @{lane='one';task='First task';paths=@('src/One','tests/One')}
     $b = @{lane='two';task='Second task';paths=@('src/Two','docs/Two.md')}
+    $plans=@(Get-ChildItem -Path "$PSScriptRoot/../../sprint/waves/*.json" -File)
+    Assert-Case ($plans.Count -ge 7) 'Expected all release templates'
+    foreach ($example in $plans) {
+        $preview=@(& $cmd Preview -Wave $example.BaseName -Plan $example.FullName)
+        Assert-Case ($preview.Count -eq 3 -and @($preview | Where-Object { !$_.Paths.Count -or !$_.Task }).Count -eq 0) 'Team plan'
+        Assert-Case (!(Test-Path ".git/team-waves/$($example.BaseName)")) 'Preview wrote a board'
+    }
+    Set-FixturePlan @($a,@{lane='two';task='overlap';paths=@('src/one/File.cs')})
+    Assert-Refused { & $cmd Preview -Wave demo -Plan $plan } 'overlap'
     Set-FixturePlan @($a)
     Assert-Refused { Start-Fixture demo } '2 to 6'
     Set-FixturePlan @($a,$a)

@@ -137,6 +137,7 @@ $badRuns=@(
     { $field.screenSettingsVerified=$false }
     { $field.screenSettingsVerified='true' }
     { $field.route.area='Other' }
+    { $field.route.walkM=.99 }
     { $field.route.rideM.Guest=0 }
     { $field.route.guestDriveM.Host=0 }
     { $field.route.passengerCannotDrive=$false }

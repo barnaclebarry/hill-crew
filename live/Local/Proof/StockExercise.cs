@@ -17,14 +17,21 @@ using static HillCrew.Local.FieldSurvey;
 
 namespace HillCrew.Local;
 
-// One disposable solo game. The stock menus, active buttons and bound Unity
-// keyboard controls are the only entry points. Every step is single-shot.
+// One disposable solo game. Regular routes use menus, buttons and bound
+// Unity keys. The separate KickMethod comparison uses CarKicker once.
 internal sealed class StockExercise : IDisposable
 {
     private readonly record struct Wait(string Step, long Until, Func<bool> Ready);
     private readonly List<FieldSurvey.Tree> trees = new();
     private readonly StockTrace trace;
     private readonly bool toolsOnly;
+    private readonly bool pushOnly;
+    internal bool RecordingPush { get; private set; }
+    internal bool KickMethod { get; init; }
+    internal bool ReleasePark { get; init; }
+    internal string Pilot { get; init; }
+    private UnityKey comparison;
+    internal int KickCalls { get; private set; }
     private readonly string run;
     private readonly Action<string> finish, log;
     private IEnumerator<Wait> route;
@@ -43,11 +50,12 @@ internal sealed class StockExercise : IDisposable
         HybridSingleton<GameStateManager>.Instance?.PeekState()?.TryCast<T>();
     private static long Now => Environment.TickCount64;
 
-    internal StockExercise(string run, StockTrace trace, Action<string> finish, Action<string> log, bool toolsOnly)
+    internal StockExercise(string run, StockTrace trace, Action<string> finish, Action<string> log, bool toolsOnly, bool pushOnly)
     {
         this.run = run;
         this.trace = trace;
         this.toolsOnly = toolsOnly;
+        this.pushOnly = pushOnly;
         this.finish = finish;
         this.log = log;
     }
@@ -141,7 +149,11 @@ internal sealed class StockExercise : IDisposable
     {
         if (ended) return;
         ended = true;
+        RecordingPush = false;
+        if (pushOnly) VehicleActionTrial.Stop();
         key?.Release();
+        comparison?.Release();
+        comparison=null;
         key = null;
         trace.Record("finished", new { issue, recovery, equipment });
         trace.Flush();
@@ -428,8 +440,10 @@ internal sealed class StockExercise : IDisposable
         yield return Until("detached truck", () => !winch.WinchIsAttached && winch.carRigidbody.linearVelocity.magnitude <= .12f, 12000);
     }
 
-    internal static UIButtonSelector ToolButton(FusionPlayer player, int owner)
+    internal static UIButtonSelector ToolButton(FusionPlayer player, int owner, uint repairItem = 0)
     {
+        var operation = repairItem == 0 ? ContextUIAvailableToolsPanel.UsableItemsOperation.OpenPortableWinchAnchorUI :
+            ContextUIAvailableToolsPanel.UsableItemsOperation.OpenRepairingUI;
         var panels = Top<StateSelectTool>()?.contextUISelectTool?.AvailableToolsPanels;
         if (panels == null) return null;
         for (int index = 0; index < panels.Count; index++)
@@ -440,8 +454,8 @@ internal sealed class StockExercise : IDisposable
             for (int i = 0; i < ops.Count; i++)
             {
                 var entry = ops[i];
-                if (entry == null || entry.Operation != ContextUIAvailableToolsPanel.UsableItemsOperation.OpenPortableWinchAnchorUI ||
-                    entry.ScriptableObject == null) continue;
+                if (entry == null || entry.Operation != operation || entry.ScriptableObject == null ||
+                    repairItem != 0 && entry.ScriptableObject.ItemId != repairItem) continue;
                 var icons = ui.AvailableToolIcons;
                 for (int j = 0; j < icons.Count; j++)
                 {
@@ -528,11 +542,229 @@ internal sealed class StockExercise : IDisposable
         }
     }
 
+    private long nextGroundCheck;
+    private void PushControlSample()
+    {
+        var action = Keys.m_Driving_PushCar;
+        var body = winch.carRigidbody;
+        var data = player.lastConfirmedInput;
+        var wheels = new List<object>();
+        foreach(var wheel in player.vehicleBase.wheelState)
+            wheels.Add(new { collider=wheel.wheelCol != null, wheel.enabled, wheel.grounded,
+                up=wheel.grounded ? wheel.wheelContact.normal.y : 0 });
+        var buttons = new List<string>();
+        if (action != null)
+        {
+            var inputs=action.controls;
+            for(int i=0;i<inputs.Count;++i)
+                if(inputs[i].TryCast<KeyControl>() is { } key && Live.Same(key.device,Keyboard.current))
+                    buttons.Add(key.keyCode.ToString());
+        }
+        trace.Record("push eligibility",new
+        {
+            game=Top<StateGame>()!=null,enabled=action?.enabled,held=action?.IsPressed(),binding=Binding(action),
+            buttons, bit=data.Buttons.IsSet((int)Button.CarKick), steer=data.Steering, throttle=data.Throttle,
+            attached=winch.WinchIsAttached, body.isKinematic, speed=body.linearVelocity.magnitude,
+            spin=body.angularVelocity.magnitude, up=body.transform.up.y, wheels
+        });
+    }
+
+    private string Parking => winch.vehicleInput.handbrakeState.ToString();
+
+    private bool QuietBrakes()
+    {
+        var data=player.lastConfirmedInput;
+        return MathF.Abs(data.Brake)<=.01f && !data.Buttons.IsSet((int)Button.ParkingBrake) &&
+            !winch.vehicleInput.buttons.IsSet((int)Button.ParkingBrake) &&
+            !Keys.m_Driving_ParkingBrake.IsPressed();
+    }
+
+    // Bounded contrast against the original parked control. No throttle,
+    // brake field writes, position changes or invocation of the kick method.
+    private IEnumerable<Wait> Unpark()
+    {
+        var park=Keys.m_Driving_ParkingBrake;
+        var binding=Binding(park);
+        string original=Parking;
+        trace.Record("park before push",new {original,binding});
+        if (KickMethod || !player.Object.HasStateAuthority || !QuietBrakes() || binding==null ||
+            binding==Binding(Keys.m_Driving_PushCar) || original is not ("Engaged" or "ExternallyEngaged"))
+            throw new InvalidOperationException("No unique released parking control.");
+        for (int attempt=0;attempt<2;attempt++)
+        {
+            if (!ReadyToPush() || !QuietBrakes() || !player.Object.HasStateAuthority ||
+                Binding(park)!=binding) throw new InvalidOperationException("Unsafe parking key state.");
+            foreach (var wait in Press(park,"solo park release",130)) yield return wait;
+            yield return Until("parking input returned to neutral",QuietBrakes,1200);
+            yield return Delay("observe stock auto brake",400);
+            trace.Record("park after push control",new {attempt,original,current=Parking});
+            if (Parking=="Disengaged") yield break;
+            // A second tap is only valid after a confirmed external -> manual latch.
+            if (attempt!=0 || original!="ExternallyEngaged" || Parking!="Engaged") break;
+        }
+        throw new InvalidOperationException("Stock parking release not observed.");
+    }
+
+    private bool ReadyToPush()
+    {
+        if (Now>=nextGroundCheck) { nextGroundCheck=Now+1000; PushControlSample(); }
+        var action = Keys.m_Driving_PushCar;
+        var body = winch.carRigidbody;
+        var data = player.lastConfirmedInput;
+        if (Top<StateGame>() == null || winch.WinchIsAttached || action == null || !action.enabled ||
+            action.IsPressed() || data.Buttons.IsSet((int)Button.CarKick) || MathF.Abs(data.Throttle) > .01f ||
+            MathF.Abs(data.Steering) > .01f || body.isKinematic || body.linearVelocity.magnitude > .1f ||
+            body.angularVelocity.magnitude > .1f || body.transform.up.y < .98f) return false;
+        int wheels = 0;
+        float totalUp = 0;
+        foreach (var wheel in player.vehicleBase.wheelState)
+        {
+            if (wheel.wheelCol == null || !wheel.enabled || !wheel.grounded) continue;
+            // On the cabin approach all four wheels touch and the chassis is
+            // steady, but the left front contact crosses a small ridge.
+            if (!(wheel.wheelContact.normal.y >= .97f)) return false;
+            totalUp += wheel.wheelContact.normal.y;
+            ++wheels;
+        }
+        if (wheels < 3 || totalUp < wheels * .98f) return false;
+        int count = 0;
+        var controls = action.controls;
+        for (int i=0; i<controls.Count; ++i)
+            if (controls[i].TryCast<KeyControl>() is { } k && Live.Same(Keyboard.current,k.device)) ++count;
+        return count == 1 && Binding(action) != null;
+    }
+
+    // This is a separately labelled low-speed traction pilot. It cannot
+    // establish kick strength. Only named native keyboard controls are used.
+    private IEnumerable<Wait> Traction(CarKicker kicker,string pushBinding)
+    {
+        var gas=Keys.m_Driving_Throttle;
+        var park=Keys.m_Driving_ParkingBrake;
+        var binding=Binding(gas);
+        var body=kicker.carRigidbody;
+        var original=body.position;
+        var board=UnityKey.Keyboard;
+        if (!ReleasePark || KickMethod || !ReadyToPush() || !QuietBrakes() || Parking!="Disengaged" ||
+            gas==null || !gas.enabled || gas.IsPressed() || binding==null || binding==pushBinding ||
+            binding==Binding(park) || !player.Object.HasStateAuthority || kicker.lastKickTime!=0)
+            throw new InvalidOperationException("No stationary stock throttle control.");
+        key=new UnityKey(board,binding);
+        if (Pilot=="compare") comparison=new UnityKey(board,pushBinding);
+        bool sawGas=false,wanted=false,sawPush=false;
+        // A 340 ms press stayed entirely inside the stock full-brake
+        // phase despite confirmed throttle. Preserve all speed and travel
+        // limits, but allow time to see the coupled drivetrain engage.
+        long stop=Now+1250;
+        trace.Record("traction begin",new {Pilot,binding});
+        key.Press();
+        yield return Until("bounded solo throttle",()=>
+        {
+            var input=player.CurrentFrameInput;
+            float speed=body.linearVelocity.magnitude;
+            if (!Live.Same(board,UnityKey.Keyboard) || Top<StateGame>()==null || !player.Object.HasStateAuthority ||
+                winch.WinchIsAttached || !QuietBrakes() || Parking!="Disengaged" ||
+                !(MathF.Abs(input.Steering)<=.01f) || body.isKinematic || !(speed<=1.5f) ||
+                !(Vector3.Distance(original,body.position)<.50f) || !gas.enabled ||
+                Binding(gas)!=binding || Binding(Keys.m_Driving_PushCar)!=pushBinding)
+                return true;
+            if (key.Down && gas.IsPressed() && input.IsTryingToDrive && input.Throttle>.05f) sawGas=true;
+            if (wanted && comparison.Down) sawPush=true;
+            if (Now>=stop || kicker.lastKickTime>0) return true;
+            if (sawGas && comparison!=null && !wanted && speed<kicker.kickMaxSpeed)
+            {
+                comparison.Press();
+                wanted=true;
+                trace.Record("traction push",new {speed});
+            }
+            return false;
+        },1650);
+        key.Release();
+        // Each queued change copies the entire keyboard. Observe throttle
+        // up before queuing K up or the second change can restore throttle.
+        if (comparison!=null) yield return Until("throttle released",()=>key.Up,500);
+        comparison?.Release();
+        yield return Until("traction controls released",()=>key.Up && (comparison==null || comparison.Up),700);
+        key=comparison=null;
+        trace.Record("traction end",new {sawGas,wanted,sawPush});
+        yield return Until("traction coast",()=>Now>=stop+1250 || Top<StateGame>()==null ||
+            !(Vector3.Distance(original,body.position)<2.5f) || !(body.linearVelocity.magnitude<1.6f),2100);
+        RecordingPush=false;
+        VehicleActionTrial.Stop();
+        if (Top<StateGame>()!=null && player.Object.HasStateAuthority && QuietBrakes() &&
+            Parking=="Disengaged" && Binding(park)!=null)
+            foreach (var wait in Press(park,"park after pilot",125)) yield return wait;
+        yield return Until("pilot parked",()=>body.linearVelocity.magnitude<=.10f &&
+            body.angularVelocity.magnitude<=.10f && Parking!="Disengaged",5500);
+        if (!sawGas || Pilot=="compare" && !sawPush)
+            throw new InvalidOperationException("No observed stock pilot input.");
+    }
+
     private IEnumerable<Wait> Run()
     {
         yield return Until("parked solo truck", () => winch.carRigidbody.linearVelocity.magnitude <= .12f &&
             !winch.carRigidbody.isKinematic && Top<StateGame>() != null, 12000);
         yield return Delay("stationary control", 4500);
+        if (pushOnly)
+        {
+            yield return Until("stationary supported stock push control", ReadyToPush, 12000);
+            if (ReleasePark)
+            {
+                foreach (var wait in Unpark()) yield return wait;
+                if (!ReadyToPush() || !QuietBrakes() || Parking!="Disengaged")
+                    throw new InvalidOperationException("Unparked truck did not settle.");
+            }
+            RecordingPush = true;
+            yield return Delay("released baseline", 2000);
+            if (!ReadyToPush() || ReleasePark && (!QuietBrakes() || Parking!="Disengaged" ||
+                !player.Object.HasStateAuthority)) throw new InvalidOperationException("Control moved before push.");
+            // The stock action can require a hold. End on its first accepted
+            // kick, even when a game update shortens the interaction.
+            var trigger=Keys.m_Driving_PushCar;
+            var field=Binding(trigger);
+            if(field==null) throw new MissingMemberException();
+            var kicker=Live.Component(player.vehicleBase,typeof(CarKicker)) as CarKicker ??
+                Live.Component(player.Object,typeof(CarKicker)) as CarKicker;
+            if(kicker==null || !Live.Same(kicker.carRigidbody,winch.carRigidbody))
+                throw new InvalidOperationException("Missing stock kicker on the selected truck.");
+            float lastKick=kicker.lastKickTime;
+            if (Pilot!=null)
+            {
+                foreach (var wait in Traction(kicker,field)) yield return wait;
+                yield break;
+            }
+            if (KickMethod)
+            {
+                if (KickCalls!=0 || !Live.Same(player.Object,kicker.Object) ||
+                    !player.Object.HasStateAuthority || !player.Object.HasInputAuthority ||
+                    !runner.IsSinglePlayer || runner.GameMode!=GameMode.Single || trigger.IsPressed() ||
+                    !Live.Same(winch.vehicleInput,kicker.vehicleInput) || !ReadyToPush())
+                    throw new InvalidOperationException("The isolated stock method lost its preconditions.");
+                trace.Record("direct kick",new{before=lastKick});
+                ++KickCalls;
+                kicker.Kick();
+                trace.Record("direct result",new{after=kicker.lastKickTime});
+            }
+            else
+            {
+                trace.Record("control",new{purpose="solo push",binding=field,interaction=trigger.interactions});
+                key=new UnityKey(UnityKey.Keyboard,field);
+                key.Press();
+                yield return Until("solo push key down",()=>key.Down,700);
+                long releaseBy=Now+1800;
+                yield return Until("solo push",()=>kicker.lastKickTime>lastKick || Now>=releaseBy ||
+                    ReleasePark && (Parking!="Disengaged" || !QuietBrakes() || !player.Object.HasStateAuthority ||
+                        Top<StateGame>()==null || winch.carRigidbody.linearVelocity.magnitude>.1f),2400);
+                key.Release();
+                yield return Until("solo push key up",()=>key.Up,700);
+                key=null;
+                trace.Record("released",new{purpose="solo push"});
+            }
+            yield return Delay("coast after push",4000);
+            yield return Until("rest after push",ReadyToPush,8000);
+            yield return Delay("post push baseline",1000);
+            yield break;
+        }
+        PushControlSample();
         foreach (var wait in ObserveDriving()) yield return wait;
         trace.Record("survey", trace.Survey(player, trees));
         trace.Record("keyboard", new
@@ -615,6 +847,7 @@ internal sealed class StockExercise : IDisposable
     public void Dispose()
     {
         key?.Release();
+        comparison?.Release();
         route?.Dispose();
     }
 }

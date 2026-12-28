@@ -47,6 +47,7 @@ public sealed partial class NetworkModule : IModule
         subscriptions.Add(crew.On<WinchReadback>(Readback));
         subscriptions.Add(crew.On<Intent>(LocalIntent));
         subscriptions.Add(crew.On<LocalPose>(LocalWalk));
+        BindActivities();
     }
 
     private void EnsureStarted()
@@ -148,6 +149,14 @@ public sealed partial class NetworkModule : IModule
                 break;
             case WinchReadback w: crew.Emit(w); break;
             case Pose pose when pose.Player != me: crew.Emit(new RemotePose(pose)); break;
+            case LampState l: crew.Emit(l); break;
+            case StepHeard h: crew.Emit(h); break;
+            case DoorClosed d: crew.Emit(d); break;
+            case ShoveApplied p: crew.Emit(p); break;
+            case ToolGrant g when g.Player==me: crew.Emit(g); break;
+            case EngineReading e when !host && e.Serial!=0 && views.ContainsKey(e.Truck): crew.Emit(e); break;
+            case IgnitionAccepted i when views.TryGetValue(i.Truck,out var owner) && owner.Driver==me: crew.Emit(i); break;
+            case RadioState s: crew.Emit(s); break;
         }
     }
 

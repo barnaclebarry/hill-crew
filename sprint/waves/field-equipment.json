@@ -1,0 +1,53 @@
+[
+  {
+    "lane": "field-tools",
+    "paths": [
+      "src/VehicleActions/FieldTools",
+      "src/Hooks/NativePortablePort.cs",
+      "src/Hooks/PlacementUse.cs",
+      "src/Hooks/PortablePlacement.cs",
+      "src/Hooks/Portable.cs",
+      "tests/Hooks/NativePortableTests.cs",
+      "tests/Hooks/PortableTests.cs",
+      "tests/Runtime/PlankCarryTests.cs",
+      "tests/Runtime/RecoveryJackTests.cs",
+      "live/Local/Proof/PlankTrial.cs",
+      "live/Local/Proof/JackTrial.cs"
+    ],
+    "task": "Retain the existing registered plank through carry, rotate, placement and cancellation. Require an equipped jack and real clearance. Test lifting, lowering, retrieving and leaving a vehicle supported when the operator disconnects."
+  },
+  {
+    "lane": "scouting",
+    "paths": [
+      "src/Navigation",
+      "src/Seats/Views/WalkingView.cs",
+      "src/Seats/Views/UnityView.cs",
+      "src/Host/Interaction.cs",
+      "src/Host/Controls.cs",
+      "src/Host/ContextInput.cs",
+      "src/Host/UnityOverlay.cs",
+      "src/Host/PickerMenu.cs",
+      "tests/Seats/Views/ScoutViewTests.cs",
+      "tests/Host/ScoutControlsTests.cs",
+      "tests/Runtime/ScoutPinTests.cs",
+      "live/Local/Proof/BinocularTrial.cs",
+      "live/Local/Proof/ScoutMarkTrial.cs"
+    ],
+    "task": "Keep binoculars on the normal first-person camera. Check variable zoom, route, obstacle and recovery marks, teammate visibility and removal. Preserve the normal interact prompt at a door or hook."
+  },
+  {
+    "lane": "signals",
+    "paths": [
+      "src/Effects/Signals",
+      "src/Hands",
+      "src/Foot/Character",
+      "art/Character",
+      "tests/Foot/CharacterTests.cs",
+      "tests/Runtime/SignalsTests.cs",
+      "tests/Runtime/EquipmentPoseTests.cs",
+      "live/Local/Proof/SignalTrial.cs",
+      "live/Local/Proof/FieldHandsTrial.cs"
+    ],
+    "task": "Align the hand flare, signal launcher and binoculars with the player's hands. Follow flight, light and smoke through ignition and expiry. Exercise crouch and steep views, cancel and late join."
+  }
+]

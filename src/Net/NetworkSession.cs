@@ -31,7 +31,8 @@ public sealed partial class NetworkModule
     {
         if (!links.TryGetValue(to,out var link) || (!link.Ready && payload is not Wire.Hello)) return;
         var packet = new Wire.Packet(epoch,link.Session,checked(++link.Out),payload);
-        transport!.Send(to,Wire.Encode(packet),payload is Pose);
+        if (transport is HillNetTransport bridge) bridge.SendPacket(to,packet,crew.Current.NowMs);
+        else transport!.Send(to,Wire.Encode(packet),payload is Pose);
         if (payload is not Pose) link.NextKeepAlive = crew.Current.NowMs + KeepAliveMs;
     }
 
@@ -44,12 +45,14 @@ public sealed partial class NetworkModule
     private void Pump(INetworkTransport network,long now)
     {
         var peers = network.Peers;
+        var bridge = network as HillNetTransport;
         bool validRole = host == (hostId == me);
         foreach (int peer in links.Keys.ToArray())
             if (!validRole || !peers.Contains(peer) ||
                 links[peer].Ready && now - links[peer].LastCommand >= SilentLinkMs)
             {
                 links.Remove(peer);
+                bridge?.ForgetPeer(peer);
                 authority?.Leave(peer);
                 if (!host) StopAll();
             }
@@ -90,6 +93,7 @@ public sealed partial class NetworkModule
                 // A client can reset while its Fusion PlayerRef remains in the roster.
                 if (link.Ready && probe.Token != link.Proof)
                 {
+                    bridge?.ForgetPeer(from);
                     links[from] = new Link();
                     authority!.Leave(from);
                 }
@@ -100,6 +104,7 @@ public sealed partial class NetworkModule
                 if (link.Ready)
                 {
                     StopAll();
+                    bridge?.ForgetPeer(from);
                     links[from] = link = new Link {Proof=Nonce(),NextChallenge=now+1000};
                 }
                 link.Session = packet.Session;
@@ -122,6 +127,7 @@ public sealed partial class NetworkModule
             else if (host) FromPeer(from,packet.Value,now);
             else if (packet.Value is not Request) Deliver(packet.Value);
         }
+        bridge?.FlushDue(now);
     }
 
     // A lost revoke may leave either side displaying an old operator after the driver has
@@ -191,6 +197,9 @@ public sealed partial class NetworkModule
         {
             case Request r: authority!.Submit(sender,r,now); break;
             case Pose p: authority!.Walk(sender,p); break;
+            case LampAim or Footstep or Shove or ToolUse or IgnitionRequest or RadioChoice:
+                authority!.Activity(sender,value,now);
+                break;
             case WinchReadback w when views.TryGetValue(w.Truck,out var v) &&
                     v.Driver == sender && authority!.Observe(sender,w):
                 Deliver(w);

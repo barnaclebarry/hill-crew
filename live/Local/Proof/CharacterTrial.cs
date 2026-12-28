@@ -149,7 +149,8 @@ internal static class CharacterTrial
             "BFirst" or "BThird" or "Low" or "LowHook" or "LowRemote" or "Crouch" or "CrouchHook" or
             "CrouchRemote" or "CrouchBlocked" or "Rising" or "Jump" or "Reach" or "Gate" or "Clip" or
             "Cancel" or "Regrab" or "PartnerHook" or "PartnerCrouch" or "PartnerSeat" or "PartnerSun" or
-            "PartnerNight" or "Seat" or "FailedExit" or "Reboard")) return false;
+            "PartnerNight" or "Seat" or "FailedExit" or "Reboard" or "Lamp" or "SeatLamp" or
+            "PartnerLamp" or "PartnerSeatLamp" or "PassengerMap")) return false;
         try
         {
             if(active?.Host?.Complete!=true || active.Paused || !active.Scripted) return false;

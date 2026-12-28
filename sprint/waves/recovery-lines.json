@@ -1,0 +1,65 @@
+[
+  {
+    "lane": "dual-winch",
+    "paths": [
+      "src/Winch",
+      "src/Hooks/NativeHookPort.cs",
+      "src/Hooks/HookPoints.cs",
+      "src/Hooks/HookTargetChecks.cs",
+      "tests/Winch/NativeTests.cs",
+      "tests/Winch/MotorTests.cs",
+      "tests/Winch/ModuleTests.cs",
+      "tests/Winch/DualTests.cs",
+      "tests/Hooks/VehicleTargets.cs",
+      "tests/Runtime/LineReadbackTests.cs",
+      "live/Local/Proof/DualWinchTrial.cs",
+      "live/Local/Proof/DualWinchTrial.ps1"
+    ],
+    "task": "Confirm the number of actual motors and how each attachment maps to its native winch. Test two distinct powered sources pulling one target with independent input, release, collision and disconnect."
+  },
+  {
+    "lane": "tow-chain",
+    "paths": [
+      "src/RecoveryLines",
+      "src/Net/TowChain.cs",
+      "tests/Net/TowChainTests.cs",
+      "src/Host/Interaction.cs",
+      "src/Host/InteractionTarget.cs",
+      "src/Host/PickerMenu.cs",
+      "src/Host/WinchRings.cs",
+      "src/Host/MarkerScene.cs",
+      "src/Host/UnityOverlay.cs",
+      "src/Host/ContextInput.cs",
+      "src/Host/Controls.cs",
+      "src/Hands/Equipment.cs",
+      "src/Hands/EquipmentView.cs",
+      "tests/Host/TowChainTests.cs",
+      "tests/Host/MarkerChecks.cs",
+      "tests/Runtime/LineSelectionTests.cs",
+      "tests/Linked/TowChainTests.cs",
+      "live/Local/Proof/TowChainTrial.cs",
+      "live/Local/Proof/TowChainTrial.ps1"
+    ],
+    "task": "Test a three-truck train and selection of the correct nearby cable. Preserve independent controls. Cover closed loops, obsolete generations, stale readback, a busy socket and loss of the middle truck."
+  },
+  {
+    "lane": "hook-throw",
+    "paths": [
+      "src/Hooks/Thrown",
+      "src/Hooks/HookModule.cs",
+      "src/Hooks/HookRenderer.cs",
+      "src/Hooks/HookPicker.cs",
+      "src/Hands/CableDrape.cs",
+      "src/Hands/HandMotion.cs",
+      "src/Hands/RecoveryKit.cs",
+      "src/Foot/Character",
+      "tests/Hooks/ThrowTests.cs",
+      "tests/Hooks/PickerTests.cs",
+      "tests/Runtime/HookTransferTests.cs",
+      "tests/Foot/CharacterTests.cs",
+      "live/Local/Proof/ThrowTrial.cs",
+      "live/Local/Proof/CatchTrial.cs"
+    ],
+    "task": "Aim, throw, catch, cancel and retrieve the same tethered hook. Check length, terrain contact, visible poses, target identity and handoff. Use the native winch once the hook is clipped."
+  }
+]

@@ -45,6 +45,11 @@ foreach ($role in 'Host','Guest') {
     Assert-Picker (!(Get-PickerChoice $before $plan)) 'no credit for a stump on a standing tree route'
     $target.stump=$false
     Assert-Picker ($null -ne (Get-PickerChoice $before $plan)) 'positive standing tree evidence'
+    $plan.repeatAt=$target.Clone()
+    Assert-Picker ($null -ne (Get-PickerChoice $before $plan)) 'same tree offered to the other walker'
+    $plan.repeatAt.end=@{x=8.1;y=1;z=0}
+    Assert-Picker (!(Get-PickerChoice $before $plan)) 'another point cannot satisfy a repeated pickup'
+    $plan.Remove('repeatAt')
     $target.Remove('stump')
     $before.picker.targets=@()
     Assert-Picker (!(Test-PickerCandidate $before $target)) 'removed while shown'

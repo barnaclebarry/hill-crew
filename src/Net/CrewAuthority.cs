@@ -34,6 +34,7 @@ internal sealed partial class CrewAuthority
     {
         if (now < time) return;
         time = now;
+        ExpireActivities();
         foreach (var pair in strokes.ToArray())
             if (time >= pair.Value.until || !InRange(pair.Value.control.Operator,pair.Key)) Revoke(pair.Key);
         foreach (var pickup in carries.Values.ToArray())
@@ -107,12 +108,15 @@ internal sealed partial class CrewAuthority
         foreach (var stroke in strokes.Values) send(player,stroke.control);
         foreach (var pickup in carries.Values) send(player,new Decision(pickup,true,""));
         foreach (var pose in poses.Values) send(player,pose with { Carrying=carries.ContainsKey(pose.Player) });
+        ActivitySnapshot(player);
     }
 
     private void Set(CrewState state)
     {
+        bool transition=members.TryGetValue(state.Player,out var before);
         members[state.Player] = state;
         send(null, state);
+        if (transition) ActivityTransition(before,state);
     }
 
     private void Home(int player, Truck home)
@@ -126,6 +130,7 @@ internal sealed partial class CrewAuthority
         if (expected != default && (!members.TryGetValue(player, out var previous) || previous.Home != expected)) return;
         if (!members.Remove(player, out var member)) return;
         var truck = member.Home;
+        ClearActivities(player, truck);
         ClearAssignments(player);
         DropTruck(truck);
         Revoke(truck);

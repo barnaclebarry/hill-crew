@@ -86,7 +86,7 @@ internal sealed class PlacementUse
         catch (Exception error) { Unavailable(error); }
     }
 
-    private static bool NativeInputIdle()
+    internal static bool NativeInputIdle()
     {
         var actions = Live.Get(Live.TypeOf("Il2Cpp.GameInput"), "PlayerInputActions");
         var submit = Live.Get(actions, "m_UI_Submit");

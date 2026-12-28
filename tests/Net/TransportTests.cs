@@ -72,7 +72,7 @@ internal static partial class Program
 {
     static void TransportTests()
     {
-        foreach (byte older in new byte[] { 6,7 })
+        foreach (byte older in new byte[] { 6,7,8 })
         foreach (bool oldHost in new[] {true,false})
         {
             using var s = new Session(false);
@@ -82,10 +82,10 @@ internal static partial class Program
             var receiver = oldHost ? s.Guest : s.Host;
             var hello = inbox.Peek();
             var current = (byte[])hello.Bytes.Clone();
-            Check(current[0] == 8 && Wire.TryDecode(current,out var packet) &&
+            Check(current[0] == 9 && Wire.TryDecode(current,out var packet) &&
                 packet.Value is Wire.Hello h && h.Phase == (oldHost ? Wire.Phase.Challenge : Wire.Phase.Reply),
                 "new links use the direct co-op protocol");
-            // A v6 or v7 challenge or reply has the same payload layout. Even a
+            // A v6 through v8 challenge or reply has the same payload layout. Even a
             // matching session and sequence must not negotiate that behavior.
             hello.Bytes[0] = older;
             inbox.Enqueue(hello);

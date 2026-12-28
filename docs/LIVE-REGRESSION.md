@@ -53,7 +53,34 @@ The signed-in stock survey captured the starter truck's actual keyboard map and 
 | A tree silently substituted 12 cm from the chosen point could pass the older readback tolerance. | `./Build.ps1 -Suite Linked` replays both roles, stale selection, late substitution and a fresh retry. Also run Host, Hooks and Winch. | Compare actual truck, socket and object on both sides at Q selection and clip. Keep the short-reach E carry separate from cable range. |
 | The two direct E actions must precede a physical loaded pull. | `./tests/Hooks/CarryUse.Tests.ps1` and `./tools/Parallel/Test-Candidate.ps1` reject a missing prompt, changing hardware or a reused frame. | `-Rescue -DirectUse -Until Drive` in both roles. Require a native attachment, pull, neutral, payout and release on that same cable. |
 
-For a full candidate, run `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -Json` on the prepared, available desktop. Use `./tools/Parallel/Read-Field.ps1 -Controls -Recovery -Json` to see the first unfinished stage. Keep the local observations in their private run directory. Preserve only the smallest reviewed constants, timings and regression cases in the repository.
+## Working together in 0.6.0
+
+To test a tree after somebody else used it, run the following in a clean development checkout.
+
+```powershell
+./live/Local/Start.ps1 -Controls -Trial Picker -Driver Host -Standing -RepeatTree
+```
+
+Guest uses the host truck first, then Host gets out and uses that same truck. The test opens Q twice per person to check cancellation before confirmation. Both have to reel under load, pay out and detach for a full second in both games. The second choice must match the original truck generation, socket, point type and unique endpoint within 2 mm. A different tree or a stale handoff fails the run. Swap the driver to repeat on the other truck. The fast checks are `./tests/Hooks/PickerTrial.Tests.ps1` and `./live/Local/Proof/Test-RepeatTree.ps1`.
+
+Use the following short sessions to diagnose a changed feature before running an entire candidate. Run each command with both driver assignments and finish every session before starting another. Each starts from `./live/Local/Start.ps1`.
+
+| Add these switches | What the check must show |
+|---|---|
+| `-Controls -Trial Walk -CabinGear` | Both clients receive real boot contacts and flashlight changes. FMOD provides the 3D channel when Unity audio is disabled. |
+| `-Controls -Trial Cabin -CabinGear -Shove -Radio -Navigation` | One grounded impulse with a later physics read, both door edges, a seated lamp, visible passenger map and actual music selection confirmed by both decks. |
+| `-Controls -Trial Cabin -Driver Guest -Kit Repair -Repair` | One real kit charged to the walker. The other truck loses damage. The private test initializes a parked truck with controlled damage using the game’s own damage system. It requires disposable slot 5, live supervision and a source checkout. |
+| `-Controls -Trial Cabin -Navigation -MapDrive` | Observe the passenger map before and during real travel. Add `-CaptureMap` for a local inset photo. |
+| `-Controls -PairShove -Driver Host` | Both walkers brace against the same panel with separate press sequences. Count both contributions on the simulator. |
+| `-Controls -Trial Cabin -Ignition -IgnitionAuthority` | Release check. Require one Q gesture and one native server input per change, both clients displaying the same fresh truck and generation, and a physical engine stop and return to idle. Preserve the separate client comparison. |
+| `-Controls -Trial Cabin -Ignition -IgnitionDelivery` | Observe both copies of the input bit separately. The trace distinguishes stock client disagreement from owner delivery. |
+| `-Controls -Trial Cabin -Ignition` | An outside Q gesture switches only the target truck. Compare its engine and RPM on both clients against the separate `-StockIgnition` control with I. |
+
+On Steam build 27598189, pressing the game's **I** key reached both clients, yet the guest could still say the engine was running after it stopped. In a second test, the host measured 750 RPM after restart while the guest still showed zero. The mod uses a fresh reading from the peer simulating the vehicle for its own wheel and confirmation. It never writes engine state. Keep the stricter stock parity result visible even when both wheels agree. Replay both orders with `live/Local/Proof/Test-Radio.ps1`, `tests/Runtime/CabinTests.cs` and `tools/Parallel/Test-Together.ps1`.
+
+The first truck can appear before its radio finishes loading. Leaving the driver seat must preserve that startup transition. The passenger restores their own pre-entry listening after leaving. The vehicle can report a completed repair without a separate inventory request callback. In that case require the actual button, one host application, both health notifications and both inventory deltas. Reproduce these observations in `CabinTests.cs` and `Test-Repair.ps1`.
+
+For a full candidate, run `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -RunTogether -Json` on the prepared, available desktop. Use `./tools/Parallel/Read-Field.ps1 -Controls -Recovery -Together -Json` to see the first unfinished stage. Keep the local observations in their private run directory. Preserve only the smallest reviewed constants, timings and regression cases in the repository.
 
 ## Cases calibrated in 0.3.0
 

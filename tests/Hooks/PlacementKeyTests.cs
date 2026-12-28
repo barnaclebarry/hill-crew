@@ -100,6 +100,27 @@ internal static partial class Program
         crew.Emit(new Input(ActionKind.Plant,false));
         ui.Top = anchor;
         Tick();
+        foreach (var place in new StateTerrainObjectPlacement[] { new StatePortableJack(), new StatePortablePlank(), new StateCampTool() })
+        {
+            place.playerCarTransform = vehicle.transform;
+            place.HasCursorHit = true;
+            ui.Top = place;
+            Tick();
+            Check(hooks.PortablePreview is { Placeable:true, Available:1 } && Press(k) &&
+                !hooks.ConfirmPlacement() && place.Submitted == 1 && player.Available.Count == 2,
+                "a fresh placement edge submits once to " + place.GetType().Name);
+            place.playerCarTransform = new object();
+            Check(!Press(k) && place.Submitted == 1, "wrong vehicle disables stock preview shortcut");
+        }
+        foreach (var other in new object[] { new StateCarRepair(), new StateCloudClearingBellTool(), new StateMeteoriteCompassTool() })
+        {
+            ui.Top = other;
+            Tick();
+            Check(hooks.PortableUiActive && hooks.PortablePreview?.Available == 1 &&
+                InputAction.Live == 0 && !Press(k), "non-placement screen reports operator stock and retains native input");
+        }
+        ui.Top = anchor;
+        Tick();
         hooks.SetUseKey(null);
         Check(InputAction.Live == 0 && !Press(k), "conflicting binding leaves the game in control");
         hooks.SetUseKey("kKey");

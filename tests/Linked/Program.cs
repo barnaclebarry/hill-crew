@@ -76,6 +76,11 @@ internal static partial class Program
                 while (queue.TryDequeue(out var item))
                 {
                     if (item.id == item.sender || item.id is < 1 or > 2) throw new Exception("Wrong channel destination");
+                    if (losePoses && SplitPresentation(item.channel,item.payload,(channel,data)=>
+                    {
+                        if (channel.Contains("pose")) posesDropped++;
+                        else (item.id==1 ? one : two).Receive(item.sender,channel,data);
+                    })) continue;
                     if (losePoses && item.channel.Contains("pose"))
                     {
                         posesDropped++;
@@ -106,7 +111,7 @@ internal static partial class Program
         }
 
         Advance(12);
-        Check(d.Read("channels") == "2" && p.Read("channels") == "2" &&
+        Check(d.Read("channels") == "3" && p.Read("channels") == "3" &&
             d.Read("rider") == "seat" && p.Read("rider") == "seat", "co-op negotiation and initial snapshots");
         Tap(p, "e");
         Check(p.Read("rider") == "walk" && d.Read("rider") == "walk" && p.Read("parked") == "ExternallyEngaged",

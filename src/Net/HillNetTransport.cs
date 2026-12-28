@@ -11,7 +11,7 @@ namespace HillCrew.Net;
 /// Optional JoofOTHFramework bridge. Resolves already loaded managed types only.
 /// Never calls HillNet.Tick or owns a Fusion runner. The host creates one adapter per local peer.
 /// </summary>
-public sealed class HillNetTransport : INetworkTransport, IDisposable
+public sealed partial class HillNetTransport : INetworkTransport, IDisposable
 {
     private const string Commands = "HillCrew.v1", Poses = "HillCrew.pose.v1";
     private const int Missing = int.MinValue;
@@ -22,7 +22,7 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
         public string Data { get; set; } = "";
     }
 
-    private readonly record struct Incoming(object Runner, object Sender, string Body);
+    private readonly record struct Incoming(object Runner, object Sender, string Body, byte[]? Part = null);
     private readonly Queue<Incoming> commands = new(), poses = new();
     private readonly Dictionary<int,object> players = new();
     private readonly Func<object> runner;
@@ -36,6 +36,8 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
     // Local diagnostics for live tests. Store no data from the payload or user identity.
     internal int Received { get; private set; }
     internal int Accepted { get; private set; }
+    internal int FramesSent { get; private set; }
+    internal int GroupedReceived { get; private set; }
     internal int LastSource { get; private set; } = Missing;
     internal bool LastSameRunner { get; private set; }
 
@@ -68,6 +70,15 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
             var bridge = new HillNetTransport(api,runner,log);
             bridge.Bind(Commands,nameof(ReceiveCommand));
             bridge.Bind(Poses,nameof(ReceivePose));
+            try
+            {
+                bridge.Bind(Presentation,nameof(ReceivePresentation));
+                bridge.grouped = true;
+            }
+            catch (Exception)
+            {
+                log("HillNet presentation channel unavailable. Sending individual observations.");
+            }
             current = bridge;
             return bridge;
         }
@@ -107,10 +118,15 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
         lock (gate)
         {
             if (disposed) return;
-            var queue = pose ? poses : commands;
-            if (queue.Count >= (pose ? 64 : 256)) queue.Dequeue();
-            queue.Enqueue(new Incoming(source,sender,data.Data));
+            Enqueue(new Incoming(source,sender,data.Data),pose);
         }
+    }
+
+    private void Enqueue(Incoming message,bool pose)
+    {
+        var queue = pose ? poses : commands;
+        if (queue.Count >= (pose ? 64 : 256)) queue.Dequeue();
+        queue.Enqueue(message);
     }
 
     // Match A's session roster. Zero is reserved for an unassigned operator.
@@ -193,13 +209,19 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
         {
             string channel = pose ? Poses : Commands;
             if (!Supports(peer,player,channel)) return;
-            var payload = new Envelope { Data = Convert.ToBase64String(packet) };
-            bool sent = peer == leader && local != leader
-                ? Live.Invoke(api,"SendToHost",out _,channel,payload)
-                : Live.Invoke(api,"SendTo",out _,player,channel,payload);
-            if (!sent) Report(new MissingMethodException("Unsupported HillNet send signature"));
+            Transmit(peer,player,channel,packet);
         }
         catch (Exception e) { Report(e); }
+    }
+
+    private void Transmit(int peer,object player,string channel,byte[] packet)
+    {
+        var payload = new Envelope { Data = Convert.ToBase64String(packet) };
+        bool sent = peer == leader && local != leader
+            ? Live.Invoke(api,"SendToHost",out _,channel,payload)
+            : Live.Invoke(api,"SendTo",out _,player,channel,payload);
+        if (!sent) Report(new MissingMethodException("Unsupported HillNet send signature"));
+        else if (channel==Presentation) FramesSent++;
     }
 
     public bool TryReceive(out int peer,out byte[] packet,out bool pose)
@@ -232,8 +254,10 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
                         !Supports(leader,hostPlayer,pose ? Poses : Commands)) continue;
                     peer = leader;
                 }
-                if (!players.ContainsKey(peer)) continue;
-                packet = Convert.FromBase64String(message.Body);
+                if (!players.TryGetValue(peer,out var player)) continue;
+                if (message.Part!=null && !CanGroup(peer,player)) continue;
+                if (message.Part!=null) GroupedReceived++;
+                packet = message.Part ?? Convert.FromBase64String(message.Body);
                 Accepted++;
                 return true;
             }
@@ -255,6 +279,7 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
 
     internal void ClearInbox()
     {
+        outgoing.Clear();
         lock (gate) { commands.Clear(); poses.Clear(); }
     }
 
@@ -266,11 +291,11 @@ public sealed class HillNetTransport : INetworkTransport, IDisposable
         ClearInbox();
         players.Clear();
         activeRunner = null;
-        foreach (string channel in new[] {Commands,Poses})
+        foreach (string channel in new[] {Commands,Poses,Presentation})
         {
             try
             {
-                if (Live.Invoke(api,"Unregister",out var result,channel) && result is not false)
+                if (registered.Contains((api,channel)) && Live.Invoke(api,"Unregister",out var result,channel) && result is not false)
                     registered.Remove((api,channel));
             }
             catch (Exception e) { Report(e); }

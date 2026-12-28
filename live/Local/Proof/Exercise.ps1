@@ -159,12 +159,30 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
         [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return','focus-wheel',
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
             'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own',
-            'use','menu','winch-menu','tools','view','crouch','sprint','stride','jump','next','drop','pay')][string]$Action) {
+            'use','menu','winch-menu','tools','view','crouch','map','light','push','sprint','stride','jump','next','drop','pay',
+            'radio-wheel','ignition-wheel','wheel-screens','choose-repair','repair-use')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
-    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','winch-menu','tools','view','crouch','sprint','stride','jump','next','drop','pay') {
+    if ($Action -ceq 'wheel-screens') {
+        if ($mode -cne 'Controls' -or ![IO.File]::Exists("$Dir/live") -or ![IO.File]::Exists("$Dir/watch") -or
+            ![IO.File]::Exists("$Dir/wheel-screens") -or [IO.File]::ReadAllText("$Dir/wheel-screens") -cne $Role) {
+            throw 'Wheel screens require the designated walker in a dedicated supervised pair.'
+        }
+    }
+    if ($Action -cin 'radio-wheel','ignition-wheel') {
+        $marker=if ($Action -ceq 'radio-wheel') { 'radio' } else { 'ignition' }
+        if ($mode -cne 'Controls' -or ![IO.File]::Exists("$Dir/$marker") -or
+            ![IO.File]::Exists("$Dir/live") -or ![IO.File]::Exists("$Dir/watch")) {
+            throw 'Cabin wheel input requires an armed supervised Controls run.'
+        }
+    }
+    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','winch-menu','tools','view','crouch','map','light','push','sprint','stride','jump','next','drop','pay') {
         throw 'Contextual controls require the supervised Controls exercise.'
     }
-    $tools=$Action -cin 'choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own'
+    $repairAction=$Action -cin 'choose-repair','repair-use'
+    if ($repairAction -and ($mode -cne 'Controls' -or !(Test-FieldRepairArm $Dir $Role))) {
+        throw 'A supervised disposable repair trial is required.'
+    }
+    $tools=$repairAction -or $Action -cin 'choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own'
     if (($Action -ceq 'aim-rear' -and $mode -cnotin 'Rescue','Controls') -or
         ($Action -ceq 'aim-own' -and $mode -cne 'Controls') -or
         ($Action -ceq 'probe-ground' -and $mode -cne 'RescueGround') -or
@@ -182,6 +200,9 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
     if ($tools -and (!$snapshot -or $mode -cnotin 'Rescue','RescueGround','Controls' -or
         $snapshot[$Role].mode -cne 'Walking' -or !$snapshot[$Role].tools.active)) {
         throw 'No active stock tool screen for the walking operator.'
+    }
+    if ($repairAction -and !(Test-RepairInput $snapshot $Role $Action)) {
+        throw 'The requested repair no longer matches the stock control.'
     }
     if ($Action -ceq 'focus-wheel' -and ($mode -cne 'Verify' -or !$snapshot -or
         !(Test-FieldSelection $snapshot $Role $true))) { throw 'The focused walker must be outside.' }
@@ -255,7 +276,10 @@ function Invoke-FieldExercise([string]$Dir) {
     $step=Get-RescueStep $from $toward $walking.Guest.yaw
     Send-FieldAction $Dir Guest $step
     $walk=Wait-FieldFact $Dir 'replicated walking motion' { param($s)
-        (Test-FieldActor $s Walking) -and (Get-FieldDistanceM $from (Get-FieldPerson $s.Host $s.Guest.me)) -gt 1
+        # The remote pose can cross 1 m while the paired local snapshot still reads 0.99 m.
+        (Test-FieldActor $s Walking) -and
+            (Get-FieldDistanceM $from (Get-FieldPerson $s.Host $s.Guest.me)) -gt 1 -and
+            (Get-FieldDistanceM $from (Get-FieldPerson $s.Guest $s.Guest.me)) -gt 1
     }
     $distance=Get-FieldDistanceM $from (Get-FieldPerson $walk.Guest $walk.Guest.me)
     Send-FieldAction $Dir Guest board

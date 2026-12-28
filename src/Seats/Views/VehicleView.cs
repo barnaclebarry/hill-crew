@@ -42,6 +42,7 @@ internal sealed partial class UnitySeatPort
 
     private Controller? controller;
     private Mount? mount;
+    internal bool PassengerEye => !paused && mount is { Passenger:true } seat && HoodLive(seat);
 
     private static object NativeType(Type type) =>
         Live.Call(Live.TypeOf("Il2CppInterop.Runtime.Il2CppType"), "From", type) ?? type;

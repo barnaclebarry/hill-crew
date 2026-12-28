@@ -1,0 +1,50 @@
+[
+  {
+    "lane": "counterweights",
+    "paths": [
+      "src/VehicleActions/RiderLoad.cs",
+      "src/VehicleActions/NativeRiderLoad.cs",
+      "src/Foot/Exterior/LoadTransfer.cs",
+      "tests/Foot/LoadTransferTests.cs",
+      "tests/Runtime/RiderLoadTests.cs",
+      "live/Local/Proof/RiderLoadTrial.cs",
+      "live/Local/Proof/RiderLoadTrial.ps1"
+    ],
+    "task": "Measure each rider's support point and apply the weight once through the truck owner. Test roll direction, suspension response, multiple riders and immediate removal on release."
+  },
+  {
+    "lane": "impact-recovery",
+    "paths": [
+      "src/Foot/Impacts",
+      "src/Foot/FootMotor.cs",
+      "src/Foot/WalkerModule.cs",
+      "src/Foot/UnityFootPort.cs",
+      "src/Seats/Views/WalkingView.cs",
+      "tests/Foot/ImpactTests.cs",
+      "tests/Foot/UnityFixture.cs",
+      "tests/Seats/Views/ImpactViewTests.cs",
+      "tests/Runtime/RagdollTests.cs",
+      "live/Local/Proof/ImpactTrial.cs",
+      "live/Local/Proof/ImpactTrial.ps1"
+    ],
+    "task": "Reproduce physical braking, bumps, rollovers and impacts. Test one dismount and jointed fall per event, including a supported landing, crouch and deep water. Keep cabin occupants seated."
+  },
+  {
+    "lane": "wear-and-rig",
+    "paths": [
+      "src/Foot/Character",
+      "src/Foot/HumanRig.cs",
+      "src/Foot/UnityHumanView.cs",
+      "src/Hands",
+      "src/Effects/Weather",
+      "art/Character",
+      "tests/Foot/CharacterTests.cs",
+      "tests/Foot/CharacterChecks.ps1",
+      "tests/Runtime/ExposureTests.cs",
+      "tests/Runtime/JointTests.cs",
+      "live/Local/Proof/ExposureTrial.cs",
+      "live/Local/Proof/RagdollFrames.cs"
+    ],
+    "task": "Verify the articulated fall, recovery and reflected pose. Check actual material changes on supported terrain, spray, wash and snow. Separate packet delivery, affected surfaces and visible renderer evidence."
+  }
+]

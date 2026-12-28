@@ -115,7 +115,7 @@ internal sealed class StockTrace : IDisposable
 
     internal void Flush() => writer.Flush();
 
-    private static void Observe(string method, Func<object> read, bool frequent = false)
+    internal static void Observe(string method, Func<object> read, bool frequent = false)
     {
         var trace = current;
         if (trace == null || trace.surveying || trace.truck == 0 || Environment.CurrentManagedThreadId != trace.thread) return;

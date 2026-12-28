@@ -47,6 +47,12 @@ internal static class Curves
 public sealed partial class HumanRig
 {
     private static readonly Vector3 DeviceGrip=new(.040f,-.013f,.008f);
+
+    // The solved sole includes turns, the low shuffle and landing. Compare
+    // to the smoothed support of this foot, not the other foot on a bank.
+    internal float SoleGap(bool left,float rootHeight) =>
+        (left?LeftBoot:RightBoot).World.Y-rootHeight-(left?groundL:groundR);
+    internal bool OnLedge=>mantle>0;
     private Link Foot(int s,float t,float run,float span)
     {
         // Shorter ground contact at speed leaves a flight phase. In the
@@ -71,6 +77,7 @@ public sealed partial class HumanRig
 
     private void Leg(int s,Link pelvis,Link foot)
     {
+        BraceLeg(s,ref pelvis,ref foot);
         var start=pelvis.Point(s*.099f,-.004f,0);
         var pole=Vector3.Transform(new Vector3((.18f+.12f*Crouch)*s+move.X*(.32f-.24f*Crouch)*gait,0,1),pelvis.Q);
         // Relax at rest. Reserve the last few centimetres of extension for
@@ -88,6 +95,7 @@ public sealed partial class HumanRig
     {
         float age=clock+Player*.91f;
         float inhale=MathF.Sin(age*2.16f);
+        BraceBody(ref pelvis,ref lean,ref roll,ref twist,inhale);
         var belly=Put(Joint.Spine,pelvis.At(0,.103f,0,lean*.45f,twist*.34f,roll*.55f));
         var chest=Put(Joint.Chest,belly.At(0,.178f+.0035f*inhale,0,
             lean*.55f+.54f*inhale,twist*.66f,roll*.45f));
@@ -114,9 +122,9 @@ public sealed partial class HumanRig
     private void Arm(int s,Link root,Link chest,float run,float period,bool driver)
     {
         bool right=s>0;
-        var shoulder=chest.At(s*.229f,.145f,0);
+        var shoulder=(pressure>0?unbracedChest:chest).At(s*.229f,.145f,0);
         var meter=right?raised:0;
-        float hold=right?carried:0;
+        float hold=right?carried:LampHand;
         float attempt=right?Curves.Reach(reaching):0;
         float motion=Curves.Sleeve((phase+(right?.5f:0))%1)*-gait*move.Z;
         var swing=shoulder.At(0,0,0,-(-5+motion*(25+19*run-14*Crouch)+brace*25+lift*(s<0?17:-9)+27*Crouch),0,
@@ -155,9 +163,16 @@ public sealed partial class HumanRig
                 rotation=Quaternion.Slerp(rotation,root.Q,attempt*.8f);
             }
         }
+        else if(lampDraw>0) RaiseLamp(root,ref grip,ref rotation);
         if(mantle>0 && (!right || (!Carrying && meter==0))) BracePalm(s,ref grip,ref rotation);
         var physical=grip;
         var physicalRotation=rotation;
+        var previousShoulder=shoulder.P;
+        if(pressure>0)
+        {
+            shoulder=chest.At(s*.229f,.145f,0);
+            BraceHand(s,ref grip,ref rotation);
+        }
         if(right && Carrying && eyeWeight>0)
         {
             float weight=Smooth(hold)*Smooth(eyeWeight)*(1-attempt);
@@ -172,7 +187,7 @@ public sealed partial class HumanRig
         }
         // Rotate the palm about the pull loop independently of the hook. With a
         // device the index follows its back edge, thumb on the near face.
-        var fist=Turn(roll:-58*Smooth(hold)*(1-attempt));
+        var fist=Turn(roll:-58*s*Smooth(hold)*(1-attempt));
         var palm=rotation*Quaternion.Slerp(fist,Turn(-113,-9),meter);
         var socket=Vector3.Lerp(Vector3.Transform(gripOffset,fist),new(-.030f,.029f,.059f),meter);
         var local=Vector3.Transform(socket,rotation);
@@ -194,10 +209,11 @@ public sealed partial class HumanRig
         {
             var shown=Put(Joint.Grip,new(wrist+local,rotation));
             var physicalOffset=Vector3.Transform(gripOffset,physicalRotation*fist);
-            Grip=eyeWeight>0 && Carrying || meter>0?
-                new RigContact(Game(Limit(shoulder.P,physical-physicalOffset,.589f)+physicalOffset),physicalRotation):
+            Grip=eyeWeight>0 && Carrying || meter>0 || pressure>0?
+                new RigContact(Game(Limit(previousShoulder,physical-physicalOffset,.589f)+physicalOffset),physicalRotation):
                 shown.Contact;
         }
+        else if(lampDraw>0 && !Seated) PlaceLamp(chest,wrist+local,rotation);
         Fingers(s,hand,Seated && driver?.85f:MathF.Max(hold,MathF.Max(meter,run*.52f)),meter);
     }
 
@@ -238,6 +254,11 @@ public sealed partial class HumanRig
             Quaternion Curl(float open,float closed,float device)
             {
                 float arc=open+(closed-open)*hold+(device-closed)*remote;
+                if(pressure>0)
+                {
+                    float flat=finger switch { 2=>3, 3=>5, 4=>10, _=>4 };
+                    arc+=(flat-arc)*PushWeight*(1-remote);
+                }
                 return wrist.Q*Turn(roll:-s*arc);
             }
             var start=Curl(rest,firstCurve,41);
@@ -252,7 +273,16 @@ public sealed partial class HumanRig
                 start=Oppose(24,-.93f,-.28f,.16f);
                 mid=Oppose(41,-.27f,-.86f,.34f);
                 tip=Oppose(50,.16f,-.90f,-.4f);
+                if(pressure>0)
+                {
+                    // Lay the thumb beside the index on the panel.
+                    float t=PushWeight*(1-remote);
+                    start=Quaternion.Slerp(start,wrist.Q*Turn(-60),t);
+                    mid=Quaternion.Slerp(mid,wrist.Q*Turn(-44,roll:5*s),t);
+                    tip=Quaternion.Slerp(tip,wrist.Q*Turn(-17,roll:8*s),t);
+                }
             }
+            if(s<0 && isThumb && LampHand>0) ClickLamp(origin,lengths,wrist,ref start,ref mid,ref tip);
             Vector3 next=origin+Vector3.Transform(-Vector3.UnitY*lengths.X,start);
             Vector3 last=next+Vector3.Transform(-Vector3.UnitY*lengths.Y,mid);
             Vector3 end=last+Vector3.Transform(-Vector3.UnitY*lengths.Z,tip);
@@ -283,6 +313,7 @@ public sealed partial class HumanRig
             bones[first+1]=new(next,mid);
             bones[first+2]=new(last,tip);
             if(s>0 && finger==0) RightThumbPad=new(Game(end),tip);
+            if(s<0 && finger==0) LeftThumbPad=new(Game(end),tip);
             if(s>0 && finger==1) RightIndexPad=new(Game(end),tip);
         }
     }

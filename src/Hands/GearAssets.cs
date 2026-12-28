@@ -10,7 +10,7 @@ namespace HillCrew.Hands;
 // stay behind the same projection boundary as vehicles and the walking controller.
 internal sealed class GearAssets : IDisposable
 {
-    private readonly Dictionary<GearPart, object> meshes = new();
+    private readonly Dictionary<string, object> meshes = new();
     private readonly Dictionary<uint, object> palette = new();
     private readonly object atlas, shader, enamel;
     internal static bool Supported => Live.TypeOf("UnityEngine.MeshFilter") != null &&
@@ -124,10 +124,10 @@ internal sealed class GearAssets : IDisposable
         Require(upload != null && Live.Set(mesh, field, upload), field);
     }
 
-    private object Mesh(GearPart part)
+    private object Mesh(string part, Func<GearMesh> build)
     {
         if (meshes.TryGetValue(part, out var mesh)) return mesh;
-        var data = RecoveryKit.Create(part);
+        var data = build();
         int count = data.Vertices.Count, before = palette.Count;
         var vertices = Array.CreateInstance(Type("Vector3"), count);
         var uv = Array.CreateInstance(Type("Vector2"), count);
@@ -175,7 +175,7 @@ internal sealed class GearAssets : IDisposable
             Live.Call(material, "SetColor", "_EmissionColor", color);
     }
 
-    private static object Add(object go, string name)
+    internal static object Add(object go, string name)
     {
         var type = Type(name);
         var native = Live.Call(Live.TypeOf("Il2CppInterop.Runtime.Il2CppType"), "From", type);
@@ -183,9 +183,12 @@ internal sealed class GearAssets : IDisposable
         return type.IsInstanceOfType(c) ? c : Live.Component(go, type);
     }
 
-    internal object Spawn(GearPart part, object? parent = null, object? material = null)
+    internal object Spawn(GearPart part, object? parent = null, object? material = null) =>
+        Spawn(part.ToString(), () => RecoveryKit.Create(part), parent, material);
+
+    internal object Spawn(string part, Func<GearMesh> build, object? parent = null, object? material = null)
     {
-        var mesh = Mesh(part);
+        var mesh = Mesh(part, build);
         var go = New("GameObject", "HillCrew " + part);
         try
         {

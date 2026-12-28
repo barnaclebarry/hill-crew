@@ -20,7 +20,7 @@ function New-CrewContinuation([string]$Root,[string]$Previous,[string]$Key) {
 
 function Restore-CrewRoute($State,[string]$Name,[string]$OutputDirectory) {
     if (!$State.from) { return $false }
-    if ($Name -cnotmatch '\A(?:Controls-(?:Full|Picker)|Drive|Anchor|Tow[EQ]|Traverse|Cutoff|Climb)-(?:Host|Guest)\z') {
+    if ($Name -cnotmatch '\A(?:Controls-(?:Full|Picker)|Drive|Anchor|Tow[EQ]|Traverse|Cutoff|Climb|Repair)-(?:Host|Guest)\z') {
         throw 'Invalid field route.'
     }
     $receipt=[IO.FileInfo]::new((Join-Path $State.from "$Name.ok"))

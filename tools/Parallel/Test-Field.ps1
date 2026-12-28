@@ -334,6 +334,7 @@ Write-CrewFieldFixture TowQ-Host $tow
 $walk=$pair+@{traverse=@{status='PASS';driver='Host';walker='Guest';targetM=65;reachedM=65.4;furthestM=65.4
     homewardM=63.24;maxPeerGapM=.37;checks=302;driveAwayM=7.3;stationary='PASS';milestones=@(50,59,61)
     peerVisible=$true;returnReason='Ctrl+Home after arrival';motorBoundary='UNRUN';scramble='UNRUN';mantle='UNRUN'
+    stepLatency=@{matched=122;sent=122;seen=122;spanMs=30862;medianMs=56;p95Ms=78;worstWindowMs=74;peakMs=114}
     farPeer='Visible';farGapM=.002;farFloorGapM=0}}
 Write-CrewFieldFixture Traverse-Host $walk
 'Observed climb-crest in both games.','Observed PRIVATE in both games.' | Set-Content "$dir/Climb-Host.log"

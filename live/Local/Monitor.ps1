@@ -21,6 +21,20 @@ function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string
     finally { if ($reader){$reader.Dispose()};if ($stream){$stream.Dispose()} }
 }
 
+function Test-FieldRepairArm([string]$Directory,[string]$Role) {
+    $run=Split-Path -Leaf $Directory
+    if ($Role -cnotin 'Host','Guest' -or $run -cnotmatch '^[a-f0-9]{32}$' -or
+        [IO.File]::Exists("$Directory/stop")) { return $false }
+    foreach ($key in 'watch','live','mode.txt','kit','repair','repair-ready','repair-applied') {
+        if (![IO.File]::Exists("$Directory/$key")) { return $false }
+    }
+    $age=([DateTime]::UtcNow-[IO.File]::GetLastWriteTimeUtc("$Directory/watch")).TotalSeconds
+    return ($age -ge 0 -and $age -le 6 -and
+        [IO.File]::ReadAllText("$Directory/mode.txt") -ceq 'Controls' -and
+        [IO.File]::ReadAllText("$Directory/kit") -ceq "$Role|Repair" -and
+        [IO.File]::ReadAllText("$Directory/repair") -ceq "$run|$Role")
+}
+
 function Get-FieldPair([string]$Directory,[string]$ToolUser='') {
     $a=Get-FieldSample $Directory Host
     $b=Get-FieldSample $Directory Guest
@@ -29,7 +43,8 @@ function Get-FieldPair([string]$Directory,[string]$ToolUser='') {
         $a.me -eq $b.me -or $a.pid -eq $b.pid) { return }
     foreach ($view in $a,$b) {
         $tools=$ToolUser -cin 'Host','Guest' -and $view.server -eq ($ToolUser -ceq 'Host') -and
-            $view.mode -ceq 'Walking' -and $view.state -cin 'StateSelectTool','StatePortableWinchAnchorPositioning'
+            $view.mode -ceq 'Walking' -and ($view.state -cin 'StateSelectTool','StatePortableWinchAnchorPositioning' -or
+                ($view.state -ceq 'StateCarRepair' -and (Test-FieldRepairArm $Directory $ToolUser)))
         if (!$view.running -or !$view.spawned -or !$view.inField -or $view.me -le 0 -or
             !$view.both -or !$view.crew -or !$view.motor -or $view.samples -lt 1 -or
             (!$tools -and $view.state -cne 'StateGame') -or $view.area -cne 'R1A1_Valley' -or

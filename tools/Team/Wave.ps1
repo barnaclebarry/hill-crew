@@ -2,7 +2,7 @@
 # Run from the checkout being coordinated. Only Start creates worktrees.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory,Position=0)][ValidateSet('Start','Status','Ready','Verify')][string]$Action,
+    [Parameter(Mandatory,Position=0)][ValidateSet('Preview','Start','Status','Ready','Verify')][string]$Action,
     [Parameter(Mandatory)][string]$Wave,
     [string]$Plan, [string]$Base, [string]$Foundation, [string]$Lane, [string]$Reviewed,
     [ValidateSet('Pass','Fail')][string]$Verdict, [string]$Test, [string]$Log,
@@ -148,6 +148,16 @@ Report SHA, result and limitations. Leave pushes, PRs, integration and live test
 
 Assert-Label $Wave
 if ($Lane) { Assert-Label $Lane }
+if ($Action -eq 'Preview') {
+    if (!$Plan) { throw 'Supply -Plan to preview ownership.' }
+    # Share Start's validator without allocating directories, reading local
+    # refs or taking a wave lock. Also works for a shallow hosted checkout.
+    $origin=$PWD.Path
+    $board=Join-Path $origin ".git/team-waves/$Wave"
+    $spec=@(Get-Json (Resolve-Path -LiteralPath $Plan).Path)
+    Get-Lanes $spec | Select-Object Lane,Branch,Paths,Task
+    return
+}
 if ($env:GIT_DIR -or $env:GIT_WORK_TREE -or $env:GIT_INDEX_FILE -or $env:GIT_COMMON_DIR) {
     throw 'Clear Git directory and index overrides before coordinating worktrees.'
 }

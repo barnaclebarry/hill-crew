@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using HillCrew.Foot;
 using HillCrew.Hands;
 using HillCrew.Hooks;
+using HillCrew.Effects;
 using HillCrew.Net;
 using HillCrew.Seats;
 using HillCrew.V1;
+using HillCrew.VehicleActions;
 using HillCrew.Winch;
 
 namespace HillCrew.Host;
@@ -35,8 +37,21 @@ public sealed partial class GameSession : IDisposable
     private SeatModule seats;
     private WalkerModule walker;
     private Equipment equipment;
+    private FieldEffects effects;
+    private CabinRadio radio;
+    private TruckIgnition starter;
+    public EngineReading? EngineReadback(uint networkId) => starter?.Find(networkId);
+    public object CabinReadback() => new
+    {
+        truck=radio?.Occupied,station=radio?.Playing,sequence=radio?.LastSequence,
+        published=radio?.Published,confirmed=radio?.Confirmed,refused=radio?.Refused,
+        ignition=new { sequence=starter?.Sequence,presses=starter?.Sent,
+            confirmed=starter?.Confirmed,refused=starter?.Refused,pending=starter?.Waiting }
+    };
     private WinchModule winch;
     private HookModule hooks;
+    private VehicleActionsModule actions;
+    internal void Simulate() { if (host?.Complete == true) actions?.Simulate(); }
 
     public INetworkTransport Network { get; set; }
     public object Runner => world.Runner;
@@ -112,6 +127,9 @@ public sealed partial class GameSession : IDisposable
         if (bus.GetService(typeof(IPortablePort)) == null && NativePortablePort.TryCreate(bus) is { } tools)
             bus.Register<IPortablePort>(tools);
         bus.Register(equipment = new Equipment(bus));
+        bus.Register(effects = new FieldEffects(bus));
+        bus.Register(radio = new CabinRadio(bus));
+        bus.Register(starter = new TruckIgnition(bus));
         // Before the hook renderer handles Hand, publish the glove contacts
         // from this frame. The original interaction position is left intact.
         bus.On<Hand>(hand =>
@@ -119,6 +137,7 @@ public sealed partial class GameSession : IDisposable
             if (walker == null || !walker.TryGetHuman(hand.Player, out var rig) || rig.Seated) return;
             var grip = rig.CarryDisplay;
             equipment.Display(hand.Player, grip.World, grip.Rotation, rig.RightThumbPad.World, rig.RightIndexPad.World);
+            effects.Observe(rig);
         });
         ConnectContext(bus);
         bus.On<CrewState>(s =>
@@ -156,6 +175,8 @@ public sealed partial class GameSession : IDisposable
         host.Start();
         if (!host.Complete) throw new InvalidOperationException("Incomplete crew modules");
         walker = host.Module<WalkerModule>();
+        if (walker.Surfaces != null && bus.GetService(typeof(ISurfaceProbe)) == null)
+            bus.Register<ISurfaceProbe>(walker.Surfaces);
         walker.PrepareEquipment = (rig, pose) =>
         {
             bool eye = pose.Player == world.Me && FirstPerson;
@@ -164,6 +185,7 @@ public sealed partial class GameSession : IDisposable
                 eye ? view?.EyeAdvance : null);
             rig.SetCarryDisplay(glove.CarryDisplay,pitch);
             rig.SetEquipment(glove.Raised, new RigContact(glove.Center,glove.Rotation), glove.ThumbPad,glove.IndexPad);
+            effects.Prepare(rig,pose,eye,pitch,eye ? view?.EyeAdvance : null);
         };
         walker.SetContacts = static (rig,f) =>
             rig.SetFooting(f.LeftRise,f.RightRise,f.Climb,f.Mantle,f.Height,f.Heading,f.Lip);
@@ -175,6 +197,11 @@ public sealed partial class GameSession : IDisposable
         TryEmergencyExit = walker.EmergencyExit;
         winch = host.Module<WinchModule>();
         hooks = host.Module<HookModule>();
+        actions = host.Module<VehicleActionsModule>();
+        actions.Grounded = () => walker.Grounded;
+        actions.InUse = equipment.InUse;
+        actions.Focused = () => Scripted || Live.Get(Live.TypeOf("UnityEngine.Application"),"isFocused") is true;
+        if (bus.GetService(typeof(IVehicleActions)) == null) bus.Register<IVehicleActions>(actions);
         hooks.SetUseKey(buttons.Bound(LocalButton.Use) ? ControlRouter.KeyName(settings.Controls["Use"]) : null,
             () => Scripted || Live.Get(Live.TypeOf("UnityEngine.Application"),"isFocused") is true);
         winch.Diagnostics = settings.Diagnostics;
@@ -347,9 +374,13 @@ public sealed partial class GameSession : IDisposable
         if (buttons.Conflicts.Length > 0) lines.Add("Rebind in HillCrew.json   /   " + buttons.Conflicts);
         if (hooks.PortableUiActive)
         {
-            lines.Add(hooks.PortablePreview?.Screen == PortableScreen.Anchor
-                ? $"{use} place anchor     Game controls to aim or cancel"
-                : "Choose a tool in the game menu");
+            if (hooks.PortablePreview is { Placeable:true } preview)
+            {
+                var count = preview.Available is int n ? $"     {n} available" : "";
+                lines.Add($"{use} place {preview.Label}     Game controls to aim or cancel{count}");
+            }
+            else if (RepairHint.Length != 0) lines.Add(RepairHint);
+            else lines.Add("Choose a tool in the game menu");
             return lines;
         }
         if (paused)
@@ -361,7 +392,7 @@ public sealed partial class GameSession : IDisposable
         if (Picker.Open)
         {
             if (Picker.Page == PickerPage.Radial)
-                lines.Add($"Move the mouse or tap WASD     Release {menu} to choose");
+                lines.Add($"{WheelPrompt}     Release {menu} to choose");
             else
             {
                 string step = Picker.Page == PickerPage.Sockets ? "Choose a winch" : "Choose an anchor";
@@ -377,6 +408,7 @@ public sealed partial class GameSession : IDisposable
             if (UsePrompt.Length != 0) lines.Add(UsePrompt);
             else if (hooks.Awaiting) lines.Add("Checking the hook...");
             else if (!hooks.Carrying && !attached) lines.Add($"Look at a nearby door or hook     {use} use");
+            if (PushHint.Length > 0) lines.Add(PushHint);
             if (hooks.Preview is { } line)
             {
                 string hint = line.CanClip ? "" : line.Problem switch
@@ -390,7 +422,7 @@ public sealed partial class GameSession : IDisposable
                 lines.Add($"{line.RemainingMetres:0.0} m left     {cancel} drop hook");
             }
             lines.Add($"WASD walk     {sprint} sprint     {jump} jump     {Control(LocalButton.Crouch)} {(Crouched ? "stand" : "crouch")}");
-            lines.Add($"{menu} winch & tools     {viewKey} {(FirstPerson ? "third person" : "first person")}");
+            lines.Add($"{menu} wheel     {viewKey} {(FirstPerson ? "third person" : "first person")}     {Control(LocalButton.Flashlight)} light {(FlashlightOn ? "off" : "on")}");
         }
         else
         {
@@ -400,6 +432,8 @@ public sealed partial class GameSession : IDisposable
             string door = ExitPrompt;
             lines.Add($"{door}     {viewKey} hood / exterior");
         }
+        if (actor.Mode == Mode.Riding)
+            lines.Add($"{Control(LocalButton.Flashlight)} light {(FlashlightOn ? "off" : "on")}     {MapHint}     {menu} wheel");
         if (attached)
         {
             if (walking && !hooks.Carrying) lines.Add("Step clear of the truck and cable before pulling");
@@ -460,9 +494,16 @@ public sealed partial class GameSession : IDisposable
             host = null;
             seats = null;
             winch = null;
+            starter?.Dispose();
+            starter = null;
+            radio?.Dispose();
+            radio = null;
+            effects?.Dispose();
+            effects = null;
             equipment?.Dispose();
             equipment = null;
             walker = null;
+            actions = null;
             hooks = null;
             self = null;
             releaseWalkKeys = false;

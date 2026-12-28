@@ -89,11 +89,15 @@ public sealed partial class GameSession
 
     public void RenderCamera()
     {
-        if(!DisposedOrAway()) host.Bus.Emit(new RenderView { Crouched=Crouched });
+        if(DisposedOrAway()) return;
+        host.Bus.Emit(new RenderView { Crouched=Crouched });
+        effects?.RenderPassenger(!paused && self?.Mode==Mode.Riding && seats?.PassengerEye==true);
     }
 
     private void ConnectContext(CrewBus bus)
     {
+        ConnectMap(bus);
+        ConnectFieldControls(bus);
         bus.On<TruckView>(v=>drivers[v.Truck]=v.Driver);
         void Lost(Truck truck)
         {
@@ -153,6 +157,8 @@ public sealed partial class GameSession
     private void ClearInteraction()
     {
         CloseMenu();
+        CloseMap();
+        expectedScreen=null;
         EndLevers();
         offers.Clear();
         ClearRings();
@@ -282,20 +288,28 @@ public sealed partial class GameSession
         else Inform("No hook or attached line selected.");
     }
 
-    // The equipment UI belongs to the mod only while walking. Do not alter
-    // the driver's native Q, Space, V or gear-shift actions.
+    // Leave the driver's native Q, Space, V and gear-shift actions alone.
     private void BeforeFrame(bool hasPlayer)
     {
+        ObserveScreen();
         bool tools=hooks.PortableUiActive;
         bool background=!Scripted && InputMap?.Invoke()=="No focus";
         bool focus=hasPlayer && !paused;
         bool walking=self?.Mode==Mode.Walking;
         bool preview=tools && walking && hasPlayer && !background &&
-            hooks.PortablePreview?.Screen==PortableScreen.Anchor;
-        buttons.Sample(focus || preview,key);
+            hooks.PortablePreview?.Placeable==true;
+        var repair=tools && walking && hasPlayer && !background && !preview ? VehicleActions : null;
+        bool repairing=repair!=null && (repair.ReadyToRepair || !string.IsNullOrEmpty(repair.RepairPrompt));
+        buttons.Sample(focus || preview || repairing,key);
+        repairUse=repair?.ReadyToRepair==true && buttons.Press(LocalButton.Use);
+        repairCancel=repairing && buttons.Press(LocalButton.Cancel);
         placementPress=preview && buttons.Press(LocalButton.Use);
-        if(!focus || !walking)
+        // Only a locally opened radial belongs in the passenger seat. A stale
+        // picker or on-foot submenu cannot inherit that seat's controls.
+        if(!focus || self?.Mode is not (Mode.Walking or Mode.Riding) ||
+            !walking && Picker.Open && (!hovering || Picker.Page!=PickerPage.Radial))
         {
+            CloseMap();
             if(Picker.Open || hovering) CloseMenu();
             EndLevers();
             hovering=false;
@@ -306,29 +320,34 @@ public sealed partial class GameSession
             else
             {
                 EndLevers();
+                StopPush();
                 router.Suspend();
                 walker.Suspend();
                 hovering=true;
                 displayed=null;
                 radialKeys=Directions();
                 mouseHeld=Live.Get(Live.Get(Mouse,"leftButton"),"isPressed") is true;
-                Picker.Begin();
+                ShowWheel(self.Value);
             }
         }
         if(hovering && !Picker.Open) CloseMenu();
+        if(focus && !tools && !Picker.Open && self is { Mode: Mode.Walking or Mode.Riding } actor)
+            UpdateMap(actor);
         if(focus && walking && !tools && !Picker.Open && buttons.Press(LocalButton.Crouch))
             host.Bus.Emit(new CrouchToggle());
         walker.SetModifiers(focus && !Picker.Open && buttons.Down(LocalButton.Sprint),
             focus && !Picker.Open && buttons.Down(LocalButton.Jump));
         host.Bus.Emit(new ViewInput(focus && Picker.Page!=PickerPage.Radial,tools || paused && !background,
             focus && !Picker.Open && buttons.Press(LocalButton.View)) {
-                AllowCursor=!Scripted, Picking=Picker.Page is PickerPage.Sockets or PickerPage.Points,
+                AllowCursor=!Scripted, Picking=MapOpen || Picker.Page is PickerPage.Sockets or PickerPage.Points,
                 Radial=focus && Picker.Page==PickerPage.Radial
             });
     }
 
     private void CloseMenu()
     {
+        EndWheel();
+        StopPush();
         exitHold=null;
         Picker.Close(hooks);
         if(hovering && !paused) walker?.Resume();
@@ -339,10 +358,9 @@ public sealed partial class GameSession
     }
 
     private int Directions() =>
-        (key("upArrowKey") || key("wKey") ? 1 : 0) |
-        (key("rightArrowKey") || key("dKey") ? 2 : 0) |
-        (key("downArrowKey") || key("sKey") ? 4 : 0) |
-        (key("leftArrowKey") || key("aKey") ? 8 : 0);
+        (key("wKey") ? 1 : 0) | (key("dKey") ? 2 : 0) | (key("sKey") ? 4 : 0) | (key("aKey") ? 8 : 0) |
+        (key("upArrowKey") ? 16 : 0) | (key("rightArrowKey") ? 32 : 0) |
+        (key("downArrowKey") ? 64 : 0) | (key("leftArrowKey") ? 128 : 0);
 
     private static bool Edge(bool current,ref bool prior)
     {
@@ -384,20 +402,21 @@ public sealed partial class GameSession
             // keys held before Q belong to gameplay, not to a choice.
             if(buttons.Press(LocalButton.Menu)) return;
             int down=Directions();
-            WheelItem? sector=(down & ~radialKeys) switch
+            int edge=down & ~radialKeys;
+            WheelItem? sector=(edge & 15) switch
             {
                 1=>WheelItem.Winch, 2=>WheelItem.Tools, 4=>WheelItem.Release, 8=>WheelItem.Back,
                 0=>null, _=>WheelItem.Neutral
             };
+            if((edge & 240)!=0)
+                sector=Picker.Direction(((down&32)!=0?10:0)-((down&128)!=0?10:0),
+                    ((down&16)!=0?10:0)-((down&64)!=0?10:0));
             radialKeys=down;
             var delta=Live.Get(mouse,"delta");
             Picker.Aim(Axis(delta,"x"),Axis(delta,"y"),sector);
+            installed?.Surface?.Select(Picker.Sector);
             if(!buttons.Release(LocalButton.Menu) && !confirm) return;
-            var selected=Picker.Sector;
-            if(selected==WheelItem.Winch) {OpenWinch();return;}
-            CloseMenu();
-            if(selected==WheelItem.Tools) Pulse(ActionKind.Plant);
-            if(selected==WheelItem.Release) ReleaseLine();
+            ChooseWheel(Picker.Sector);
             return;
         }
         // Confirm the precise item that was painted before this key edge.
@@ -435,11 +454,13 @@ public sealed partial class GameSession
 
     private void AfterFrame(bool connected)
     {
+        HandleRepair(connected);
         if(placementPress && connected && hooks.PortableUiActive &&
-            hooks.PortablePreview?.Screen==PortableScreen.Anchor) ConfirmPlacement();
+            hooks.PortablePreview?.Placeable==true) ConfirmPlacement();
         placementPress=false;
         if(!connected || paused || hooks.PortableUiActive || self is not CrewState actor)
         {
+            StopPush();
             exitHold=null;
             displayed=null;
             router.Suspend();
@@ -447,10 +468,12 @@ public sealed partial class GameSession
         }
         if(Picker.Open)
         {
+            StopPush();
             exitHold=null;
             MenuFrame();
             return;
         }
+        UpdateFieldControls(actor);
         if(actor.Mode==Mode.Walking)
         {
             SetLever(ActionKind.ReelIn,ref holdingReel,buttons.Down(LocalButton.Reel));

@@ -91,6 +91,31 @@ internal static partial class Program
         registry.Point.IsValid = false;
         Check(!port.ReadStock(T2, 17, out _), "despawned object is not a confirmed absence");
         Check(menu.Opens == 1 && player.Available.Count == 2, "readback never repeats a call or spends a slot");
+        foreach (var (active, screen) in new (object, PortableScreen)[]
+        {
+            (new StatePortableJack(), PortableScreen.Jack), (new StatePortablePlank(), PortableScreen.Plank),
+            (new StateCampTool(), PortableScreen.Camp), (new StateCarRepair(), PortableScreen.Repair),
+            (new StateCloudClearingBellTool(), PortableScreen.Bell), (new StateMeteoriteCompassTool(), PortableScreen.Compass)
+        })
+        {
+            states.Top = active;
+            if (active is StateTerrainObjectPlacement preview)
+            {
+                preview.HasCursorHit = true;
+                Check(port.Observe(T2).ItemId == null, "wrong car placement is unavailable");
+                preview.playerCarTransform = vehicle.transform;
+            }
+            var view = port.Observe(T2);
+            Check(view.Screen == screen && view.Placeable == (active is StateTerrainObjectPlacement) &&
+                view.Cursor.HasValue == view.Placeable && view.ItemId == (view.Placeable ? 17u : 24u) &&
+                !string.IsNullOrEmpty(view.Label), "read the stock operation " + screen);
+            owner.HasInputAuthority = false;
+            Check(port.Observe(T2).ItemId == null, "no stock for stale actor " + screen);
+            owner.HasInputAuthority = true;
+        }
+        states.Top = new StateTerrainObjectPlacement();
+        Check(port.Observe(T2).Screen == PortableScreen.OtherPlacement && !port.Observe(T2).Placeable,
+            "unknown states keep only their native actions");
         Resources.Menus = Array.Empty<RadialMenu>();
         registry.Point = null;
         states.Top = new StateGame();
@@ -125,6 +150,7 @@ namespace Il2Cpp
     public class StateTerrainObjectPlacement
     {
         public bool cursorWithinViewport = true;
+        public object? playerCarTransform;
         public int Submitted;
         public object? SubmittedControl;
         public void PlaceObjectIfValidPoint(UnityEngine.InputSystem.InputAction.CallbackContext context)
@@ -137,6 +163,13 @@ namespace Il2Cpp
         public Vector3 CursorWorldPosition { get; set; } = new(1, 2, 3);
         public uint consumableItemId => 17;
     }
+
+    public sealed class StatePortableJack : StateTerrainObjectPlacement { }
+    public sealed class StatePortablePlank : StateTerrainObjectPlacement { }
+    public sealed class StateCampTool : StateTerrainObjectPlacement { }
+    public sealed class StateCarRepair { public uint repairKitID => 24; }
+    public sealed class StateCloudClearingBellTool { public uint consumableItemId => 24; }
+    public sealed class StateMeteoriteCompassTool { public uint consumableItemId => 24; }
 
     public sealed class StatePortableWinchAnchorPositioning : StateTerrainObjectPlacement
     {
@@ -187,6 +220,7 @@ namespace Il2Cpp
     public sealed class ToolVehicle
     {
         public ToolPlayer CachedFusionPlayer { get; }
+        public object transform { get; } = new();
         public ToolWinch Winch { get; }
         public ToolVehicle(ToolPlayer player)
         {

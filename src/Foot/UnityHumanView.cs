@@ -78,6 +78,55 @@ internal sealed class UnityHumanView : IDisposable
         catch { Destroy(item); throw; }
     }
 
+    internal sealed class LampSleeve : IDisposable
+    {
+        private readonly UnitySkin sleeve;
+        private readonly Model model=new();
+
+        internal LampSleeve(uint jacket)
+        {
+            sleeve=new UnitySkin(jacket,true);
+            try
+            {
+                model.Root=Create("HillCrew.PassengerLamp");
+                Require(Live.Invoke(model.Root,"SetActive",out _,false),"passenger glove visibility");
+                var parent=Live.Get(model.Root,"transform");
+                for(int j=0;j<model.Bones.Length;j++)
+                    model.Bones[j]=Live.Get(Child(parent,((Joint)j).ToString()),"transform");
+                sleeve.Paint(jacket,out model.Atlas,out model.Material);
+                foreach(var part in new[]{Garment.Gloves,Garment.Sleeves})
+                {
+                    var skin=sleeve.Attach(Child(parent,part.ToString()),part,model.Bones,model.Material);
+                    Require(Live.Set(skin,"shadowCastingMode",EnumValue("Rendering.ShadowCastingMode","Off")),
+                        "passenger glove shadow");
+                    model.Skins[(int)part]=skin;
+                }
+            }
+            catch { Dispose(); throw; }
+        }
+
+        internal bool Visible { get; private set; }
+        internal void Draw(HumanRig actor,Link frame)
+        {
+            var pose=actor.Joints;
+            for(int j=0;j<pose.Length;j++)
+                sleeve.Place(model.Bones[j],new Link(frame.Point(pose[j].P),frame.Q*pose[j].Q));
+            if(!Visible) Require(Live.Invoke(model.Root,"SetActive",out _,true),"passenger glove draw");
+            Visible=true;
+        }
+        internal void Hide()
+        {
+            if(Visible) Live.Invoke(model.Root,"SetActive",out _,false);
+            Visible=false;
+        }
+        public void Dispose()
+        {
+            Visible=false;
+            model.Dispose();
+            sleeve.Dispose();
+        }
+    }
+
     private Model Build(HumanRig rig)
     {
         var model=new Model {Root=Create("HillCrew.Human."+rig.Player)};

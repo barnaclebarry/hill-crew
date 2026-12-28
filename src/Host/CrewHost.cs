@@ -12,8 +12,9 @@ public sealed class CrewHost : IDisposable
     private static readonly string[] Names =
     {
         "HillCrew.Net.NetworkModule", "HillCrew.Foot.WalkerModule", "HillCrew.Winch.WinchModule",
-        "HillCrew.Seats.SeatModule", "HillCrew.Hooks.HookModule"
+        "HillCrew.Seats.SeatModule", "HillCrew.Hooks.HookModule", "HillCrew.VehicleActions.VehicleActionsModule"
     };
+    internal static int ModuleCount => Names.Length;
 
     public static IReadOnlyList<Type> Discover()
     {
