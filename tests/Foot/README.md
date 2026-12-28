@@ -39,7 +39,11 @@ The coordinator collects `MotionTrial.Sample(player, active)` in the field snaps
 
 Run `./Build.ps1 -Suite Foot -Jobs 1` for the route regressions and `./tests/Foot/Test-Traversal.ps1` for the paired scoring checks. Three live walks reached a blocked northern approach between 977 and 988 m from the parked truck. The cabin case starts at the observed heading and offset. It offers a synthetic southern exit, then seals it to check that a route with no exit earns no pass. A separate narrow obstruction checks that even a plan made at 614 m samples the final ridge closely.
 
-The southwest test covered about 1.2 km on foot while reaching only 243 m from the truck. If the first survey offers only a short leg under 250 m, the kilometre guide tries the northern opening once. A turn at 845 m led to a stop at 908 m. The guide now checks a 2.5 m grid from the bend near 615 m and favors a northwest approach. Synthetic courses cover early and late turns, a truncated branch and a closed border. Only the live walk can establish which exits exist in the current map.
+The southwest test covered about 1.2 km on foot while reaching only 243 m from the truck. If the first survey offers only a short leg under 250 m, the kilometre guide tries the northern opening once. A turn at 845 m led to a stop at 908 m. An earlier northwest turn ended on a high spur at 788 m.
+
+From the bend near 615 m the guide first looks for a complete northwest route. If that search ends short, it checks continuity on the lower trail to 800 m, then starts a new search near 760 m with a preference for eastern turns. Partial legs from the lower trail keep their endpoints at least 65 m from the high spur. They may end inside the 75 m exclusion around the northern dead end when a checked path leads at least 40 m sideways or more than 20 m beyond it. Complete routes can cross either area. A tight retreat follows at most 16 occupied waypoints and earns no arrivals.
+
+Synthetic courses cover the high spur, a dry shelf and a flooded cut, a flank that loads late, a hairpin with missing breadcrumbs and a closed border. Only the live walk can establish which exits exist in the current map.
 
 Verify the real route with `./live/Local/Start.ps1 -Traverse -Driver Host -DistanceM 1000`. Check that the walker reaches the requested horizontal separation from their parked truck on solid ground, stays still while the other truck drives away, and walks back to the starting door before deliberate recovery.
 

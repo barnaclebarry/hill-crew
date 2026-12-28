@@ -41,7 +41,7 @@ internal sealed class TraversePath
     private float spurGap;
     private float sin,cos,firstRange,target,bestGap;
     private Node farthest;
-    private bool longWalk,retreating,rim,broaden,north,approach;
+    private bool longWalk,retreating,rim,broaden,north,approach,lower;
     private float spacing;
     private long retry;
     public int Retreats { get; private set; }
@@ -136,10 +136,9 @@ internal sealed class TraversePath
             baseline=Samples;
             clear=wideChecks=wideClear=0;
         }
-        // Waiting until 845 m to turn committed the walk to the short
-        // ridge at 908 m. Survey the side trails from the earlier bend,
-        // before the steep shoulder at 690-710 m.
-        approach=north && firstRange<585;
+        // Look for a complete route from the first bend. If only the
+        // high spur is in reach, survey the lower trail to the next fork.
+        approach=north && firstRange<(lower ? 740 : 585);
         longWalk=goal==1000 && (!approach || firstRange>=24);
         // Three walks hit obstacles 214-220 m west and 953-963 m north of
         // the parked truck. Seek another branch from the cabin.
@@ -158,7 +157,7 @@ internal sealed class TraversePath
         // Look for the full route while alternative exits are still near.
         // A limited terrain horizon still publishes a checked partial leg.
         target=!longWalk ? MathF.Min(goal+2,firstRange+150) :
-            approach ? MathF.Min(615,firstRange+225) : goal+2;
+            approach ? MathF.Min(lower ? 800 : 615,firstRange+225) : goal+2;
         float angle=yaw*MathF.PI/180;
         sin=MathF.Sin(angle);
         cos=MathF.Cos(angle);
@@ -173,10 +172,23 @@ internal sealed class TraversePath
         Expand(farthest);
     }
 
-    // The distance from the spur only ranks alternatives. Keep the
-    // actual player and truck positions for every progress check.
-    private float Rank(Vec q) => Range(origin,q)+
+    // Bias the second search east. These terms rank paths only.
+    // Every progress check uses actual player and truck positions.
+    private float East(Vec q) => lower && !approach && !rim ? Math.Clamp(q.X-start.X,0,240) : 0;
+    private float Rank(Vec q) => Range(origin,q)+0.55f*East(q)+
         (longWalk && !approach && !rim ? .9f*(Range(q,spur)-spurGap) : 0);
+
+    // Keep partial legs off the high spur and out of the northern
+    // cul-de-sac. The lower path can approach a different flank or
+    // the far side to load more terrain. A complete route through
+    // either area is usable if every link passes its ground checks.
+    private bool MayStage(Vec q)
+    {
+        if (!north) return true;
+        if (!lower) return Range(q,spur)>=75;
+        if (Range(q,new Vec(origin.X-386,origin.Y,origin.Z+687))<65) return false;
+        return Range(q,spur)>=75 || MathF.Abs(q.X-spur.X)>=40 || q.Z>spur.Z+20;
+    }
 
     private void Expand(Node parent)
     {
@@ -199,10 +211,10 @@ internal sealed class TraversePath
             float merit=longWalk ? 1.6f*gain+.9f*MathF.Min(280,Range(start,q))
                                 : 1.85f*gain+1.35f*seed;
             if (longWalk && !approach && !rim) merit+=(north ? .7f : 1.65f)*(away-spurGap);
-            // A northwest diagonal from the earlier bend can reach the
-            // target south of the blocked tip. Prefer that flank without
-            // excluding eastern routes or crediting any extra distance.
-            if (north && !approach && !rim) merit+=Math.Clamp(start.X-q.X,0,220);
+            // Search northwest from the first bend and east from the
+            // lower fork. Both searches can still use either flank.
+            if (north && !approach && !rim)
+                merit+=lower ? 1.15f*East(q) : Math.Clamp(start.X-q.X,0,220);
             float priority=parent.Cost+length+turn-merit;
             frontier.Enqueue(new Edge(parent,c,i,length),priority);
         }
@@ -302,10 +314,18 @@ internal sealed class TraversePath
             {
                 visited.Add(next.Cell);
                 float range=Range(origin,next.Foot);
-                if ((!north || Range(next.Foot,spur)>=75) &&
-                    range>firstRange && Rank(next.Foot)>Rank(farthest.Foot) &&
+                if (MayStage(next.Foot) && range>firstRange && Rank(next.Foot)>Rank(farthest.Foot) &&
                     !arrivals.Contains(CellAt(next.Foot))) farthest=next;
-                if (range>=target) { FinishSurvey("Target",now); Publish(next,now); return; }
+                if (range>=target)
+                {
+                    FinishSurvey("Target",now);
+                    // Check continuity to the fork, but stop on that
+                    // same chain early enough to see a sideways turn.
+                    if (lower && approach && target>=800)
+                        while(next.Parent!=null && Range(origin,next.Parent.Foot)>=760) next=next.Parent;
+                    Publish(next,now);
+                    return;
+                }
                 Expand(next);
             }
             if (frontier.Count>0 && (--budget==0 || Environment.TickCount64>=until)) return;
@@ -322,7 +342,7 @@ internal sealed class TraversePath
         {
             float retain=firstRange+.62f*(Rank(farthest.Foot)-firstRange);
             while (farthest.Parent!=null && Range(origin,farthest.Parent.Foot)>firstRange &&
-                Rank(farthest.Parent.Foot)>=retain)
+                Rank(farthest.Parent.Foot)>=retain && MayStage(farthest.Parent.Foot))
                 farthest=farthest.Parent;
         }
         // The southwest partial leg ended at 110 m. Eleven retreats and
@@ -332,6 +352,14 @@ internal sealed class TraversePath
         if (longWalk && !north && firstRange<24 && Range(origin,farthest.Foot)<250)
         {
             north=true;
+            Begin(origin,start,yaw,1000,now);
+            return;
+        }
+        // A partial northwest path climbed to a dead end at 788 m.
+        // Try the lower trail once, before climbing its western spur.
+        if (longWalk && north && !lower && !approach && firstRange<740)
+        {
+            lower=true;
             Begin(origin,start,yaw,1000,now);
             return;
         }
@@ -348,7 +376,9 @@ internal sealed class TraversePath
         if (!longWalk || trail==null || trail.Count<5) return false;
         route.Clear();
         cursor=0;
-        for (int i=trail.Count-1;i>=0 && route.Count<9;--i)
+        // Nine occupied points folded into just 4 m at the last hairpin.
+        // Keep the required displacement and the per-link gap bound.
+        for (int i=trail.Count-1;i>=0 && route.Count<16;--i)
         {
             var point=trail[i];
             float gap=Range(p,point);

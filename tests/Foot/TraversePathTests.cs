@@ -34,12 +34,41 @@ public static partial class Program
         Test(WalkCorridor("border",-1.77237f,1000),"a closed northern contour still blocks the kilometre");
         Test(WalkCorridor("elbow",-1.77237f,1000),"take an earlier northwest elbow before the short ridge and return");
         Test(WalkCorridor("ravine",-1.77237f,1000),"a truncated northwest elbow cannot certify the kilometre");
+        Test(WalkCorridor("eastShelf",-1.77237f,1000),"leave the high spur for a lower eastern crossing and return");
+        Test(WalkCorridor("eastCut",-1.77237f,1000),"a broken shelf cannot lead across the valley");
+        Test(WalkCorridor("flank",-1.77237f,1000),"approve a connected flank before the next terrain becomes available");
+        Test(WalkCorridor("closedFlank",-1.77237f,1000),"the hidden side of a broken pass still blocks the walk");
+        Hairpin();
         TraverseSurveyTests();
         TightCorners();
         var stationary=new TraversePath();
         var plane=new Surface();
         for(int ms=0;ms<=22000;ms+=50) stationary.Tick(plane,default,new Vec(0,0,6),0,250,ms);
         Test(stationary.Plans>1 && stationary.Arrivals==0,"replanning without walking earns no progress");
+    }
+
+    // The last several occupied points can fold back into a few metres
+    // after a tight bend. A short trace or a gap still blocks the retreat.
+    private static void Hairpin()
+    {
+        var trail=new List<Vec>();
+        for(int i=0;i<=11;i++) trail.Add(new Vec(0,0,-972+i*1.44f));
+        trail.AddRange(new[] { new Vec(2,0,-956),new Vec(2,0,-957.44f),new Vec(2,0,-958.88f) });
+        var floor=new Surface { Clear=p=>p.Z is >-973 and <-955.5f && (MathF.Abs(p.X)<.4f ||
+            p.Z>=-960.3f && MathF.Abs(p.X-2)<.4f || p.Z>=-956.4f && p.X>-1 && p.X<2.4f) };
+        TraversePath Try(List<Vec> points)
+        {
+            var route=new TraversePath();
+            for(int t=0;t<750 && !route.Ready;t+=10)
+                route.Tick(floor,default,new Vec(2,0,-960),0,1000,t,points);
+            return route;
+        }
+        var turn=Try(trail);
+        Test(turn.Ready && turn.Retreats==1 && turn.Open>=8.5f && turn.Arrivals==0,
+            "a retreat can follow the hairpin without granting progress");
+        Test(!Try(trail.GetRange(6,9)).Ready,"a short retreat cannot clear the bend");
+        trail.RemoveRange(5,4);
+        Test(!Try(trail).Ready,"a retreat cannot skip missing breadcrumbs");
     }
 
     // A 90-degree turn on the last 60 m can be accepted a metre early.
@@ -82,7 +111,9 @@ public static partial class Program
         if (valley) p=new Vec(-178,0,588);
         if (scene is "southExit" or "noExit") p=new Vec(-1.8287f,0,5.7334f);
         if (scene=="lateLip") p=new Vec(0,0,614);
-        bool enclosed=scene is "closed" or "sealed" or "noExit" or "border" or "ravine";
+        bool shelf=scene is "eastShelf" or "eastCut";
+        bool flank=scene is "flank" or "closedFlank";
+        bool enclosed=scene is "closed" or "sealed" or "noExit" or "border" or "ravine" or "eastCut" or "closedFlank";
         var trail=new List<Vec> { p };
         // Start on a tip with no acceptable 5 m or 2.5 m grid link. A
         // previously walked 41-degree ramp leads back to a narrow turn.
@@ -107,6 +138,10 @@ public static partial class Program
             FloorAt=q=>scene switch
             {
                 "elbow" or "ravine" when MathF.Abs(q.X-p.X)>=390 || MathF.Abs(q.Z-p.Z)>=390 => null,
+                _ when flank && q.Z>949 && (p.Z<920 || scene=="closedFlank") => null,
+                _ when (flank || shelf) && (MathF.Abs(q.X-p.X)>=390 || MathF.Abs(q.Z-p.Z)>=390) => null,
+                _ when shelf && q.Z is >580 and <730 && q.X< -208 => new Floor(.62f*(-208-q.X),.85f),
+                _ when scene=="eastCut" && q.X is >-154 and <-129 && q.Z>710 => new Floor(0,1,.8f),
                 "offset" when p.Z<958 && q.Z>984.5f => null,
                 "stream" when Gap(p,q)>97 => null,
                 _ when valley && (MathF.Abs(q.X-p.X)>=225 || MathF.Abs(q.Z-p.Z)>=225) => null,
@@ -117,6 +152,19 @@ public static partial class Program
             },
             Clear=q=>scene switch
             {
+                // At a sideways offset of 48 m the guide must follow the
+                // surveyed flank before a new part of the terrain can load.
+                _ when flank =>
+                    q.Z is >-154 and <6 && MathF.Abs(q.X-.48f*q.Z)<22 ||
+                    q.Z> -4 && MathF.Abs(q.X+MathF.Min(.225f*q.Z,168))<6,
+                // The measured northwest spur ended near (-386,687) at
+                // 788 m. In these synthetic valleys only the dry shelf
+                // connects to a point 1000 m from the parked truck.
+                _ when shelf =>
+                    q.Z is >-154 and <6 && MathF.Abs(q.X-.48f*q.Z)<22 ||
+                    q.Z is >-4 and <951 && MathF.Abs(q.X+MathF.Min(.30f*q.Z,186+.065f*(q.Z-620)))<19 ||
+                    q.X is >-389 and <-198 && q.Z is >602 and <689 && MathF.Abs(q.Z-620+.405f*(q.X+220))<18 ||
+                    q.X> -208 && q.Z is >870 and <882,
                 // A live walk stopped near (-233,+878) on this approach.
                 // Both synthetic trails offer an earlier turn. Only the first
                 // continues beyond the survey window and out to a kilometre.
@@ -185,6 +233,7 @@ public static partial class Program
         int deadline=goal==1000 ? 840000 : 720000;
         for (int ms=0;ms<deadline;ms+=18)
         {
+            if (shelf && p.X< -330 && p.Z<710) return false;
             if ((scene is "noExit" or "southExit") && Gap(p,new Vec(-216,0,955))<65) return false;
             float radius=Gap(default,p);
             if (outward && radius>=goal+.35f)
@@ -202,7 +251,9 @@ public static partial class Program
                     (scene is not ("lip" or "mirror" or "lateLip") || path.Detours==0 && path.Plans==1);
             float gain=outward ? radius : goal+1-radius;
             if (gain>best+.4f) { best=gain; progressAt=ms; }
-            if (ms-progressAt>19000) return enclosed && outward && path.Samples>0;
+            if (ms-progressAt>19000)
+                return enclosed && outward && path.Samples>0 &&
+                    (!(shelf || flank) || best>=700 && path.Arrivals>0);
             if (outward)
             {
                 if (Gap(trail[^1],p)>=1.4f) trail.Add(p);
@@ -241,7 +292,7 @@ public static partial class Program
             if (heading>=0 && Clear(Step(heading,.098f)))
             {
                 p=Step(heading,.098f);
-                if (scene=="retreat" && ground.TryFloor(p,out var floor)) p=p with { Y=floor.Height };
+                if ((scene=="retreat" || shelf) && ground.TryFloor(p,out var floor)) p=p with { Y=floor.Height };
             }
         }
         return false;
