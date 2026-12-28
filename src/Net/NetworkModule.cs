@@ -17,6 +17,16 @@ public sealed partial class NetworkModule : IModule
     private uint epoch, sequence;
     private int me;
     private bool host, started;
+    private Func<int,Truck,int,Vec,bool,bool>? validateExit;
+    public Func<int,Truck,int,Vec,bool,bool>? ValidateExit
+    {
+        get => validateExit;
+        set
+        {
+            validateExit = value;
+            if (authority != null) authority.ValidateExit = value;
+        }
+    }
 
     public void Bind(ICrew instance)
     {
@@ -49,7 +59,7 @@ public sealed partial class NetworkModule : IModule
         me = frame.Me;
         host = frame.IsHost;
         hostId = leader;
-        if (host) authority = new CrewAuthority(epoch, Publish);
+        if (host) authority = new CrewAuthority(epoch, Publish) { ValidateExit=validateExit };
         started = true;
     }
 

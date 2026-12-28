@@ -34,7 +34,7 @@ try {
     foreach ($key in $defaults.Keys) {
         if ($settings.Controls.$key -cne $defaults[$key]) { throw "Unexpected default binding for $key." }
     }
-    if ($build.version -cne '0.5.0' -or $build.wireVersion -ne 7) { throw 'Unexpected multiplayer protocol version.' }
+    if ($build.version -cne '0.5.1' -or $build.wireVersion -ne 8) { throw 'Unexpected multiplayer protocol version.' }
     # Validate the guide in this archive. A later section may discuss a different release.
     $guide = [Text.Encoding]::UTF8.GetString($files['QUICKSTART.md']).TrimStart([char]0xFEFF)
     $intro = ($guide -split '(?m)^##[ \t]',2)[0]

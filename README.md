@@ -10,7 +10,7 @@
 2. Double-click the file to update the usual Steam copy. For a separate test copy, [set the target folder in PowerShell](QUICKSTART.md#install-or-update-on-windows-x64) first. The installer checks downloads, adds missing dependencies and keeps compatible loaders, settings and other mods, including Wheel Tuning.
 3. Start the game, use a disposable save and invite your friend to a private session. Press **F9** in each truck. Look for **Host** and **Guest** and check both versions. For an exact match, compare the ten-character build IDs printed by the installers.
 
-This guide covers **0.5.0** (wire protocol **7**). The installer always follows the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). If it reports an earlier version, use the guide bundled with that build. See the [installer source](installer/Install-HillCrew.ps1) and [setup, controls and rollback](QUICKSTART.md).
+This guide covers **0.5.1** (wire protocol **8**). The installer always follows the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). If it reports an earlier version, use the guide bundled with that build. See the [installer source](installer/Install-HillCrew.ps1) and [setup, controls and rollback](QUICKSTART.md).
 
 ## Try a recovery
 

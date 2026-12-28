@@ -22,6 +22,7 @@ internal sealed partial class CrewAuthority
     private readonly Dictionary<Truck, (Control control, Direction direction, long until)> strokes = new();
     private uint serial;
     private long time;
+    internal Func<int,Truck,int,Vec,bool,bool>? ValidateExit { get; set; }
 
     internal CrewAuthority(uint epoch, Action<int?,object> send)
     {
@@ -65,6 +66,24 @@ internal sealed partial class CrewAuthority
     }
 
     public void Observe(ExitCheck check) => exits[(check.Truck,check.Seat)] = (check,time);
+
+    // A stale preview cannot choose the far door after the player selected the
+    // near one. The game session inspects the requested position on this tick.
+    // Standalone adapters without a physics callback can only use their own
+    // recent safe sample. They cannot authorize an emergency placement.
+    private bool TryExit(CrewState member, TruckView truck, Intent intent, out Vec feet)
+    {
+        feet = intent.Target.World;
+        if (intent.Ref > 1 || intent.Cable != 0 || intent.Target.Kind != TargetKind.None ||
+            intent.Target.Socket != 0 || intent.Target.ObjectId != 0 || !NoVehicle(intent.Target)) return false;
+        if (ValidateExit != null)
+            return Finite(feet) && Near(feet,truck.Position,ExitM) &&
+                ValidateExit(member.Player,truck.Truck,member.Seat,feet,intent.Ref == 1);
+        if (intent.Ref != 0 || !exits.TryGetValue((truck.Truck,member.Seat),out var exit) ||
+            time-exit.time > 350 || !exit.check.Safe) return false;
+        feet = exit.check.Ground;
+        return Finite(feet) && Near(feet,truck.Position,ExitM);
+    }
 
     public bool Observe(int reporter, WinchReadback value)
     {
@@ -193,12 +212,11 @@ internal sealed partial class CrewAuthority
                 break;
             case ActionKind.Exit:
                 if (m.Mode == Mode.Walking || m.Current != key || m.Seat != i.Seat || !parked ||
-                    !exits.TryGetValue((key,m.Seat), out var exit) || !exit.check.Safe ||
-                    time-exit.time > 350 || !Near(exit.check.Ground, truck.Position, ExitM))
+                    !TryExit(m, truck, i, out var feet))
                     return Reject("No safe exit");
                 ClearAssignments(player);
                 travel[player] = (time,3);
-                Set(m with { Mode = Mode.Walking, Seat = -1, Position = exit.check.Ground });
+                Set(m with { Mode = Mode.Walking, Seat = -1, Position = feet });
                 break;
             case ActionKind.ReturnHome:
                 if (key != m.Home) return Reject("Wrong home truck");
