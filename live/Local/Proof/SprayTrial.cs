@@ -131,10 +131,11 @@ internal static class SprayTrial
         bool aligned=Vector3.ProjectOnPlane(delta,Vector3.up).magnitude<.43f && MathF.Abs(delta.y)<.66f;
         var input=player.CurrentFrameInput;
         bool gas=GameInput.IsReady && GameInput.PlayerInputActions.m_Driving_Throttle.IsPressed();
+        bool reverse=!GameInput.IsReady || GameInput.PlayerInputActions.m_Driving_Brake.IsPressed();
         bool key=GameInput.IsReady && GameInput.PlayerInputActions.m_Driving_ParkingBrake.IsPressed();
         bool latch=input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ParkingBrake);
         float handbrake=VPVehicleToolkit.GetHandbrake(car);
-        safe=grounded==4 && material is ("Dirt" or "Gravel" or "Sand" or "DeepSand" or "Mud" or "DeepMud" or "Snow" or "ShallowSnow") &&
+        safe=!reverse && grounded==4 && material is ("Dirt" or "Gravel" or "Sand" or "DeepSand" or "Mud" or "DeepMud" or "Snow" or "ShallowSnow") &&
             r.Pose.SpeedMps<.12f && r.Pose.Water==WaterMotion.Dry && !r.Pose.Carrying &&
             Vector3.Distance(r.Feet,station)<.16f && r.Pose.Crouched && Clearance(body,margin) &&
             (pulse.Started || aligned);
@@ -142,7 +143,7 @@ internal static class SprayTrial
         return new {safe,grounded,material,wheel=rear,contact=FieldSurvey.At(contact),rim,loadN,
             station=FieldSurvey.At(target),heading=FieldSurvey.At(forward),clear=Seen(r.Hip),
             throttle=input.Throttle,steering=input.Steering,brake=input.Brake,strip,
-            gas,key,latch,handbrake,outer,margin,handGap,bootGap,closing=Vector3.Dot(body.linearVelocity,right),
+            gas,reverse,key,latch,handbrake,outer,margin,handGap,bootGap,closing=Vector3.Dot(body.linearVelocity,right),
             pulse.ParkRequested,
             pulse.Started,pulse.Released,pulse.Cut};
     }
@@ -159,7 +160,7 @@ internal static class SprayTrial
         var a=GameInput.PlayerInputActions;
         var f=player.CurrentFrameInput;
         bool neutral=f.Throttle==0 && f.Brake==0 && Math.Abs(f.Steering)<.05f &&
-            !a.m_Driving_Throttle.IsPressed() && !a.m_Driving_ParkingBrake.IsPressed();
+            !a.m_Driving_Throttle.IsPressed() && !a.m_Driving_Brake.IsPressed() && !a.m_Driving_ParkingBrake.IsPressed();
         bool latch=f.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ParkingBrake) ||
             !(VPVehicleToolkit.GetHandbrake(driver)<.05f);
         return pulse.Park(now,press,strip==100,neutral,latch,Vector3.Dot(body.linearVelocity,forward),

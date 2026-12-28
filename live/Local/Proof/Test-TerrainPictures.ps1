@@ -114,6 +114,33 @@ try {
     Check ($drive.Observe($f,2500,$save) -ceq 'AfterDrive') 'at rest only'
     Check (!$drive.Observe($f,2900,$save)) 'one comparison only'
     foreach ($key in 'spray','impact','exposure') { [IO.File]::Delete("$case/$key") }
+    [IO.File]::Delete("$case/load")
+    Mark exposure observe
+    Mark weather-case Auto
+    $f=[HillCrew.Local.TerrainPictures+Frame]@{
+        Water='Dry';Tracking=$true;Framed=$true;Sight=$true;Rain=$true;CoatWet=67;Local=$true
+    }
+    $probe=[HillCrew.Local.TerrainPictures]::new("$case/Host.view",'Roof',$false,$true)
+    Check (!$probe.Observe($f,100,$save)) 'no weather capture without selection'
+    Mark rain paired
+    Mark spray Host
+    Check (!$probe.Observe($f,100,$save)) 'not a spray'
+    [IO.File]::Delete("$case/spray")
+    foreach ($key in 'Framed','Sight','Tracking','Eye','Spray') {
+        $f.$key=!$f.$key
+        Check (!$probe.Observe($f,100,$save)) "no weather cue on invalid $key"
+        $f.$key=!$f.$key
+    }
+    Check ($probe.Observe($f,200,$save) -ceq 'LocalDamp') 'local damp coat'
+    $f.CoatWet=179
+    Check (!$probe.Observe($f,500,$save)) 'hold until dark coat'
+    $f.CoatWet=215
+    Check ($probe.Observe($f,600,$save) -ceq 'LocalWet') 'local wet coat'
+    $f.Local=$false
+    Check ($probe.Observe($f,900,$save) -ceq 'PeerWet') 'partner wet coat'
+    $f.CoatWet=45
+    Check ($probe.Observe($f,1100,$save) -ceq 'PeerDamp') 'partner damp coat'
+    foreach ($key in 'exposure','rain','weather-case') {[IO.File]::Delete("$case/$key")}
     $f=[HillCrew.Local.TerrainPictures+Frame]@{
         Water='Dry';Tracking=$true;Framed=$true;Stopped=$true;Supported=$true;Sight=$true;Bank='Uphill'
     }
@@ -151,7 +178,7 @@ try {
     }
     Write-Output "PASS $count private weather and impact camera checks (synthetic)"
 } finally {
-    foreach ($name in 'watch','live','mode.txt','terrain','exposure','spray','load','impact','Guest.track','Host.track','stop','Host.stop',
+    foreach ($name in 'weather-case','rain','watch','live','mode.txt','terrain','exposure','spray','load','impact','Guest.track','Host.track','stop','Host.stop',
         'bank-stop','bank-load','Host.terrain.BankUphill.png','Host.terrain.Recovered.png') {
         [IO.File]::Delete("$case/$name")
     }

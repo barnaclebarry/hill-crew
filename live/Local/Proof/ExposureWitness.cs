@@ -116,7 +116,7 @@ internal static class ExposureWitness
         }
         return new
         {
-            bound,visible,framed,a.accepted,confirmed=a.accepted>0 && a.last==layers,
+            bound,visible,framed,rainSight=framed && WeatherPair.InSight(c,model),a.accepted,confirmed=a.accepted>0 && a.last==layers,
             driftMm=SkinBindingTrial.Read(rig,model,skins)?.DriftMm,
             heights=Heights(rig,model),
             a.steps,step=a.step.Sequence,kind=a.step.Value.Kind.ToString(),

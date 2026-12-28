@@ -223,6 +223,24 @@ function Assert-FieldExit($Codes,[switch]$Pair) {
     }
 }
 
+function Assert-FieldInventory($Status) {
+    # Raw Status is a deserialized snapshot. Null, a string or a missing
+    # counter cannot prove a clean close even if PowerShell treats it as zero.
+    if ($null -eq $Status -or $Status.armed -isnot [bool] -or $Status.armed) {
+        throw 'Field session still armed or missing its closing inventory.'
+    }
+    foreach ($key in 'modChanges','configChanges','metadataChanged','originalProfileFilesChanged',
+              'newProfileFiles','disposableChanges','cloudCacheChanges') {
+        $value=$Status.$key
+        if (($value -isnot [int] -and $value -isnot [long]) -or $value -ne 0) {
+            throw "Field inventory check failed for $key. Inspect the private backup before another run."
+        }
+    }
+    if ($Status.screenSettingsVerified -isnot [bool] -or !$Status.screenSettingsVerified) {
+        throw 'Display settings differ after cleanup. Check the private screen snapshot before another run.'
+    }
+}
+
 function Complete-FieldTrip([string]$Directory) {
     # WaitForExit can return slightly before the game's entry disappears from
     # the system process list. Never touch shared settings while a game is open.
@@ -237,9 +255,6 @@ function Complete-FieldTrip([string]$Directory) {
     $status|Add-Member -NotePropertyName resolutionRestored -NotePropertyValue $screen.writes
     $status|Add-Member -NotePropertyName screenSettingsVerified -NotePropertyValue $screen.verified
     $status | ConvertTo-Json -Compress | Set-Content -LiteralPath "$Directory/after.json"
-    if ($status.modChanges -or $status.configChanges -or $status.metadataChanged -or $status.originalProfileFilesChanged -or $status.newProfileFiles -or $status.disposableChanges) {
-        throw 'Save or mod difference after this trial. Inspect the private backup before another run.'
-    }
-    if (!$screen.verified) { throw 'Display settings differ after cleanup. Check the private screen snapshot before another run.' }
+    Assert-FieldInventory $status
     return $status
 }

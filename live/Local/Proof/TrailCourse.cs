@@ -42,6 +42,8 @@ internal sealed class TrailCourse
     private readonly TrailCrawl crawl;
     private TrailForecast forecast;
     private bool previewed;
+    private float lateralMps,bankY,steerCorrection;
+    private string stoppedProbe;
     private bool start,second,checkpoint,descent;
     private uint attempt;
     private int index;
@@ -351,7 +353,7 @@ internal sealed class TrailCourse
         for(int i=-1;i<=1;i++)
         {
             if(!NoseClear(position,turn,i*(atlas.Flank-.25f)))
-            {clear=false;break;}
+            {stoppedProbe=i<0 ? "Left" : i>0 ? "Right" : "Centre";clear=false;break;}
         }
         var here=new System.Numerics.Vector2(Vector3.Dot(position-origin,ahead),Vector3.Dot(position-origin,right));
         bool guided=Gap(position,goal)<1.75f || atlas.Guide(here,speed,out _,out _);
@@ -518,7 +520,19 @@ internal sealed class TrailCourse
         error=MathF.Atan2(target.x*facing.z-target.z*facing.x,Vector3.Dot(facing,target));
         if (!(MathF.Abs(error)<1.45f)) {Issue="Heading";return 0;}
         if(crawl?.Active==true)
-            return TrailCrawl.Control(error,body.angularVelocity.y,speed,Vector3.Dot(facing,velocity));
+        {
+            float forward=Vector3.Dot(facing,velocity);
+            lateralMps=bankY=steerCorrection=0;
+            if(atlas.NoseGuide)
+            {
+                var side=new Vector3(facing.z,0,-facing.x);
+                var rear=position+body.rotation*Vector3.forward*atlas.RearAxle;
+                lateralMps=Vector3.Dot(side,body.GetPointVelocity(rear));
+                bankY=(body.rotation*Vector3.right).y;
+                steerCorrection=TrailCrawl.Drift(bankY,lateralMps,forward);
+            }
+            return TrailCrawl.Control(error,body.angularVelocity.y,speed,forward,steerCorrection);
+        }
         float limit=remaining<10 || descent ? 2.25f : MathF.Abs(error)>.27f || velocity.y< -1.7f ? 3.7f : 5.75f;
         if(road.Fitted) limit=MathF.Min(limit,3.5f);
         int keys=TrailRoad.Controls(error,body.angularVelocity.y,speed,limit,false);
@@ -528,6 +542,7 @@ internal sealed class TrailCourse
     internal object Sample()=>new
     {
         id=Id, initial, gate=At(gate), target=At(goal), aim=At(aim), next=At(next),
+        steering=crawl?.Active==true ? new {nose=atlas.NoseGuide,lateralMps,bankY,steerCorrection,stoppedProbe} : null,
         stage=Done ? "Stopped" : (legs.Finished || !full && checkpoint) ? "Braking" :
             atlas is {Done:false} || atlas==null && road?.Finished!=true ? "Survey" :
             second ? "Checkpoint" : "Gate",

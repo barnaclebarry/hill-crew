@@ -64,6 +64,23 @@ foreach ($unsafe in @(@(.10,.2,.3,0),@(.2,.12,.3,0),@(.2,.3,.12,0),@(.2,.3,.4,.3
     $checks++
 }
 
+# A .361 m capsule gap can still put the near glove inside the limit
+# at 60 degrees. Turning the head and body may recover a candidate,
+# but stale or insufficient measured clearance must still be rejected.
+$gap=.13094847
+if ([HillCrew.Local.SprayPulse]::Beside(.3607642,$gap,.4340315,0) -or
+    (Get-SprayLook $gap) -ne 80 -or (Get-SprayLook .15074465) -ne 75 -or
+    (Get-SprayLook .22) -ne 60 -or (Get-SprayLook .04) -ne 90 -or
+    ![HillCrew.Local.SprayPulse]::Beside(.3607642,($gap+.517-.469),.4340315,0) -or
+    [HillCrew.Local.SprayPulse]::Beside(.3607642,(.04+.517-.423),.4340315,0)) {
+    throw 'Parked glove adjustment or mandatory physical clearance changed.'
+}
+$checks+=6
+foreach ($invalid in $null,[double]::NaN,'0.18') {
+    try { $null=Get-SprayLook $invalid } catch { $checks++;continue }
+    throw 'Unmeasured glove pose selected.'
+}
+
 # During map load an apparently stationary peer can be in another scene.
 # Include a brief false stop, a suspension bounce and a stale observation.
 $stage=[HillCrew.Local.SprayStage]::new()
@@ -222,7 +239,7 @@ function SprayRow([bool]$Mine,[int]$N) {
     $pilot=@{wheel=3;steering=0;brake=0;heading=@{x=0;y=0;z=1};safe=$true;clear=$true;material='Sand';grounded=4;loadN=3200
         contact=@{x=.76;y=0;z=-1.25+$distance};station=@{x=1.45;y=.3;z=0};strip=100;rim=7*[int]$rolling
         throttle=[int]$powered;gas=$powered;Started=($N -ge 3);Released=($N -ge 8);Cut=$false
-        key=($N -eq 9);latch=($N -ge 10);ParkRequested=($N -ge 9);handbrake=[int]($N -ge 10)
+        reverse=$false;key=($N -eq 9);latch=($N -ge 10);ParkRequested=($N -ge 9);handbrake=[int]($N -ge 10)
         margin=.29;outer=.86;handGap=.20;bootGap=.42;closing=0}
     $ink=@{Mud=0;Snow=0;Wetness=0;Sand=0}
     $levels=@{Boots=$ink.Clone();Hands=$ink;Coat=$ink;Skin=$ink}
@@ -242,7 +259,7 @@ function SprayRow([bool]$Mine,[int]$N) {
         $echo=$read.Clone(); $echo.at=4730; $echo.sequence=1
         $read.source=@{type='Composed';contact=$pilot.contact;rim=7;seed=829;age=.02}
         if ($Mine) {
-            $echo.target=@{area=0;point=@{x=1.31;y=.075;z=-.12};covered=$false;before=$ink;after=$levels.Boots;rigGap=.01}
+            $echo.target=@{area=0;sight='Clear';point=@{x=1.31;y=.075;z=-.12};covered=$false;before=$ink;after=$levels.Boots;rigGap=.01}
             $witness.plumes=@{lost=0;events=@($echo)}
         } else { $witness.plumes=@{lost=0;events=@($read,$echo)} }
     }
@@ -261,11 +278,20 @@ $base=@{a=@(foreach ($n in 1..14) {SprayRow $true $n});b=@(foreach ($n in 1..14)
     ConvertTo-Json -Depth 14 -Compress
 foreach ($case in 'ok','airborne','unloaded','side','driver','otherWheel','roll','fog','blocked','lost','turn',
     'reverse','wet','step','touch','closer','moved','untracked','wrongType','oldSeed','speed','stale','behind','noAction','notReleased','noGas',
-    'coast','delayed','unloadedRear','bodyGap','palm','boot','approach','jammed','brakeOnly','uncrouch','keyMiss','earlyPark','nolatch') {
+    'obstructed','skyPeer','rearKey','larger','coast','delayed','unloadedRear','bodyGap','palm','boot','approach','jammed','brakeOnly','uncrouch','keyMiss','earlyPark','nolatch') {
     $r=$base|ConvertFrom-Json -AsHashtable
     $driver=$r.b[4].roof.spray
     $plume=$r.b[4].partnerExposure.witness.plumes
     switch ($case) {
+        obstructed {$r.a[4].exposure.witness.plumes.events[0].target.sight='Emitter'}
+        skyPeer {$r.b[4].partnerExposure.sky.Dust=$true}
+        rearKey {$r.b[5].roof.spray.reverse=$true}
+        larger {
+            foreach ($row in $r.a[4..13]+$r.b[4..13]) {
+                $v=if($row.me -eq 2){$row.exposure}else{$row.partnerExposure}
+                $v.layers.Boots.Sand=53; $v.model.surface.Boots.Sand=53
+            }
+        }
         coast { foreach ($b in $r.b[4..7]) { $b.roof.spray.Released=$true;$b.roof.spray.gas=$false;$b.roof.spray.throttle=0 } }
         delayed {
             foreach ($b in $r.b[4..7]) { $b.roof.spray.Released=$true;$b.roof.spray.gas=$false;$b.roof.spray.throttle=0 }
@@ -319,6 +345,40 @@ foreach ($case in 'ok','airborne','unloaded','side','driver','otherWheel','roll'
         $pass.contact.phase -cne $(if($case -ceq 'coast'){'Coast'}else{'Powered'}) -or
         $pass.parkMs -ne 600 -or $pass.contact.part -cne 'Boots') {
         throw "Wrong active spray coverage $case."
+    }
+    $checks++
+}
+# Reproduce a 4.6 cm bounce immediately after the brake latched.
+# Every physical guard is still required through the quiet interval.
+$braking=@{a=@(foreach ($n in 1..18) {SprayRow $true $n});b=@(foreach ($n in 1..18) {SprayRow $false $n})}|
+    ConvertTo-Json -Depth 14 -Compress
+foreach ($case in 'short','repeat','long','after','fast','reverse','pedal','released','gap','unloaded','early','far') {
+    $r=$braking|ConvertFrom-Json -AsHashtable
+    foreach ($row in $r.a[10..17]+$r.b[10..17]) { $row.roof.center.z=.704 }
+    $bounce=$r.b[10].roof
+    $bounce.speed=.36;$bounce.ahead=-.354
+    switch ($case) {
+        repeat {$r.b[12].roof.ahead=-.21}
+        long {$r.b[11].roof.ahead=-.18;$r.b[12].roof.ahead=-.21}
+        after {$bounce.ahead=0;$r.b[13].roof.ahead=-.21}
+        fast {$bounce.ahead=-.41;$bounce.speed=.41}
+        reverse {$bounce.spray.reverse=$true}
+        pedal {$bounce.spray.brake=.03}
+        released {$bounce.spray.handbrake=.1}
+        gap {$bounce.spray.handGap=.10}
+        unloaded {$bounce.spray.grounded=3}
+        early {$r.b[8].roof.ahead=-.21}
+        far {$r.b[11].roof.center.z=.66}
+    }
+    try {
+        $exposure=Measure-CrewExposure $r.a $r.b Roof
+        $pass=Measure-SprayPilot $r.a $r.b $exposure
+    } catch {
+        if ($case -ceq 'short') {throw}
+        $checks++;continue
+    }
+    if ($case -cne 'short' -or $pass.parkMs -ne 900 -or [math]::Abs($pass.reboundM-.046) -gt .0001) {
+        throw "Wrong stock brake decision $case."
     }
     $checks++
 }

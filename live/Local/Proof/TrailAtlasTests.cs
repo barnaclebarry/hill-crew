@@ -77,8 +77,11 @@ internal sealed partial class TrailAtlas
         if(fitted)
         {
             check(stripPhase==CrawlOffsets.Length+NearOffsets.Length+1);
+            check(NoseGuide && MathF.Abs(RearAxle+1.13f)<.001f);
+            check(Guide(Vector2.Zero,1.75f,out var aim,out _) && aim.Length()<=TrailCrawl.Look+.001f);
             check(path.Length==22 && MathF.Abs(path[^1].Position.X-distance+quarterTrack)<.001f);
         }
+        else check(!NoseGuide);
         for(int i=2;i<path.Length-1;i++) check(path[i].MeasuredTracks);
         check(segment==0 && high==0 && Progress==0 && Offset==0);
         check(TracksCrawl(1.55f,.081f,.175f) && TracksCrawl(1.75f,.070f,.245f));
@@ -172,7 +175,7 @@ public static class TrailAtlasTests
             var bytes=stream.ToArray();
             var copy=TrailAtlas.Replay(bytes);
             Check(copy.Points==atlas.Points && copy.FailedEdges==atlas.FailedEdges &&
-                copy.Reached==atlas.Reached && copy.Flank==atlas.Flank);
+                copy.Reached==atlas.Reached && copy.NoseGuide==atlas.NoseGuide && copy.Flank==atlas.Flank);
             try { TrailAtlas.Replay(bytes[..^1]);Check(false); } catch(InvalidDataException){Check(true);}
             if(atlas.Probes>0)
             {

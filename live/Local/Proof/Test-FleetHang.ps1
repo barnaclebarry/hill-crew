@@ -7,6 +7,18 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Exercise.ps1"
 . "$PSScriptRoot/ViewTrial.ps1"
 . "$PSScriptRoot/FleetHang.ps1"
+& {
+    foreach ($i in .123,-.123,.226,-.226) {
+        $sign=Get-StackSide @{stock=@{right=@{y=$i}}}
+        if ($i*$sign -le 0) {throw 'Stack directed toward the ground.'}
+    }
+    foreach ($i in 0,.031,-.312,([double]::NaN),$null) {
+        $failed=$false
+        try {$null=Get-StackSide @{stock=@{right=@{y=$i}}}}catch {$failed=$true}
+        if (!$failed) {throw 'No usable uphill side.'}
+    }
+    'PASS four bank orientations and five withheld high grips'
+}
 
 & {
     if (!('HillCrew.Local.GripPulse' -as [type])) {Add-Type -Path "$PSScriptRoot/GripPulse.cs"}

@@ -726,6 +726,7 @@ try {
     & "$PSScriptRoot/../../../tests/Foot/Test-TerrainVisuals.ps1"
     & "$PSScriptRoot/Test-TerrainPictures.ps1"
     & "$PSScriptRoot/Test-SprayTrial.ps1"
+    & "$PSScriptRoot/Test-WeatherCase.ps1"
     Test-StockFixtures $dir
     . "$PSScriptRoot/RoofTrial.ps1"
     Test-CrewTerrainFixtures

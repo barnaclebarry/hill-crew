@@ -82,6 +82,7 @@ internal static class ExposureTrial
                 witness=ExposureWitness.Read(bus,player,rig,layers,model,skins,drawn),
                 left=local ? Arm(Live.Get(bus.GetService(typeof(FieldEffects)),"sleeve")) : null,
                 right=local ? Arm(Live.Get(bus.GetService(typeof(Equipment)),"glove")) : null,
+                weatherCase=local ? WeatherPair.Read(bus,rig) : null,
                 sky=Live.Get(fx,"Sky"), sent=Live.Get(fx,"Sent"), received=Live.Get(fx,"Received"),
                 emitted=Live.Get(fx,"SpraySent"), hits=Live.Get(fx,"Sprayed"),
                 touches=Live.Get(fx,"TireTouches"), source=Live.Get(fx,"LastSpray")

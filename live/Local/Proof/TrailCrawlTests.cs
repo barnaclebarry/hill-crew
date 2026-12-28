@@ -65,6 +65,28 @@ public static class TrailCrawlTests
         Test(TrailCrawl.Control(.22f,0,2.3f,2.3f)==12);
         Test(TrailCrawl.Control(-.6f,0,1.7f,1.69f)==10);
         Test(TrailCrawl.Control(.22f,0,3.45f,-2)==4);
+        // The same bend in either direction. The rear contact slides
+        // toward the low shoulder as the old pilot keeps steering into it.
+        // Keep the sight correction inside the nose probe and keep brakes.
+        foreach(int sign in new[]{1,-1})
+        {
+            float slip=TrailCrawl.Drift(-sign*.24f,sign*.38f,1.06f);
+            Test(sign*slip>.13f && MathF.Abs(MathF.Tan(slip)*TrailCrawl.Look-TrailCrawl.Radius*sign)<.0001f);
+            Test(TrailCrawl.Drift(sign*.24f,sign*.38f,1.06f)==0);
+            Test(TrailCrawl.Drift(0,sign*.38f,1.06f)==0);
+            Test(TrailCrawl.Drift(-sign*.24f,0,1.06f)==0);
+            Test(TrailCrawl.Drift(-sign*.24f,sign*.38f,0)==0);
+            Test(TrailCrawl.Drift(-sign*.24f,sign*.38f,-.2f)==0);
+            Test(TrailCrawl.Drift(-sign*.24f,float.NaN,1.06f)==0);
+            Test(TrailCrawl.Drift(-sign*.02f,sign*.38f,1.06f)==sign*.02f);
+            Test(sign*TrailCrawl.Drift(-sign*.24f,sign*.05f,2.6f) is >0 and <.02f);
+            // A small roll is no reason to change an existing brake.
+            Test(TrailCrawl.Control(sign*.1f,0,1.06f,1)==(sign>0 ? 5 : 3));
+            Test(TrailCrawl.Control(sign*.1f,0,1.06f,1,slip)==1);
+            Test(TrailCrawl.Control(sign*.1f,0,2.57f,2.55f,slip)==8);
+            Test((TrailCrawl.Control(sign*.6f,0,1.7f,1.68f,slip)&8)!=0);
+            Test((TrailCrawl.Control(sign*.45f,0,1.7f,1.68f,-slip)&8)!=0);
+        }
         // A short rise under the advance probe while the bumper itself
         // remains clear. Values relative to the ground at the near end.
         float[] ramp={0,.03f,.06f,.09f,.12f,.15f,.18f,.21f,.25f};

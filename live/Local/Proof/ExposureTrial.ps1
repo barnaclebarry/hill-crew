@@ -109,7 +109,8 @@ function Add-ImmersedWear($Roll,$Mine,$Peer,$At,$TheirTime,$Water,$TheirWater) {
     $Roll.prior=$now
 }
 
-function Measure-CrewExposure([object[]]$Local,[object[]]$Peer,[ValidateSet('Roof','Swim')]$Terrain) {
+function Measure-CrewExposure([object[]]$Local,[object[]]$Peer,[ValidateSet('Roof','Swim')]$Terrain,
+    [System.Collections.IList]$Matched=$null) {
     Set-StrictMode -Version Latest
     $ErrorActionPreference='Stop'
     $field=$Terrain.ToLowerInvariant()
@@ -266,6 +267,7 @@ function Measure-CrewExposure([object[]]$Local,[object[]]$Peer,[ValidateSet('Roo
         $last.hits -lt $before.hits -or $last.touches -lt $before.touches) {
         throw 'Stale or unmatched tyre activity.'
     }
+    if ($null -ne $Matched) {foreach ($pair in $pairs) {$null=$Matched.Add($pair)}}
     [ordered]@{status='PASS';player=$actor;paired=$paired;eye=$eye;outside=$outside;peerFramed=$framed;coveredFrames=$coveredFrames
         materials=@($material.Keys|Sort-Object);sky=@($weather.Keys|Sort-Object);skyReads=$detector
         changed=$changed;changedInFrame=$visibleChange;wetSwimming=$wet;peakIncrease=$peak;peakDecrease=$loss;sprayEmissions=$emissions

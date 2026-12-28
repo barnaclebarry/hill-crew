@@ -6,6 +6,10 @@ targets and equipment from the parked drivers. -Stock runs a single private
 game with Hill Crew disabled for a stock trace. Add -ToolsOnly to
 skip the tree and exercise the placed anchor from the rear socket.
 -Tow -Driver Host runs the vehicle to vehicle check. Add -Baseline for seated stock selection.
+-Controls -WeatherCase Auto observes stock weather with two parked drivers.
+Rain runs two stationary exits and compares wet clothing from both clients.
+Dry skies allow the bounded spray route below. Specify Rain or Spray instead
+of Auto to request only that case. Incompatible conditions return UNRUN.
 -Controls -Terrain Roof -Driver Host -Exposure -Spray allows one short right approach
 with both drivers seated if the surveyed dry strip is clear, then a separate
 straight drive past a stationary Guest clear of the right side, then the stock parking brake.
@@ -93,6 +97,7 @@ param(
     [Parameter(ParameterSetName='Controls')][switch]$BankStop,
     [Parameter(ParameterSetName='Controls')][switch]$Exposure,
     [Parameter(ParameterSetName='Controls')][switch]$Spray,
+    [Parameter(ParameterSetName='Controls')][ValidateSet('Auto','Rain','Spray',IgnoreCase=$false)][string]$WeatherCase,
     [Parameter(ParameterSetName='Controls')][switch]$StockIgnition,
     [Parameter(ParameterSetName='Controls')][switch]$IgnitionDelivery,
     [Parameter(ParameterSetName='Controls')][switch]$IgnitionAuthority,
@@ -213,6 +218,13 @@ if ($PSBoundParameters.ContainsKey('BankLoad')) {
     }
 }
 if ($BankStop -and (!$Impact -or $Driver -cne 'Host' -or $Terrain -cne 'Roof')) { throw 'BankStop requires -Impact -Terrain Roof -Driver Host.' }
+if ($WeatherCase) {
+    . "$PSScriptRoot/Proof/WeatherCase.ps1"
+    Assert-WeatherOptions $PSBoundParameters ((Test-Path -LiteralPath "$PSScriptRoot/../../.git") -and
+        !(Test-Path -LiteralPath "$PSScriptRoot/inventory.json"))
+    $Terrain='Roof'
+    $Exposure=$true
+}
 if ($Exposure -and $Terrain -cnotin 'Roof','Swim') { throw 'Use -Exposure with -Controls -Terrain Roof or Swim.' }
 if ($Spray) {
     . "$PSScriptRoot/Proof/SprayTrial.ps1"
@@ -491,6 +503,7 @@ try {
         if ($Impact) { [IO.File]::WriteAllText("$run/impact","brake") }
         if ($BankStop) { [IO.File]::WriteAllText("$run/bank-stop",'south') }
         if ($Exposure) { [IO.File]::WriteAllText("$run/exposure",'observe') }
+        if ($WeatherCase) { [IO.File]::WriteAllText("$run/weather-case",$WeatherCase) }
         if ($Spray) { [IO.File]::WriteAllText("$run/spray",'Host') }
         if ($Terrain) { [IO.File]::WriteAllText("$run/terrain",$Terrain) }
         if ($FarBank) { [IO.File]::WriteAllText("$run/far-bank",$Driver) }
@@ -606,6 +619,10 @@ try {
                 Write-FieldProgress 'Checking an elevated two-hand hold and release' 100
                 $result.gripHang=Invoke-GripHang $run $Driver
                 if ($result.gripHang.status -cne 'PASS') {throw 'No paired overhead hold.'}
+            } elseif ($WeatherCase) {
+                Write-FieldProgress "Reading stock weather for $WeatherCase" 100
+                $result.weather=Invoke-WeatherCase $run $WeatherCase
+                if ($result.weather.status -cnotin 'PASS','UNRUN') {throw 'Missing weather result.'}
             } elseif ($Spray) {
                 Write-FieldProgress 'Checking a single wheel plume against the two real clothing palettes' 100
                 $result.spray=Invoke-CrewTerrainTrial $run $Driver $Terrain -Spray
@@ -716,6 +733,7 @@ try {
                     }
                 }
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
+                    elseif ($WeatherCase -and $result.weather.status -cne 'PASS'){'UNRUN'}
                     elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
                     elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}
                     elseif ($garageOnly -or ($Fleet -and !$FleetHang -and !$FleetWeather -and (!$FleetDrive -or $result.ride.status -cne 'PASS')) -or $IgnitionDelivery -or $Survey -or $Terrain -ceq 'Survey' -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
@@ -731,7 +749,7 @@ try {
                 $result.runId=Split-Path -Leaf $run
                 $summary=$result | ConvertTo-Json -Depth 12 -Compress
                 [IO.File]::WriteAllText("$run/verdict.json",$summary)
-                if (!$deployed -and !$SwimWitness -and $Terrain -cin 'Roof','Swim' -and $result.status -ceq 'PASS') {
+                if (!$deployed -and !$WeatherCase -and !$SwimWitness -and $Terrain -cin 'Roof','Swim' -and $result.status -ceq 'PASS') {
                     Write-Host "Replay the closed terrain visuals with ./tools/Measure-TerrainVisuals.ps1 -Run $(Split-Path -Leaf $run)"
                 }
                 Write-Output $summary

@@ -117,6 +117,8 @@ internal sealed partial class TrailAtlas
     internal bool Contour {get;}
     internal bool Crawl {get;}
     internal float Offset {get;private set;}
+    internal bool NoseGuide {get;private set;}
+    internal float RearAxle=>tyres!=null ? (tyres[2].Y+tyres[3].Y)*.5f : 0;
 
     internal TrailAtlas(float distance,float entry,float exit,float flank,bool capture=false,bool contour=false,bool crawl=false)
     {
@@ -528,6 +530,15 @@ internal sealed partial class TrailAtlas
                 NextPhase();
                 return;
             }
+            if(fitted>=0)
+            {
+                // The distant preview can pull a nose across the inside
+                // shoulder on a tight shelf. Prefer the actual projection
+                // distance only if both prior steering brackets still fit.
+                NoseGuide=true;
+                if(!TracksCrawl(1.55f,.081f,.175f) || !TracksCrawl(1.75f,.070f,.245f))
+                    NoseGuide=false;
+            }
             Reason="Measured";
             return;
         }
@@ -669,7 +680,7 @@ internal sealed partial class TrailAtlas
         segment=current;
         high=MathF.Max(high,along);
         Progress=along;
-        float target=MathF.Min(Length,along+(Contour ? Math.Clamp(3.6f+.55f*speed,4,6) :
+        float target=MathF.Min(Length,along+(NoseGuide ? TrailCrawl.Look : Contour ? Math.Clamp(3.6f+.55f*speed,4,6) :
             Math.Clamp(4.5f+.68f*speed,5,9)));
         for(int k=Math.Max(1,segment);k<path.Length && path[k-1].Metres<along+9;k++)
             if(path[k].Metres>=along-2 && path[k].Slow) descent=true;

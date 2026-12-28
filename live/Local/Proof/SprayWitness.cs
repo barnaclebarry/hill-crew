@@ -20,6 +20,7 @@ internal static class SprayWitness
         public int area { get; init; }
         internal Vec center { get; init; }
         public FieldSurvey.Point point => RoofTrial.P(center);
+        public string sight { get; set; }
         public bool covered { get; init; }
         public AreaWear before { get; init; }
         public AreaWear after { get; init; }
@@ -38,6 +39,22 @@ internal static class SprayWitness
     {
         records.Add(bus.On<WheelSpray>(s=>Observe(bus,bus.Current.Me,s,0)));
         records.Add(bus.On<SpraySeen>(s=>Observe(bus,s.Player,s.Value,s.Sequence)));
+    }
+
+    // Recast at receipt, with the same layers but independent typed physics.
+    // A later pose or the driver's view cannot establish line of sight here.
+    private static string Sight(ICrew bus,WheelSpray s,Vec point)
+    {
+        var start=RoofTrial.V(s.Origin);
+        var delta=RoofTrial.V(point)-start;
+        if (!(delta.magnitude>.03f)) return "Near";
+        int water=LayerMask.NameToLayer("Water");
+        int mask=~((1<<2)|(water<0 ? 0 : 1<<water));
+        if (!Physics.Raycast(start,delta.normalized,out var hit,delta.magnitude-.015f,
+                mask,QueryTriggerInteraction.Ignore)) return "Clear";
+        if (hit.rigidbody==null) return "Static";
+        return Live.Same(hit.rigidbody,Live.Get(bus.FindTruck(s.Truck),"cachedRigidbody")) ?
+            "Emitter" : "Other";
     }
 
     private static void Observe(ICrew bus,int driver,WheelSpray s,uint sequence)
@@ -67,7 +84,11 @@ internal static class SprayWitness
                     var hit=new Target {area=(int)Live.Get(c,"Area"),center=(Vec)Live.Get(c,"Point"),
                         covered=(bool)Live.Get(c,"Covered"),before=(AreaWear)Live.Get(c,"Before"),
                         after=(AreaWear)Live.Get(c,"After")};
-                    if (hit.area>=0) check.Add(hit);
+                    if (hit.area>=0)
+                    {
+                        if (SprayTrial.Selected) hit.sight=Sight(bus,s,hit.center);
+                        check.Add(hit);
+                    }
                     target=hit;
                 }
             }

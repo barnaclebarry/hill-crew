@@ -120,6 +120,15 @@ function Test-HangKey($Path,$Offset,$Action) {
     return ([regex]::Matches($lines,"check $Action released").Count -eq 1)
 }
 
+function Get-StackSide($Body) {
+    $up=$Body.stock.right.y
+    if (!(Test-TerrainNumber $up) -or [math]::Abs($up) -lt .04 -or [math]::Abs($up) -gt .30) {
+        throw 'No clear, reachable uphill side.'
+    }
+    if ($up -gt 0) {return 1}
+    return -1
+}
+
 function Assert-StackSpacing($Front,$Rear) {
     Assert-TerrainPoint $Front
     Assert-TerrainPoint $Rear
@@ -255,9 +264,10 @@ function Invoke-FleetHang($Dir,$Children,[switch]$Stack,[switch]$Creep,[switch]$
         $plan.side.Guest=if ($g.right -gt $t.right) {1} else {-1}
         $plan.side[$partner]=-$plan.side.Guest
         if ($Stack) {
-            # Two longitudinally separated holds on the downhill side.
-            # This is additive weight, never an opposing-side comparison.
-            $plan.side.Guest=$plan.side.Third=if ($body.stock.right.y -gt 0) {-1} else {1}
+            # The two downhill grips dropped both riders onto the ground
+            # when the loaded body rolled to 16.8 degrees. Pick the uphill
+            # edge for the counterweight exercise. Never suppress a landing.
+            $plan.side.Guest=$plan.side[$partner]=Get-StackSide $body
         }
         foreach ($role in $plan.riders) {
             [IO.File]::WriteAllText("$Dir/$role.hang-side","$($plan.side[$role])")

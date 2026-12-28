@@ -60,6 +60,13 @@ internal sealed partial class FieldProof
                 BootDeposit=layers.Boots.Mud+layers.Boots.Sand+layers.Boots.Snow,
                 CoatWet=layers.Coat.Wetness
             };
+            if (WeatherPair.Rain)
+            {
+                f.Rain=true;
+                f.Sight=Live.Get(witness,"rainSight") is true && Live.Get(witness,"visible") is int seen &&
+                    (seen&2)!=0 && Live.Get(wear,"sky") is { } sky && Live.Get(sky,"Rain") is true &&
+                    Live.Get(sky,"Snow") is false && Live.Get(sky,"Sand") is false && Live.Get(sky,"Dust") is false;
+            }
             // The bank pilot already parks in an exterior camera. Leave
             // every moving frame to the load and tyre measurement window.
             if (BankLoadTrial.Enabled)

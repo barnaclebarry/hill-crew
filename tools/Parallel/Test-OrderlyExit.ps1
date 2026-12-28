@@ -57,4 +57,21 @@ foreach ($invalid in @($null,@{},@{Host=0},@{Host=0;Guest=0;Third=0},@{Host=0;Gu
     if (!$rejected) { throw 'Accepted an incomplete or faulted pair.' }
     $checks++
 }
-"PASS $checks sequential game shutdown and abnormal exit checks"
+$clean='{"armed":false,"modChanges":0,"configChanges":0,"metadataChanged":0,"originalProfileFilesChanged":0,"newProfileFiles":0,"disposableChanges":0,"cloudCacheChanges":0,"screenSettingsVerified":true}'
+Assert-FieldInventory ($clean|ConvertFrom-Json)
+$checks++
+foreach ($key in ($clean|ConvertFrom-Json -AsHashtable).Keys) {
+    $mutations=if ($key -ceq 'armed') { @($true,0,"False") }
+        elseif ($key -ceq 'screenSettingsVerified') { @($false,1,"True") }
+        else { @(1,-1,$false,'0') }
+    foreach ($value in @($null,'omit')+$mutations) {
+        $record=$clean|ConvertFrom-Json
+        if ($value -is [string] -and $value -ceq 'omit') { $record.PSObject.Properties.Remove($key) }
+        else { $record.$key=$value }
+        $rejected=$false
+        try { Assert-FieldInventory $record } catch { $rejected=$true }
+        if (!$rejected) {throw "Accepted invalid post-trial field $key."}
+        $checks++
+    }
+}
+"PASS $checks sequential shutdown, abnormal exits and closing inventory checks"

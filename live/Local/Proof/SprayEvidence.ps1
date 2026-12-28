@@ -102,7 +102,11 @@ function Find-SprayUpload($Event,$Layer,$Pairs,$Used) {
         $key="$($p.mine.model.updates)/$($p.peer.model.updates)"
         if ($Used[$key]) {return}
         $Used[$key]=$true
-        return @{framed=($p.peer.witness.framed -and ($p.peer.witness.visible -band $mask))
+        # The paired asset must show this particular delta. A larger,
+        # unrelated upload on the next packet is insufficient on its own.
+        $same=($before.mine.layers.$part.$Layer -eq $t.before.$Layer -and
+            $p.mine.layers.$part.$Layer -eq $t.after.$Layer)
+        return @{isolated=$same;framed=($p.peer.witness.framed -and ($p.peer.witness.visible -band $mask))
             sight=($p.pilot -and $p.pilot.clear -is [bool] -and $p.pilot.clear)
             part=$part;layer=$Layer;delta=$t.after.$Layer-$t.before.$Layer
             gapMm=$t.rigGap*1000;latencyMs=$p.there-$Event.at}
@@ -191,7 +195,7 @@ function Measure-CrewSprays($Local,$Peer,$Field,$Pairs) {
         $phase=if (!$pilot.Released -and $pilot.gas -and $pilot.throttle -ge .5) {'Powered'}
             elseif ($pilot.Released -and !$pilot.gas -and $pilot.throttle -eq 0 -and
                 $origin.poweredAt -and $origin.at -ge $origin.poweredAt -and $origin.at-$origin.poweredAt -le 500) {'Coast'}
-        if (!$roll.driven -and $phase -and $u.sight -and $u.framed -and $result.distanceM -gt .50 -and
+        if (!$roll.driven -and $phase -and $u.isolated -and $e.target['sight'] -ceq 'Clear' -and $u.sight -and $u.framed -and $result.distanceM -gt .50 -and
             $pilot.wheel -eq $e.wheel -and
             ($pilot.material -creplace '^(Deep|Shallow)','') -ceq $e.kind -and $pilot.rim -ge .65 -and
             (Get-TerrainGap $pilot.contact $origin.source.contact) -le .15) {

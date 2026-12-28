@@ -123,6 +123,8 @@ public sealed partial class FieldMod : MelonMod
             BankLoadTrial.Configure(run, RiderLoadTrial.Enabled);
             ImpactTrial.Enabled = RiderLoadTrial.Enabled && File.Exists(Path.Combine(run,"impact"));
             ExposureTrial.Enabled = controls && File.Exists(Path.Combine(run,"terrain"));
+            WeatherPair.Configure(FileFor(".request"),controls && supervised && roster.Count==2 &&
+                ExposureWitness.Enabled && RoofTrial.ModeName=="Roof");
             proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace, controls);
             proof.FourWalking=supervised && controls && roster.Count==4 && File.Exists(Path.Combine(run,"fleet-weather"));
             proof.Roster=roster;

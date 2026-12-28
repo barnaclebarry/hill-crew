@@ -99,10 +99,22 @@ internal sealed class TrailCrawl
         Active=false;
     }
 
-    internal static int Control(float error,float yaw,float velocity,float forward)
+    // Rear-axle travel includes sideslip but excludes the sweep of the
+    // nose during ordinary cornering. Correct only a downhill slide.
+    // Bound the correction by the bank itself and a single probe radius
+    // at the measured look distance. Never steer on a stalled turnout.
+    internal static float Drift(float rightY,float lateral,float forward)
     {
-        int keys=TrailRoad.Controls(error,yaw,velocity,1.75f,false);
-        if(velocity>2.25f || MathF.Abs(error)>.55f && velocity>1.5f)
+        if(!float.IsFinite(rightY+lateral+forward) || forward<=0 || lateral*rightY>=0) return 0;
+        float limit=MathF.Min(MathF.Abs(rightY),MathF.Atan2(Radius,Look));
+        return Math.Clamp(MathF.Atan2(lateral,MathF.Max(1,forward)),-limit,limit);
+    }
+
+    internal static int Control(float error,float yaw,float velocity,float forward,float drift=0)
+    {
+        int keys=TrailRoad.Controls(error-drift,yaw,velocity,1.75f,false);
+        float bend=MathF.Max(MathF.Abs(error),MathF.Abs(error-drift));
+        if(velocity>2.25f || bend>.55f && velocity>1.5f)
             return (keys&6) | (forward>1.1f ? 8 : 0);
         return keys;
     }

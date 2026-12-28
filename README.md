@@ -63,7 +63,8 @@ Everyone in your group needs the same build. The target is Steam build `27598189
 - **Hold H for a push.** Put down the hook, walk up to the bodywork and face the direction you want the truck to move. Hold when you see **Push vehicle**. The push acts where your hands meet the truck.
 - **Spend your own repair kit.** Face a damaged truck, hold **Q**, choose **Tools** and select a repair kit. Check the target before pressing **E** to use it. **X** cancels.
 - **Light the trail with L.** Aim the beam on foot or from the passenger seat. In the cab, press **M** to follow the map while your friend drives or choose music with **Q** for everyone on board.
-
+- **Lean uphill.** On a side slope, park and look up at a reachable roof edge. Hold **Z** to hop up and hang. Your weight shifts the suspension. A second rider can hang from another spot, and each can let go independently.
+- **Expect a rough landing.** A hard stop can throw you off the roof. [Watch your footing](QUICKSTART.md#keeping-your-balance) while you get back up. A swim will wash the dirt off submerged gear.
 - **Navigate a challenge together.** Board before the start and watch the checkpoints from the passenger seat. Stay aboard through the finish to count the ride in Hill Crew. Check **F9** between trails for your session total. The game handles saved rewards.
 
 ## Try both players on one PC

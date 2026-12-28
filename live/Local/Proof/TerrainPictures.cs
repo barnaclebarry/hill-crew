@@ -11,7 +11,7 @@ public sealed class TerrainPictures
     public sealed class Frame
     {
         public bool Local, Eye, Framed, Tracking, Supported, Falling, Released, Recovered, Moving, Treading;
-        public bool Spray, Driving, Stopped, Sight;
+        public bool Spray, Driving, Stopped, Sight, Rain;
         public float Rise, Immersion, FloatWeight;
         public string Water,Bank;
         public int BootDeposit, CoatWet;
@@ -53,6 +53,13 @@ public sealed class TerrainPictures
                 f.Water!="Dry" || !f.Supported || !f.Stopped || !f.Sight ||
                 f.Bank is not ("Center" or "Uphill" or "Downhill")) return null;
             return "Bank"+f.Bank;
+        }
+        if (f.Rain)
+        {
+            if (impact || !exposure || terrain!="Roof" || f.Spray || f.Water!="Dry" || f.Eye ||
+                !f.Framed || !f.Sight || f.BootDeposit!=0) return null;
+            var side=f.Local ? "Local" : "Peer";
+            return f.CoatWet is >=1 and <=144 ? side+"Damp" : f.CoatWet>=210 ? side+"Wet" : null;
         }
         if (f.Spray)
         {
@@ -107,6 +114,8 @@ public sealed class TerrainPictures
                 (f.Bank!=null && (Path.GetFileName(request)!="Host.view" || !Mark("bank-load",f.Bank) ||
                     !Mark("load","observe") || File.Exists(At("impact")) || File.Exists(At("exposure")) ||
                     File.Exists(At("bank-stop")) || File.Exists(At("spray")))) ||
+                (f.Rain && (!Mark("rain","paired") || !(Mark("weather-case","Rain") || Mark("weather-case","Auto")) ||
+                    File.Exists(At("spray")) || File.Exists(At("load")) || File.Exists(At("impact")))) ||
                 (f.Spray && (!Mark("spray","Host") || Path.GetFileName(request)!="Host.view")) ||
                 f.Tracking!=File.Exists(Path.ChangeExtension(request,".track"))) return null;
             var file=Path.ChangeExtension(request,".terrain."+stage+".png");

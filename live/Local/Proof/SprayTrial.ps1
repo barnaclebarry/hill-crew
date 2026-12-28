@@ -43,12 +43,24 @@ function Test-SprayLane($p,[bool]$Finished) {
         $p.turn -gt .04 -and $p.turn -le .43 -and $p.across -gt .20 -and $p.across -lt 4.1
 }
 
+# A distinct weather episode is useful evidence, but cannot isolate a
+# single deposit. Check while both actors are still in the parked cabin.
+function Assert-SpraySky($weather) {
+    if ($null -eq $weather) {throw 'Missing weather.'}
+    foreach ($name in 'Rain','Snow','Sand','Dust') {
+        if ($weather.$name -isnot [bool]) {throw 'Missing native weather reading.'}
+        if ($weather.$name) {throw "Stock $name observed. No isolated spray credit."}
+    }
+}
+
 function Enter-SprayLane($Dir,$Start) {
     $before=Wait-FieldFact $Dir 'paired parked spray lane readback' { param($s)
         $s.Host.sprayLane -and (Test-FieldParked $s) -and (Test-ControlMount $s.Host Driving $true) -and
             (Test-ControlMount $s.Guest Driving $true) -and (Test-FieldStill $Start $s $s.Guest.me)
     }
     Save-RescueCheckpoint $Dir 'spray-lane' $before
+    Assert-SpraySky $before.Guest.exposure.sky
+    Assert-SpraySky $before.Host.exposure.sky
     $lane=$before.Host.sprayLane
     if (!(Test-SprayLane $lane $false)) {
         throw "No verified approach from $($lane.rear) at $($lane.survey). Clear samples $($lane.probes)/180, loose $($lane.loose)/35 [$($lane.grid)], gap $($lane.gap) m."
@@ -68,6 +80,18 @@ function Enter-SprayLane($Dir,$Start) {
     }
     return @{status='PARKED';rear=$p.rear;forwardM=$p.ahead;rightM=$p.across;minimumGapM=$p.minGap;peakMps=$p.peak
         powered=$p.powered;steered=$p.steered;minimumLoaded=$p.minimum;coastMs=$p.coastMs;parkedMs=$p.settledMs}
+}
+
+# Find a single more square look at the wheel without moving either boot
+# or truck. These are inward reaches (m) from a settled crouch sweep of
+# HumanRig.LeftPalm and RightPalm. Allow 3 cm beyond the .14 m glove
+# floor. The measured clearance gates still decide, never this estimate.
+function Get-SprayLook($Gap) {
+    if (!(Test-TerrainNumber $Gap)) {throw 'Missing stopped hand clearance.'}
+    foreach ($pose in @(@(60,.517),@(75,.487),@(80,.469),@(85,.448))) {
+        if ($Gap+.517-$pose[1] -ge .14+.03) { return $pose[0] }
+    }
+    90
 }
 
 function Enter-SprayStation($Dir,$Pair) {
@@ -119,6 +143,17 @@ function Enter-SprayStation($Dir,$Pair) {
     $Pair=Wait-TerrainStep $Dir Guest Host $Pair roof
     if (!(Test-FieldStill $start $Pair $Pair.Host.me) -or !(Test-FieldStill $start $Pair $Pair.Guest.me) -or
         !$Pair.Guest.roof.crouched) {throw 'Side station moved before the drive.'}
+    $look=Get-SprayLook $Pair.Host.roof.spray.handGap
+    if ($look -ne 60) {
+        $bearing=($yaw-$look)*[math]::PI/180
+        Set-TerrainHeading $Dir Guest $Pair.Guest.motion ([math]::Sin($bearing)) ([math]::Cos($bearing))
+        $turned=Wait-TerrainStep $Dir Guest Host $Pair roof
+        if (!(Test-FieldStill $start $turned $turned.Host.me) -or !(Test-FieldStill $start $turned $turned.Guest.me) -or
+            !$turned.Guest.roof.crouched -or (Get-ViewDelta $turned.Guest.view.worldYaw ($yaw-$look)) -gt 4 -or
+            (Get-TerrainGap $Pair.Guest.roof.root $turned.Guest.roof.root) -gt .04) {
+            throw 'Side station changed during the stopped sightline adjustment.'
+        }
+    }
     Send-FieldAction $Dir Host view
     $ready=Wait-FieldFact $Dir 'observer clear of both the chassis and the wheel' {param($s)
         $p=$s.Host.roof.spray
@@ -143,6 +178,8 @@ function Invoke-SprayPulse($Dir) {
     if (!$now -or !(Test-FieldParked $now) -or !(Test-ControlWalker $now Guest) -or
         !(Test-ControlMount $now.Host Driving $false) -or !$now.Host.roof.spray.safe -or
         !$now.Host.roof.spray.clear -or $now.Host.roof.spray.Started) {throw 'Rear point no longer clear.'}
+    Assert-SpraySky $now.Guest.exposure.sky
+    Assert-SpraySky $now.Host.partnerExposure.sky
     Send-FieldAction $Dir Host drive
     # The uphill truck briefly crosses zero before rolling back. Tap
     # its bound parking brake once, then prove a continuous latched rest.
@@ -183,13 +220,15 @@ function Measure-SprayPilot([object[]]$Local,[object[]]$Peer,$Exposure) {
         $initial.spray.key -or $initial.spray.ParkRequested -or $initial.spray.latch) {throw 'Invalid start beside truck.'}
     $pressed=$latched=$requested=$false; $stable=0L; $minGap=10.0; $minHand=10.0; $minBoot=10.0
     $peak=0.0; $lateral=0.0; $travel=0.0; $powered=0; $phase=0
+    $latchAt=0L; $settleAt=0L; $settled=$false; $furthest=0.0; $settleM=0.0; $settleMs=0L
     foreach ($row in $Peer) {
         $b=$row.roof; $p=$b.spray
+        Assert-SpraySky $row.partnerExposure.sky
         foreach ($n in $b.speed,$b.ahead,$p.steering,$p.throttle,$p.brake,$p.rim,$p.loadN,
             $p.handbrake,$p.margin,$p.outer,$p.handGap,$p.bootGap,$p.closing) {
             if (!(Test-TerrainNumber $n)) {throw 'Missing physical driver reading.'}
         }
-        foreach ($flag in $p.Started,$p.Released,$p.Cut,$p.safe,$p.clear,$p.gas,$p.ParkRequested,$p.key,$p.latch,$b.crouched) {
+        foreach ($flag in $p.Started,$p.Released,$p.Cut,$p.safe,$p.clear,$p.gas,$p.reverse,$p.ParkRequested,$p.key,$p.latch,$b.crouched) {
             if ($flag -isnot [bool]) {throw 'Missing spray pilot flag.'}
         }
         Assert-TerrainPoint $b.center
@@ -203,14 +242,33 @@ function Measure-SprayPilot([object[]]$Local,[object[]]$Peer,$Exposure) {
             throw "Side gap lost at tick $($row.tick). Capsule $($p.margin), glove $($p.handGap), boot $($p.bootGap)."
         }
         $minGap=[math]::Min($minGap,$p.margin);$minHand=[math]::Min($minHand,$p.handGap);$minBoot=[math]::Min($minBoot,$p.bootGap)
-        if ($p.handbrake -lt 0 -or $p.handbrake -gt 1 -or ($requested -and !$p.ParkRequested) -or
+        if ($p.reverse -or $p.handbrake -lt 0 -or $p.handbrake -gt 1 -or ($requested -and !$p.ParkRequested) -or
             (($p.latch -or $p.key) -and !$p.ParkRequested) -or ($latched -and !$p.latch) -or
             ($p.ParkRequested -and (!$p.Released -or $p.gas -or $p.throttle -ne 0))) {
             throw 'Unverified or mistimed parking brake.'
         }
         $requested=$p.ParkRequested
         if ($p.key) {$pressed=$true}
-        if ($p.latch) {$latched=$true}
+        if ($p.latch) {
+            if (!$pressed) {throw 'Parking brake preceded the key.'}
+            $latched=$true
+            if (!$latchAt -and $p.handbrake -ge .5) {$latchAt=$row.atMs}
+        }
+        # A loaded suspension can rebound as the stock latch catches.
+        # Only one pulse in the first half second, never a continued roll.
+        # Apply the same 8 cm limit cumulatively, measured from peak travel.
+        $furthest=[math]::Max($furthest,$next)
+        $settleM=[math]::Max($settleM,$furthest-$next)
+        if ($settleM -gt .08) {throw 'Excess rearward travel during the side drive.'}
+        if ($b.ahead -lt -.12) {
+            if (!$settleAt) {$settleAt=$row.atMs}
+            $settleMs=$row.atMs-$settleAt
+            if ($settled -or !$latchAt -or $row.atMs-$latchAt -gt 500 -or $settleMs -gt 250 -or
+                $p.key -or !$p.latch -or $p.handbrake -lt .5 -or !$p.Released -or $p.gas -or
+                $p.throttle -ne 0 -or $p.brake -ne 0 -or $b.speed -gt .40 -or $b.ahead -lt -.40) {
+                throw "Reverse or unverified brake rebound at tick $($row.tick)."
+            }
+        } elseif ($settleAt) {$settled=$true}
         if ($p.latch -and !$p.key -and $p.handbrake -ge .5 -and $b.speed -lt .12) {
             if (!$stable) {$stable=$row.atMs}
         } else {$stable=0L}
@@ -220,7 +278,7 @@ function Measure-SprayPilot([object[]]$Local,[object[]]$Peer,$Exposure) {
             $state -lt $phase -or $state -gt $phase+1 -or ($p.Started -and $p.strip -ne 100) -or
             ($p.Released -and !$p.Started) -or $p.throttle -lt 0 -or $p.throttle -gt 1 -or $p.rim -lt 0 -or
             [math]::Abs($p.steering) -ge .05 -or $p.brake -gt .05 -or $b.speed -lt 0 -or $b.speed -gt 3.6 -or
-            $b.ahead -lt -.12 -or $next -lt $travel-.08 -or $lateral -gt .55 -or $next -gt 8.5 -or
+            $next -lt $travel-.08 -or $lateral -gt .55 -or $next -gt 8.5 -or
             (Get-TerrainGap $station $b.root) -gt .22) {
             throw "Lost straight drive or observer at tick $($row.tick). Ground $($p.grounded), material $($p.material), speed $($b.ahead), steering $($p.steering)."
         }
@@ -230,6 +288,7 @@ function Measure-SprayPilot([object[]]$Local,[object[]]$Peer,$Exposure) {
         if ($p.Started -and $p.gas -and $p.throttle -ge .5 -and $b.ahead -gt .4 -and $p.rim -ge .65) { $powered++ }
     }
     foreach ($a in $Local) {
+        Assert-SpraySky $a.exposure.sky
         if ($a.roof.crouched -isnot [bool] -or !$a.roof.crouched -or !$a.roof.ground -or $a.roof.attached -or $a.exposure.Water -ne 0 -or $a.motion.input.x -or
             $a.motion.input.z -or $a.motion.input.jump -or $a.motion.input.sprint -or $a.motion.speed -gt .12 -or
             $a.exposure.witness.steps -ne $Local[0].exposure.witness.steps -or
@@ -250,5 +309,5 @@ function Measure-SprayPilot([object[]]$Local,[object[]]$Peer,$Exposure) {
     }
     [ordered]@{status='PASS';forwardM=$travel;lateralM=$lateral;peakMps=$peak;poweredFrames=$powered
         minBodyGapM=$minGap;minHandGapM=$minHand;minBootGapM=$minBoot;parkMs=$Peer[-1].atMs-$stable
-        native=$p.native;paired=$p.paired;contact=$p.driven;imageReview='UNRUN'}
+        reboundM=$settleM;reboundMs=$settleMs;native=$p.native;paired=$p.paired;contact=$p.driven;imageReview='UNRUN'}
 }
