@@ -30,5 +30,13 @@
     "steamBuild": "27598189",
     "gameBuild": "26.12.22_4754739",
     "scope": "local-pair"
+  },
+  {
+    "status": "PASS",
+    "pluginSHA256": "41a4dac5cb70c0b60d44dfa9ff0186d7768385aeca10773842353e51f9ca07fc",
+    "revision": "94e33efbbce8f854a974ef63f791ab91b71ff26a",
+    "steamBuild": "27598189",
+    "gameBuild": "26.12.22_4754739",
+    "scope": "local-pair"
   }
 ]
