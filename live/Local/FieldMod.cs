@@ -170,6 +170,13 @@ public sealed class FieldMod : MelonMod
                 if (selected && stock == null)
                 {
                     Write(".json", proof.Sample(panes.Focused, check != null));
+                    if (controls && supervised && proof.Both)
+                    {
+                        var shot = FileFor(".shot");
+                        if (File.Exists(shot) && new FileInfo(shot).Length is > 0 and < 40 &&
+                            proof.CharacterShot(FileFor(".view"), File.ReadAllText(shot).Trim()))
+                            File.Delete(shot);
+                    }
                     if (ViewTrial.CursorFrames() is string frames) File.AppendAllText(FileFor(".cursor.ndjson"), frames);
                     if (tracking && proof.Motion != null) File.AppendAllText(FileFor(".motion.ndjson"), proof.Motion + "\n");
                     if (survey && proof.Both && File.Exists(Path.Combine(run, "survey")))

@@ -45,6 +45,7 @@ param(
     [Parameter(ParameterSetName='Traverse')][switch]$ParkFirst,
     [Parameter(ParameterSetName='Traverse')][switch]$ParkAtBank,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
+    [Parameter(ParameterSetName='Controls')][switch]$Portraits,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
     [Parameter(ParameterSetName='Controls')][switch]$Own,
@@ -198,6 +199,7 @@ try {
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
+        if ($Portraits) { [IO.File]::WriteAllText("$run/portraits","character") }
         if ($Tow) { [IO.File]::WriteAllText("$run/tow.txt",$towRoute) }
         if ($Traverse) { [IO.File]::WriteAllText("$run/traverse",$Driver) }
         if ($MotorRange) { [IO.File]::WriteAllText("$run/motor-range",$Driver) }

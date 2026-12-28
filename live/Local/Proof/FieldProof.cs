@@ -23,6 +23,9 @@ internal sealed class FieldProof : IDisposable
     private readonly bool host, controls;
     private bool scripted;
     internal string Motion { get; private set; }
+    internal bool CharacterShot(string request,string stage) => controls &&
+        Session?.GetValue(Melon<CrewMod>.Instance) is GameSession session &&
+        CharacterTrial.Shot(request,session,stage);
     private readonly string run;
     private readonly StockTrace trace;
     private readonly Rigging rigging = new();
@@ -80,6 +83,8 @@ internal sealed class FieldProof : IDisposable
     {
         public int owner { get; init; }
         public bool seated { get; init; }
+        public bool crouched { get; init; }
+        public float stance { get; init; }
         public bool carrying { get; init; }
         public object gear { get; set; }
         public float x { get; init; }
@@ -442,6 +447,7 @@ internal sealed class FieldProof : IDisposable
             if (!walkers.TryGetHuman(car.owner, out var human) || human.Pieces.Length == 0) continue;
             var hip = human.Pelvis.World;
             var person = new Person { owner = car.owner, seated = human.Seated, carrying = human.Carrying,
+                crouched = human.Crouched, stance = human.Crouch,
                 x = hip.X, y = hip.Y, z = hip.Z };
             s.people.Add(person);
             if (Live.Get(Live.Get(Live.Get(walkers, "port"), "view"), "models") is not System.Collections.IDictionary models ||

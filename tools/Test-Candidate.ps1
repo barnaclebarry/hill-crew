@@ -218,7 +218,7 @@ try {
                 $phase="$name incomplete control, camera, motion or winch evidence"
                 $field=$rows[0] | ConvertFrom-Json
                 $testedRuns+=$field
-                $outcomes[$name]=Get-CrewControlProof $field $revision $hash $driver $trial
+                $outcomes[$name]=Get-CrewControlProof $field $revision $hash $driver $trial -RequireStance
                 if ($standing -and $field.controls.winch.point -cne 'Standing') { throw 'No independent standing tree.' }
                 $outcomes[$name].point=$field.controls.winch.point
                 Save-CrewRoute $continuation $name $dir

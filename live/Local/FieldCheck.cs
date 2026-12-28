@@ -168,6 +168,7 @@ internal sealed class FieldCheck : IDisposable
                 "winch-menu" when controls => "wKey",
                 "tools" when controls => "dKey",
                 "view" when controls => "bKey",
+                "crouch" when controls => "cKey",
                 "sprint" or "stride" when controls => "wKey",
                 "jump" when controls => "spaceKey",
                 "next" when controls => "tabKey",
