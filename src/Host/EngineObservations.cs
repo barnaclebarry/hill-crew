@@ -10,7 +10,9 @@ namespace HillCrew.Host;
 // fresh observation and leave the native ignition/input path untouched.
 internal sealed partial class TruckIgnition
 {
-    private const long PollMs=125, RefreshMs=500, LifetimeMs=1500;
+    // Changes still leave on the first observation. One idle update per second
+    // leaves room for movement, remote inputs and footsteps on the reliable link.
+    private const long PollMs=125, RefreshMs=1000, LifetimeMs=1500;
     private readonly Dictionary<Truck,(EngineReading value,long at)> readings=new();
     private readonly Dictionary<Truck,long> nextSample=new();
     private uint sample;

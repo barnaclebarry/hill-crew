@@ -36,6 +36,9 @@ internal sealed partial class RadioTrial
         public bool shutter {get;set;}
         public float? originM {get;set;}
         public float? angle {get;set;}
+        public string photoMap {get;set;}
+        public bool photoExit {get;set;}
+        public bool photoContext {get;set;}
     }
 
     private static RadioTrial ArmScreens(string command,string directory)
@@ -52,18 +55,36 @@ internal sealed partial class RadioTrial
         File.ReadAllText(Path.Combine(dir,"wheel-screens"))==screenRole &&
         !File.Exists(Path.Combine(dir,"radio")) && !File.Exists(Path.Combine(dir,"ignition"));
 
-    private static string Modal(WheelItem item) => item switch
+    private static bool PhotoContext(out string type,out bool capturing)
     {
-        WheelItem.Photo=>nameof(StatePhotoModeMenu),
-        WheelItem.Compendium=>nameof(StateCompendiumMenu),
-        _=>null
-    };
+        if(StockExercise.Top<StatePolaroidModeMenu>() is { } animal)
+        {
+            type=nameof(StatePolaroidModeMenu);
+            capturing=animal.screenshotCoroutineIsStillRunning;
+            return animal.uiContext!=null;
+        }
+        if(StockExercise.Top<StatePhotoModeMenu>() is { } photo)
+        {
+            type=nameof(StatePhotoModeMenu);
+            capturing=photo.screenshotCoroutineIsStillRunning;
+            return photo.photoModeMenuUIContext!=null;
+        }
+        type=null;
+        capturing=false;
+        return false;
+    }
 
     // FieldProof may keep this one operator live during this exact native
     // screen. A tutorial, dialog or different user context cannot inherit it.
     internal bool ExpectedScreen(string state) =>
         screenRole!=null && screenRole==screenSubject && Busy && failure==null &&
-        screenStep<ScreenOrder.Length && !string.IsNullOrEmpty(state) && state==Modal(ScreenOrder[screenStep]);
+        screenStep<ScreenOrder.Length && !string.IsNullOrEmpty(state) &&
+        (reading.state==null || reading.state==state) && (ScreenOrder[screenStep] switch
+        {
+            WheelItem.Photo=>state is nameof(StatePhotoModeMenu) or nameof(StatePolaroidModeMenu),
+            WheelItem.Compendium=>state==nameof(StateCompendiumMenu),
+            _=>false
+        });
 
     private bool InGame()
     {
@@ -107,22 +128,26 @@ internal sealed partial class RadioTrial
         else if(Busy && failure==null && screenStep<ScreenOrder.Length)
         {
             var item=ScreenOrder[screenStep];
-            if(item==WheelItem.Photo && StockExercise.Top<StatePhotoModeMenu>() is { } photo)
+            if(item==WheelItem.Photo && StockExercise.Top<StateGame>()==null)
             {
+                reading.photoContext=PhotoContext(out string type,out bool capturing);
                 var shutter=GameInput.PlayerInputActions.m_PhotoMode_TakePhoto;
-                reading.shutter|=photo.screenshotCoroutineIsStillRunning || shutter==null ||
+                reading.shutter|=capturing || shutter==null ||
                     shutter.IsPressed() || shutter.WasPerformedThisFrame();
+                var maps=GameInput.GetActiveMaps();
+                reading.photoMap=maps!=null && maps.Length>0 ? maps[0].ToString() : "";
+                reading.photoExit=GameInput.PlayerInputActions.m_PhotoMode_ExitPhotoMode.enabled;
                 var camera=Camera.main;
-                if(photo.photoModeMenuUIContext!=null && camera!=null && camera.isActiveAndEnabled &&
-                    (GameInput.IsMapActive(GameInput.Map.PhotoModeUI) || GameInput.IsMapActive(GameInput.Map.PhotoModeFreeCamera)) &&
-                    GameInput.PlayerInputActions.m_PhotoMode_ExitPhotoMode.enabled)
+                if(reading.photoContext && ExpectedScreen(type) && camera!=null && camera.isActiveAndEnabled &&
+                    (GameInput.IsMapActive(GameInput.Map.PhotoModeUI) || GameInput.IsMapActive(GameInput.Map.PhotoModeFreeCamera) ||
+                        type==nameof(StatePolaroidModeMenu) && shutter?.enabled==true) && reading.photoExit)
                 {
                     if(reading.observed==0)
                     {
                         reading.originM=Vector3.Distance(priorOrigin,camera.transform.position);
                         reading.angle=Vector3.Angle(priorDirection,camera.transform.forward);
                     }
-                    reading.state=nameof(StatePhotoModeMenu);
+                    reading.state=type;
                     ++reading.observed;
                 }
             }
@@ -146,14 +171,14 @@ internal sealed partial class RadioTrial
         return false;
     }
 
-    private static bool OnScreen(WheelItem item) => item==WheelItem.Photo ?
-        StockExercise.Top<StatePhotoModeMenu>()?.photoModeMenuUIContext!=null :
+    private bool OnScreen(WheelItem item) => item==WheelItem.Photo ?
+        PhotoContext(out string actual,out _) && actual==reading.state :
         StockExercise.Top<StateCompendiumMenu>()?.contextUI!=null;
 
     private IEnumerable<string> ScreenRoute(WheelItem item)
     {
         foreach(var phase in Wheel(item)) yield return phase;
-        if(Modal(item)!=null)
+        if(item is WheelItem.Photo or WheelItem.Compendium)
         {
             long by=Environment.TickCount64+2000;
             while(!OnScreen(item) || reading.observed<2)
@@ -163,9 +188,10 @@ internal sealed partial class RadioTrial
             }
             var actions=GameInput.PlayerInputActions;
             var cancel=item==WheelItem.Photo ? actions.m_PhotoMode_ExitPhotoMode : actions.m_UI_Cancel;
-            if(reading.state!=Modal(item) || !cancel.enabled || !BoundToEscape(cancel) || cancel.IsPressed() ||
+            if(!ExpectedScreen(reading.state) || !cancel.enabled || !BoundToEscape(cancel) || cancel.IsPressed() ||
                 BoundToEscape(actions.m_UI_Submit) || BoundToEscape(actions.m_PhotoMode_TakePhoto) || reading.shutter ||
-                (item==WheelItem.Photo && StockExercise.Top<StatePhotoModeMenu>().screenshotCoroutineIsStillRunning))
+                (item==WheelItem.Photo && (!PhotoContext(out string actual,out bool capturing) || actual!=reading.state ||
+                    capturing || actions.m_PhotoMode_TakePhoto.IsPressed() || actions.m_PhotoMode_TakePhoto.WasPerformedThisFrame())))
                 throw new WheelFailure("no safe exit for "+item);
             var esc=new UnityKey(keyboard,"escapeKey");
             reading.exitKey="escapeKey";

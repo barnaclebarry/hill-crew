@@ -207,8 +207,20 @@ internal static class CabinTests
                 Require(input.Find(Home.NetworkId)==null,"truck retirement clears remote observation");
                 Require(copy.vehicleInput.Toggles==1,"one guest button pulse through the whole test");
             }
+            // Idling engines must not crowd out sprinting players. A state
+            // transition still propagates at the very next sample.
+            for (int i=1; i<=7; ++i)
+            {
+                session.Advance(session.Current with {NowMs=360+125*i});
+                session.Emit(homeView);
+                Require(observations.Count==2 && starter.Label(Home)=="running","suppress redundant ignition traffic");
+            }
+            session.Advance(session.Current with {NowMs=1360});
+            session.Emit(homeView);
+            Require(observations.Count==3 && observations[2].Started && observations[2].Serial>observations[1].Serial,
+                "refresh idle engine once before observer expiration");
             Key(3);
-            session.Advance(session.Current with {NowMs=7200});
+            session.Advance(session.Current with {NowMs=session.Current.NowMs+6001});
             Require(!starter.Waiting && starter.Confirmed==1 && vehicle.vehicleInput.Toggles==2,"no retry on timeout");
             engine.IsEngineStarted=false;
             engine.EngineStartBlocked=true;

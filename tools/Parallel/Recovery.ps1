@@ -94,6 +94,18 @@ function Get-CrewTraversalProof($Field,$Revision,$FixtureHash,[ValidateSet('Host
     foreach ($k in 'reachedM','furthestM','homewardM','maxPeerGapM','checks','driveAwayM','farGapM') {
         if (!(Test-CrewMeasure $r.$k)) { throw "Invalid walking sample $k." }
     }
+    $clock=$r.stepLatency
+    foreach ($k in 'matched','sent','seen','spanMs','medianMs','p95Ms','worstWindowMs','peakMs') {
+        if (($clock.$k -isnot [long] -and $clock.$k -isnot [int]) -or $clock.$k -lt 0) {
+            throw "Invalid footstep measurement $k."
+        }
+    }
+    if ($clock.matched -lt 24 -or $clock.matched -gt [math]::Min($clock.sent,$clock.seen) -or
+        $clock.matched -lt .70*[math]::Max($clock.sent,$clock.seen) -or $clock.spanMs -lt 5000 -or
+        $clock.p95Ms -lt $clock.medianMs -or $clock.peakMs -lt $clock.p95Ms -or
+        $clock.peakMs -lt $clock.worstWindowMs -or $clock.p95Ms -gt 250 -or $clock.worstWindowMs -gt 250) {
+        throw 'Unverified or delayed footstep playback.'
+    }
     # Match the settled pair in Add-TraverseSample. The floor offset is signed.
     # A replicated walker may be outside the observing player's camera.
     if ($r.farGapM -gt .10 -or !(Test-CrewMeasure $r.farFloorGapM -Signed) -or
@@ -117,6 +129,6 @@ function Get-CrewTraversalProof($Field,$Revision,$FixtureHash,[ValidateSet('Host
     }
     return [ordered]@{reachedM=$r.reachedM; homewardM=$r.homewardM; driveAwayM=$r.driveAwayM
         maxPeerGapM=$r.maxPeerGapM; checks=$r.checks; peerVisible=$r.peerVisible; milestones=$r.milestones
-        farPeer=$r.farPeer; farGapM=$r.farGapM; farFloorGapM=$r.farFloorGapM
+        stepLatency=$clock; farPeer=$r.farPeer; farGapM=$r.farGapM; farFloorGapM=$r.farFloorGapM
         returnReason=$r.returnReason; motorBoundary=$r.motorBoundary; scramble=$r.scramble; mantle=$r.mantle}
 }

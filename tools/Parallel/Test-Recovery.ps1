@@ -25,6 +25,7 @@ $sample=@{
     # synthesized independently, including the missing-drive failure below.
     traverse=@{
         status='PASS'; driver='Host'; walker='Guest'; targetM=65; furthestM=65.41; reachedM=65.41
+        stepLatency=@{matched=122;sent=122;seen=122;spanMs=30862;medianMs=56;p95Ms=78;worstWindowMs=74;peakMs=114}
         farGapM=.002;farFloorGapM=0;farPeer='Visible'
         homewardM=63.18; maxPeerGapM=1.25; checks=290; driveAwayM=2.6; peerVisible=$true
         milestones=@(50,59,61); stationary='PASS'; returnReason='Ctrl+Home after arrival'
@@ -70,6 +71,11 @@ foreach ($driver in 'Host','Guest') {
         )
         if ($kind -ceq 'Hand') { $tow+={ $v.hands.hook=0 } }
         $travel=@(
+            { $v.traverse.stepLatency=$null },{ $v.traverse.stepLatency.matched=21 },
+            { $v.traverse.stepLatency.matched=85 },{ $v.traverse.stepLatency.matched=123 },
+            { $v.traverse.stepLatency.spanMs=4900 },{ $v.traverse.stepLatency.sent='122' },
+            { $v.traverse.stepLatency.peakMs=300; $v.traverse.stepLatency.worstWindowMs=251 },
+            { $v.traverse.stepLatency.peakMs=500; $v.traverse.stepLatency.p95Ms=448 },
             { $v.traverse.farPeer='UNRUN' },{ $v.traverse.farPeer=$null },
             { $v.traverse.peerVisible='true' },{ $v.traverse.peerVisible=$false },
             { $v.traverse.farGapM=.101 },{ $v.traverse.farGapM=-.001 },

@@ -190,14 +190,14 @@ public static partial class Client
             "restart" => CheckFrameworkRestart(),
             "iterators" => SplitPlayerList.Created > 0 && SplitPlayerList.Created == SplitPlayerList.Released ? "ok" : "leak",
             "clean" => GameObject.All.All(o => o.Dead) && GameInput.CurrentMap == GameInput.Map.Driving &&
-                JoofOTHFramework.HillNet.Channels == 2 && Mod.HarmonyInstance.Removed == 1 ? "yes" : "no",
+                JoofOTHFramework.HillNet.Channels == 3 && Mod.HarmonyInstance.Removed == 1 ? "yes" : "no",
             _ => InspectControls(property)
         };
     }
     private static string CheckFrameworkRestart()
     {
         using var bridge = HillNetTransport.TryCreate(() => Game.NetworkRunner, _ => { });
-        if (bridge == null || bridge.HostId != 1 || bridge.Peers.Count != 2 || JoofOTHFramework.HillNet.Channels != 2)
+        if (bridge == null || bridge.HostId != 1 || bridge.Peers.Count != 2 || JoofOTHFramework.HillNet.Channels != 3)
             return "unexpected registration";
         if (bridge.TryReceive(out _,out _,out _)) return "stale input";
         JoofOTHFramework.HillNet.Receive(3-me, "HillCrew.v1", "{\"Data\":\"AQID\"}");

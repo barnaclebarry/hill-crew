@@ -51,8 +51,8 @@ function Test-WheelScreenStep($Pair,[string]$Walker,[string]$Driver,[int]$Step,$
             if (($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0) { return $false }
         }
         if ($Step -ge 5) {
-            $state=if ($Step -eq 5) { 'StateCompendiumMenu' } else { 'StatePhotoModeMenu' }
-            if ($r.state -cne $state -or $r.observed -lt 2 -or $r.exitKey -cne 'escapeKey' -or
+            $states=if ($Step -eq 5) { 'StateCompendiumMenu' } else { 'StatePhotoModeMenu','StatePolaroidModeMenu' }
+            if ($r.state -isnot [string] -or $r.state -cnotin $states -or $r.observed -lt 2 -or $r.exitKey -cne 'escapeKey' -or
                 $r.cancels -ne 1 -or $r.releases -ne 1) { return $false }
             if ($Step -eq 6) {
                 foreach ($n in $r.originM,$r.angle) {

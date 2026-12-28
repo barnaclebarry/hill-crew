@@ -133,7 +133,11 @@ public sealed partial class GameSession
     private void ObserveScreen()
     {
         if(expectedScreen==null) return;
-        if(Live.Project(InstalledWheel.State(),Live.TypeOf("Il2Cpp."+expectedScreen))!=null)
+        var state=InstalledWheel.State();
+        // The co-op wheel can open the stock animal camera instead of the
+        // free photo editor. Both are legitimate results of Photo alone.
+        if(Live.Project(state,Live.TypeOf("Il2Cpp."+expectedScreen))!=null ||
+            expectedScreen=="StatePhotoModeMenu" && Live.Project(state,Live.TypeOf("Il2Cpp.StatePolaroidModeMenu"))!=null)
             expectedScreen=null;
         else if(last>=screenDeadline)
         {

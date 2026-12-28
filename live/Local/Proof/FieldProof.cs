@@ -123,6 +123,8 @@ internal sealed class FieldProof : IDisposable
         public string mode { get; set; } = "";
         public uint current { get; set; }
         public int samples { get; set; }
+        public int batchesSent { get; set; }
+        public int groupedReceived { get; set; }
         public bool motor { get; set; }
         public string inputMap { get; set; } = "";
         public string nativeTopMap { get; set; } = "";
@@ -373,6 +375,11 @@ internal sealed class FieldProof : IDisposable
         active.SetLocalWindows(foreground, companion);
         active.Scripted = scripted && !ViewTrial.WatchingCursor;
         s.samples = active.Samples;
+        if (active.Network is { } link)
+        {
+            if (Live.Get(link, "FramesSent") is int sent) s.batchesSent = sent;
+            if (Live.Get(link, "GroupedReceived") is int received) s.groupedReceived = received;
+        }
         s.motor = active.MotorBound;
         s.inputMap = Asset(active.InputMap?.Invoke());
         s.paused = active.Paused;

@@ -75,7 +75,19 @@ foreach ($walker in 'Host','Guest') {
             $bad+=@({$r.observed=1},{$r.cancels=2},{$r.releases=0},{$r.exitKey='enterKey'},{$r.state='StateGame'},
                 {$r.Remove('shutter')},{$r.shutter='false'})
         }
-        if ($index -eq 6) { $bad+=@({$r.originM=2},{$r.angle=8},{$r.Remove('originM')},{$r.angle=[double]::NaN}) }
+        if ($index -eq 5) { $bad+=@({$r.state='StatePolaroidModeMenu'}) }
+        if ($index -eq 6) {
+            $now[$walker].wheelScreens.reading.state='StatePolaroidModeMenu'
+            if (!(Test-WheelScreenStep $now $walker $driver $index $start $last)) {
+                throw "Rejected the co-op Polaroid screen for $walker."
+            }
+            $count++
+            $bad+=@({$r.originM=2},{$r.angle=8},{$r.Remove('originM')},{$r.angle=[double]::NaN},
+                {$r.state='StatePhotoModeEffectsMenu'},{$r.state='StateCompendiumMenu'},{$r.state=@('StatePolaroidModeMenu')},
+                {$r.state='StatePolaroidModeMenu';$r.shutter=$true},
+                {$r.state='StatePolaroidModeMenu';$r.exitKey='spaceKey'},
+                {$r.state='StatePolaroidModeMenu';$r.originM=2})
+        }
         foreach ($change in $bad) {
             $tampered=New-ScreenReplay $walker $index
             $a=$tampered[$walker]; $b=$tampered[$driver]; $r=$a.wheelScreens.reading

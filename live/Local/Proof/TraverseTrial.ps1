@@ -1,4 +1,5 @@
 #Requires -Version 7.2
+. "$PSScriptRoot/StepLatency.ps1"
 # Dot-source after Monitor, Exercise, Rescue and Controls. This is a supervised
 # signed-in field fixture. A replay never emits any input or starts a game.
 
@@ -357,6 +358,7 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
         $stage='walk'
         $seen=$time.Elapsed.TotalSeconds
         $drove=$false
+        $latency=New-FieldStepWatch $start $walker
         $path="$Dir/traverse.ndjson"
         $budget=if ($DistanceM -eq 1000) { 850 } else { 95+$DistanceM*.65 }
         while ($time.Elapsed.TotalSeconds -lt $budget) {
@@ -365,6 +367,8 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
             $pair=Get-FieldPair $Dir
             if ($pair) {
                 $v=$pair[$walker]
+                Add-FieldStep $latency Host $pair.Host
+                Add-FieldStep $latency Guest $pair.Guest
                 if ($score.previous.atMs -ne $v.atMs) {
                     $line=@{ms=$v.atMs; mode=$v.mode; peer=(Get-FieldPerson $pair[$Driver] $v.me); body=$v.traversal}
                     Add-TraverseLog $path ($line | ConvertTo-Json -Compress -Depth 4)
@@ -409,6 +413,15 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
         $stage='deliberate recovery'
         Reset-ControlDriver $Dir $walker $score.home.id
         $r.returnReason='Ctrl+Home after arrival'
+        $stage='footstep delivery'
+        $r.stepLatency=Measure-FieldStepDelay $latency
+        $r.delivery=[ordered]@{}
+        foreach ($side in 'Host','Guest') {
+            $r.delivery[$side]=[ordered]@{
+                batchesSent=$pair[$side].batchesSent-$start[$side].batchesSent
+                groupedReceived=$pair[$side].groupedReceived-$start[$side].groupedReceived
+            }
+        }
         foreach ($name in 'furthestM','reachedM','homewardM','maxPeerGapM','uphillM','maxSlope') {
             $r[$name]=[math]::Round($r[$name],2)
         }

@@ -38,6 +38,7 @@ namespace Il2Cpp
 {
     public sealed class StateGame { }
     public sealed class StatePhotoModeMenu { }
+    public sealed class StatePolaroidModeMenu { }
     public sealed class StateCompendiumMenu { }
     public sealed class StateMusicMenu { }
     public sealed class RadialMenu
@@ -82,14 +83,18 @@ namespace Il2Cpp
         public Item[] radialMenuItemsTransforms=>new[] {winchMenuItem,toolsMenuItem,musicMenuItem,
             photoModeMenuItem,compendiumItem,openMapMenuItem,ignitionMenuItem,cameraModeMenuItem};
         public int Opens,Closes,Music,Journal,Photo;
-        public bool DeclinePhoto;
+        public bool DeclinePhoto,Polaroid;
         public void OpenRadialMenu() { Opens++; isOpen=true; }
         public void CloseRadialMenu(bool perform)
         {
             if(perform) throw new Exception("Vehicle must never submit a hovered action.");
             Closes++; isOpen=false;
         }
-        public void PerformPhotoModeAction() { Photo++; if(!DeclinePhoto) States.Instance.Top=new StatePhotoModeMenu(); }
+        public void PerformPhotoModeAction()
+        {
+            Photo++;
+            if(!DeclinePhoto) States.Instance.Top=Polaroid ? new StatePolaroidModeMenu() : new StatePhotoModeMenu();
+        }
         public void PerformCompendiumAction() { Journal++; States.Instance.Top=new StateCompendiumMenu(); }
         public void PerformMusicMenuAction() { Music++; States.Instance.Top=new StateMusicMenu(); }
     }
@@ -251,6 +256,16 @@ internal static partial class Program
             // A visible Photo icon can still be refused by the game's mode.
             // No repeated dispatch, fabricated camera or permanent success UI.
             Resources.Wheel=new object[]{menu};
+            menu.Polaroid=true;
+            int priorPhoto=menu.Photo;
+            Hold(); K.leftArrowKey.isPressed=K.upArrowKey.isPressed=true; Frame(); Release(); Frame();
+            Assert(Closed() && States.Instance.Top is StatePolaroidModeMenu && menu.Photo==priorPhoto+1 &&
+                Live.Get(Session,"expectedScreen")==null,"co-op Photo recognizes the stock Polaroid screen");
+            for(int frame=0;frame<80;frame++) Frame();
+            Assert(menu.Photo==priorPhoto+1 && Live.Get(Session,"notice") as string!="The game did not open that screen.",
+                "an open Polaroid menu does not time out or resubmit Photo");
+            States.Instance.Top=new StateGame(); Frame();
+            menu.Polaroid=false;
             menu.DeclinePhoto=true;
             int calls=menu.Photo;
             Hold(); K.leftArrowKey.isPressed=K.upArrowKey.isPressed=true; Frame(); Release();
