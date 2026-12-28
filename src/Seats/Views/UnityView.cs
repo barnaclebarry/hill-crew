@@ -55,23 +55,27 @@ internal sealed partial class UnitySeatPort
 
     private void Grab(bool active)
     {
+        // Take one lease per focused interaction. A native menu or a window
+        // switch can change either field first. Do not fight that change.
+        if (active == (cursor != null)) return;
+        var current = Live.Get(cursorType, "lockState");
+        var showing = Live.Get(cursorType, "visible");
         if (active)
         {
-            var current = Live.Get(cursorType, "lockState");
-            if (current is not Enum mode || !Enum.TryParse(mode.GetType(), "Locked", out var locked)) return;
-            if (cursor == null)
-            {
-                cursor = mode;
-                visible = Live.Get(cursorType, "visible") is true;
-            }
+            if (showing is not bool wasVisible || current is not Enum mode ||
+                !Enum.TryParse(mode.GetType(), "Locked", out var locked)) return;
+            cursor = mode;
+            visible = wasVisible;
+            if (visible) Live.Set(cursorType, "visible", false);
             if (!Equals(mode, locked)) Live.Set(cursorType, "lockState", locked);
-            if (Live.Get(cursorType, "visible") is true) Live.Set(cursorType, "visible", false);
         }
-        else if (cursor != null)
+        else
         {
-            Live.Set(cursorType, "lockState", cursor);
-            Live.Set(cursorType, "visible", visible);
+            var saved = cursor;
             cursor = null;
+            if (current?.ToString() == "Locked" && !Equals(current, saved))
+                Live.Set(cursorType, "lockState", saved);
+            if (visible && showing is false) Live.Set(cursorType, "visible", true);
         }
     }
 
@@ -85,7 +89,9 @@ internal sealed partial class UnitySeatPort
         if (followingWalker)
         {
             walk.Read(input, paused || !input.Focused ? default : ReadPointer());
-            Grab(capture && walk.Grab);
+            // Local UI uses relative deltas, so an eye -> wheel -> picker
+            // transition need not release and reacquire a centered pointer.
+            Grab(capture && !paused && (walk.Grab || input.Radial || input.Focused && input.Picking));
             bus.Emit(walk.Heading);
         }
         else

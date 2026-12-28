@@ -204,7 +204,8 @@ public sealed partial class GameSession
             focus && !Picker.Open && buttons.Down(LocalButton.Jump));
         host.Bus.Emit(new ViewInput(focus && Picker.Page!=PickerPage.Radial,tools || paused && !background,
             focus && !Picker.Open && buttons.Press(LocalButton.View)) {
-                AllowCursor=!Scripted, Picking=Picker.Page is PickerPage.Sockets or PickerPage.Points
+                AllowCursor=!Scripted, Picking=Picker.Page is PickerPage.Sockets or PickerPage.Points,
+                Radial=focus && Picker.Page==PickerPage.Radial
             });
     }
 

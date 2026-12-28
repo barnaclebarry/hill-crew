@@ -284,6 +284,9 @@ internal static partial class Program
             Plain(K.eKey);
             Settle();
             Assert(hooks.Carrying && hooks.Preview.HasValue,"follow-view E picks up the visible hook");
+            Plain(K.qKey);
+            Assert(!picker.Open && hooks.Carrying && hooks.Preview.HasValue && !hooks.SelectedSocket.HasValue,
+                "neutral Q releases the wheel without losing the carried hook or opening its points");
             Plain(K.xKey);
             Settle();
             Plain(K.bKey);

@@ -16,8 +16,11 @@ namespace UnityEngine
     public enum CursorLockMode { None, Confined, Locked }
     public static class Cursor
     {
-        public static CursorLockMode lockState = CursorLockMode.Confined;
-        public static bool visible = true;
+        private static CursorLockMode mode = CursorLockMode.Confined;
+        private static bool showing = true;
+        public static int Locks, Visibility;
+        public static CursorLockMode lockState { get => mode; set { Locks++; mode=value; } }
+        public static bool visible { get => showing; set { Visibility++; showing=value; } }
     }
 
     // Null leaves the frame clock unavailable to tests that do not step it.
@@ -67,6 +70,19 @@ internal static partial class Spec
         Check(camera.transform.position == new Vector3(2, 3, 4) &&
             camera.transform.eulerAngles == default && camera.fieldOfView == 68 &&
             Cursor.lockState == CursorLockMode.Locked && !Cursor.visible, "Eye pass owns only local lens and cursor");
+        var locks=Cursor.Locks;
+        var changes=Cursor.Visibility;
+        var radial=Play with { Focused=false, Radial=true };
+        mouse.delta.Value=new(730,590,0);
+        bus.Emit(radial);
+        bus.Emit(radial);
+        bus.Emit(Play with { Picking=true });
+        mouse.delta.Value=default;
+        bus.Emit(Play);
+        bus.Emit(new RenderView());
+        Check(camera.transform.eulerAngles==default && locks==Cursor.Locks && changes==Cursor.Visibility &&
+            Cursor.lockState==CursorLockMode.Locked && !Cursor.visible,
+            "Eye, wheel, picker and return share one lock and suppress the stale delta");
         mouse.delta.Value = new(100, -50, 0);
         bus.Emit(Play);
         mouse.delta.Value = default;
@@ -84,6 +100,23 @@ internal static partial class Spec
         Check(camera.transform.position == new Vector3(7, 8, 9) && camera.fieldOfView == 52 &&
             camera.nearClipPlane == .3f && Cursor.visible && Cursor.lockState == CursorLockMode.Confined,
             "UI owns the camera and cursor");
+        bus.Emit(Play with { Ui=true });
+        Check(Cursor.Locks==locks+1 && Cursor.Visibility==changes+1,
+            "native UI restores both fields once, including duplicate pause");
+        bus.Emit(Play);
+        Cursor.lockState=CursorLockMode.None;
+        Cursor.visible=true;
+        locks=Cursor.Locks;
+        changes=Cursor.Visibility;
+        bus.Emit(Play);
+        bus.Emit(Play with { Ui=true });
+        Check(locks==Cursor.Locks && changes==Cursor.Visibility && Cursor.lockState==CursorLockMode.None &&
+            Cursor.visible,"an early native cursor handoff is not overwritten by a repeated sample or exit");
+        Cursor.lockState=CursorLockMode.Confined;
+        bus.Emit(Play with { AllowCursor=false });
+        bus.Emit(radial with { AllowCursor=false });
+        Check(Cursor.Locks==locks+1 && changes==Cursor.Visibility && Cursor.visible,
+            "scripted views cannot hide or lock the real pointer");
         mouse.delta.Value = new(522, 520, 0);
         bus.Emit(Play);
         bus.Emit(new RenderView());
