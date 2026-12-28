@@ -2,6 +2,14 @@
 
 Run `./Build.ps1 -Suite Foot -Jobs 1` from the worktree. The .NET 6 tests use synthetic terrain and a queued ICrew. UnityFixture.cs provides test-only in-memory types for Host.Live. No installed game, loader, save, or mod is used.
 
+## Optional boot measurements
+
+Run `pwsh -NoProfile -File ./tests/Foot/Measure-BootContacts.ps1` for a table or append `-Json`. The report compiles the rig in memory and moves it straight ahead on a synthetic level floor at 2.15 and 5.4 m/s. At each rate it measures the first half second, seconds one through three and the first half second after stopping. Each start includes the last resting pose. Each stop includes the last moving pose.
+
+`Contacts` counts intervals of two or more consecutive samples of the same sole within 0.01 mm of the floor, using the height check in `StrideChecks`. `MaxTravelMm` is the largest horizontal distance from the first sample in an interval. `MaxUpdateMm` is the largest horizontal movement between consecutive samples in an interval. Both take the maximum across both boots. Blank values mean no qualifying contact.
+
+Live movement checks record ankle separation. This optional report estimates sliding from the rig’s sole positions at fixed update rates. It has no pass threshold. The stop phase depends on stride timing. Check the animation in the game after making changes.
+
 ## Offline evidence
 
 The suite covers both doors, the rear fallback, missing and uneven support, slope and water limits, capsule clearance, synchronized exits, returning to the home vehicle, menus, gravity, wall slides, walking and sprinting, hook pickup and cancellation, attached-cable confirmation and the exact right-glove target. It samples the stance foot for 100 frames at each of four speeds.
