@@ -141,6 +141,7 @@ internal sealed class FieldProof : IDisposable
         public object traversal { get; set; }
         public object picker { get; set; }
         public object rings { get; set; }
+        public object exitProbe { get; set; }
         public object view { get; set; }
         public object rig { get; set; }
         public object tools { get; set; }
@@ -410,6 +411,7 @@ internal sealed class FieldProof : IDisposable
             var player = players.Find(p => p?.Object != null && p.Object.IsValid && p.Object.HasInputAuthority &&
                 p.Object.Id.Raw == state.Home.NetworkId);
             s.view = ViewTrial.Sample(player);
+            s.exitProbe = ExitTrial.Sample(active, player);
             s.picker = PickerTrial.Sample(player, active);
             s.character = CharacterTrial.Sample(active, state.Player);
             s.rings = ViewTrial.Rings(active);
