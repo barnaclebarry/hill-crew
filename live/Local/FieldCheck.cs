@@ -150,6 +150,12 @@ internal sealed class FieldCheck : IDisposable
             var age = DateTime.UtcNow - stamp;
             if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
             if (!exercise && request is not ("exit" or "focus-wheel" or "return")) { log("check rejected: focus test"); return; }
+            if (request == "wheel-screens")
+            {
+                if (controls && exercise && RadioTrial.Current?.BeginScreen() == true) log("check start " + request);
+                else log("check rejected: wheel screens unavailable");
+                return;
+            }
             if (request is "radio-wheel" or "ignition-wheel")
             {
                 if (controls && exercise && RadioTrial.Current?.Begin(request == "ignition-wheel") == true) log("check start " + request);

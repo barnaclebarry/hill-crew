@@ -82,13 +82,14 @@ namespace Il2Cpp
         public Item[] radialMenuItemsTransforms=>new[] {winchMenuItem,toolsMenuItem,musicMenuItem,
             photoModeMenuItem,compendiumItem,openMapMenuItem,ignitionMenuItem,cameraModeMenuItem};
         public int Opens,Closes,Music,Journal,Photo;
+        public bool DeclinePhoto;
         public void OpenRadialMenu() { Opens++; isOpen=true; }
         public void CloseRadialMenu(bool perform)
         {
             if(perform) throw new Exception("Vehicle must never submit a hovered action.");
             Closes++; isOpen=false;
         }
-        public void PerformPhotoModeAction() { Photo++; States.Instance.Top=new StatePhotoModeMenu(); }
+        public void PerformPhotoModeAction() { Photo++; if(!DeclinePhoto) States.Instance.Top=new StatePhotoModeMenu(); }
         public void PerformCompendiumAction() { Journal++; States.Instance.Top=new StateCompendiumMenu(); }
         public void PerformMusicMenuAction() { Music++; States.Instance.Top=new StateMusicMenu(); }
     }
@@ -204,17 +205,70 @@ internal static partial class Program
             menu.musicMenuItem.icon.enabled=true;
             Assert(menu.TweenReads==0 && toggle.Played.Count==0 && menu.SelectAudioEmitter.Played.Count==0 &&
                 menu.ConfirmAudioEmitter.Played.Count==0,"no native optional access, selection or confirmation audio calls");
+
+            // Test the key edges that surround a native screen handoff. Closing
+            // it while the original key is down must not submit a second action.
+            int opens=menu.Opens,journals=menu.Journal;
+            K.leftArrowKey.isPressed=true; Frame(); Hold(); Frame();
+            Assert(Session.Picker.Sector==WheelItem.Neutral,"a direction held before opening cannot select a journal");
+            Release();
+            Hold(); K.leftArrowKey.isPressed=true; Frame();
+            K.xKey.isPressed=true; Release(); K.xKey.isPressed=false; Frame();
+            Assert(Closed() && menu.Opens==opens,"X on the Q release frame cancels the highlighted action");
+            Hold(); K.leftArrowKey.isPressed=true; Frame();
+            K.leftCtrlKey.isPressed=true; Frame(); K.leftCtrlKey.isPressed=false; Release();
+            Assert(Closed() && menu.Opens==opens,"switching to a Ctrl chord cancels a pending native action");
+            menu.tutorialRestrictsMenuToWinch=true;
+            Hold(); K.leftArrowKey.isPressed=true; Frame();
+            Assert(Session.WheelAvailable(WheelItem.Winch) && !Session.WheelAvailable(WheelItem.Tools) &&
+                !Session.WheelAvailable(WheelItem.Compendium) && !Session.WheelAvailable(WheelItem.Photo),
+                "stock winch-only tutorial restriction survives the scoped wheel");
+            Release();
+            menu.tutorialRestrictsMenuToWinch=false;
+            Assert(Closed() && menu.Opens==opens,"disabled journal cannot open the native wheel");
+            Hold(); K.leftArrowKey.isPressed=true; Frame();
+            K.eKey.isPressed=true; Frame();
+            Assert(Closed() && States.Instance.Top is StateCompendiumMenu && menu.Journal==journals+1,
+                "fresh E opens the chosen journal while Q is held");
+            Frame(); States.Instance.Top=new StateGame(); Frame(); Frame();
+            Release(); K.eKey.isPressed=false; Frame();
+            Assert(Closed() && States.Instance.Top is StateGame && menu.Journal==journals+1 &&
+                menu.Opens==opens+1 && menu.Closes==menu.Opens,
+                "held E, the restored gameplay frame and later Q release never resubmit");
+            Resources.Wheel=Array.Empty<object>();
+            K.qKey.isPressed=true; Frame();
+            K.leftArrowKey.isPressed=K.upArrowKey.isPressed=true; Frame();
+            Assert(!Session.StockWheelVisible && Session.Picker.Sector==WheelItem.Compendium &&
+                !Session.WheelAvailable(WheelItem.Compendium) && !Session.WheelAvailable(WheelItem.Photo) &&
+                !Session.WheelAvailable(WheelItem.Music),"fallback labels never invent a missing game screen");
+            Release();
+            Assert(Closed() && menu.Opens==opens+1,"missing menu cannot reuse an earlier bound screen");
             Resources.Wheel=new object[]{menu,menu};
             K.qKey.isPressed=true; Frame();
             Assert(!Session.StockWheelVisible && group.alpha==0 && !Session.WheelAvailable(WheelItem.Music),
                 "ambiguous wheel cannot operate either native menu");
             Release();
+            // A visible Photo icon can still be refused by the game's mode.
+            // No repeated dispatch, fabricated camera or permanent success UI.
+            Resources.Wheel=new object[]{menu};
+            menu.DeclinePhoto=true;
+            int calls=menu.Photo;
+            Hold(); K.leftArrowKey.isPressed=K.upArrowKey.isPressed=true; Frame(); Release();
+            Assert(Closed() && States.Instance.Top is StateGame && menu.Photo==calls+1 &&
+                Live.Get(Session,"expectedScreen") as string=="StatePhotoModeMenu",
+                "a native Photo request still needs actual screen entry");
+            for(int frame=0;frame<80;frame++) Frame();
+            Assert(Closed() && Session.FirstPerson==first && States.Instance.Top is StateGame &&
+                menu.Photo==calls+1 && menu.Opens==menu.Closes && Live.Get(Session,"expectedScreen")==null &&
+                Live.Get(Session,"notice") as string=="The game did not open that screen.",
+                "a native refusal times out once and leaves the player in the original view");
         }
         finally
         {
             States.Instance.Top=new StateGame();
             Resources.Wheel=Array.Empty<object>();
             Application.isFocused=true;
+            K.eKey.isPressed=K.xKey.isPressed=K.leftCtrlKey.isPressed=false;
             K.qKey.isPressed=K.upArrowKey.isPressed=K.rightArrowKey.isPressed=K.leftArrowKey.isPressed=
                 K.downArrowKey.isPressed=K.wKey.isPressed=false;
         }

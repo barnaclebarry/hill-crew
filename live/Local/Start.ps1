@@ -57,6 +57,7 @@ param(
     [Parameter(ParameterSetName='Controls')][switch]$CaptureMap,
     [Parameter(ParameterSetName='Controls')][switch]$MapDrive,
     [Parameter(ParameterSetName='Controls')][switch]$ZoomMap,
+    [Parameter(ParameterSetName='Controls')][switch]$WheelScreens,
     [Parameter(ParameterSetName='Controls')][switch]$CabinGear,
     [Parameter(ParameterSetName='Controls')][switch]$Radio,
     [Parameter(ParameterSetName='Controls')][switch]$Ignition,
@@ -106,6 +107,10 @@ if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
 }
 if ($Standing -and $Rescue -and !$DirectUse) { throw 'Use -Standing with -DirectUse for a physical tree recovery.' }
 if ($Standing -and $Controls -and ($Portable -or $Trial -notin 'Full','Picker')) { throw 'Use -Standing with Full or Picker on terrain.' }
+if ($WheelScreens -and ($Trial -cne 'Cabin' -or
+    @($PSBoundParameters.Keys|Where-Object { $_ -cnotin 'WheelScreens','Controls','Trial','Driver','Verbose','ErrorAction' }).Count)) {
+    throw 'Use -Controls -Trial Cabin -WheelScreens and choose a driver.'
+}
 if ($ZoomMap -and (!$MapDrive -or !$Navigation -or $Trial -cne 'Cabin')) {
     throw 'Use -Controls -Trial Cabin -Navigation -MapDrive -ZoomMap for a passenger zoom check.'
 }
@@ -266,6 +271,10 @@ try {
         if ($CaptureMap) { [IO.File]::WriteAllText("$run/map-portrait","PassengerMap") }
         if ($MapDrive) { [IO.File]::WriteAllText("$run/map-drive",$Driver) }
         if ($ZoomMap) { [IO.File]::WriteAllText("$run/zoom-map",$Driver) }
+        if ($WheelScreens) {
+            $subject=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
+            [IO.File]::WriteAllText("$run/wheel-screens",$subject)
+        }
         if ($Portraits) { [IO.File]::WriteAllText("$run/portraits","character") }
         if ($Radio) { [IO.File]::WriteAllText("$run/radio","passenger") }
         if ($Ignition) { [IO.File]::WriteAllText("$run/ignition","walker") }

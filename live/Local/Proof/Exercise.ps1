@@ -160,8 +160,14 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
             'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own',
             'use','menu','winch-menu','tools','view','crouch','map','light','push','sprint','stride','jump','next','drop','pay',
-            'radio-wheel','ignition-wheel','choose-repair','repair-use')][string]$Action) {
+            'radio-wheel','ignition-wheel','wheel-screens','choose-repair','repair-use')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
+    if ($Action -ceq 'wheel-screens') {
+        if ($mode -cne 'Controls' -or ![IO.File]::Exists("$Dir/live") -or ![IO.File]::Exists("$Dir/watch") -or
+            ![IO.File]::Exists("$Dir/wheel-screens") -or [IO.File]::ReadAllText("$Dir/wheel-screens") -cne $Role) {
+            throw 'Wheel screens require the designated walker in a dedicated supervised pair.'
+        }
+    }
     if ($Action -cin 'radio-wheel','ignition-wheel') {
         $marker=if ($Action -ceq 'radio-wheel') { 'radio' } else { 'ignition' }
         if ($mode -cne 'Controls' -or ![IO.File]::Exists("$Dir/$marker") -or

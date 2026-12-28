@@ -158,6 +158,7 @@ internal sealed class FieldProof : IDisposable
         public object cabin { get; set; }
         public object navigation { get; set; }
         public object radio { get; set; }
+        public object wheelScreens { get; set; }
         public object ignition { get; set; }
         public object lamp { get; set; }
         public object partnerLamp { get; set; }
@@ -357,7 +358,8 @@ internal sealed class FieldProof : IDisposable
                 "StateCampTool" or "StateCloudClearingBellTool" or "StateMeteoriteCompassTool");
         bool selecting = controls && s.state is nameof(StateCarWinchPointSelection) or nameof(StateWorldWinchPointSelection);
         bool music = controls && s.state == nameof(StateMusicMenu) && RadioTrial.Current?.InMenu == true;
-        s.inField = mine != null && (s.state == nameof(StateGame) || toolUi || selecting || music) && s.area.Length > 0 && s.scene.Length > 0;
+        bool wheelScreen = controls && RadioTrial.Current?.ExpectedScreen(s.state) == true;
+        s.inField = mine != null && (s.state == nameof(StateGame) || toolUi || selecting || music || wheelScreen) && s.area.Length > 0 && s.scene.Length > 0;
         s.both = s.inField && s.cars.Count == 2 && other != null && mine.id != other.id;
         try { ObserveMod(s, runner, mine, other); }
         catch (Exception e) { Report("mod", e); }
@@ -446,6 +448,7 @@ internal sealed class FieldProof : IDisposable
             s.picker = PickerTrial.Sample(player, active);
             s.navigation = NavigationTrial.Sample(player,active);
             s.radio = RadioTrial.Current?.Sample(active);
+            s.wheelScreens = RadioTrial.Current?.Screens(active);
             s.ignition = RadioTrial.Current?.Ignition(active,players);
             s.lamp = NightTrial.Sample(active,state.Player);
             s.partnerLamp = NightTrial.Sample(active,other.owner);

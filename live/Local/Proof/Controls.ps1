@@ -9,6 +9,7 @@
 . "$PSScriptRoot/CabinWalk.ps1"
 . "$PSScriptRoot/CabinGear.ps1"
 . "$PSScriptRoot/RadioTrial.ps1"
+. "$PSScriptRoot/WheelScreens.ps1"
 . "$PSScriptRoot/PushTrial.ps1"
 
 function Test-ControlMount($View,[string]$Mode,[bool]$Hood) {
@@ -321,6 +322,12 @@ function Invoke-FieldControls([string]$Dir,[ValidateSet('Host','Guest')][string]
         if ($Trial -in 'Full','Cabin') {
             $stage='use own door'
             $null=Invoke-ControlExit $Dir $walker
+            if ([IO.File]::Exists("$Dir/wheel-screens")) {
+                $stage='wheel screens on foot'
+                $report.wheelScreens=Invoke-WheelScreens -Dir $Dir -Walker $walker -Driver $Driver
+                if ($report.wheelScreens.status -cne 'PASS') { throw 'Unverified on-foot menu screens.' }
+                $stage='use own door'
+            }
             $report.board=Invoke-CabinPassenger -Dir $Dir -Walker $walker -Driver $walker
             if ($report.board.mode -cne 'Driving' -or $report.board.seat -ne 0 -or $report.board.truck -ne $homeTruck) {
                 throw 'The walker did not re-enter the original driver seat.'

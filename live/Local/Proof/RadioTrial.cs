@@ -12,7 +12,7 @@ namespace HillCrew.Local;
 
 // Fixed inputs only in the supervised pair. Observe the local catalog by
 // numeric positions alone. Never call a deck, selection or UI action setter.
-internal sealed class RadioTrial
+internal sealed partial class RadioTrial
 {
     internal static RadioTrial Current { get; private set; }
     private readonly string dir;
@@ -33,8 +33,9 @@ internal sealed class RadioTrial
         string dir = Path.GetDirectoryName(command);
         bool music = File.Exists(Path.Combine(dir,"radio")), engine = File.Exists(Path.Combine(dir,"ignition"));
         if (music || engine) Current = new RadioTrial(dir,music,engine);
+        else if (File.Exists(Path.Combine(dir,"wheel-screens"))) Current = ArmScreens(command,dir);
     }
-    private bool Armed() => File.Exists(Path.Combine(dir,engineAction ? "ignition" : "radio")) && File.Exists(Path.Combine(dir,"live")) &&
+    private bool Armed() => (screenRole!=null ? ScreenArmed() : File.Exists(Path.Combine(dir,engineAction ? "ignition" : "radio"))) && File.Exists(Path.Combine(dir,"live")) &&
         File.Exists(Path.Combine(dir,"watch")) && !File.Exists(Path.Combine(dir,"stop")) && FieldSaves.Selected;
     internal static void Disarm()
     {
@@ -69,7 +70,7 @@ internal sealed class RadioTrial
         public WheelFailure(string reason) : base(reason) { }
     }
     internal bool Busy => route != null;
-    internal bool InMenu => Busy && !engineAction && failure == null;
+    internal bool InMenu => radio && Busy && !engineAction && failure == null;
     private bool engineAction;
     private Truck requested,aim;
     private IgnitionAccepted accepted;
@@ -257,7 +258,7 @@ internal sealed class RadioTrial
 
     internal bool Begin(bool engine)
     {
-        if (Busy || failure != null || session == null || Live.Get(session,"self") is not CrewState state ||
+        if (screenRole != null || Busy || failure != null || session == null || Live.Get(session,"self") is not CrewState state ||
             session.Paused || session.Picker.Open || StockExercise.Top<StateGame>() == null) return false;
         engineAction = engine;
         if (engine)
@@ -298,7 +299,7 @@ internal sealed class RadioTrial
             catch (Exception ex) { failure = ex.GetBaseException().GetType().Name; }
         }
         if (down.Count != 0) { down.Pop().Release(); return false; }
-        log("check " + (engineAction ? "ignition-wheel " : "radio-wheel ") +
+        log("check " + (screenRole!=null ? "wheel-screens " : engineAction ? "ignition-wheel " : "radio-wheel ") +
             (failure == null ? "released" : "cancelled " + failure + " at " + route.Current));
         route.Dispose();
         route = null;

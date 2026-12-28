@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using HillCrew.Host;
+using HillCrew.Lab;
+using HillCrew.V1;
+using Il2Cpp;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace HillCrew.Local;
+
+// One fixed operation per supervised command. The original wheel iterator
+// drives Q and the installed arrow directions. The only modal input allowed
+// here is the game's own unambiguous Escape binding. No submit, photo,
+// camera setter, pause override, selection API or synthetic screen change.
+internal sealed partial class RadioTrial
+{
+    private static readonly WheelItem[] ScreenOrder = {
+        WheelItem.Camera,WheelItem.Camera,WheelItem.Map,WheelItem.Map,WheelItem.Compendium,WheelItem.Photo
+    };
+    private string screenRole,screenSubject;
+    private int screenStep,checks,interruptions;
+    private ScreenReading reading;
+    private Vector3 priorOrigin,priorDirection;
+
+    private sealed class ScreenReading
+    {
+        public int step {get;init;}
+        public string action {get;init;}
+        public string state {get;set;}
+        public int observed {get;set;}
+        public string exitKey {get;set;}
+        public int cancels {get;set;}
+        public int releases {get;set;}
+        public bool shutter {get;set;}
+        public float? originM {get;set;}
+        public float? angle {get;set;}
+    }
+
+    private static RadioTrial ArmScreens(string command,string directory)
+    {
+        string role=Path.GetFileNameWithoutExtension(command);
+        string subject=File.ReadAllText(Path.Combine(directory,"wheel-screens"));
+        if(role is not ("Host" or "Guest") || subject is not ("Host" or "Guest") ||
+            Path.GetFileName(command)!=role+".request") return null;
+        return new RadioTrial(directory,false,false) { screenRole=role,screenSubject=subject };
+    }
+
+    private bool ScreenArmed() => screenRole==screenSubject &&
+        File.ReadAllText(Path.Combine(dir,"mode.txt")).Trim()=="Controls" &&
+        File.ReadAllText(Path.Combine(dir,"wheel-screens"))==screenRole &&
+        !File.Exists(Path.Combine(dir,"radio")) && !File.Exists(Path.Combine(dir,"ignition"));
+
+    private static string Modal(WheelItem item) => item switch
+    {
+        WheelItem.Photo=>nameof(StatePhotoModeMenu),
+        WheelItem.Compendium=>nameof(StateCompendiumMenu),
+        _=>null
+    };
+
+    // FieldProof may keep this one operator live during this exact native
+    // screen. A tutorial, dialog or different user context cannot inherit it.
+    internal bool ExpectedScreen(string state) =>
+        screenRole!=null && screenRole==screenSubject && Busy && failure==null &&
+        screenStep<ScreenOrder.Length && !string.IsNullOrEmpty(state) && state==Modal(ScreenOrder[screenStep]);
+
+    private bool InGame()
+    {
+        var maps=GameInput.GetActiveMaps();
+        return StockExercise.Top<StateGame>()!=null && !session.Paused && !session.Picker.Open &&
+            maps!=null && maps.Length>0 && maps[0]==GameInput.Map.UIWithCameraZoomAndOrbit &&
+            GameInput.IsMapActive(GameInput.Map.UIWithCameraZoomAndOrbit);
+    }
+
+    internal bool BeginScreen()
+    {
+        if(screenRole==null || screenRole!=screenSubject || Busy || failure!=null || screenStep>=ScreenOrder.Length ||
+            session?.Scripted!=true || session.Control(LocalButton.Menu)!="Q" || session.Control(LocalButton.Cancel)!="X" ||
+            Live.Get(session,"self") is not CrewState state || state.Mode!=Mode.Walking || state.Home!=state.Current ||
+            state.Home.Generation==0 || state.Player!=bus.Current.Me || !InGame() || session.MapOpen!=(screenStep==3) ||
+            session.FirstPerson!=(screenStep!=1) || !Camera.main) return false;
+        keyboard=UnityKey.Keyboard;
+        actor=state;
+        if(!CurrentActor()) return false;
+        var choice=ScreenOrder[screenStep];
+        priorOrigin=Camera.main.transform.position;
+        priorDirection=Camera.main.transform.forward;
+        reading=new ScreenReading { step=screenStep+1,action=choice.ToString() };
+        deadline=Environment.TickCount64+4800;
+        route=ScreenRoute(choice).GetEnumerator();
+        return true;
+    }
+
+    // Sample from FieldProof, independently of the button iterator. At least
+    // two samples must see the actual focused native context before closing.
+    internal object Screens(GameSession active)
+    {
+        if(screenRole==null || !ReferenceEquals(session,active)) return null;
+        ++checks;
+        if(screenRole!=screenSubject)
+        {
+            if(StockExercise.Top<StateGame>()==null || active.Paused || active.Picker.Open || active.MapOpen ||
+                !GameInput.IsMapActive(GameInput.Map.Driving) || Live.Get(active,"self") is not CrewState {Mode:Mode.Driving})
+                ++interruptions;
+        }
+        else if(Busy && failure==null && screenStep<ScreenOrder.Length)
+        {
+            var item=ScreenOrder[screenStep];
+            if(item==WheelItem.Photo && StockExercise.Top<StatePhotoModeMenu>() is { } photo)
+            {
+                var shutter=GameInput.PlayerInputActions.m_PhotoMode_TakePhoto;
+                reading.shutter|=photo.screenshotCoroutineIsStillRunning || shutter==null ||
+                    shutter.IsPressed() || shutter.WasPerformedThisFrame();
+                var camera=Camera.main;
+                if(photo.photoModeMenuUIContext!=null && camera!=null && camera.isActiveAndEnabled &&
+                    (GameInput.IsMapActive(GameInput.Map.PhotoModeUI) || GameInput.IsMapActive(GameInput.Map.PhotoModeFreeCamera)) &&
+                    GameInput.PlayerInputActions.m_PhotoMode_ExitPhotoMode.enabled)
+                {
+                    if(reading.observed==0)
+                    {
+                        reading.originM=Vector3.Distance(priorOrigin,camera.transform.position);
+                        reading.angle=Vector3.Angle(priorDirection,camera.transform.forward);
+                    }
+                    reading.state=nameof(StatePhotoModeMenu);
+                    ++reading.observed;
+                }
+            }
+            else if(item==WheelItem.Compendium && StockExercise.Top<StateCompendiumMenu>()?.contextUI!=null &&
+                GameInput.PlayerInputActions.m_UI_Cancel.enabled)
+            {
+                reading.state=nameof(StateCompendiumMenu);
+                ++reading.observed;
+            }
+        }
+        return new { role=screenRole,subject=screenSubject,checks,interruptions,completed=screenStep,
+            busy=Busy,failure,reading };
+    }
+
+    private static bool BoundToEscape(InputAction action)
+    {
+        if(action==null) return false;
+        var controls=action.controls;
+        for(int i=0;i<controls.Count;i++)
+            if(Live.Same(controls[i],Keyboard.current.escapeKey)) return true;
+        return false;
+    }
+
+    private static bool OnScreen(WheelItem item) => item==WheelItem.Photo ?
+        StockExercise.Top<StatePhotoModeMenu>()?.photoModeMenuUIContext!=null :
+        StockExercise.Top<StateCompendiumMenu>()?.contextUI!=null;
+
+    private IEnumerable<string> ScreenRoute(WheelItem item)
+    {
+        foreach(var phase in Wheel(item)) yield return phase;
+        if(Modal(item)!=null)
+        {
+            long by=Environment.TickCount64+2000;
+            while(!OnScreen(item) || reading.observed<2)
+            {
+                if(Environment.TickCount64>by) throw new WheelFailure(item+" screen unavailable");
+                yield return "native "+item;
+            }
+            var actions=GameInput.PlayerInputActions;
+            var cancel=item==WheelItem.Photo ? actions.m_PhotoMode_ExitPhotoMode : actions.m_UI_Cancel;
+            if(reading.state!=Modal(item) || !cancel.enabled || !BoundToEscape(cancel) || cancel.IsPressed() ||
+                BoundToEscape(actions.m_UI_Submit) || BoundToEscape(actions.m_PhotoMode_TakePhoto) || reading.shutter ||
+                (item==WheelItem.Photo && StockExercise.Top<StatePhotoModeMenu>().screenshotCoroutineIsStillRunning))
+                throw new WheelFailure("no safe exit for "+item);
+            var esc=new UnityKey(keyboard,"escapeKey");
+            reading.exitKey="escapeKey";
+            Press(esc);
+            do { yield return "cancel "+item; } while(!esc.Down);
+            ++reading.cancels;
+            Release();
+            do { yield return "cancel up"; } while(!esc.Up);
+            ++reading.releases;
+        }
+        while(!InGame() || session.MapOpen!=(screenStep==2) || session.FirstPerson!=(screenStep!=0))
+            yield return "restore "+item;
+        if(reading.shutter || session.Picker.Open || GameInput.IsMapActive(GameInput.Map.PhotoModeUI) ||
+            GameInput.IsMapActive(GameInput.Map.PhotoModeFreeCamera) || StateMapScreen.IsOpen ||
+            Live.Get(Live.Get(keyboard,"anyKey"),"isPressed") is not false)
+            throw new WheelFailure("input remained active");
+        ++screenStep;
+    }
+}
