@@ -22,6 +22,15 @@ internal sealed class NativeHookPort : IHookPort
     private (Truck Truck, int Socket, long At) treeSample;
     internal bool IsStump(Vec point) => stumps.Contains(point);
     private readonly Dictionary<Truck, (int Socket, long At)> refreshed = new();
+    internal void Invalidate()
+    {
+        // A change on one drum can release an anchor for every other drum.
+        // Leave the game's current selection and native lists untouched.
+        refreshed.Clear();
+        treeSample = default;
+        upright.Clear();
+        stumps.Clear();
+    }
     private readonly HashSet<string> warnings = new();
     private readonly HookRenderer renderer;
 
@@ -124,7 +133,7 @@ internal sealed class NativeHookPort : IHookPort
 
             long now = bus.Current.NowMs;
             if (force || !refreshed.TryGetValue(socket.Truck, out var prev) ||
-                prev.Socket != socket.Index || now - prev.At >= 100)
+                prev.Socket != socket.Index || now < prev.At || now - prev.At >= 100)
             {
                 // Only refresh candidates. Never select a point or write winch input.
                 // Zero new entries can still leave a usable list. Revalidate each item below.
@@ -144,7 +153,7 @@ internal sealed class NativeHookPort : IHookPort
 
             bool local = player == bus.Current.Me;
             if (local && (force || treeSample.Truck != socket.Truck ||
-                treeSample.Socket != socket.Index || now - treeSample.At >= 500))
+                treeSample.Socket != socket.Index || now < treeSample.At || now - treeSample.At >= 100))
             {
                 ReadTreeKinds(winch, location, upright, stumps);
                 treeSample = (socket.Truck, socket.Index, now);
@@ -272,14 +281,14 @@ internal sealed class NativeHookPort : IHookPort
             return null;
         bool valid = Flag(Live.Call(winch, "IsAnchorInRange", candidate, origin)) is true;
         bool upright = terrainTree && point.Upright;
-        bool clear = valid && Live.TryPosition(origin, out var from) && Clear(from, world, collider, upright, warn) &&
-            (!hand.HasValue || Clear(hand.Value.World, world, collider, upright, warn));
+        bool clear = valid && Live.TryPosition(origin, out var from) && Clear(from, world, collider, upright, vehicle.HasValue, warn) &&
+            (!hand.HasValue || Clear(hand.Value.World, world, collider, upright, vehicle.HasValue, warn));
         if (vehicle is HookAnchor socket) return socket with { Clear = clear, InNativeRange = valid };
         var kind = identity.HasValue ? TargetKind.Portable : terrainTree ? TargetKind.Tree : TargetKind.World;
         return new HookAnchor(kind, world, identity ?? 0, Clear: clear, InNativeRange: valid);
     }
 
-    private static bool Clear(Vec from, Vec target, object? collider, bool upright, Action<string>? warn)
+    private static bool Clear(Vec from, Vec target, object? collider, bool upright, bool vehicle, Action<string>? warn)
     {
         object?[] args = { Live.Vector(from), Live.Vector(target), null };
         var physics = Live.TypeOf("UnityEngine.Physics");
@@ -292,8 +301,17 @@ internal sealed class NativeHookPort : IHookPort
         if (collider == null) return upright && args[2] != null && TreeSurface(target, args[2]!);
         var struck = Live.Get(args[2], "collider");
         if (!Live.Alive(struck)) return false;
-        return ReferenceEquals(struck, collider) ||
-            (Live.Call(struck, "GetInstanceID") is int id && Live.Call(collider, "GetInstanceID") is int expected && id == expected);
+        if (Live.Same(struck, collider) ||
+            Live.Call(struck, "GetInstanceID") is int id && Live.Call(collider, "GetInstanceID") is int expected && id == expected)
+            return true;
+        // The socket trigger and exposed bumper can be separate colliders on
+        // the verified destination. Compare in three dimensions so the same
+        // near-face test works on the roof or either side. A far-side strike
+        // on that very same truck must still block the rope.
+        if (!vehicle || !Live.TryPosition(Live.Get(args[2], "point"), out var contact) ||
+            !(HookPoints.Distance(contact, target) <= HookPoints.MatchTolerance)) return false;
+        var body = Live.Get(collider, "attachedRigidbody");
+        return Live.Alive(body) && Live.Same(body, Live.Get(struck, "attachedRigidbody"));
     }
 
     // Terrain trees have no Collider on AnchorPoint. In the stock starter
@@ -344,12 +362,9 @@ internal sealed class NativeHookPort : IHookPort
     {
         Draw(renderer.Clear);
         warnings.Clear();
-        refreshed.Clear();
+        Invalidate();
         sockets.Clear();
         anchors.Clear();
         locations.Clear();
-        stumps.Clear();
-        upright.Clear();
-        treeSample = default;
     }
 }

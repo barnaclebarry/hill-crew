@@ -101,6 +101,15 @@ internal static partial class Program
 
     private static void CrewControls()
     {
+        var forest=Enumerable.Range(0,90).Select(n=>new Intent(ActionKind.Clip,new Truck(1,1),
+            Target:new Target(2,TargetKind.Tree,new Vec(n,0,0)))).ToList();
+        var truck=forest[0] with {Target=new Target(2,TargetKind.Vehicle,new Vec(4,0,0))
+            { Destination=new Truck(2,1), DestinationSocket=3 }};
+        forest.Add(truck);
+        var sorted=new System.Collections.Generic.List<Intent>();
+        GameSession.PrioritizeRings(forest,new[]{forest[70]},new(),sorted);
+        Assert(sorted[0]==forest[70] && sorted[1]==truck && sorted.Distinct().Count()==forest.Count &&
+            forest[^1]==truck, "usable offers and truck sockets precede background trees without changing stock order");
         var seat = Session.Host.Module<SeatModule>();
         var hooks = Session.Host.Module<HookModule>();
         var winch = Local.vehicleBase.winch;

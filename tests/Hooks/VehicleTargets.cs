@@ -71,6 +71,41 @@ internal static partial class Program
             };
             Check(shown.Target == expected && shown.Ref == (manual ? 1u : 0u),
                 "one incoming socket on a truck with an occupied outgoing winch");
+            // The trigger and bumper are different colliders. Roll the actual
+            // target in the fixture, not the camera, and check all four faces.
+            var shell = new Collider { attachedRigidbody=far.carRigidbody };
+            var wall = new Collider { attachedRigidbody=rig.carRigidbody };
+            foreach (int roll in new[]{ 1, 2, 3, 0 })
+            {
+                far.carRigidbody.Roll=roll;
+                var end=finish.position=point.Position=roll switch {
+                    1 => new(4.562f,-.875f,0), 2 => new(5.875f,-.438f,0),
+                    3 => new(5.438f,.875f,0), _ => new(4.125f,.438f,0) };
+                void CheckFace(Collider hit, float gap, bool visible)
+                {
+                    Physics.Contact=(_,_)=>new RaycastHit(hit,new(end.x-gap,end.y,end.z));
+                    // Read fresh output from both the manual and physical path.
+                    var offered = new List<Intent>();
+                    if (manual)
+                    {
+                        var all=new List<HookSocket>();
+                        hooks.CollectSockets(all);
+                        Check(hooks.SelectSocket(all.Single()),"clear previous picker cache");
+                        hooks.CollectTargets(offered);
+                    }
+                    else hooks.CollectMarkers(offered);
+                    Check(visible ? offered.Count==1 && offered[0].Target.World==Live.Position(end) &&
+                        HookModule.SamePoint(expected,offered[0].Target) : offered.Count==0,
+                        $"roll {roll} near shell only, gap {gap}, visible {visible}");
+                }
+                try
+                {
+                    CheckFace(shell, .72f, false);
+                    CheckFace(wall, .01f, false);
+                    CheckFace(shell, .12f, true);
+                }
+                finally { Physics.Contact=null; }
+            }
             if (!manual)
             {
                 choices.Clear();
