@@ -80,6 +80,31 @@ foreach ($mutation in @(
     try {$null=Get-FirstRollClip @($v) $plan} catch {$checks++;continue}
     throw "Wrong socket accepted $mutation"
 }
+# The two live side rolls finished with a tip factor of .986 and .987.
+function New-RollSeries {
+    foreach ($n in 0..11) {
+        $sample=New-RollClip
+        $sample.tick+=$n
+        $sample.cars[0].stock.tow.up=if ($n -lt 4) {-.062} else {.986}
+        $sample.cars[1].cable.id=if ($n -in 1..6) {1} else {0}
+        $sample.cars[1].stock.cable.motion=if ($n -in 2..4) {'Pulling'} else {'Still'}
+        if ($n -ge 7) { $sample.cars[1].stock.cable=@{attached=$false;state='Disabled'} }
+        $sample
+    }
+}
+$series=@(New-RollSeries)
+$done=Get-RollOutcome $series $plan
+if ($done.cable -ne 1 -or $done.attachedSamples -ne 6 -or $done.uprightSamples -ne 5) {throw 'Lost the loaded stroke.'}
+$checks++
+foreach ($mutation in @(
+    {$series[3].cars[1].cable.id=2},{$series[1].cars[1].cable.id='1'},{$series[4].cars[1].cable.id=0},
+    {$series[9].cars[0].cable.generation++},{$series[10].cars[0].stock.tow.up=-.062},{$series[11].cars[1].stock.cable.state='Unknown'}
+)) {
+    $series=@(New-RollSeries)
+    & $mutation
+    try {$null=Get-RollOutcome $series $plan} catch {$checks++;continue}
+    throw "Accepted interrupted recovery $mutation"
+}
 # Reduced owner sample. Both visible points trail the simulated endpoint
 # by 46.7 mm, but each is within a millimetre of the matching stock point.
 $car=@{id=1210;owner=3}

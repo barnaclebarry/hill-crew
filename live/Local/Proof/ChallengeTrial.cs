@@ -111,6 +111,7 @@ internal static class ChallengeTrial
             {
                 trail=target.DataId, initialized=target.IsInitialized, active=Live.Same(target,ChallengeTrail.ActiveTrail),
                 index0=target.currentActiveWaypointIx, count=target.waypoints?.Count, flag,
+                inside=target.confirmedInside, overlap=target.overlapCount,
                 objectiveActive=data?.IsActive, completed=data?.Completed, interactions=data?.InteractionCount
             });
         }
@@ -250,7 +251,8 @@ internal static class ChallengeTrial
                 listener.first, listener.firstSequence, listener.firstIndex, listener.checkpoint,
                 truck=actor.Current.NetworkId, generation=actor.Current.Generation, caption=module.Caption.Length!=0,
                 sequence=state?.Sequence, snapshot=state?.Snapshot,
-                survey=listener.survey.Sample(bus,actor), pilot=TrailPilot.Sample(),
+                survey=listener.survey.Sample(bus,actor), contact=listener.survey.Contact(bus,actor),
+                pilot=TrailPilot.Sample(),
                 notice=state is TrailState observed ? Notice(observed.Driver,observed.Value) : null
             };
             if (state!=listener.last || actor.Seat!=listener.seat || member!=listener.member)

@@ -25,6 +25,7 @@ internal sealed class TrailSurvey
         }
     }
     private object survey;
+    private Gate watched;
     private Truck home;
     private long next;
     private int samples;
@@ -36,7 +37,7 @@ internal sealed class TrailSurvey
         var body=vehicle.cachedRigidbody;
         if (body==null || !body.gameObject.activeInHierarchy) return null;
         long now=Environment.TickCount64;
-        if (home!=actor.Current) {home=actor.Current; samples=0; survey=null; next=0;}
+        if (home!=actor.Current) {home=actor.Current; samples=0; survey=null; watched=null; next=0;}
         if (now>=next && samples<3 && body.linearVelocity.magnitude<=.12f)
         {
             next=now+1500;
@@ -45,6 +46,43 @@ internal sealed class TrailSurvey
             catch (Exception e) { survey=new {ready=false,issue=e.GetBaseException().GetType().Name}; }
         }
         return survey;
+    }
+
+    // Keep the original surveyed gate. While streaming, never substitute a
+    // nearer one or invoke a mission to learn whether that gate was crossed.
+    internal object Contact(CrewBus bus,CrewState actor)
+    {
+        try
+        {
+            if (!FieldSaves.Selected || watched==null || home!=actor.Current ||
+                actor.Mode is not (Mode.Driving or Mode.Riding) ||
+                bus.FindTruck(home) is not VehicleBase vehicle || vehicle==null) return null;
+            var t=watched.Trail;
+            var body=vehicle.cachedRigidbody;
+            var owner=vehicle.CachedFusionPlayer?.Object;
+            if (t==null || !t.gameObject.scene.isLoaded || body==null || !Valid(body.position) ||
+                owner==null || !owner.IsValid || owner.Id.Raw!=home.NetworkId) return null;
+            var c=t.triggerCollider;
+            int own=0;
+            var colliders=t.contactColliders;
+            for(int i=0;i<Math.Min(32,colliders?.Length ?? 0);i++)
+                if(colliders[i]!=null && Live.Same(colliders[i].attachedRigidbody,body)) own++;
+            int raw=t.currentActiveWaypointIx;
+            var list=t.waypoints;
+            var mark=raw>=0 && list!=null && raw<list.Count ? list[raw] : null;
+            var data=t.objectiveData;
+            return new
+            {
+                trail=t.DataId, truck=home.NetworkId, generation=home.Generation, initialized=t.IsInitialized,
+                enabled=c!=null && c.enabled && c.isTrigger && c.gameObject.activeInHierarchy,
+                input=owner.HasInputAuthority, authority=owner.HasStateAuthority, inside=t.confirmedInside,
+                overlap=t.overlapCount, own, active=Live.Same(t,ChallengeTrail.ActiveTrail), index0=raw,
+                gateM=Vector3.Distance(body.position,watched.Center),
+                markerM=mark==null || !Valid(mark.position) ? (float?)null : Vector3.Distance(body.position,mark.position),
+                objectiveActive=data?.IsActive, completed=data?.Completed, interactions=data?.InteractionCount
+            };
+        }
+        catch (Exception e) {return new {issue=e.GetBaseException().GetType().Name};}
     }
 
     private static bool Valid(Vector3 p)=>float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z);
@@ -164,6 +202,7 @@ internal sealed class TrailSurvey
         gates.Sort((a,b)=>a.Distance.CompareTo(b.Distance));
         var entries=new List<object>();
         var goal=gates.Find(g=>g.Ready);
+        watched=goal;
         foreach (var g in gates)
         {
             if (entries.Count>=8 && g!=goal) continue;

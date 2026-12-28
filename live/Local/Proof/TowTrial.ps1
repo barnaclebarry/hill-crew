@@ -357,7 +357,7 @@ function Invoke-TowTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driv
     foreach ($role in 'Host','Guest') {
         $rows=@(Read-TowTrace $Dir $role $start[$role] $stop[$role])
         $samples[$role]=Measure-TowTrial $rows $plan
-        if ($RollTarget) { $rollEvidence[$role]=Get-FirstRollClip $rows $plan }
+        if ($RollTarget) { $rollEvidence[$role]=Get-RollOutcome $rows $plan }
         if (!$Baseline) {
             $events=@(Read-PickerActions $Dir $plan $role $start $stop)
             $check=Assert-TowActions $events $plan $role ([bool]$Hand)

@@ -217,7 +217,17 @@ internal sealed class TrailCourse
                         widened++;
                         return Halt();
                     }
-                    if (road.Row*road.Step<60) Issue="NoDryApproach";
+                    if (road.Row*road.Step<60)
+                    {
+                        var info=body.GetComponent<VehicleCustomizationController>()?.CurrentCarInfo;
+                        if (info!=null && road.Fit(info.CarColliderBounds.size.x,info.CarColliderBounds.center.x)
+                            is TrailRoad fit)
+                        {
+                            road=fit;
+                            return Halt();
+                        }
+                        Issue="NoDryApproach";
+                    }
                 }
                 lastAdvance=now;
             }
@@ -243,7 +253,7 @@ internal sealed class TrailCourse
         }
         // Aim 5-9 metres ahead and damp the actual yaw rate. The field trial
         // keeps a conservative speed on bends, near triggers and downhill.
-        float look=Math.Clamp(4.5f+.68f*speed,5,9);
+        float look=road.Fitted ? Math.Clamp(3.6f+.55f*speed,4,6) : Math.Clamp(4.5f+.68f*speed,5,9);
         float mark=Math.Clamp(along+look,0,road.Row*road.Step);
         aim=origin+ahead*mark+right*road.Across(mark);
         var target=Flat(aim-position).normalized;
@@ -251,6 +261,7 @@ internal sealed class TrailCourse
         if (!(MathF.Abs(error)<1.45f)) {Issue="Heading";return 0;}
         descent=road.Descending(along);
         float limit=remaining<10 || descent ? 2.25f : MathF.Abs(error)>.27f || velocity.y< -1.7f ? 3.7f : 5.75f;
+        if(road.Fitted) limit=MathF.Min(limit,3.5f);
         int keys=TrailRoad.Controls(error,body.angularVelocity.y,speed,limit,false);
         return (keys&8)!=0 && Halt()==0 ? keys&~8 : keys;
     }
@@ -263,7 +274,8 @@ internal sealed class TrailCourse
         full=legs!=null,leg=legs?.Leg,confirmed=legs?.Confirmed,terminal=legs?.Finished,latest=legs?.Index,
         remaining, best, speed, peak, error, start, second, attempt, index, checkpoint, surveys, probes,
         row=road?.Row, rows=road?.Rows, firstMissing, mapped=road?.Reached, widened,
-        halfWidth=road?.Width*TrailRoad.Spacing,clearLanes=road?.ClearAtEnd,lead=road?.ResurveyLead,
+        halfWidth=road?.Width*road?.Grid,spacing=road?.Grid,fitted=road?.Fitted,
+        clearLanes=road?.ClearAtEnd,lead=road?.ResurveyLead,
         missing=road?.Missing, steep=road?.Steep, banked=road?.Banked, descent, issue=Issue
     };
 }

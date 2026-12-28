@@ -54,14 +54,22 @@ function Get-CrewFieldProof([string]$Case,[string]$Driver,$Report,[string]$Revis
         }
         foreach ($side in 'Host','Guest') {
             $v=$proof.$side
-            if ($v.tick -isnot [int] -and $v.tick -isnot [long] -or $v.tick -lt 1 -or
+            foreach ($number in $v.tick,$v.socket,$v.cable,$v.attachedSamples,$v.uprightSamples) {
+                if (($number -isnot [int] -and $number -isnot [long]) -or $number -lt 1) {
+                    throw "Invalid $side rollover measurement."
+                }
+            }
+            if ($v.cable -ne $proof.Host.cable -or $v.attachedSamples -lt 5 -or $v.uprightSamples -lt 5 -or
                 $v.socket -ne $tow.destinationSocket -or $v.disabled -isnot [bool] -or
+                !(Test-CrewMeasure $v.finalUp) -or $v.finalUp -lt .8 -or $v.finalUp -gt 1.001 -or
                 !(Test-CrewMeasure $v.up -Signed) -or $v.up -lt -1.001 -or $v.up -gt .32) {
                 throw "Missing $side rollover at first actual attachment."
             }
         }
         $row.socket=$tow.destinationSocket
         $row.rollUp=[math]::Round($proof.Host.up,3)
+        $row.finalUp=[math]::Round($proof.Host.finalUp,3)
+        $row.cable=$proof.Host.cable
         $row.peak=$tow.peak
         $row.towardM=$tow.towardM
         return $row

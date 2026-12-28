@@ -28,11 +28,26 @@ if ($movement -and !($BeforeHostPath -and $BeforeGuestPath -and $Driver)) {
 }
 
 function Read-FieldView([string]$Path, [bool]$Server, [int]$ExpectedProcess) {
+    $stream=$reader=$null
     try {
+        # Match Get-FieldSample. Use the same handle for length and contents
+        # because the two games replace their snapshots while we compare.
         $file = Get-Item -LiteralPath $Path
-        if ($file.Length -gt 16384) { throw 'Too long.' }
-        $s = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable -Depth 8
+        $stream=[IO.File]::Open($file.FullName,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        if ($stream.Length -gt 131072) { throw 'Too long.' }
+        if ($stream.Length -gt 16384) {
+            $mode=Get-Item -LiteralPath (Join-Path $file.DirectoryName 'mode.txt') -ErrorAction Stop
+            if ($mode.Length -gt 64 -or [IO.File]::ReadAllText($mode.FullName).Trim() -cne 'Controls') {
+                throw 'Unexpected survey.'
+            }
+        }
+        $reader=[IO.StreamReader]::new($stream)
+        $s=$reader.ReadToEnd() | ConvertFrom-Json -AsHashtable -Depth 8
     } catch { throw 'Cannot read a complete field snapshot.' }
+    finally {
+        if ($reader) { $reader.Dispose() }
+        if ($stream) { $stream.Dispose() }
+    }
     if ($s -isnot [Collections.IDictionary]) { throw 'Expected a field snapshot.' }
     foreach ($key in 'host','server','running','spawned','inField','both','crew','motor') {
         if ($s[$key] -isnot [bool]) { throw "Invalid field flag $key." }

@@ -31,7 +31,8 @@ internal sealed class TrailLegs
 
     internal void Observe(string step,uint number,int count,int index,int ms,float here,float previous)
     {
-        if(Issue.Length!=0 || Finished) return;
+        if(Issue.Length!=0) return;
+        if(Finished) {Issue="AfterFinish";return;}
         if(number==0 || count!=Count || index<Index || index>Count || ms<elapsed ||
             !float.IsFinite(here) || here<0 || !float.IsFinite(previous) || previous<0)
         { Issue="TrailIdentity";return; }

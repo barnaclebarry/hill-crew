@@ -67,3 +67,34 @@ function Get-FirstRollClip($Rows,$Plan) {
     }
     throw 'Missing first physical roll clip.'
 }
+
+function Get-RollOutcome($Rows,$Plan) {
+    $proof=Get-FirstRollClip $Rows $Plan
+    $line=$samples=$upright=0
+    foreach ($v in $Rows) {
+        if ($v.tick -lt $proof.tick) {continue}
+        $source=$v.cars|Where-Object id -eq $Plan.source
+        $truck=$v.cars|Where-Object id -eq $Plan.destination
+        if ($source.stock.cable.attached) {
+            $id=$source.cable.id
+            if ($id -isnot [int] -and $id -isnot [long]) {throw 'No cable readback.'}
+            if (!$line -and $id -eq 0 -and $source.stock.cable.motion -ceq 'Still') { continue }
+            if ($line -eq 0) { $line=$id }
+            if ($line -le 0 -or $line -ne $id) {throw 'Cable changed during recovery.'}
+            $samples++
+        } elseif ($line -and $source.stock.cable.state -ceq 'Disabled') {
+            $up=$truck.stock.tow.up
+            if ($up -isnot [ValueType] -or $up -is [bool] -or ![double]::IsFinite($up) -or
+                $up -lt .8 -or $up -gt 1.001 -or $truck.cable.generation -ne $Plan.bGen) {
+                throw 'Rolled vehicle did not stay upright after release.'
+            }
+            $upright++
+            $proof.finalUp=$up
+        }
+    }
+    if ($samples -lt 5 -or $upright -lt 5) {throw 'Insufficient cable or upright readbacks.'}
+    $proof.cable=$line
+    $proof.attachedSamples=$samples
+    $proof.uprightSamples=$upright
+    $proof
+}

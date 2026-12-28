@@ -158,6 +158,23 @@ try {
         Save-FieldView $still $(if ($server) { $pair.HostPath } else { $pair.GuestPath })
     }
     Assert-FieldFailure 'two horizontal metres' { & $compare @pair @earlier -Driver Guest -Recorded }
+    # The first signed survey of both starting bays and the terrain sent
+    # 17,498 bytes before any driving. Only Controls has the larger budget.
+    $survey=New-FieldView $true 1
+    $survey.trail=@{observe='.'*17500}
+    Save-FieldView $survey $pair.HostPath
+    Save-FieldView (New-FieldView $false 1) $pair.GuestPath
+    Assert-FieldFailure 'complete field snapshot' { & $compare @pair -Recorded }
+    [IO.File]::WriteAllText("$dir/mode.txt",'Controls')
+    if ((& $compare @pair -Recorded|ConvertFrom-Json).status -cne 'RECORDED') {throw 'Lost the bounded survey.'}
+    $survey.trail.observe='.'*131073
+    Save-FieldView $survey $pair.HostPath
+    Assert-FieldFailure 'complete field snapshot' { & $compare @pair -Recorded }
+    [IO.File]::WriteAllText("$dir/mode.txt",'Live')
+    $survey.trail.observe='.'*17500
+    Save-FieldView $survey $pair.HostPath
+    Assert-FieldFailure 'complete field snapshot' { & $compare @pair -Recorded }
+
     $now -= 20000
     Save-FieldView (New-FieldView $true 1) $pair.HostPath
     Save-FieldView (New-FieldView $false 1) $pair.GuestPath
@@ -165,7 +182,7 @@ try {
     if ((& $compare @pair -Recorded | ConvertFrom-Json).status -cne 'RECORDED') { throw 'Old samples earned live credit.' }
     'PASS synthetic field comparisons, both driving roles, stale data, bad authority and missing handshake.'
 } finally {
-    foreach ($path in $pair.Values + $earlier.Values + @("$dir/screen.json")) {
+    foreach ($path in $pair.Values + $earlier.Values + @("$dir/screen.json","$dir/mode.txt")) {
         if ([IO.File]::Exists($path)) { Remove-Item -LiteralPath $path }
     }
     [IO.Directory]::Delete($dir)

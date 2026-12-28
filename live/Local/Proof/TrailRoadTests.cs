@@ -9,13 +9,16 @@ internal sealed partial class TrailRoad
     {
         if(data==null || data.Length>250000) throw new InvalidDataException();
         using var input=new BinaryReader(new MemoryStream(data));
-        if(input.ReadInt32()!=0x31524348) throw new InvalidDataException();
+        int version=input.ReadInt32();
+        if(version is not (0x31524348 or 0x32524348)) throw new InvalidDataException();
         float length=input.ReadSingle(), heading=input.ReadSingle();
         int bend=input.ReadInt32(), width=input.ReadInt32(), rows=input.ReadInt32();
         bool reached=input.ReadBoolean();
         int missing=input.ReadInt32(), steep=input.ReadInt32(), clear=input.ReadInt32();
         if(width!=Near && width!=Wide) throw new InvalidDataException();
-        var road=new TrailRoad(length,0,heading,bend,width,false);
+        float grid=version==0x32524348 ? input.ReadSingle() : Spacing;
+        if(version==0x32524348 && grid is not (>=1.15f and <Spacing)) throw new InvalidDataException();
+        var road=new TrailRoad(length,0,heading,bend,width,false,grid);
         if(rows<0 || rows>road.Rows || reached!=(rows==road.Rows)) throw new InvalidDataException();
         var lane=new int[rows+1];
         for(int i=0;i<=rows;i++) lane[i]=input.ReadSByte();
@@ -27,7 +30,7 @@ internal sealed partial class TrailRoad
         while(!road.Finished)
         {
             if(road.Row>=tiles.GetLength(0)) throw new InvalidDataException("Route exceeded measured rows.");
-            road.Sample((_,across)=>tiles[road.Row,width+(int)MathF.Round(across/Spacing)]);
+            road.Sample((_,across)=>tiles[road.Row,width+(int)MathF.Round(across/grid)]);
         }
         if(road.Missing!=missing || road.Steep!=steep || road.ClearAtEnd!=clear ||
             road.Row!=rows || road.Reached!=reached || !lane.AsSpan().SequenceEqual(road.Lane))
@@ -60,8 +63,9 @@ public static class TrailRoadTests
             using(var writer=new BinaryWriter(stream)) original.Write(writer);
             var bytes=stream.ToArray();
             var replay=TrailRoad.Replay(bytes);
-            Check(replay.OriginY==0 && replay.Width==original.Width && replay.Row==original.Row);
-            foreach(int i in new[]{0,25,37})
+            Check(replay.OriginY==0 && replay.Width==original.Width && replay.Row==original.Row &&
+                replay.Grid==original.Grid);
+            foreach(int i in new[]{0,25,original.Fitted ? 41 : 37})
             {
                 bytes[i]^=1;
                 try {TrailRoad.Replay(bytes);Check(false);} catch(InvalidDataException){Check(true);}
@@ -129,6 +133,32 @@ public static class TrailRoadTests
             var trapped=new TrailRoad(216.29f,0,.93f*side);
             while(!trapped.Finished) trapped.Sample((p,q)=>p<24 ? new(0,1) : default);
             Check(trapped.Row==6 && !trapped.Reached && trapped.Wider()==null);
+
+            // Two adjacent dry samples at row 8 of a 208 m approach. The
+            // unobserved space is synthetic. Reprobe both shoulders at the
+            // measured width, retaining the same grade and obstruction gates.
+            bool blockedFlank=false;
+            TrailRoad.Tile Slot(float along,float cross)
+            {
+                float x=cross*side;
+                if(along>26 && along<30 && (x>-.75f || x<(blockedFlank ? -3.2f : -4.2f))) return default;
+                return new(-.2f*along, .98f);
+            }
+            var descentLane=new TrailRoad(208.316f,0,.52f*side,record:true);
+            while(!descentLane.Finished) descentLane.Sample(Slot);
+            Check(!descentLane.Reached && descentLane.Row==7 && !descentLane.Fitted);
+            Check(descentLane.Fit(0,0)==null && descentLane.Fit(1.8f,float.NaN)==null && descentLane.Fit(2.9f,0)==null &&
+                descentLane.Fit(1.8f,.6f)==null && descentLane.Fit(float.NaN,0)==null && straight.Fit(1.8f,0)==null);
+            foreach(bool flankBlocked in new[]{false,true})
+            {
+                blockedFlank=flankBlocked;
+                var fit=descentLane.Fit(1.9f,.05f*side);
+                Check(fit.Fitted && fit.Grid==1.25f);
+                while(!fit.Finished) fit.Sample(Slot);
+                Check(fit.Fit(1.7f,0)==null && fit.Reached!=flankBlocked);
+                if(!flankBlocked) Check(MathF.Abs(fit.Across(8*fit.Step)+2.5f*side)<.01f);
+                RoundTrip(fit);
+            }
         }
         // The signed survey found 47.55 degrees at 112.5 m on the direct
         // 422.77 m chord. Only the added side lanes are synthetic here.
@@ -181,6 +211,8 @@ public static class TrailRoadTests
             Check(route.Next(201000,1,1)==TrailLegs.Command.Hold && !route.Finished);
             route.Observe("Finish",10,11,11,180000,2,40);
             Check(route.Next(201100,1,.3f)==TrailLegs.Command.Stop && route.Finished && route.Issue=="");
+            route.Observe(new[]{"Abandon","Finish","Start"}[initial],10,11,11,180001,2,40);
+            Check(route.Next(201200,1,.3f)==TrailLegs.Command.Stop && route.Issue=="AfterFinish");
         }
         foreach(string fault in new[]{"object","attempt","identity","distant","skip","duplicate","abort",
             "regression","stuck","overrun","late","finish","other start","expired"})

@@ -91,7 +91,8 @@ internal static class TrailPilot
                 start=time;
                 course=new(session.Host.Module<WalkerModule>(),car.cachedRigidbody,id,full,(survey,road)=>
                 {
-                    string output=Path.Combine(dir,$"{driver}.road-{survey}-{road.Width}.bin");
+                    string extra=road.Fitted ? "-fit" : "";
+                    string output=Path.Combine(dir,$"{driver}.road-{survey}-{road.Width}{extra}.bin");
                     using var writer=new BinaryWriter(new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None));
                     road.Write(writer);
                 });

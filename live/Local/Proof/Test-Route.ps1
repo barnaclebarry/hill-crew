@@ -699,6 +699,7 @@ try {
             Assert-Route (!(Test-RescueClip $pair $plan)) "reject $driver clip after $change"
         }
     }
+    & "$PSScriptRoot/../../../tests/Foot/Test-TerrainVisuals.ps1"
     Test-StockFixtures $dir
     . "$PSScriptRoot/RoofTrial.ps1"
     Test-CrewTerrainFixtures

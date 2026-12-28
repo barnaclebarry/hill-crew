@@ -10,6 +10,8 @@ internal sealed partial class TrailRoad
 {
     internal readonly record struct Tile(float Y,float Up);
     internal const float Spacing=1.7f;
+    internal float Grid {get;}
+    internal bool Fitted=>Grid<Spacing;
     private const int Near=32, Wide=96, Turn=2, Choices=2*Turn+1;
     internal int Width {get;}
     private int Count=>2*Width+1;
@@ -36,11 +38,12 @@ internal sealed partial class TrailRoad
     internal TrailRoad(float distance,float y,float lateralPerMetre,int exitTurn=0,bool record=false)
         : this(distance,y,lateralPerMetre,exitTurn,Near,record) {}
 
-    private TrailRoad(float distance,float y,float lateralPerMetre,int exitTurn,int width,bool record)
+    private TrailRoad(float distance,float y,float lateralPerMetre,int exitTurn,int width,bool record,float grid=Spacing)
     {
         if (distance is not (>=10 and <=540) || !float.IsFinite(y) || !float.IsFinite(lateralPerMetre) ||
-            exitTurn is <-1 or >1)
+            exitTurn is <-1 or >1 || grid is not (>=1.15f and <=Spacing))
             throw new ArgumentOutOfRangeException();
+        Grid=grid;
         Width=lastColumn=width;
         this.distance=distance;
         entry=lateralPerMetre;
@@ -58,14 +61,26 @@ internal sealed partial class TrailRoad
         prior[Width]=new(y,1);
         for(int c=0;c<Count;c++)
             for(int h=0;h<Choices;h++) cost[c,h]=float.PositiveInfinity;
-        int start=Turn+(int)MathF.Round(Math.Clamp(lateralPerMetre*Step/Spacing,-Turn,Turn));
+        int start=Turn+(int)MathF.Round(Math.Clamp(lateralPerMetre*Step/Grid,-Turn,Turn));
         cost[Width,start]=0;
     }
 
     // Reprobe both flanks before committing to the last surviving lane.
     // Widen only once and only if a truck could reach the added columns.
     internal TrailRoad Wider() => Finished && !Reached && Width==Near && 2*(Row+1)+1>Near
-        ? new TrailRoad(distance,OriginY,entry,exit,Wide,capture!=null) : null;
+        ? new TrailRoad(distance,OriginY,entry,exit,Wide,capture!=null,Grid) : null;
+
+    // A narrow descent can have two adjacent dry rays between obstructions
+    // and no complete three-column strip. Reprobe the actual truck width
+    // plus a quarter metre outside each side. Never infer a third sample,
+    // steer through a partial strip or decrease the grade requirements.
+    internal TrailRoad Fit(float width,float center)
+    {
+        if(!Finished || Reached || Fitted || Row*Step>=60 || width is not (>=1.5f and <=3) ||
+            !float.IsFinite(center)) return null;
+        var grid=MathF.Max(1.15f,width*.5f+MathF.Abs(center)+.25f);
+        return grid<Spacing ? new TrailRoad(distance,OriginY,entry,exit,Near,capture!=null,grid) : null;
+    }
     internal float ResurveyLead=>Math.Clamp(Row*Step*.34f,24,90);
     internal int ClearAtEnd {get;private set;}
 
@@ -91,7 +106,7 @@ internal sealed partial class TrailRoad
             for(int h=0;h<Choices;h++) next[c,h]=float.PositiveInfinity;
             if (Math.Abs(c-Width)>limit) {row[c]=default;continue;}
             if (budget--==0) {columnCursor=c;return;}
-            var tile=row[c]=probe((Row+1)*Step,(c-Width)*Spacing);
+            var tile=row[c]=probe((Row+1)*Step,(c-Width)*Grid);
             if (capture!=null && tile.Up!=0) capture[Row,c]=new(tile.Y-OriginY,tile.Up);
             if (tile.Up==0) Missing++;
             else if (!Ground(tile)) Steep++;
@@ -106,17 +121,17 @@ internal sealed partial class TrailRoad
             var t=row[c];
             if (!Ground(t) || !Ground(row[c-1]) || !Ground(row[c+1])) continue;
             float cross=MathF.Max(MathF.Abs(row[c-1].Y-t.Y),MathF.Abs(row[c+1].Y-t.Y));
-            if (cross>.75f) continue;
+            if (cross>.75f*(Grid/Spacing)) continue;
             ClearAtEnd++;
             for(int h=0;h<Choices;h++)
             {
                 int delta=h-Turn, old=c-delta;
                 if (old<1 || old>=Count-1) continue;
                 float dy=t.Y-prior[old].Y;
-                float m=MathF.Sqrt(Step*Step+Spacing*Spacing*delta*delta);
+                float m=MathF.Sqrt(Step*Step+Grid*Grid*delta*delta);
                 if (MathF.Abs(dy)>m*.62f) continue;
-                float slope=(row[c+1].Y-row[c-1].Y)/(2*Spacing);
-                float bank=Bank(Step,delta*Spacing,m,dy,slope);
+                float slope=(row[c+1].Y-row[c-1].Y)/(2*Grid);
+                float bank=Bank(Step,delta*Grid,m,dy,slope);
                 // The steep bank on the measured approach reached .59
                 // across the turning truck despite a .25 map cross grade.
                 if (bank>.41f) {Banked++;continue;}
@@ -140,7 +155,7 @@ internal sealed partial class TrailRoad
                     // Incomplete sectors may only guide a short approach.
                     // They can never be reported as reaching the gate.
                     if (goal && c!=Width) continue;
-                    float score=value+MathF.Abs(c-Width)*Spacing;
+                    float score=value+MathF.Abs(c-Width)*Grid;
                     // A bend is easier to negotiate when the last clear
                     // segment approaches the new heading. Never add a lane.
                     if(goal && exit!=0) score+=14*Math.Abs(delta-exit);
@@ -188,7 +203,7 @@ internal sealed partial class TrailRoad
     internal void Write(BinaryWriter output)
     {
         if (!Finished || capture==null) throw new InvalidOperationException();
-        output.Write(0x31524348); // HCR1
+        output.Write(Fitted ? 0x32524348 : 0x31524348); // HCR2 preserves measured flank spacing.
         output.Write(distance);
         output.Write(entry);
         output.Write(exit);
@@ -198,6 +213,7 @@ internal sealed partial class TrailRoad
         output.Write(Missing);
         output.Write(Steep);
         output.Write(ClearAtEnd);
+        if(Fitted) output.Write(Grid);
         foreach (int column in Lane) output.Write((sbyte)column);
         for(int r=0;r<Row+(Reached ? 0 : 1);r++)
             for(int c=0;c<Count;c++)
@@ -212,7 +228,7 @@ internal sealed partial class TrailRoad
         if (!Finished || !float.IsFinite(distance)) throw new InvalidOperationException();
         float i=Math.Clamp(distance/Step,0,Row);
         int a=(int)i;
-        return Spacing*(Lane[a]+(Lane[Math.Min(a+1,Row)]-Lane[a])*(i-a));
+        return Grid*(Lane[a]+(Lane[Math.Min(a+1,Row)]-Lane[a])*(i-a));
     }
 
     // Signed radians toward the aim point, measured yaw rate about world up.
