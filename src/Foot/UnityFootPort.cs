@@ -90,7 +90,21 @@ namespace HillCrew.Foot
             if (!Live.TryPosition(Live.Get(tr,"position"),out var position) ||
                 !Live.TryPosition(Live.Get(tr,"eulerAngles"),out var angles) ||
                 FootMath.DistanceSquared(position,truck.Position)>4) return false;
-            layout=new ExitLayout(position,angles.Y);
+            // As with hood look, measure in the vehicle's own frame so a
+            // rotated world AABB cannot expand the step. PhysX still checks
+            // the actual body, wheels and any oversized load at every sample.
+            float side=1.65f,front=2.8f,rear=2.8f;
+            foreach (var state in Live.Elements(Live.Get(vehicle,"wheelState"),24))
+            {
+                var wheel=Live.Get(state,"wheelCol");
+                if (!Live.Alive(wheel) || !Live.TryPosition(Live.Call(vehicle,"GetWheelLocalPosition",wheel),out var p) ||
+                    Live.Get(wheel,"tireRadius") is not float r || !(r>.1f && r<1.5f)) continue;
+                side=MathF.Max(side,MathF.Abs(p.X)+Math.Clamp(r*.43f,.1f,.32f)+ExitSolver.Radius+.2f);
+                front=MathF.Max(front,p.Z+r+ExitSolver.Radius+.2f);
+                rear=MathF.Max(rear,-p.Z+r+ExitSolver.Radius+.2f);
+            }
+            layout=new ExitLayout(position,angles.Y,side,rear)
+                { Pitch=angles.X,Roll=angles.Z,FrontDistance=front };
             return true;
         }
 

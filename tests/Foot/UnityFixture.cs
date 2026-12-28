@@ -155,6 +155,10 @@ namespace UnityEngine
         public static bool FailRender;
         public int layer;
         public readonly string Name;
+        public sealed record Tyre(Vector3 At, float tireRadius);
+        public sealed record WheelProbe(Tyre wheelCol);
+        public WheelProbe[] wheelState;
+        public Vector3 GetWheelLocalPosition(Tyre wheel) => wheel.At;
         public bool active=true;
         public Transform transform=new();
         public List<Component> Components=new();
@@ -233,6 +237,14 @@ namespace HillCrew.Foot.Tests
             using var port=new UnityFootPort(bus);
             Test(port.TryLayout(View,out var layout) && layout.Yaw==90,"read vehicle heading");
             Test(!port.TryLayout(View with {Truck=T2},out _),"unresolved truck");
+            vehicle.wheelState=new GameObject.WheelProbe[]{new(new(new(1.45f,0,2.6f),.46f)),
+                new(new(new(-1.38f,0,-2.8f),.55f))};
+            vehicle.transform.eulerAngles=new Vector3(7,110,139);
+            Test(port.TryLayout(View,out var measured) && measured.Pitch==7 && measured.Roll==139 &&
+                measured.Yaw==110 && measured.DoorDistance>2 && measured.RearDistance>3.8f &&
+                measured.FrontDistance>3.5f,"actual tire extents in truck-local space and complete rotation");
+            vehicle.wheelState=null;
+            vehicle.transform.eulerAngles=new Vector3(0,90,0);
             ExitCheck Check() => ExitSolver.Find(View,1,layout,port,out _);
             Test(Check().Safe && Check().Ground.Z<-1,"reflection ground");
             Physics.Obstacle=true;
