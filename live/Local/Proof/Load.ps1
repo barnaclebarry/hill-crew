@@ -166,7 +166,9 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[swit
 function Test-RescueFocusSample($View,$Plan,[string]$Role,$Previous) {
     if ($Role -eq $Plan.walker) {
         return ($View.focus -eq $true -and $View.paused -eq $false -and $View.mode -ceq 'Walking' -and
-            $View.inputMap -ceq 'UIWithCameraZoomAndOrbit')
+            $View.inputMap -ceq 'UIWithCameraZoomAndOrbit' -and
+            $View.nativeTopMap -is [string] -and $View.nativeTopMap -ceq 'UIWithCameraZoomAndOrbit' -and
+            $View.orbitMapActive -is [bool] -and $View.orbitMapActive)
     }
     return ($View.focus -eq $false -and $View.paused -eq $true -and $View.relaying -eq $true -and
         $View.mode -ceq 'Driving' -and $View.inputMap -ceq 'No focus' -and $View.samples -gt 0 -and

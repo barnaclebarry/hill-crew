@@ -256,22 +256,34 @@ try {
         Assert-Route $failed 'ambiguous tree'
         $walker=$plan.walker
         $pair[$walker].mode='Walking'
-        $foreground=@{focus=$true;paused=$false;mode='Walking';inputMap='UIWithCameraZoomAndOrbit'}
+        $foreground=@{focus=$true;paused=$false;mode='Walking';inputMap='UIWithCameraZoomAndOrbit'
+            nativeTopMap='UIWithCameraZoomAndOrbit';orbitMapActive=$true}
         $background=@{focus=$false;paused=$true;relaying=$true;mode='Driving';inputMap='No focus';samples=11}
         $prior=@{samples=10}
         Assert-Route (Test-RescueFocusSample $foreground $plan $walker $null) 'focused walking window'
         Assert-Route (Test-RescueFocusSample $background $plan $driver $prior) 'background driver receives fresh samples'
+        foreach ($change in @({$sample.Remove('nativeTopMap')},{$sample.nativeTopMap='Driving'},
+            {$sample.nativeTopMap=@('UIWithCameraZoomAndOrbit')},{$sample.Remove('orbitMapActive')},
+            {$sample.orbitMapActive=$false},{$sample.orbitMapActive='True'},{$sample.orbitMapActive=1})) {
+            $sample=$foreground.Clone()
+            & $change
+            Assert-Route (!(Test-RescueFocusSample $sample $plan $walker $null)) "$walker rejects native map proof $change"
+        }
         # Before pickup, Walking briefly retained the Driving map on exit.
         # Between strides the focused walker paused and the driver lost relay
         # for one sample. Both recovered before anyone touched the hook.
         # Replay each interruption inside a loaded stroke. Recovery cannot
         # make the bad sample valid, even when input counts keep advancing.
         $staleMap=$foreground.Clone(); $staleMap.inputMap='Driving'
+        $coveredMap=$foreground.Clone(); $coveredMap.nativeTopMap='GameHasNoFocus'
+        $inactiveOrbit=$foreground.Clone(); $inactiveOrbit.orbitMapActive=$false
         $pausedWalker=$foreground.Clone(); $pausedWalker.paused=$true
         $lostRelay=$background.Clone(); $lostRelay.samples=12; $lostRelay.relaying=$false
         $restored=$background.Clone(); $restored.samples=13
         foreach ($stroke in @(
             @{role=$walker;fault='stale map';views=@($foreground,$staleMap,$foreground)}
+            @{role=$walker;fault='covered orbit map';views=@($foreground,$coveredMap,$foreground)}
+            @{role=$walker;fault='inactive orbit map';views=@($foreground,$inactiveOrbit,$foreground)}
             @{role=$walker;fault='pause';views=@($foreground,$pausedWalker,$foreground)}
             @{role=$driver;fault='lost relay';views=@($background,$lostRelay,$restored)}
         )) {
