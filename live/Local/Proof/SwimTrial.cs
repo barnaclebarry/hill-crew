@@ -32,11 +32,14 @@ internal static class SwimTrial
     private static Vector3 mapStart,mapAhead;
     private static float mapLevel;
     private static int noFloor,noClear,noBank;
+    internal static bool FarEnabled {get;set;}
+    private static FarBankSurvey far;
     private static int PathLimit=>map==null ? 48 : 10;
     internal static void Reset()
     {
         index=hits=beyond=0;
         map=null;
+        far=null;
         noFloor=noClear=noBank=0;
         bank=course=nearShore=firstBlocked=null;
         aisle=false;
@@ -50,7 +53,8 @@ internal static class SwimTrial
             m=>m.Name=="TryGetWaterSurface" && m.GetParameters().Length==2);
     }
 
-    private static bool Complete => !bound || (course==null ? index>=radii.Length*32 : bank!=null || beyond>=48);
+    private static bool LocalComplete => !bound || (course==null ? index>=radii.Length*32 : bank!=null || beyond>=48);
+    private static bool Complete => LocalComplete && (!FarEnabled || course==null || far?.Done==true);
 
     // A dry turn in front of both bumpers prevents the diagonal toward the
     // lake from cutting through the walker's own truck. Reject blocked aisles.
@@ -178,6 +182,7 @@ internal static class SwimTrial
         course=new {point=At(deep),surface=mapLevel,radius=d.magnitude,
             via=At(mapStart),path,bearing=MathF.Atan2(d.x,d.z)*180/MathF.PI};
         deep.y=mapLevel;
+        if (FarEnabled) far=new FarBankSurvey(r,mask,mapStart,path,deep);
     }
 
     private static void Search(RoofTrial.Rider r)
@@ -192,7 +197,8 @@ internal static class SwimTrial
         int layer=LayerMask.NameToLayer("Water");
         int mask=~((1<<2)|(layer<0 ? 0 : 1<<layer));
         if (map!=null && !map.Done) {ContinueBank(r,mask);return;}
-        for (int n=0;n<10 && !Complete;n++)
+        if (LocalComplete && FarEnabled && far!=null) {far.Advance(r,mask);return;}
+        for (int n=0;n<10 && !LocalComplete;n++)
         {
             if (course!=null)
             {
@@ -265,6 +271,7 @@ internal static class SwimTrial
                     break;
                 }
                 deep=candidate;
+                if (FarEnabled) far=new FarBankSurvey(r,mask,approach,new List<Point>(),deep);
                 var target=deep-Vector3.up*1.35f;
                 course=new {point=At(target),surface=level,radius=radii[probe/32]+extension,
                     via=At(turn),bend=bend==0 ? (Point?)null : At(approach),bearing=theta*180/MathF.PI};
@@ -313,7 +320,7 @@ internal static class SwimTrial
                 roll=eye==null ? (float?)null : Mathf.DeltaAngle(0,eye.transform.eulerAngles.z),
                 lens=r.Local && eye!=null ? (float?)eye.transform.position.y : null,
                 bound, survey=r.Local ? new {done=Complete, probes=index, hits, aisle, turns=turns.Count, checkedPaths,
-                    firstBlocked, blocked, nearShore, course, bank,
+                    firstBlocked, blocked, nearShore, course, bank,far=far?.Snapshot(),
                     map=map==null ? null : new {map.Row,map.Furthest,map.Stage,map.Clear,map.Water,map.Deep,
                         map.Frontier,map.Reached,map.Exits,map.BlockedStep,map.BlockedEntry,
                         corners=map.Path?.Count,noFloor,noClear,noBank,origin=At(mapStart),along=At(mapAhead)}} : null

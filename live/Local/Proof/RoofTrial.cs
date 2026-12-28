@@ -27,11 +27,15 @@ internal static class RoofTrial
     internal static void Configure(string directory)
     {
         ModeName=null;
+        SwimTrial.FarEnabled=false;
         var path=Path.Combine(directory,"terrain");
         if (!File.Exists(path) || !File.Exists(Path.Combine(directory,"watch")) ||
             new FileInfo(path).Length is <1 or >24) return;
         var name=File.ReadAllText(path).Trim();
         if (name is "Roof" or "Swim" or "Survey") ModeName=name;
+        var far=Path.Combine(directory,"far-bank");
+        SwimTrial.FarEnabled=name=="Swim" && File.Exists(far) && new FileInfo(far).Length<=8 &&
+            File.ReadAllText(far) is "Host" or "Guest";
     }
 
     private static void Reset()

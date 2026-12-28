@@ -58,7 +58,7 @@ internal sealed partial class TrailAtlas
     internal int Banked {get;private set;}
     internal int Expanded {get;private set;}
     internal int Plans {get;private set;}
-    internal int FailedEdges=>retired.Count;
+    internal int FailedEdges=>priorFailures+retired.Count;
     internal int Probes=>probes;
     internal int Frames=>frames;
     internal bool Done=>Reason.Length!=0;
@@ -69,12 +69,15 @@ internal sealed partial class TrailAtlas
     internal int TurnsBack {get;private set;}
     internal float Flank=>flank;
     internal float Progress {get;private set;}
+    internal bool Contour {get;}
 
-    internal TrailAtlas(float distance,float entry,float exit,float flank,bool capture=false)
+    internal TrailAtlas(float distance,float entry,float exit,float flank,bool capture=false,bool contour=false)
     {
         if(distance is not (>=24 and <=540) || entry is not (>=-.96f and <=.96f) ||
             exit is not (>=-1.5f and <=1.5f) || flank is not (>=1.15f and <=TrailRoad.Spacing))
             throw new ArgumentOutOfRangeException();
+        if(contour && distance>150) throw new ArgumentOutOfRangeException();
+        Contour=contour;
         this.distance=distance;
         this.entry=entry;
         this.exit=exit;
@@ -274,12 +277,114 @@ internal sealed partial class TrailAtlas
         return true;
     }
 
+    // Measure alternative cross sections a quarter metre apart inside
+    // the original stop window. The controller still uses the real goal.
+    private static readonly float[] TerminalOffsets={-.25f,0f,-.5f,.25f,.5f};
+    private int stripPhase,priorFailures;
+
+    // The strip survey can run out of cross-slope clearance on a diagonal:
+    // the truck's actual flanks are ahead of and behind the centre sample.
+    // A final, short-leg-only strip pass works back from the constrained
+    // exit. Keep the 3.5 m survey interval, measure both perpendicular
+    // flanks directly and resolve steering at one fifth of a flank.
+    private void CrossSlope(Func<float,float,Tile> sample,int budget)
+    {
+        const int fifths=5,reach=2*fifths;
+        float offset=TerminalOffsets[stripPhase],finish=distance+offset;
+        int end=(int)MathF.Ceiling(finish/3.5f);
+        float forward=finish/end,pitch=flank/fifths;
+        float Heading(int h)=>MathF.Atan2(h*pitch,forward);
+        void Add(int x,int y,int h,Step toward)
+        {
+            int prior=y-h;
+            if(Math.Abs(prior)>Math.Min(32*fifths,(x-1)*reach)) return;
+            var key=new Cell(x,y,h);
+            if(closed.Contains(key)) return;
+            float angle=Heading(h);
+            float yaw=MathF.Abs(angle-(toward==null ? exit : Heading(toward.Cell.Heading)));
+            if(yaw>(toward==null ? .54f : .5f) || x==1 && MathF.Abs(entry-angle)>.5f ||
+                (end-x)*forward<14 && MathF.Abs(angle-exit)>.7f) return;
+            float cost=(toward?.Cost ?? 0)+yaw*11+.025f*Math.Abs(y)/fifths;
+            if(best.TryGetValue(key,out var old) && old.Cost<=cost) return;
+            var next=new Step {Cell=key,From=toward,Cost=cost,Position=new(x*forward,y*pitch)};
+            best[key]=next;
+            float remaining=MathF.Sqrt((x-1)*(x-1)*forward*forward+prior*prior*pitch*pitch);
+            open.Enqueue(next,(cost+2*remaining,++serial));
+        }
+        if(frames==1 || best.Count==0)
+        {
+            open.Clear();
+            best.Clear();
+            for(int y=-fifths;y<=fifths;y++)
+            for(int h=-reach;h<=reach;h++)
+                if(y*y*pitch*pitch+offset*offset<=1.30f*1.30f) Add(end,y,h,null);
+        }
+        for(int i=0;i<480 && probes+4<=budget;i++)
+        {
+            if(probes+4>ProbeLimit || Expanded>=ExpansionLimit) {Reason="Budget";return;}
+            if(!open.TryDequeue(out var node,out _))
+            {
+                if(stripPhase+1==TerminalOffsets.Length) {Reason="Disconnected";return;}
+                // One parked survey, one probe/time allowance across all
+                // cross sections. Reuse ground but remeasure each heading.
+                stripPhase++;
+                Plans++;
+                priorFailures+=retired.Count;
+                closed.Clear();
+                best.Clear();
+                retired.Clear();
+                checkedEdges.Clear();
+                return;
+            }
+            var key=node.Cell;
+            if(!ReferenceEquals(best[key],node) || !closed.Add(key)) continue;
+            Expanded++;
+            var prior=new Vector2((key.X-1)*forward,(key.Y-key.Heading)*pitch);
+            var delta=node.Position-prior;
+            float length=delta.Length();
+            var side=new Vector2(-delta.Y,delta.X)*(flank/length);
+            var center=Read(sample,node.Position);
+            var previous=key.X==1 ? new Tile(0,1) : Read(sample,prior);
+            if(!Ground(center) || !Ground(previous)) {retired.Add(key);continue;}
+            var left=Read(sample,node.Position-side);
+            var right=Read(sample,node.Position+side);
+            if(!Ground(left) || !Ground(right)) {retired.Add(key);continue;}
+            float cross=MathF.Max(MathF.Abs(left.Y-center.Y),MathF.Abs(right.Y-center.Y));
+            float grade=(center.Y-previous.Y)/length,bank=MathF.Abs(left.Y-right.Y)/(2*flank);
+            if(MathF.Abs(grade)>.62f || cross>.75f*(flank/TrailRoad.Spacing) || bank>.41f)
+            {Banked++;retired.Add(key);continue;}
+            node.Elevation=center.Y;
+            node.Slow=grade<-.285f || bank>.30f && grade<-.19f;
+            checkedEdges[key]=node.Slow;
+            float excess=MathF.Max(0,bank-.19f);
+            node.Cost+=length+14*(1-center.Up)+140*excess*excess+1.2f*MathF.Abs(center.Y-previous.Y);
+            if(key.X>1)
+            {
+                for(int h=Math.Max(-reach,key.Heading-fifths);h<=Math.Min(reach,key.Heading+fifths);h++)
+                    Add(key.X-1,key.Y-key.Heading,h,node);
+                continue;
+            }
+            path=new Step[end+1];
+            path[0]=first;
+            for(var step=node;step!=null;step=step.From)
+            {
+                int x=step.Cell.X;
+                var before=path[x-1];
+                step.Metres=before.Metres+Vector2.Distance(step.Position,before.Position);
+                path[x]=step;
+            }
+            Reason="Measured";
+            return;
+        }
+    }
+
     internal void Sample(Func<float,float,Tile> sample)
     {
         if(Done) return;
         frames++;
         int budget=probes+65;
         if(frames==1 && !Ground(Read(sample,goal))) {Reason="Goal";return;}
+        if(Contour) {CrossSlope(sample,budget);return;}
         while(mapped<map.Length && probes<budget)
         {
             map[mapped]=Read(sample,new((mapped/stride)*dx,(mapped%stride-ny)*dy));
@@ -369,7 +474,8 @@ internal sealed partial class TrailAtlas
         segment=current;
         high=MathF.Max(high,along);
         Progress=along;
-        float target=MathF.Min(Length,along+Math.Clamp(4.5f+.68f*speed,5,9));
+        float target=MathF.Min(Length,along+(Contour ? Math.Clamp(3.6f+.55f*speed,4,6) :
+            Math.Clamp(4.5f+.68f*speed,5,9)));
         for(int k=Math.Max(1,segment);k<path.Length && path[k-1].Metres<along+9;k++)
             if(path[k].Metres>=along-2 && path[k].Slow) descent=true;
         for(int k=current+1;k<path.Length;k++)
@@ -387,7 +493,7 @@ internal sealed partial class TrailAtlas
     internal void Write(BinaryWriter output)
     {
         if(!Done || record==null) throw new InvalidOperationException();
-        output.Write(0x31414348); // HCA1
+        output.Write(Contour ? 0x32414348 : 0x31414348);
         output.Write(distance);
         output.Write(entry);
         output.Write(exit);

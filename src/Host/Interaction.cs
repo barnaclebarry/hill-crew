@@ -96,6 +96,7 @@ public sealed partial class GameSession
     public void RenderCamera()
     {
         if(DisposedOrAway()) return;
+        PlacePhoto();
         host.Bus.Emit(new RenderView { Crouched=Crouched,
             Waterline=self?.Mode==Mode.Walking ? waterline : null });
         effects?.RenderPassenger(!paused && self?.Mode==Mode.Riding && seats?.PassengerEye==true);
@@ -180,6 +181,7 @@ public sealed partial class GameSession
         CloseMenu();
         CloseMap();
         expectedScreen=null;
+        EndPhoto();
         EndLevers();
         offers.Clear();
         ClearRings();
@@ -322,6 +324,7 @@ public sealed partial class GameSession
     private void BeforeFrame(bool hasPlayer)
     {
         ObserveScreen();
+        PlacePhoto();
         bool tools=hooks.PortableUiActive;
         bool background=!Scripted && InputMap?.Invoke()=="No focus";
         bool focus=hasPlayer && !paused;

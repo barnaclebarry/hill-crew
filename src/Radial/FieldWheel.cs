@@ -14,6 +14,18 @@ public sealed partial class GameSession
     private string engine;
     private readonly Dictionary<WheelItem,string> unavailable=new();
     private string expectedScreen;
+    private PhotoOrigin photo;
+
+    private void EndPhoto()
+    {
+        photo?.Dispose();
+        photo=null;
+    }
+
+    private void PlacePhoto()
+    {
+        if(photo!=null && !photo.Update(last)) EndPhoto();
+    }
     private long screenDeadline;
     internal bool StockWheelVisible => installed?.Surface!=null;
     internal bool WheelAvailable(WheelItem action) => !unavailable.ContainsKey(action);
@@ -128,7 +140,15 @@ public sealed partial class GameSession
             case WheelItem.Photo:
             case WheelItem.Music:
             case WheelItem.Compendium:
+                var camera=choice==WheelItem.Photo ? PhotoOrigin.Capture(wheelActor.Mode==Mode.Riding ?
+                    Live.Get(host.Bus.FindTruck(wheelActor.Current),"transform") : null,last) : null;
                 if(wheel?.Perform(choice)!=true) { Inform($"{choice} unavailable here."); break; }
+                if(camera!=null)
+                {
+                    EndPhoto();
+                    photo=camera;
+                    PlacePhoto();
+                }
                 expectedScreen=choice==WheelItem.Photo ? "StatePhotoModeMenu" : $"State{choice}Menu";
                 screenDeadline=last+1500;
                 break;

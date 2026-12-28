@@ -1,5 +1,6 @@
 #Requires -Version 7.2
 . "$PSScriptRoot/WheelImages.ps1"
+. "$PSScriptRoot/WheelPhoto.ps1"
 # -Controls -Driver Host|Guest -Trial Cabin -WheelScreens. Only after a
 # replicated E exit. The paired driver stays parked and never opens Q.
 function Test-WheelScreenStep($Pair,[string]$Walker,[string]$Driver,[int]$Step,$Start,$Prior) {
@@ -105,6 +106,7 @@ function Invoke-WheelScreens([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[
         Save-RescueCheckpoint $Dir "wheel-screens-$index" $observed
         $data=$observed[$Walker]
         if ($index -eq 1) { $first=$data }
+        if ($index -eq 5) { $beforePhoto=$data.view.frame }
         $steps+=[ordered]@{action=$data.wheelScreens.reading.action;frames=$data.navigation.wheel.native
             neutralMs=$data.wheelScreens.reading.neutralMs;highlightMs=$data.wheelScreens.reading.highlightMs
             first=$data.view.first;inset=$data.navigation.open;paints=$data.navigation.inset.paints
@@ -114,6 +116,8 @@ function Invoke-WheelScreens([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[
         $previous=$observed
     }
     $visual=Measure-WheelImages $Dir $Walker $start[$Walker] $first
-    return [ordered]@{status='PASS';walker=$Walker;driver=$Driver;steps=$steps;visual=$visual
+    $track=Get-Content -LiteralPath "$Dir/$Walker.photo.json" -Raw|ConvertFrom-Json -AsHashtable
+    $photo=Measure-WheelPhoto $track $steps[5].modal $beforePhoto $data.view.frame
+    return [ordered]@{status='PASS';walker=$Walker;driver=$Driver;steps=$steps;visual=$visual;photo=$photo
         driverChecks=$previous[$Driver].wheelScreens.checks-$start[$Driver].wheelScreens.checks}
 }

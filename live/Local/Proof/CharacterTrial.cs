@@ -184,7 +184,8 @@ internal static class CharacterTrial
             int me=active.Host.Bus.Current.Me;
             var walkers=active.Host.Module<WalkerModule>();
             if(walkers==null || !walkers.TryGetHuman(me,out var human)) return;
-            string stage=Phase(human,walkers,me);
+            string stage=active.Swimming ? (active.FirstPerson ? "WaterEye" : "WaterFollow")
+                : Phase(human,walkers,me);
             // The first follow frame is still inside the avatar. Wait for
             // the camera to pull back and for the wrist to finish the draw.
             // Keep short phases such as a pickup within the contact window.
@@ -193,6 +194,7 @@ internal static class CharacterTrial
             if(pictures.Contains(stage)) return;
             double settle=stage switch
             {
+                "WaterFollow"=>.48, "WaterEye"=>.25,
                 "Third"=>.39, "Hook"=>.16, "Remote"=>.14, "Reach"=>.036,
                 "Air"=>.17, "Walk" or "Sprint"=>.072, _=>.12
             };

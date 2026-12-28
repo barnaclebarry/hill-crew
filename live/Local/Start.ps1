@@ -11,6 +11,8 @@ skip the tree and exercise the placed anchor from the rear socket.
 -Traverse -Driver Guest -DistanceM 1000 -ParkAtBank uses the Host's fifth stop before the bank.
 Add -Climb to survey real ledges, or -MotorRange with 65 m to drive the remote through its limit.
 -Controls -Driver Host runs the paired 0.4 checks with Guest on foot.
+-Controls -Terrain Swim -FarBank -Driver Host requires a measured opposite shore,
+the original swim checks in both directions and return through the entry.
 Use -Trial Walk|Cabin|Picker to rerun a single stage. Picker can exercise
 the walker's -Own truck and -Portable inventory.
 -Controls -Trial Picker -Standing -RepeatTree uses one tree twice with different walkers.
@@ -58,6 +60,7 @@ param(
     [Parameter(ParameterSetName='Controls')][switch]$Portraits,
     [Parameter(ParameterSetName='Controls')][switch]$Navigation,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Roof','Swim','Survey')][string]$Terrain,
+    [Parameter(ParameterSetName='Controls')][switch]$FarBank,
     [Parameter(ParameterSetName='Play')][Parameter(ParameterSetName='Stock')]
     [Parameter(ParameterSetName='Controls')][switch]$Trail,
     [Parameter(ParameterSetName='Controls')][switch]$TrailDrive,
@@ -163,6 +166,13 @@ if ($TrailFinish) {
 }
 if ($TrailDrive -and (!$Trail -or $Trial -cne 'Cabin' -or $Terrain -or $Navigation -or $CabinGear -or $Shove -or $Radio -or $Ignition -or $Kit)) {
     throw 'Use a dedicated -Controls -Trial Cabin -Trail -TrailDrive run.'
+}
+if ($FarBank) {
+    $extra=@($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Terrain','Driver','FarBank','Verbose','ErrorAction' })
+    if (!$Controls -or $Terrain -cne 'Swim' -or $extra.Count -or
+        !(Test-Path -LiteralPath "$PSScriptRoot/../../.git") -or (Test-Path -LiteralPath "$PSScriptRoot/inventory.json")) {
+        throw 'Use -Controls -Terrain Swim -FarBank with a single driver in a development checkout.'
+    }
 }
 if ($Terrain -and ($PSBoundParameters.ContainsKey('Trial') -or $Navigation -or $CabinGear -or $Radio -or $Ignition -or $Portable -or $Standing -or $Own)) {
     throw 'Run the selected terrain case separately from walking, cabin and picker checks.'
@@ -325,6 +335,7 @@ try {
         if ($TrailFinish) { [IO.File]::WriteAllText("$run/trailfinish",$Driver) }
         if ($Trail) { [IO.File]::WriteAllText("$run/trail","observe") }
         if ($Terrain) { [IO.File]::WriteAllText("$run/terrain",$Terrain) }
+        if ($FarBank) { [IO.File]::WriteAllText("$run/far-bank",$Driver) }
         if ($Radio) { [IO.File]::WriteAllText("$run/radio","passenger") }
         if ($Ignition) { [IO.File]::WriteAllText("$run/ignition","walker") }
         if ($IgnitionAuthority) { [IO.File]::WriteAllText("$run/ignition-authority",$Driver) }
@@ -392,7 +403,8 @@ try {
                     $result.traverse.targetM -ne $DistanceM) { throw 'Missing or incomplete traversal observations.' }
             } elseif ($Terrain) {
                 Write-FieldProgress "Checking terrain $Terrain with $Driver driving" 100
-                $result.terrain=Invoke-CrewTerrainTrial $run $Driver $Terrain
+                $result.terrain=Invoke-CrewTerrainTrial $run $Driver $Terrain -FarBank:$FarBank
+                if ($FarBank -and $result.terrain.route.crossed -ne $true) {throw 'The opposite bank crossing was not confirmed.'}
                 if ($result.terrain.status -cne 'PASS' -or ($Terrain -cne 'Survey' -and
                     $result.terrain.movement.status -cne 'PASS')) { throw 'Terrain checks are incomplete.' }
             } elseif ($PairShove) {

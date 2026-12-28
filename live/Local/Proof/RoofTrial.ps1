@@ -326,8 +326,12 @@ function Invoke-TerrainRide($Dir,$Walker,$Driver) {
 }
 
 function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driver,
-    [ValidateSet('Survey','Swim','Roof')]$Terrain) {
+    [ValidateSet('Survey','Swim','Roof')]$Terrain,[switch]$FarBank) {
     $ErrorActionPreference='Stop'
+    if ([IO.File]::Exists("$Dir/far-bank") -ne [bool]$FarBank -or
+        ($FarBank -and ($Terrain -cne 'Swim' -or [IO.File]::ReadAllText("$Dir/far-bank") -cne $Driver))) {
+        throw 'Expected the dedicated swim extension and matching driver.'
+    }
     if ([IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls' -or
         [IO.File]::ReadAllText("$Dir/terrain").Trim() -cne $Terrain -or
         ![IO.File]::Exists("$Dir/live") -or ![IO.File]::Exists("$Dir/watch") -or [IO.File]::Exists("$Dir/stop")) {
@@ -344,11 +348,12 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
         $report.truck=$start[$Driver].current
         $stage='exit and survey'
         $null=Invoke-ControlExit $Dir $walker
+        $surveySeconds=if ($FarBank) {35} else {14}
         $initial=Wait-FieldFact $Dir 'bounded terrain survey with a replicated actor' { param($s)
             (Test-FieldParked $s) -and (Test-ControlWalker $s $walker) -and
                 ($Terrain -ceq 'Swim' -or ($s[$walker].roof.survey -and $s[$Driver].roof.rider -eq $s[$walker].me)) -and
                 ($Terrain -ceq 'Roof' -or ($s[$walker].swim.survey.done -and $s[$Driver].swim.rider -eq $s[$walker].me))
-        } 14
+        } $surveySeconds
         Save-RescueCheckpoint $Dir 'terrain-survey' $initial
         if ($Terrain -ne 'Swim') { $report.deck=$initial[$walker].roof.survey }
         if ($Terrain -ne 'Roof') {
@@ -359,6 +364,10 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
             if ($Terrain -ceq 'Roof') {
                 $stage='approach and mantle'
                 $report.ascent=Enter-TerrainRoof $Dir $walker $Driver $initial
+            }
+            if ($FarBank) {
+                $stage='opposite bank survey'
+                $null=Get-FarBank $report.water
             }
             $stage='paired recording'
             $tracks=@{}
@@ -373,7 +382,7 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
                 }
                 Start-Sleep -Milliseconds 430
                 if ($Terrain -ceq 'Roof') { Invoke-TerrainRide $Dir $walker $Driver }
-                else { $report.route=Invoke-TerrainSwim $Dir $walker $Driver $initial }
+                else { $report.route=Invoke-TerrainSwim $Dir $walker $Driver $initial -FarBank:$FarBank }
                 Start-Sleep -Milliseconds 440
             } finally {
                 foreach ($path in $opened) { [IO.File]::Delete($path) }
@@ -393,6 +402,9 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
             if ($Terrain -ceq 'Roof') {
                 $report.movement=Measure-CrewRoofTrial $tracks[$walker] $tracks[$Driver]
                 Send-FieldAction $Dir $Driver view
+            } elseif ($FarBank) {
+                $report.movement=Measure-FarBank $tracks[$walker] $tracks[$Driver] $report.water $report.route.pause
+                $report.route.crossed=$report.movement.status -ceq 'PASS'
             } else { $report.movement=Measure-CrewSwimTrial $tracks[$walker] $tracks[$Driver] }
         }
         $stage='restore original drivers'
@@ -595,5 +607,7 @@ function Test-CrewTerrainFixtures {
             }
         }
     }
+    . "$PSScriptRoot/Test-FarBank.ps1"
+    foreach ($role in 1,2) {$checks+=Test-FarBankFixtures $role}
     Write-Host "Terrain acceptance PASS ($checks role-swapped synthetic cases)"
 }

@@ -13,8 +13,10 @@ internal sealed partial class TrailAtlas
     {
         if(data==null || data.Length>ProbeLimit*16+96) throw new InvalidDataException();
         using var input=new BinaryReader(new MemoryStream(data));
-        if(input.ReadInt32()!=0x31414348) throw new InvalidDataException();
-        var atlas=new TrailAtlas(input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),input.ReadSingle());
+        int version=input.ReadInt32();
+        if(version is not (0x31414348 or 0x32414348)) throw new InvalidDataException();
+        var atlas=new TrailAtlas(input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),
+            contour:version==0x32414348);
         string reason=input.ReadString();
         int frames=input.ReadInt32(),expanded=input.ReadInt32(),points=input.ReadInt32();
         float length=input.ReadSingle();
@@ -37,7 +39,8 @@ internal sealed partial class TrailAtlas
 
     internal void CheckPath(Action<bool> check,int? gateColumn=0)
     {
-        check(Reached && path.Length>1 && path[0].Metres==0 && path[^1].Position.X>=distance-.01f &&
+        check(Reached && path.Length>1 && path[0].Metres==0 &&
+            (Contour ? Vector2.Distance(path[^1].Position,goal)<=1.301f : path[^1].Position.X>=distance-.01f) &&
             (gateColumn==null || path[^1].Cell.Y==gateColumn) && Vector2.Distance(path[^1].Position,goal)<2.25f &&
             path[^1].Metres<=distance*1.55f);
         check(!Guide(path[^1].Position,3,out _,out _));
@@ -48,8 +51,9 @@ internal sealed partial class TrailAtlas
         {
             var a=path[i-1];var b=path[i];
             if(!checkedEdges.ContainsKey(b.Cell) || retired.Contains(b.Cell) ||
-                Math.Abs(a.Cell.Heading-b.Cell.Heading)>1) throw new InvalidOperationException("Unverified turn.");
-            foreach(float amount in new[]{0f,.33f,.66f,1})
+                (Contour ? i>1 && Math.Abs(a.Cell.Heading-b.Cell.Heading)>5 :
+                    Math.Abs(a.Cell.Heading-b.Cell.Heading)>1)) throw new InvalidOperationException("Unverified turn.");
+            foreach(float amount in new[]{0f,.25f,.5f,.75f,1})
             {
                 var p=Vector2.Lerp(a.Position,b.Position,amount);
                 if(!Guide(p,3,out var aim,out _) || Progress<previous-.001f || Progress-previous>1.75f ||
@@ -155,6 +159,27 @@ public static class TrailAtlasTests
                     bend.CheckPath(Check,null);
                 }
                 RoundTrip(bend);
+            }
+            // Across a diagonal shelf, a straight arrival would exceed
+            // the bank limit. A turn can align both tyres with the slope.
+            Tile Shelf(float x,float y)=>new(.04f*x-.44f*y*sign*Math.Clamp((x-42)/9,0,1),.91f);
+            var shelf=new TrailAtlas(58.83f,-.137f*sign,.0956f*sign,1.15f,true,true);
+            Run(shelf,Shelf);
+            Check(shelf.Reached && shelf.Banked>0 && shelf.Length>58.83f);
+            shelf.CheckPath(Check,null);
+            RoundTrip(shelf);
+            var shifted=new TrailAtlas(58.83f,-.137f*sign,.0956f*sign,1.15f,true,true);
+            Run(shifted,(x,y)=>x is >58.48f and <58.70f ? default : Open(x,y));
+            Check(shifted.Reached && shifted.Plans>1 && shifted.FailedEdges>0);
+            shifted.CheckPath(Check,null);
+            RoundTrip(shifted);
+            foreach(var hazard in new[]{default(Tile),new Tile(0,.8049f),new Tile(40,1)})
+            {
+                var split=new TrailAtlas(58.83f,-.137f*sign,.0956f*sign,1.15f,true,true);
+                Run(split,(x,y)=>x>31 && x<47 ? hazard : Open(x,y));
+                Check(!split.Reached && split.Reason is "Disconnected" or "Budget" &&
+                    !split.Guide(default,0,out _,out _));
+                RoundTrip(split);
             }
             var straight=new TrailAtlas(422.77f,.19f*sign,0,1.15f,true);
             Run(straight,Open);

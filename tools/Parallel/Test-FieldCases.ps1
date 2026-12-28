@@ -76,10 +76,21 @@ foreach ($driver in 'Host','Guest') {
                 $p.Camera.white=0
                 $p.Camera.gold=$p.Camera.toGold=192
                 $c.wheelScreens.visual=@{status='PASS';from=24;to=33;selected='Camera';available=$enabled;pixels=$p}
+                $c.wheelScreens.photo=@{status='PASS';pass='end';state='StatePolaroidModeMenu';frames=21;after=6
+                    renders=21;active=20;spanMs=332;focusMs=348;maxOriginM=.02;maxAngle=.44;maxAim=.48}
                 foreach ($step in $c.wheelScreens.steps) { $step.neutralMs=0; $step.highlightMs=0 }
                 $c.wheelScreens.steps[0].neutralMs=230
                 $c.wheelScreens.steps[0].highlightMs=165
                 { $b.controls.wheelScreens.visual=$null }
+                { $b.controls.wheelScreens.photo.maxAngle=39.8 }
+                { $b.controls.wheelScreens.photo.maxOriginM=2.59 }
+                { $b.controls.wheelScreens.photo.active=0 }
+                { $b.controls.wheelScreens.photo.renders=1 }
+                { $b.controls.wheelScreens.photo.maxAim=20 }
+                { $b.controls.wheelScreens.photo.pass='render' }
+                { $b.controls.wheelScreens.photo.state='StateGame' }
+                { $b.controls.wheelScreens.photo.spanMs=100 }
+                { $b.controls.wheelScreens.photo.after=0 }
                 { $b.controls.wheelScreens.visual.from=33 }
                 { $b.controls.wheelScreens.visual.to='33' }
                 { $b.controls.wheelScreens.visual.selected='Map' }

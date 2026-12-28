@@ -163,12 +163,14 @@ function Get-CrewFieldProof([string]$Case,[string]$Driver,$Report,[string]$Revis
         }
     } elseif ($Case -ceq 'Wheel') {
         . "$PSScriptRoot/../../live/Local/Proof/WheelImages.ps1"
+        . "$PSScriptRoot/../../live/Local/Proof/WheelPhoto.ps1"
         $w=$c.wheelScreens
         $s=$w.steps
         if ($w.status -cne 'PASS' -or $w.driver -cne $Driver -or $w.walker -cne $other -or
             $w.driverChecks -lt 6 -or $s.Count -ne 6 -or
             ($s.action -join ',') -cne 'Camera,Camera,Map,Map,Compendium,Photo') { throw 'Incomplete walking wheel sequence.' }
         Assert-WheelImages $w.visual
+        Assert-WheelPhoto $w.photo $s[5].modal
         if ($s[0].neutralMs -lt 220 -or $s[0].highlightMs -lt 150 -or $s[0].neutralMs+$s[0].highlightMs -gt 4800 -or
             $s[0].frames -lt 4) { throw 'Missing sustained Q centre and selection.' }
         foreach ($i in 0..5) {
@@ -191,6 +193,9 @@ function Get-CrewFieldProof([string]$Case,[string]$Driver,$Report,[string]$Revis
         $row.visibleActions=$w.visual.available.Count
         $row.cameraGoldPixels=$w.visual.pixels.Camera.toGold
         $row.photo=$s[5].modal
+        $row.photoFrames=$w.photo.frames
+        $row.maxPhotoM=$w.photo.maxOriginM
+        $row.maxPhotoDegrees=$w.photo.maxAngle
         $row.originM=$s[5].originM
         $row.angle=$s[5].angle
     } elseif ($Case -cin 'Trail','TrailFinish') {

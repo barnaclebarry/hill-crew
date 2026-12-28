@@ -107,7 +107,7 @@ internal static class TrailPilot
                 },(survey,atlas,surfaces)=>
                 {
                     if(surfaces.Length!=atlas.Probes) throw new InvalidDataException();
-                    string name=survey==1 ? "approach" : $"bend-{survey}";
+                    string name=survey==1 ? "approach" : atlas.Contour ? $"contour-{survey}" : $"bend-{survey}";
                     string output=Path.Combine(dir,$"{driver}.{name}.bin");
                     using var writer=new BinaryWriter(new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None));
                     atlas.Write(writer);

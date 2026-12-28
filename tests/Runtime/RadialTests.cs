@@ -104,6 +104,7 @@ internal static partial class Program
 {
     private static void RadialTests()
     {
+        PhotoOriginTests();
         var home=Local.vehicleBase;
         var menu=new RadialMenu {localPlayerCarWinchSystem=home.winch,localPlayerVehicleInput=home.vehicleInput};
         var group=menu.canvasGroupToActivate;

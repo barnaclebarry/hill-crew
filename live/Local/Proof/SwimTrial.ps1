@@ -1,4 +1,5 @@
 #Requires -Version 7.2
+. "$PSScriptRoot/FarBank.ps1"
 # RoofTrial.ps1 owns the common two-process identity and renderer checks.
 function Measure-CrewSwimTrial([object[]]$Local,[object[]]$Peer) {
     Set-StrictMode -Version Latest
@@ -96,30 +97,40 @@ function Measure-CrewSwimTrial([object[]]$Local,[object[]]$Peer) {
         visibleBedFrames=$bedFrames; aboveBedFrames=$clearBed; noBottomFrames=$missing; pairedDeep=$deep; swimReachM=$farthest; treadSeconds=$tread/1000; maxPeerGapM=$gap; minimumLensM=$minLens}
 }
 
-function Invoke-TerrainSwim($Dir,$Walker,$Driver,$Pair) {
+function Invoke-TerrainSwim($Dir,$Walker,$Driver,$Pair,[switch]$FarBank) {
     $survey=$Pair[$Walker].swim.survey
     if (!$survey.course) { throw 'No deep, clear water point in the bounded survey.' }
     $start=$Pair[$Walker].motion
     $course=$survey.course
-    # A remote dry ray is not a connected bank. Return through the measured
-    # entry via the dry aisle. Only report the shoreline actually traversed.
-    $steps=0
+    # The standard route returns through the measured entry. The additional
+    # shore requires a continuous route past the existing open water stop.
+    $steps=$across=0
+    $pause=$null
     $path=@(if ($course.path) {$course.path} elseif ($course.bend) {$course.bend})
     if ($path.Count -gt 19) {throw 'Too many bank turns.'}
     $legs=@($course.via)+$path+@($course.point)
+    if ($FarBank) {
+        $end=Get-FarBank $survey
+        $legs+=@($end,$course.point)
+    }
     for ($i=$path.Count-1;$i -ge 0;$i--) {$legs+=$path[$i]}
     $legs+=@($course.via,$start)
     for ($i=0;$i -lt $legs.Count;$i++) {
         $way=if (!$i) {'aisle'} elseif ($i -eq $path.Count+1) {'out'}
+            elseif ($FarBank -and $i -eq $path.Count+2) {'far'}
+            elseif ($FarBank -and $i -eq $path.Count+3) {'in'}
             elseif ($i -eq $legs.Count-1) {'home'} elseif ($i -eq $legs.Count-2) {'shore'} else {'bend'}
         $target=$legs[$i]
         Assert-TerrainPoint $target
         $stuck=0
         $hit=$false
-        while (++$steps -le 165) {
+        $extension=$way -cin 'far','in'
+        while ($true) {
+            if ($extension) { if (++$across -gt 164) {break} }
+            elseif (++$steps -gt 165) {break}
             $a=$Pair[$Walker].swim
             $remaining=Get-FieldDistanceM $a.root $target
-            if ($way -ceq 'out' -and $a.state -ceq 'Swimming' -and !$a.bottom -and $remaining -lt .45) {
+            if ($way -cin 'out','in' -and $a.state -ceq 'Swimming' -and !$a.bottom -and $remaining -lt .45) {
                 $hit=$true
                 break
             }
@@ -128,7 +139,8 @@ function Invoke-TerrainSwim($Dir,$Walker,$Driver,$Pair) {
                 $hit=$true
                 break
             }
-            if ($way -notin 'out','bend' -and $a.state -ceq 'Dry' -and $a.ground -and $remaining -lt .48) {
+            if ($way -notin 'out','in','bend' -and $a.state -ceq 'Dry' -and $a.ground -and
+                $remaining -lt $(if ($extension) {.32} else {.48})) {
                 $hit=$true
                 break
             }
@@ -136,7 +148,7 @@ function Invoke-TerrainSwim($Dir,$Walker,$Driver,$Pair) {
             $dx=($target.x-$a.root.x)/$remaining
             $dz=($target.z-$a.root.z)/$remaining
             $yaw=[math]::Atan2($dx,$dz)*180/[math]::PI
-            if ((Get-ViewDelta $Pair[$Walker].view.worldYaw $yaw) -gt 6) {
+            if ((Get-ViewDelta $Pair[$Walker].view.worldYaw $yaw) -gt $(if ($extension) {.8} else {6})) {
                 Set-TerrainHeading $Dir $Walker $a.root $dx $dz
             }
             $key=if ($stuck -eq 1) { 'step-left' } elseif ($stuck -eq 3) { 'step-right' }
@@ -151,12 +163,27 @@ function Invoke-TerrainSwim($Dir,$Walker,$Driver,$Pair) {
             if ($stuck -gt 4) { throw "No safe walking approach to $way." }
         }
         if (!$hit) { throw 'Surveyed swim path exceeded the bounded walking budget.' }
-        if ($way -ceq 'out') {
-            Save-RescueCheckpoint $Dir 'terrain-water' $Pair
+        if ($way -ceq 'far') {
             $since=$Pair[$Walker].motion.time
+            $Pair=Wait-FieldFact $Dir 'paired planted feet on the measured opposite shore' {param($s)
+                $s[$Walker].motion.time-$since -gt 1.9 -and (Test-FieldParked $s) -and
+                    (Test-FarBankLand $s[$Walker] $end $true) -and (Test-FarBankLand $s[$Driver] $end $false)
+            } 7
+            $pause=@{rider=$Pair[$Walker].atMs;peer=$Pair[$Driver].atMs}
+            Save-RescueCheckpoint $Dir 'terrain-bank' $Pair
+        }
+        if ($way -cin 'out','in') {
+            $name=if ($way -ceq 'out') {'terrain-water'} else {'terrain-return-water'}
+            Save-RescueCheckpoint $Dir $name $Pair
+            $since=$Pair[$Walker].motion.time
+            # Stay in each view long enough for the normal follow camera
+            # and the private waterline image to settle. Both observations
+            # fit inside the existing tread interval.
             foreach ($eye in $false,$true) {
+                $startView=$Pair[$Walker].motion.time
                 Send-FieldAction $Dir $Walker view
                 $Pair=Wait-FieldFact $Dir 'surface camera toggle' { param($s)
+                    $s[$Walker].motion.time-$startView -ge .9 -and
                     $s[$Walker].swim.state -ceq 'Swimming' -and $s[$Walker].motion.firstPerson -eq $eye -and
                     $s[$Walker].swim.lens -gt $s[$Walker].swim.water -and $s[$Driver].swim.state -ceq 'Swimming'
                 }
@@ -166,6 +193,10 @@ function Invoke-TerrainSwim($Dir,$Walker,$Driver,$Pair) {
                     $s[$Driver].swim.state -ceq 'Swimming' -and (Test-FieldParked $s)
             } 36
         }
+    }
+    if ($FarBank) {
+        return [ordered]@{steps=$steps;extraSteps=$across;surveyedFarBank=$true;returnedToEntry=$true
+            crossed=$false;pause=$pause;bearing=$course.bearing;radiusM=$course.radius}
     }
     [ordered]@{steps=$steps; surveyedFarBank=[bool]$survey.bank; returnedToEntry=$true; crossed=$false
         bearing=$course.bearing; radiusM=$course.radius}

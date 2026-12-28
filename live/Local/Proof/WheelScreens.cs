@@ -112,6 +112,7 @@ internal sealed partial class RadioTrial
         reading=new ScreenReading { step=screenStep+1,action=choice.ToString() };
         deadline=Environment.TickCount64+4800;
         route=ScreenRoute(choice).GetEnumerator();
+        if(choice==WheelItem.Photo) StartPhoto();
         return true;
     }
 
@@ -120,6 +121,7 @@ internal sealed partial class RadioTrial
     internal object Screens(GameSession active)
     {
         if(screenRole==null || !ReferenceEquals(session,active)) return null;
+        if(failure!=null) SavePhoto();
         ++checks;
         if(screenRole!=screenSubject)
         {
@@ -146,6 +148,7 @@ internal sealed partial class RadioTrial
                 {
                     if(reading.observed==0)
                     {
+                        photoFocus=Environment.TickCount64;
                         reading.originM=Vector3.Distance(priorOrigin,camera.transform.position);
                         reading.angle=Vector3.Angle(priorDirection,camera.transform.forward);
                     }
@@ -215,7 +218,8 @@ internal sealed partial class RadioTrial
         if(item is WheelItem.Photo or WheelItem.Compendium)
         {
             long by=Environment.TickCount64+2000;
-            while(!OnScreen(item) || reading.observed<2)
+            while(!OnScreen(item) || reading.observed<2 ||
+                item==WheelItem.Photo && Environment.TickCount64-photoFocus<360)
             {
                 if(Environment.TickCount64>by) throw new WheelFailure(item+" screen unavailable");
                 yield return "native "+item;
@@ -242,6 +246,12 @@ internal sealed partial class RadioTrial
             GameInput.IsMapActive(GameInput.Map.PhotoModeFreeCamera) || StateMapScreen.IsOpen ||
             Live.Get(Live.Get(keyboard,"anyKey"),"isPressed") is not false)
             throw new WheelFailure("input remained active");
+        if(item==WheelItem.Photo)
+        {
+            long tail=Environment.TickCount64+150;
+            while(Environment.TickCount64<tail) yield return "observe restored walking lens";
+            SavePhoto();
+        }
         ++screenStep;
     }
 }

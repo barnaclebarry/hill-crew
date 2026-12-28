@@ -136,7 +136,7 @@ internal sealed class TrailCourse
 
     // After a blocked strip, make a last search using real measurements at
     // right angles to the actual curves. Keep the native waypoint centre.
-    private bool TryBend(Rigidbody body)
+    private bool TryBend(Rigidbody body,bool contour=false)
     {
         if(!full || legs.Leg==0 || !road.Refined || remaining is <24 or >150 ||
             Gap(body.position,origin)>.45f || speed>.5f) return false;
@@ -145,7 +145,7 @@ internal sealed class TrailCourse
         float entry=MathF.Atan2(Vector3.Dot(heading,right),Vector3.Dot(heading,ahead));
         float exit=MathF.Atan2(Vector3.Dot(future,right),Vector3.Dot(future,ahead));
         if(!(MathF.Abs(entry)<=.96f && MathF.Abs(exit)<=1.5f)) return false;
-        atlas=new(remaining,entry,exit,road.Grid,archive!=null);
+        atlas=new(remaining,entry,exit,road.Grid,archive!=null,contour);
         ResetSamples();
         return true;
     }
@@ -278,13 +278,15 @@ internal sealed class TrailCourse
                     absent=counts[(int)Surface.Missing],body=counts[(int)Surface.RigidBody],
                     steep=counts[(int)Surface.Steep],wet=counts[(int)Surface.Water],
                     blocked=counts[(int)Surface.Blocked],clear=counts[(int)Surface.Clear]};
-                else legSurvey=atlas.Reason;
+                else legSurvey=(atlas.Contour ? "Contour/" : "Bend/")+atlas.Reason;
                 // A late-loading map or a blocked search falls back to the
                 // original rolling scans at the parked truck. No steering
                 // from incomplete geometry or extra time for the attempt.
                 if(!atlas.Reached)
                 {
                     if(legs.Leg==0) {atlas=null;ResetSamples();}
+                    else if(!atlas.Contour && atlas.Reason=="Disconnected" && TryBend(body,true))
+                        return Halt(); // Both local passes share the same 25 s stationary limit.
                     else Issue="NoDryApproach";
                 }
                 lastAdvance=now;
