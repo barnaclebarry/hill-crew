@@ -24,6 +24,12 @@ internal static class PassengerBrakeTrial
     private static uint truck;
     private static long lastMs,next;
     private static bool? native;
+    private static bool convoy;
+    private static long sampleUntil;
+    // Resolve the release edge inside the existing 450 ms deadline.
+    // The four-window run sampled 373 ms still held, then 473 ms off.
+    // Spend extra frames only on peers with an actual brake event.
+    internal static bool Tracking => Enabled && convoy && Environment.TickCount64<sampleUntil;
     private static bool Enabled => append!=null && Environment.CurrentManagedThreadId==thread;
 
     internal static void Watch(HarmonyLib.Harmony harmony,Action<string> save,bool fleet=false)
@@ -34,6 +40,7 @@ internal static class PassengerBrakeTrial
         if (!Guid.TryParseExact(run,"N",out _) ||
             role is not ("Host" or "Guest") && !(fleet && role is ("Third" or "Fourth"))) return;
         thread=Environment.CurrentManagedThreadId;
+        convoy=fleet;
         append=save;
         try
         {
@@ -53,6 +60,7 @@ internal static class PassengerBrakeTrial
         if (!Enabled || sequence>=Limit) return;
         try
         {
+            if (convoy && action is ("request" or "accepted")) sampleUntil=Environment.TickCount64+850;
             if (++sequence==Limit) { action="truncated"; data=null; }
             append(JsonSerializer.Serialize(new
             {
