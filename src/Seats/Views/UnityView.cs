@@ -21,6 +21,7 @@ internal sealed partial class UnitySeatPort
     private readonly Type? query = Live.TypeOf("UnityEngine.QueryTriggerInteraction");
     private Vec eye;
     private bool paused;
+    private bool mayEnterEye;
     private object? cursor;
     private bool visible;
     private object? lens;
@@ -53,20 +54,23 @@ internal sealed partial class UnitySeatPort
             Live.Get(Live.Get(mouse, "rightButton"), "isPressed") is true);
     }
 
-    private void Grab(bool active)
+    private void Grab(bool active, bool enteringEye = false)
     {
         // Take one lease per focused interaction. A native menu or a window
         // switch can change either field first. Do not fight that change.
-        if (active == (cursor != null)) return;
+        if (active == (cursor != null) && !(active && enteringEye)) return;
         var current = Live.Get(cursorType, "lockState");
         var showing = Live.Get(cursorType, "visible");
         if (active)
         {
             if (showing is not bool wasVisible || current is not Enum mode ||
                 !Enum.TryParse(mode.GetType(), "Locked", out var locked)) return;
-            cursor = mode;
-            visible = wasVisible;
-            if (visible) Live.Set(cursorType, "visible", false);
+            if (cursor == null)
+            {
+                cursor = mode;
+                visible = wasVisible;
+            }
+            if (wasVisible) Live.Set(cursorType, "visible", false);
             if (!Equals(mode, locked)) Live.Set(cursorType, "lockState", locked);
         }
         else
@@ -85,6 +89,7 @@ internal sealed partial class UnitySeatPort
         // Leave an unfocused window's camera in place while releasing relative
         // input. A real menu, on the other hand, supplies its own temporary view.
         bool capture = input.AllowCursor && Live.Get(application, "isFocused") is true;
+        mayEnterEye = capture && input.Focused && !paused;
         if (input.AllowCursor && !capture) input = input with { Focused = false };
         if (followingWalker)
         {

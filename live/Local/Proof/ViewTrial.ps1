@@ -38,12 +38,14 @@ function Test-CursorTrace {
             # Compare consecutive active frames in the same walking interval.
             $eye=$row.focus -and !$row.paused -and $row.mode -ceq 'Walking' -and $row.page -ceq 'Closed'
             $blur=!$row.focus -and $row.paused
-            if ($eye -and $lastEye) {
+            if ($eye) {
                 if (!$row.eye -or !$row.mouse -or !$row.reticle -or !$row.owned -or
                     $row.before.visible -or $row.after.visible -or
                     $row.before.mode -cne 'Locked' -or $row.after.mode -cne 'Locked') {
                     throw "$role lost foreground eye capture at frame $($row.frame)."
                 }
+            }
+            if ($eye -and $lastEye) {
                 foreach ($key in 'locks','shows','warps') {
                     if ($row.after.$key -ne $previous.after.$key) {
                         throw "Unexpected $role cursor write ($key) at frame $($row.frame)."

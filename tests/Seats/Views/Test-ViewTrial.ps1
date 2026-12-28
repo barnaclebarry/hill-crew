@@ -77,6 +77,8 @@ foreach ($role in 'Host','Guest') {
     }
     foreach ($change in @(
         {param($r) $r[4].scripted=$true},
+        {param($r) $r[2].owned=$false; $r[2].before.mode='Confined'; $r[2].after.mode='Confined'},
+        {param($r) $r[2].before.visible=$true; $r[2].after.visible=$true},
         {param($r) $r[4].mouse=$false},
         {param($r) $r[4].before.visible=$true},
         {param($r) $r[4].after.mode='None'},

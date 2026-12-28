@@ -221,8 +221,13 @@ internal sealed partial class UnitySeatPort : ISeatPort, ISeatVisual
         }
         if (!followingWalker)
         {
-            ReleaseView();
+            // The seat change can arrive after this frame's input. Transfer
+            // the hood lease directly, including a native reset to Confined.
+            // Restoring it first would show a pointer for one walking frame.
+            mount = null;
+            RestoreLens();
             SelectExterior();
+            Grab(mayEnterEye && Live.Get(application,"isFocused") is true, enteringEye:true);
             var source = ReadTransform(passengerTruck ?? vehicle);
             walk.Exit(Live.Position(Live.Get(source, "eulerAngles")).Y);
             bus.Emit(walk.Heading);
