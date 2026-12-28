@@ -62,7 +62,7 @@ param(
     [Parameter(ParameterSetName='Controls')][switch]$SwimWitness,
     [Parameter(ParameterSetName='Controls')][switch]$Portraits,
     [Parameter(ParameterSetName='Controls')][switch]$Navigation,
-    [Parameter(ParameterSetName='Controls')][ValidateSet('Roof','Swim','Survey')][string]$Terrain,
+    [Parameter(ParameterSetName='Controls')][ValidateSet('Roof','Swim','Survey','Bed')][string]$Terrain,
     [Parameter(ParameterSetName='Controls')][switch]$FarBank,
     [Parameter(ParameterSetName='Play')][Parameter(ParameterSetName='Stock')]
     [Parameter(ParameterSetName='Controls')][switch]$Trail,
@@ -74,8 +74,13 @@ param(
     [Parameter(ParameterSetName='Controls')][switch]$ZoomMap,
     [Parameter(ParameterSetName='Controls')][switch]$WheelScreens,
     [Parameter(ParameterSetName='Controls')][switch]$CabinGear,
+    [Parameter(ParameterSetName='Play')][Parameter(ParameterSetName='Stock')]
+    [Parameter(ParameterSetName='Controls')][switch]$Brake,
     [Parameter(ParameterSetName='Controls')][switch]$Radio,
     [Parameter(ParameterSetName='Controls')][switch]$Ignition,
+    [Parameter(ParameterSetName='Controls')][switch]$Grip,
+    [Parameter(ParameterSetName='Controls')][switch]$GripMove,
+    [Parameter(ParameterSetName='Controls')][switch]$BrakeDrive,
     [Parameter(ParameterSetName='Controls')][switch]$StockIgnition,
     [Parameter(ParameterSetName='Controls')][switch]$IgnitionDelivery,
     [Parameter(ParameterSetName='Controls')][switch]$IgnitionAuthority,
@@ -83,6 +88,9 @@ param(
     [Parameter(ParameterSetName='Controls')][switch]$PairShove,
     [Parameter(ParameterSetName='Controls')][switch]$Repair,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Repair','Plank','Jack')][string]$Kit,
+    [Parameter(ParameterSetName='Controls')][ValidateSet(3,4)][int]$Fleet,
+    [Parameter(ParameterSetName='Controls')][switch]$FleetDrive,
+    [Parameter(ParameterSetName='Controls')][ValidatePattern('^(survey|bed|owned:[1-9][0-9]{0,9})$')][string]$Garage,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
     [Parameter(ParameterSetName='Controls')][switch]$Own,
@@ -161,6 +169,16 @@ if ($Repair -and (!$Controls -or $Kit -cne 'Repair' -or $Trial -cne 'Cabin' -or 
     throw 'Use -Controls -Trial Cabin -Kit Repair -Repair alone in a development checkout.'
 }
 if ($CabinGear -and $Trial -eq 'Picker') { throw 'Use -CabinGear with Full, Walk or Cabin.' }
+if ($Brake -and ($Terrain -or $Trial -notin 'Full','Cabin')) { throw 'Use the brake check during a cabin trip.' }
+if ($Grip -and ($Terrain -or $Trial -notin 'Full','Cabin')) { throw 'Use the grip check during a cabin trip.' }
+if ($GripMove -or $BrakeDrive) {
+    $required=if ($GripMove) { 'Grip','GripMove' } else { 'Brake','BrakeDrive' }
+    $allowed=@('Controls','Trial','Driver','Verbose','ErrorAction')+$required
+    if ($Trial -cne 'Cabin' -or ($GripMove -and !$Grip) -or ($BrakeDrive -and !$Brake) -or
+        @($PSBoundParameters.Keys|Where-Object {$_ -cnotin $allowed}).Count) {
+        throw 'Use a dedicated -Controls -Trial Cabin trip with -Brake -BrakeDrive or -Grip -GripMove.'
+    }
+}
 if ($TrailFinish -or $TrailCrawl) {
     . "$PSScriptRoot/Proof/TrailOptions.ps1"
     Assert-TrailFinishOptions $PSBoundParameters ((Test-Path -LiteralPath "$PSScriptRoot/../../.git") -and
@@ -214,6 +232,35 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
 }
 . "$PSScriptRoot/FieldFiles.ps1"
 . "$PSScriptRoot/Monitor.ps1"
+$windows=2
+if ($Terrain -eq 'Bed') {
+    $extra=@($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Terrain','Driver','Garage','Verbose','ErrorAction' })
+    if (!$Controls -or $Garage -cne 'bed' -or $Driver -cne 'Host' -or $Terrain -cne 'Bed' -or $extra.Count -or
+        (Test-Path -LiteralPath "$PSScriptRoot/inventory.json") -or !(Test-Path -LiteralPath "$PSScriptRoot/../../.git")) {
+        throw 'Use -Controls -Driver Host -Garage bed -Terrain Bed alone in a development checkout.'
+    }
+}
+if ($FleetDrive -and ($Fleet -ne 4 -or $Garage -eq 'survey')) {
+    throw 'Use -Controls -Fleet 4 -FleetDrive with the current vehicle or an owned garage selection.'
+}
+$garageOnly=$Garage -and !$FleetDrive -and !$Terrain -and !$PSBoundParameters.ContainsKey('Trial')
+if ($Garage) {
+    $Garage=$Garage.ToLowerInvariant()
+    if ($Driver -ne 'Host' -or (Test-Path -LiteralPath "$PSScriptRoot/inventory.json") -or
+        ($Garage -ceq 'survey' -and !$garageOnly) -or
+        ($garageOnly -and @($PSBoundParameters.Keys | Where-Object {$_ -cnotin 'Controls','Garage','Driver','Fleet','Verbose','ErrorAction'}).Count)) {
+        throw 'Select the Host in a development checkout. Use -Garage survey alone or with -Fleet.'
+    }
+    if ($Garage.StartsWith('owned:') -and [long]$Garage.Substring(6) -gt [uint32]::MaxValue) {throw 'Invalid garage item ID.'}
+}
+if ($Fleet) {
+    $extras=@($PSBoundParameters.Keys | Where-Object {$_ -cnotin 'Controls','Fleet','FleetDrive','Garage','Verbose','ErrorAction'})
+    if (!$Controls -or $extras.Count -or (Test-Path -LiteralPath "$PSScriptRoot/inventory.json")) {
+        throw 'Use only -Controls -Fleet 3 or -Controls -Fleet 4 in a development checkout.'
+    }
+    . "$PSScriptRoot/Proof/FleetTrial.ps1"
+    $windows=$Fleet
+}
 $scriptedControls=$Controls -or $Traverse -or $Tow
 if ($Exercise -or $scriptedControls -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
 if ($Exercise -or $Rescue -or $scriptedControls) { . "$PSScriptRoot/Proof/Rescue.ps1" }
@@ -221,7 +268,7 @@ if ($scriptedControls -or $carryAnchor) { . "$PSScriptRoot/Proof/Controls.ps1" }
 if ($Terrain) { . "$PSScriptRoot/Proof/RoofTrial.ps1" }
 if ($Tow -or $MotorRange) { . "$PSScriptRoot/Proof/TowTrial.ps1" }
 $checkEquipment=$carryAnchor -or ($Tow -and !$Baseline) -or ($DirectUse -and $Until -in 'Drive','Pull') -or
-    ($Controls -and !$Terrain -and $Trial -in 'Full','Picker')
+    ($Controls -and !$Fleet -and !$garageOnly -and !$Terrain -and $Trial -in 'Full','Picker')
 if ($checkEquipment) { . "$PSScriptRoot/Proof/HandsTrial.ps1" }
 if ($Traverse) { . "$PSScriptRoot/Proof/TraverseTrial.ps1" }
 if ($DirectUse -or $Tow -or $HookClimb -or $FocusCheck) {
@@ -235,6 +282,25 @@ function Write-FieldProgress([string]$Line,[int]$Percent) {
         $ProgressState.Percent=$Percent
     } else { Write-Host $Line }
 }
+function Wait-GarageReadback([string]$Directory) {
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt 18) {
+        if ([IO.File]::Exists("$Directory/stop") -or ![IO.File]::Exists("$Directory/watch")) {throw 'Garage observation stopped.'}
+        [IO.File]::SetLastWriteTimeUtc("$Directory/watch",[DateTime]::UtcNow)
+        Start-Sleep -Milliseconds 200
+        $file="$Directory/Host.garage.json"
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) {continue}
+        if ((Get-Item -LiteralPath $file).Length -gt 262144) {throw 'Oversized garage response.'}
+        $read=Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable -Depth 30
+        if ($read.marker -cne $Garage) {throw 'Mismatched stock garage request.'}
+        if ($read.phase -cnotin 'observed','no eligible alternative','assigned') {continue}
+        if (!$read.truck.matched -or !$read.current -or (!$garageOnly -and $read.phase -cne 'assigned') -or
+            ($Garage -ceq 'survey' -and ($read.initial -ne $read.current -or $read.submitted))) {throw 'Unconfirmed stock garage assignment.'}
+        return $read
+    }
+    throw 'Stock garage did not verify the spawned truck.'
+}
+
 function Get-RunningField([string]$Directory,$Children,[switch]$CheckControls) {
     $blockedAt=$null
     $note='Waiting for the two trucks'
@@ -317,11 +383,11 @@ try {
         }
     }
     Write-FieldProgress 'Verifying both private game copies' 14
-    $base=& "$PSScriptRoot/Prepare.ps1"
+    $base=& "$PSScriptRoot/Prepare.ps1" -Windows $windows
     if (!${ProgressState}?['Cancelled']) {
         Write-FieldProgress 'Backing up saves and checking slot 5' 29
         $run=New-FieldTrip $base
-        if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base }
+        if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base -Windows $windows }
         $mode=if ($InvalidGround -and $Stock){'StockGround'}elseif ($InvalidGround){'RescueGround'}
             elseif ($scriptedControls -or $DirectUse){'Controls'}elseif ($FocusedWalker){'FocusedRescue'}elseif ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}
             elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
@@ -330,6 +396,7 @@ try {
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
+        if ($Garage) { [IO.File]::WriteAllText("$run/garage",$Garage) }
         if ($CaptureMap) { [IO.File]::WriteAllText("$run/map-portrait","PassengerMap") }
         if ($MapDrive) { [IO.File]::WriteAllText("$run/map-drive",$Driver) }
         if ($ZoomMap) { [IO.File]::WriteAllText("$run/zoom-map",$Driver) }
@@ -337,15 +404,27 @@ try {
             $subject=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
             [IO.File]::WriteAllText("$run/wheel-screens",$subject)
         }
+        if ($Fleet) {
+            $roles=@('Host','Guest','Third','Fourth')[0..($Fleet-1)]
+            foreach ($role in $roles) {
+                if ($mod -cne (Get-LabSha "$base/$role/Mods/HillCrew.dll")) { throw 'Mixed fleet builds.' }
+            }
+            [IO.File]::WriteAllText("$run/fleet","$Fleet")
+            if ($FleetDrive) { [IO.File]::WriteAllText("$run/fleet-drive","Host") }
+        }
         if ($Portraits) { [IO.File]::WriteAllText("$run/portraits","character") }
         if ($TrailDrive) { [IO.File]::WriteAllText("$run/traildrive",$Driver) }
         if ($TrailFinish) { [IO.File]::WriteAllText("$run/trailfinish",$Driver) }
         if ($TrailCrawl) { [IO.File]::WriteAllText("$run/trailcrawl",$Driver) }
         if ($Trail) { [IO.File]::WriteAllText("$run/trail","observe") }
+        if ($Brake -or $FleetDrive) { [IO.File]::WriteAllText("$run/brake","observe") }
+        if ($Grip) { [IO.File]::WriteAllText("$run/grip","door") }
+        if ($GripMove) { [IO.File]::WriteAllText("$run/grip-move",$Driver) }
+        if ($BrakeDrive) { [IO.File]::WriteAllText("$run/brake-drive",$Driver) }
         if ($Terrain) { [IO.File]::WriteAllText("$run/terrain",$Terrain) }
         if ($FarBank) { [IO.File]::WriteAllText("$run/far-bank",$Driver) }
         if ($SwimWitness) { [IO.File]::WriteAllText("$run/swim-witness",$Driver) }
-        if ($Radio) { [IO.File]::WriteAllText("$run/radio","passenger") }
+        if ($Radio -or $FleetDrive) { [IO.File]::WriteAllText("$run/radio","passenger") }
         if ($Ignition) { [IO.File]::WriteAllText("$run/ignition","walker") }
         if ($IgnitionAuthority) { [IO.File]::WriteAllText("$run/ignition-authority",$Driver) }
         if ($IgnitionDelivery -or $IgnitionAuthority) { [IO.File]::WriteAllText("$run/ignition-delivery",$Driver) }
@@ -379,6 +458,29 @@ try {
             $observation=Wait-StockRun $run $launched.Host
             $result=[ordered]@{status='OBSERVED'; revision=$sha; plugin=$mod; loopback=$false
                 area=$observation.area; stock=$observation}
+        } elseif ($Fleet) {
+            Write-FieldProgress "Launching $Fleet supervised game windows" 37
+            foreach ($role in $roles) {
+                if ($launched.Count) { Start-Sleep -Milliseconds 3800 }
+                foreach ($child in $launched.Values) {
+                    if ($child.HasExited) { throw 'A previous fleet window closed early.' }
+                }
+                [IO.File]::SetLastWriteTimeUtc("$run/watch",[DateTime]::UtcNow)
+                $launched[$role]=Start-FieldGame $base $run $role
+            }
+            $fleetReport=Wait-FieldFleet $run $launched $roles
+            $result=[ordered]@{status='OBSERVED';revision=$sha;plugin=$mod;loopback=$true;
+                area='R1A1_Valley';fleet=$fleetReport}
+            if ($Garage) { $result.garage=Wait-GarageReadback $run }
+            if ($garageOnly) {
+                . "$PSScriptRoot/Proof/GarageSurvey.ps1"
+                $result.garageRoster=Wait-GarageRoster $run $result.garage $launched
+            }
+            if ($FleetDrive) {
+                . "$PSScriptRoot/Proof/FleetDrive.ps1"
+                $result.ride=Invoke-FleetDrive -Dir $run -Children $launched
+                if ($result.ride.status -cnotin 'PASS','UNAVAILABLE') {throw 'No verified four-person drive.'}
+            }
         } else {
             Write-FieldProgress 'Launching Host and Guest' 37
             # The two native game processes share an analytics database. Avoid
@@ -396,7 +498,12 @@ try {
             $result|ConvertTo-Json -Compress|Set-Content -LiteralPath "$run/ready.json"
             Write-FieldProgress 'Ready on Emerald Lake. Click a window or use Alt+Tab.' 100
             if ($ProgressState) { $ProgressState.Ready=$true }
-            if ($Tow) {
+            if ($Garage) { $result.garage=Wait-GarageReadback $run }
+            if ($garageOnly) {
+                . "$PSScriptRoot/Proof/GarageSurvey.ps1"
+                $result.garageRoster=Wait-GarageRoster $run $result.garage $launched
+                Write-FieldProgress 'Observed the equipped truck and stock garage' 100
+            } elseif ($Tow) {
                 Write-FieldProgress "Testing vehicle attachment with $Driver as source" 100
                 $result.tow=Invoke-TowTrial $run $Driver -Baseline:$Baseline -Hand:$Hand -RollTarget:$RollTarget
                 if ($result.tow.status -cne 'PASS' -or !$result.tow.release -or
@@ -435,7 +542,7 @@ try {
                     }
                 }
                 Write-FieldProgress "Checking the $Trial controls route with $Driver driving" 100
-                $result.controls=Invoke-FieldControls $run $Driver $Trial -Portable:$Portable -Own:$Own -Standing:$Standing -Navigation:$Navigation -CabinGear:$CabinGear
+                $result.controls=Invoke-FieldControls $run $Driver $Trial -Portable:$Portable -Own:$Own -Standing:$Standing -Navigation:$Navigation -CabinGear:$CabinGear -Brake:$Brake
                 if ($RepeatTree) {
                     $result.reuse=Invoke-RepeatTree $run $result.controls $Driver
                 }
@@ -521,7 +628,7 @@ try {
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
                     elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
                     elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}
-                    elseif ($IgnitionDelivery -or $Survey -or $Terrain -ceq 'Survey' -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
+                    elseif ($garageOnly -or ($Fleet -and (!$FleetDrive -or $result.ride.status -cne 'PASS')) -or $IgnitionDelivery -or $Survey -or $Terrain -ceq 'Survey' -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
                 $result.exitCodes=$exits
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges

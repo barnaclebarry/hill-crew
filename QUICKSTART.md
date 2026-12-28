@@ -1,6 +1,6 @@
-# Hill Crew 0.7.0 alpha
+# Hill Crew 0.8.0 alpha
 
-**Both PCs need the same build.** This guide covers wire protocol **10** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
+**Both PCs need the same build.** This guide covers wire protocol **11** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
 
 ## Install or update on Windows x64
 
@@ -24,7 +24,10 @@ The [two-window developer setup](https://github.com/barnaclebarry/hill-crew/tree
 
 | Default | Action |
 |---|---|
-| **E** | Stop with a clear door and step out in first person. Aim at your friend's right door to ride or your own left door to drive. Press once at the prompt. Each truck has one passenger seat. |
+| **E** | Stop and step out in first person. Aim at a free passenger door to ride or your own left front door to drive. Check the seat indicator. The experimental four-seat layout needs two measured rear seats. |
+| **Z** | On foot, approach a grip point with free hands and hold at the prompt. Release to let go. |
+| **J** | In an accessible pickup bed, sit or stand when prompted. You can also walk and crouch there. |
+| **G** | As a passenger, hold to pull the handbrake. Release to let go. The driver's own inputs still apply. |
 | **Hold E** | If a blocked door has a safe alternate exit, hold for one second while the preview stays in place. Releasing the key or losing the preview cancels. |
 | **C** | Crouch and walk under obstacles. Press again to stand when you have room overhead. The collision capsule stays low while crouched. Stand to sprint or jump. |
 | **Q** | Hold to open the wheel on foot or as a passenger. Point and release to choose. Release in the center to close it. In the driver's seat the game's own wheel stays in charge. |
@@ -95,11 +98,12 @@ With the game closed, edit `UserData/HillCrew.json`. Set `ShowHints` to false fo
   "Controls": {
     "Use": "E", "Menu": "Q", "View": "B", "Sprint": "LeftShift",
     "Jump": "Space", "Reel": "R", "Pay": "T", "Cancel": "X",
-    "Crouch": "C", "Flashlight": "L", "Map": "M", "Push": "H"
+    "Crouch": "C", "Flashlight": "L", "Map": "M", "Push": "H",
+    "Grip": "Z", "BedSit": "J", "PassengerBrake": "G"
   }
 }
 ```
 
-Use distinct single keys within `Controls`. In `Help` and `Keys`, each base key must be unique across both groups, even for Ctrl combinations. A plain shortcut in either group takes priority over the same key in `Controls`. Open the panel with F9 or your saved `Help` shortcut to check for conflicts. Avoid the game's **F** and **V** shortcuts. Legacy shortcuts include **Ctrl+E** to exit, **Ctrl+J** to board, **Ctrl+G** to take a hook, **Ctrl+C** to clip, **Ctrl+B** to drop a loose hook and **Ctrl+P** for Tools.
+Use distinct single keys within `Controls`. In `Help` and `Keys`, each base key must be unique across both groups, even for Ctrl combinations. A plain shortcut in either group takes priority over the same key in `Controls`. Open the panel with F9 or your saved `Help` shortcut to check for conflicts. Hold **Z** at a grip prompt on foot. In the driver’s seat **Z** still sounds the horn. The game keeps **F** for feedback and **V** for vehicle reset. Legacy shortcuts include **Ctrl+E** to exit, **Ctrl+J** to board, **Ctrl+G** to take a hook, **Ctrl+C** to clip, **Ctrl+B** to drop a loose hook and **Ctrl+P** for Tools.
 
 **For a specific ZIP**, prepare a clean test copy with MelonLoader 0.7.3 x64, run the game once and close it. For co-op put the Windows build 2 framework DLL, license and notice in `UserLibs` on both PCs as `JoofOTHFramework.dll`, `JoofOTHFramework.LICENSE.txt` and `JoofOTHFramework.NOTICE.txt`. From the desired Hill Crew ZIP, copy `Mods/HillCrew.dll` and `UserData/HillCrew.json` to matching folders under the game root. Keep an existing custom configuration.

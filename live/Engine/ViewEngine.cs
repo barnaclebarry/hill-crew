@@ -134,8 +134,20 @@ internal sealed class ViewEngine : IEngineCase
         // Call the production solver, collision adapter and pose writer separately
         // so the engine case never follows the normal Camera.main lookup.
         Check(Live.Invoke(walk, "Read", out _, Play with { Toggle = toggle }, Motion()));
-        var pose = Live.Call(walk, "Place", eye, Dt, (Func<Vector3, Vector3, float, float>)Clearance,
-            false, (Func<Vector3, Vector3, float, float>)Clearance, null);
+        // The standing case uses the production defaults for optional stances.
+        // Keep the real headroom cast and fail if a required argument is added.
+        var place = walk.GetType().GetMethod("Place") ?? throw new MissingMethodException();
+        var parameters = place.GetParameters();
+        var args = new object[parameters.Length];
+        args[0] = eye;
+        args[1] = Dt;
+        args[2] = (Func<Vector3, Vector3, float, float>)Clearance;
+        for (int i=3; i<args.Length; i++)
+        {
+            Check(parameters[i].HasDefaultValue);
+            args[i] = parameters[i].Name=="headroom" ? args[2] : parameters[i].DefaultValue;
+        }
+        var pose = place.Invoke(walk,args);
         var p = (Vector3)Live.Get(pose, "Position");
         var angles = new Vec((float)Live.Get(pose, "Pitch"), (float)Live.Get(pose, "Yaw"), 0);
         Check(Live.Invoke(port.GetType(), "SetPose", out _, Live.Get(lens, "transform"), new Vec(p.X, p.Y, p.Z), angles));

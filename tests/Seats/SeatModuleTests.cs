@@ -58,6 +58,7 @@ internal static partial class Spec
 
     private static void Journeys()
     {
+        CapacityTests();
         for (int run = 0; run < 2; run++)
         {
             using var guest = new Peer(2);

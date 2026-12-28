@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 # Read a whole sample from one version of the atomically replaced file.
-function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest')][string]$Role,[switch]$ReportReadRace) {
+function Get-FieldSample([string]$Directory,[ValidateSet('Host','Guest','Third','Fourth')][string]$Role,[switch]$ReportReadRace) {
     $path=Join-Path $Directory "$Role.json"
     if (!$ReportReadRace -and ![IO.File]::Exists($path)) { return }
     $stream=$reader=$null

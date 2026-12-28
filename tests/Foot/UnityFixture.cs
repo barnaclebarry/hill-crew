@@ -18,7 +18,7 @@ namespace UnityEngine
     public readonly record struct Vector2(float x,float y);
     public readonly record struct Quaternion(float x,float y,float z,float w);
     public readonly record struct Color(float r,float g,float b,float a);
-    public readonly record struct RaycastHit(Vector3 point, Vector3 normal,object rigidbody);
+    public readonly record struct RaycastHit(Vector3 point, Vector3 normal,object rigidbody,object collider=null);
     public static class LayerMask
     {
         public static int NameToLayer(string name) => name=="Water" ? 4 : -1;
@@ -31,9 +31,16 @@ namespace UnityEngine
         public static float? Ceiling;
         public static bool Obstacle,Submerged,MovingFloor;
         public static object Support;
+        public static Func<Vector3,Vector3,float,RaycastHit?> Exterior;
         public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit,
             float distance, int mask, QueryTriggerInteraction triggers)
         {
+            if (Exterior!=null && triggers==QueryTriggerInteraction.Ignore && (mask&20)==0)
+            {
+                var patch=Exterior(origin,direction,distance);
+                hit=patch.GetValueOrDefault();
+                return patch.HasValue;
+            }
             bool river=mask==16 && triggers==QueryTriggerInteraction.Collide;
             var point=new Vector3(origin.x,river ? Depth : GroundHeight(),origin.z);
             hit=new RaycastHit(point,new Vector3(0,1,0),MovingFloor ? new object() : river ? null : Support);

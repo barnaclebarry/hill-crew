@@ -4,6 +4,15 @@ namespace HillCrew.Local;
 
 internal readonly record struct PaneBounds(int X, int Y, int Width, int Height)
 {
+    public PaneBounds Tile(int count, int slot, bool host, int frameWidth, int frameHeight)
+    {
+        if (count==2) return Fit(host,frameWidth,frameHeight);
+        if (count is <3 or >4 || slot<0 || slot>=count || host!=(slot==0)) return default;
+        int rowHeight=Height/2;
+        var row=new PaneBounds(X,Y+(slot/2)*rowHeight,Width,rowHeight);
+        return row.Fit(slot%2==0,frameWidth,frameHeight);
+    }
+
     // Keep each decorated window inside its own half of the primary monitor's work area.
     public PaneBounds Fit(bool host, int frameWidth, int frameHeight)
     {

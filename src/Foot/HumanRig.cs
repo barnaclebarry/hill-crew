@@ -101,6 +101,8 @@ public sealed partial class HumanRig
     {
         float dt=FootMath.Delta(elapsed);
         bool grounded=started && !Seated && !Airborne;
+        bool fresh=!started || Seated;
+        float before=Crouch;
         EnterWater(pose,airborne,dt);
         // The accepted pose owns the stance. A new or returning actor
         // starts at the received height, including a stationary late join.
@@ -125,6 +127,8 @@ public sealed partial class HumanRig
         var facing=Turn(yaw:pose.Yaw);
         var root=new Link(V(pose.Position),facing);
         var strideRoot=DeckRoot(pose,root,dt);
+        BedStance(pose,fresh,before,dt);
+        Hold(pose,root,fresh,dt);
         var distance=new Vector3(travel.X,0,travel.Z);
         if(distance.LengthSquared()>1e-9f)
             move=Vector3.Transform(Vector3.Normalize(distance),Quaternion.Conjugate(facing));
@@ -196,6 +200,8 @@ public sealed partial class HumanRig
         var pelvis=Put(Joint.Pelvis,body.At(sway,hipY,forward));
         float twist=(7+run*4)*MathF.Cos(period)*gait*move.Z-8*focus+step*7;
         SwimPosture(root,ref pelvis,ref tilt,ref roll,ref twist);
+        LowerToBed(root,ref pelvis,ref tilt,ref roll,ref twist);
+        HoldPosture(ref pelvis,ref tilt,ref roll,ref twist);
         var chest=Spine(pelvis,tilt,roll,twist,turn,raised);
         Leg(-1,pelvis,World(body,left));
         Leg(1,pelvis,World(body,right));
@@ -216,7 +222,10 @@ public sealed partial class HumanRig
         Crouched=false;
         shuffle=default;
         ResetWater();
+        ClearHold();
         pendingDeck=default;
+        onFloor=false;
+        sitting=seatStart=0;
         deck=default;
         balance=0;
         groundL=groundR=climb=leftRise=rightRise=0;

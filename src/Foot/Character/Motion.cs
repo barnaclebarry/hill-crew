@@ -85,6 +85,8 @@ public sealed partial class HumanRig
         BraceLeg(s,ref pelvis,ref foot);
         var start=pelvis.Point(s*.099f,-.004f,0);
         var pole=Vector3.Transform(new Vector3((.18f+.12f*Crouch)*s+move.X*(.32f-.24f*Crouch)*gait,0,1),pelvis.Q);
+        BedLeg(s,ref foot,ref pole);
+        TuckLeg(s,ref foot);
         // Relax at rest. Reserve the last few centimetres of extension for
         // a long stride so the knees never lock at the ends of a step.
         float extension=Math.Clamp(Vector3.Distance(start,foot.P)-.822f,0,.031f)*.5f;
@@ -153,6 +155,7 @@ public sealed partial class HumanRig
             idle=Vector3.Lerp(idle,steady.P,wading);
             rotation=Quaternion.Slerp(rotation,steady.Q,wading);
         }
+        BedHand(s,ref idle,ref rotation);
         if(floating>0) WaterReach(s,ref idle,ref rotation);
         Vector3 grip=idle;
         if(Seated)
@@ -206,18 +209,36 @@ public sealed partial class HumanRig
             grip=Vector3.Lerp(grip,ctr.Point(DeviceGrip),meter);
             rotation=Quaternion.Slerp(rotation,ctr.Q,meter);
         }
+        HoldHand(s,ref grip,ref rotation);
         // Rotate the palm about the pull loop independently of the hook. With a
         // device the index follows its back edge, thumb on the near face.
         var fist=Turn(roll:-58*s*Smooth(hold)*(1-attempt));
         var palm=rotation*Quaternion.Slerp(fist,Turn(-113,-9),meter);
         var socket=Vector3.Lerp(Vector3.Transform(gripOffset,fist),new(-.030f,.029f,.059f),meter);
         var local=Vector3.Transform(socket,rotation);
-        var desired=grip-local;
+        var hand=PoseArm(s,shoulder,chest,grip-local,palm);
+        var wrist=hand.P;
+        if(right)
+        {
+            var shown=Put(Joint.Grip,new(wrist+local,rotation));
+            var physicalOffset=Vector3.Transform(gripOffset,physicalRotation*fist);
+            Grip=eyeWeight>0 && Carrying || meter>0 || pressure>0?
+                new RigContact(Game(Limit(previousShoulder,physical-physicalOffset,.589f)+physicalOffset),physicalRotation):
+                shown.Contact;
+        }
+        else if(lampDraw>0 && !Seated) PlaceLamp(chest,wrist+local,rotation);
+        Fingers(s,hand,Seated && driver?.85f:MathF.Max(GripWeight,MathF.Max(hold,MathF.Max(meter,run*.52f))),meter);
+    }
+
+    private Link PoseArm(int s,Link shoulder,Link chest,Vector3 desired,Quaternion palm)
+    {
         var wrist=Limit(shoulder.P,desired,.589f);
         var pole=Vector3.Transform(new Vector3(s*(.34f+.87f*Crouch),-.89f,-.51f),chest.Q);
         // Keep the elbow behind the closed glove while the other arm pulls.
         if(s>0 && Carrying && floating>0)
             pole+=Vector3.Transform(Vector3.UnitY,palm)*FloatWeight;
+        if(sitting>0 && (s>0 || LampHand==0))
+            pole=Vector3.Lerp(pole,Vector3.Transform(new Vector3(s*.28f,-.48f,-.22f),bed.Q),BedWeight);
         var elbow=Bend(shoulder.P,wrist,pole,.302f,.288f);
         var upper=Aim(elbow-shoulder.P,chest.Q);
         var lower=Aim(wrist-elbow,chest.Q);
@@ -228,17 +249,7 @@ public sealed partial class HumanRig
         lower=Quaternion.Slerp(lower,palmAxis,Smooth(agreement*4)*.61f);
         Put(Side(s,Joint.ShoulderL,Joint.ShoulderR),new(shoulder.P,upper));
         Put(Side(s,Joint.ElbowL,Joint.ElbowR),new(elbow,lower));
-        var hand=Put(Side(s,Joint.WristL,Joint.WristR),new(wrist,palm));
-        if(right)
-        {
-            var shown=Put(Joint.Grip,new(wrist+local,rotation));
-            var physicalOffset=Vector3.Transform(gripOffset,physicalRotation*fist);
-            Grip=eyeWeight>0 && Carrying || meter>0 || pressure>0?
-                new RigContact(Game(Limit(previousShoulder,physical-physicalOffset,.589f)+physicalOffset),physicalRotation):
-                shown.Contact;
-        }
-        else if(lampDraw>0 && !Seated) PlaceLamp(chest,wrist+local,rotation);
-        Fingers(s,hand,Seated && driver?.85f:MathF.Max(hold,MathF.Max(meter,run*.52f)),meter);
+        return Put(Side(s,Joint.WristL,Joint.WristR),new(wrist,palm));
     }
 
     // The terminal phalanx approaches the button almost normally. Bound

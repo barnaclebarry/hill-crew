@@ -8,7 +8,7 @@ namespace HillCrew.Net;
 // The two original channels share one reliable Fusion connection. A single
 // display frame can contain several players' footsteps, poses and indicators.
 // Keep the ordinary packet bytes, sequence numbers and sender checks. Control
-// messages never wait for the presentation timer and never enter this channel.
+// inputs and state changes stay immediate. Only the host can group renewals.
 public sealed partial class HillNetTransport
 {
     private const string Presentation = "HillCrew.view.v1";
@@ -20,15 +20,40 @@ public sealed partial class HillNetTransport
     private static bool Observation(object value) => value is Pose or Footstep or StepHeard or
         EngineReading or LampAim { On:true } or LampState { Value.On:true, Snapshot:false };
 
+    private static bool HostRelay(object value) => value is
+        BrakeState { Player: >0, Value: { Held:true, Seat: >=1 and <=3, Sequence: >0, Truck.Generation: >0 } };
+
     private bool CanGroup(int peer,object player) => grouped && Supports(peer,player,Presentation) &&
         Supports(peer,player,Commands) && Supports(peer,player,Poses);
 
     private sealed class Outgoing
     {
-        internal readonly List<(byte[] Bytes,bool Pose)> Parts = new(MaxParts);
+        internal readonly List<(byte[] Bytes,bool Pose,long? BrakeAt)> Parts = new(MaxParts);
         internal int Size = 1+Prefix;
-        internal long First, LastPose = -IntervalMs;
+        internal long Due = long.MaxValue, LastPose = -IntervalMs;
         internal bool HasPose;
+        internal readonly uint Epoch;
+        internal readonly long Session;
+        internal Outgoing(Wire.Packet packet) { Epoch=packet.Epoch; Session=packet.Session; }
+
+        // Match an uninterrupted press on this exact cabin and link. Only
+        // concurrent repeats can share a frame. Every edge is sent immediately.
+        private readonly (BrakeState State,long At)[] brakes = new (BrakeState,long)[3];
+        internal int RelayDelay(object value,long now)
+        {
+            if (value is CrewState or MemberLeft) Array.Clear(brakes);
+            if (value is not BrakeState b) return 0;
+            if (!HostRelay(value)) { Array.Clear(brakes); return 0; }
+            int seat=b.Value.Seat-1;
+            var old=brakes[seat];
+            brakes[seat]=(b,now);
+            if (old.State.Player!=b.Player || old.State.Value.Truck!=b.Value.Truck ||
+                now-old.At is <0 or >150 || unchecked((int)(b.Value.Sequence-old.State.Value.Sequence))<=0) return 0;
+            for (int i=0;i<brakes.Length;i++)
+                if (i!=seat && brakes[i].State.Value.Truck==b.Value.Truck &&
+                    brakes[i].State.Player!=b.Player && now-brakes[i].At is >=0 and <=150) return 50;
+            return 0;
+        }
     }
 
     internal void ForgetPeer(int peer) => outgoing.Remove(peer);
@@ -41,25 +66,44 @@ public sealed partial class HillNetTransport
         try
         {
             outgoing.TryGetValue(peer,out var q);
-            if (q!=null && q.Parts.Count>0 &&
-                !bytes.AsSpan(0,Prefix).SequenceEqual(q.Parts[0].Bytes.AsSpan(0,Prefix)))
+            if (q!=null && (q.Epoch!=packet.Epoch || q.Session!=packet.Session))
             {
                 // Never flush a previous generation to a returning player.
                 outgoing.Remove(peer);
                 q=null;
             }
-            if (!Observation(packet.Value) || !CanGroup(peer,player))
+            bool host=leader==local && peer!=leader;
+            bool relay=host && HostRelay(packet.Value);
+            if (!relay && !Observation(packet.Value))
             {
-                if (q!=null) Flush(peer,q,now);
+                if (q!=null)
+                {
+                    if (host) q.RelayDelay(packet.Value,now);
+                    Flush(peer,q,now);
+                }
                 Send(peer,bytes,pose);
                 return;
             }
-            if (q==null) outgoing[peer]=q=new Outgoing();
+            if (!CanGroup(peer,player))
+            {
+                if (q!=null) Flush(peer,q,now);
+                ForgetPeer(peer);
+                Send(peer,bytes,pose);
+                return;
+            }
+            if (q==null) outgoing[peer]=q=new Outgoing(packet);
+            int delay=relay ? q.RelayDelay(packet.Value,now) : IntervalMs;
+            if (delay==0)
+            {
+                Flush(peer,q,now);
+                Send(peer,bytes,pose);
+                return;
+            }
             int extra=1+bytes.Length-Prefix;
             if (q.Size+extra>Wire.MaxBytes || q.Parts.Count==MaxParts) Flush(peer,q,now);
             if (q.Size+extra>Wire.MaxBytes) { Send(peer,bytes,pose); return; }
-            if (q.Parts.Count==0) q.First=now;
-            q.Parts.Add((bytes,pose));
+            q.Due=Math.Min(q.Due,now+delay);
+            q.Parts.Add((bytes,pose,packet.Value is BrakeState ? now : null));
             q.Size+=extra;
             q.HasPose|=pose;
             // Align on a real 10 Hz pose when possible. One sender walking
@@ -72,7 +116,7 @@ public sealed partial class HillNetTransport
     internal void FlushDue(long now)
     {
         foreach (var pair in outgoing)
-            if (pair.Value.Parts.Count>0 && now-pair.Value.First>=IntervalMs)
+            if (pair.Value.Parts.Count>0 && now>=pair.Value.Due)
                 Flush(pair.Key,pair.Value,now);
     }
 
@@ -82,6 +126,15 @@ public sealed partial class HillNetTransport
         try
         {
             if (disposed || !players.TryGetValue(peer,out var player)) return;
+            // A long hitch must never replay a redundant brake pulse.
+            // Keep every unrelated observation, in its original order.
+            for (int i=q.Parts.Count-1;i>=0;i--)
+                if (q.Parts[i].BrakeAt is long at && now-at is <0 or >=150)
+                {
+                    q.Size-=1+q.Parts[i].Bytes.Length-Prefix;
+                    q.Parts.RemoveAt(i);
+                }
+            if (q.Parts.Count==0) return;
             if (q.HasPose) q.LastPose=now;
             if (q.Parts.Count==1 || !CanGroup(peer,player))
             {
@@ -105,6 +158,7 @@ public sealed partial class HillNetTransport
         finally
         {
             q.Parts.Clear();
+            q.Due=long.MaxValue;
             q.HasPose=false;
             q.Size=1+Prefix;
         }
@@ -115,17 +169,21 @@ public sealed partial class HillNetTransport
 
     private void Unpack(object? source,object? sender,Envelope? data)
     {
-        if (!grouped || source==null || sender==null || !TryUnpack(data,out var parts)) return;
+        if (!grouped || source==null || sender==null || !TryUnpack(data,out var parts,out bool fromHost)) return;
         lock (gate)
         {
             if (disposed) return;
             foreach (var part in parts)
-                Enqueue(new Incoming(source,sender,"",part.Bytes),part.Pose);
+                Enqueue(new Incoming(source,sender,"",part.Bytes,fromHost),part.Pose);
         }
     }
 
     internal static bool TryUnpack(Envelope? data,out (byte[] Bytes,bool Pose)[] result)
+        => TryUnpack(data,out result,out _);
+
+    private static bool TryUnpack(Envelope? data,out (byte[] Bytes,bool Pose)[] result,out bool fromHost)
     {
+        fromHost=false;
         result=Array.Empty<(byte[],bool)>();
         if (data?.Data is not {Length:>0 and <=344}) return false;
         byte[] bytes;
@@ -146,8 +204,12 @@ public sealed partial class HillNetTransport
             var record=new byte[Prefix+length];
             bytes.AsSpan(1,Prefix).CopyTo(record);
             bytes.AsSpan(offset,length).CopyTo(record.AsSpan(Prefix));
-            if (!Wire.TryDecode(record,out var packet) || !Observation(packet.Value) || packet.Sequence<=sequence)
-                return false;
+            if (!Wire.TryDecode(record,out var packet) || packet.Sequence<=sequence) return false;
+            if (!Observation(packet.Value))
+            {
+                if (!HostRelay(packet.Value)) return false;
+                fromHost=true;
+            }
             sequence=packet.Sequence;
             parts[i]=(record,packet.Value is Pose);
             offset+=length;

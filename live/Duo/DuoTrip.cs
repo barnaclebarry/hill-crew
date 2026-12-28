@@ -13,9 +13,10 @@ namespace HillCrew.Lab;
 
 // Same route in the two independent processes. Only the designated local actor
 // supplies input. All decisions, poses and motor grants must arrive via Hill Crew.
-internal sealed class DuoTrip
+internal sealed partial class DuoTrip
 {
     private readonly int me;
+    private readonly bool blockedExit;
     private readonly DuoLink link;
     private readonly Action<string, bool> key;
     private readonly Func<string, bool> pressed;
@@ -44,13 +45,14 @@ internal sealed class DuoTrip
     internal string Phase { get; private set; } = "startup";
 
     internal DuoTrip(int me, DuoLink link, Action<string, bool> key, Func<string, bool> pressed,
-        Action<string, bool, string> report)
+        Action<string, bool, string> report, bool blockedExit=false)
     {
         this.me = me;
         this.link = link;
         this.key = key;
         this.pressed = pressed;
         this.report = report;
+        this.blockedExit=blockedExit;
     }
 
     private void Register(CrewBus bus)
@@ -127,6 +129,7 @@ internal sealed class DuoTrip
                 // Score the production teardown while the course and rig still retain state.
                 Check("cleanup", session.Host == null && world.Restored && !rig.Visible);
             }
+            if (blockedExit) Check("curbs-clean",world.CurbsReleased);
             // No stale gameplay packets may survive a change of assignment.
             while (link.TryReceive(out _, out _, out _)) { }
             yield return 0;
@@ -258,5 +261,7 @@ internal sealed class DuoTrip
         foreach (var n in Tap(rider, "eKey")) yield return n;
         foreach (var n in Board()) yield return n;
         Check("fresh-seat", Riding);
+        if (blockedExit)
+            foreach (var n in BlockedExit()) yield return n;
     }
 }

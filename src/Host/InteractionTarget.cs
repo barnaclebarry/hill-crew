@@ -66,7 +66,10 @@ public static class InteractionTarget
     internal static bool MarkerClear(Vec from, Vec end, object truck, bool terrainTree=false) =>
         Visible(from,end,truck,true,terrainTree);
 
-    private static bool Visible(Vec from, Vec end, object truck, bool marker, bool terrainTree=false)
+    internal static bool DoorClear(Vec from,Vec end,object truck) =>
+        Visible(from,end,truck,true,false,door:true);
+
+    private static bool Visible(Vec from, Vec end, object truck, bool marker, bool terrainTree=false,bool door=false)
     {
         var physics=Live.TypeOf("UnityEngine.Physics");
         if (physics==null) return true; // pure managed fixtures
@@ -87,7 +90,7 @@ public static class InteractionTarget
             // A tree contact must match its own trunk. The tolerance for
             // exposed hardware does not make an intervening surface a tree.
             if (terrainTree) return NativeHookPort.TreeSurface(end,args[2]);
-            if (gap<=.22f) return true;
+            if (!door && gap<=.22f) return true;
             if (gap>.67f) return false;
         }
         var hit=Live.Get(args[2],"transform") ?? Live.Get(Live.Get(args[2],"collider"),"transform");

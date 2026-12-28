@@ -2,7 +2,7 @@
 # Inspect a completed probe log. Never print paths, tokens, raw detail or parser exceptions.
 [CmdletBinding()]
 param([string]$Path, [string]$Run, [string]$Suite, [string]$PeerPath, [switch]$Json,
-    [switch]$IncludePluginVersion)
+    [switch]$IncludePluginVersion,[switch]$BlockedExit)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -38,8 +38,9 @@ $guest = @{
 }
 
 $isDuo = $Suite -eq 'Duo'
+if ($BlockedExit -and !$isDuo) { throw 'Blocked exits require the isolated Duo lab.' }
 if ($isDuo) {
-    . (Join-Path $PSScriptRoot '../Duo/Evidence.ps1')
+    . (Join-Path $PSScriptRoot '../Duo/Evidence.ps1') -WithBlockedExit:$BlockedExit
     $primary.Duo = $guest.Duo = @($duoChecks.Keys)
 }
 
@@ -220,6 +221,10 @@ if ($isDuo -and $status -ceq 'PASS') {
     $summary.Packets = $a.Sent+$b.Sent
     $summary.Poses = $a.SentPoses+$b.SentPoses
     $summary.Dropped = $a.Dropped+$b.Dropped
+    if ($BlockedExit) {
+        $summary.BlockedExit=[ordered]@{Geometry='Unity test curbs';Seats=@(0,1);Exits=4;HoldMs=1000
+            StockTerrain='UNRUN';RearSeats='UNRUN'}
+    }
 }
 if ($IncludePluginVersion -and $status -ceq 'PASS' -and $label -ceq 'Solo') {
     # The only source metadata requested by the recorded exporter is the validated numeric version.

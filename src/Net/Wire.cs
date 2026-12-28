@@ -9,8 +9,8 @@ namespace HillCrew.Net;
 // Do not serialize local references or local monotonic clock values.
 internal static partial class Wire
 {
-    // v10 adds vehicle-relative contact, water motion and cabin trail state.
-    public const byte Version = 10;
+    // v11 adds measured exterior contacts and individual passenger brakes.
+    public const byte Version = 11;
     public const int MaxBytes = 256;
     internal enum Phase : byte { Challenge, Reply, Ready, Probe, KeepAlive }
     internal readonly record struct Hello(Phase Phase, long Token = 0);
@@ -75,6 +75,13 @@ internal static partial class Wire
                 w.Write((byte)p.Water);
                 if(p.Water!=WaterMotion.Dry) w.Write(p.SurfaceY);
                 if(p.Water==WaterMotion.Swimming) { w.Write(p.Stroke); Point(p.SwimDirection); }
+                // Five low bits cover every exterior state. A dry ordinary
+                // pose must stay below 48 bytes at the existing 10 Hz ceiling.
+                w.Write((byte)((int)p.Grip.Part | (p.BedSeated ? 8 : 0) | (p.Hanging ? 16 : 0)));
+                if(p.Grip.Part!=GripPart.None)
+                {
+                    TruckId(p.Grip.Truck); Point(p.Grip.LocalPoint); Point(p.Grip.LocalNormal);
+                }
                 break;
             default: WriteActivity(w,packet.Value); break;
         }
@@ -101,6 +108,12 @@ internal static partial class Wire
             if(water>WaterMotion.Swimming) throw new FormatException();
             if(water!=WaterMotion.Dry) pose=pose with {Water=water,SurfaceY=Float()};
             if(water==WaterMotion.Swimming) pose=pose with {Stroke=Float(),SwimDirection=Point()};
+            byte exterior=rd.ReadByte();
+            pose=pose with {BedSeated=(exterior&8)!=0,Hanging=(exterior&16)!=0};
+            var part=(GripPart)(exterior&7);
+            if(exterior>=32 || part>GripPart.RoofRack || pose.Hanging && part==GripPart.None)
+                throw new FormatException();
+            if(part!=GripPart.None) pose=pose with {Grip=new GripContact(TruckId(),part,Point(),Point())};
             return pose;
         }
         try

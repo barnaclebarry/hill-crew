@@ -135,8 +135,7 @@ internal sealed partial class CrewAuthority
         DropTruck(truck);
         Revoke(truck);
         trucks.Remove(truck);
-        exits.Remove((truck,0));
-        exits.Remove((truck,1));
+        for (int slot=0;slot<4;slot++) exits.Remove((truck,slot));
         cables.Remove(truck);
         foreach (var rider in members.Values.ToArray())
             if (rider.Current == truck)
@@ -211,11 +210,11 @@ internal sealed partial class CrewAuthority
                     break;
                 }
                 var keeper = members[driver];
-                if (i.Seat != 1 || keeper.Home != key || keeper.Current != key || keeper.Mode == Mode.Riding ||
-                    members.Values.Any(x => x.Current == key && x.Mode == Mode.Riding))
+                if (!PassengerSlot(key,i.Seat) || keeper.Home != key || keeper.Current != key || keeper.Mode == Mode.Riding ||
+                    members.Values.Any(x => x.Current == key && x.Mode == Mode.Riding && x.Seat==i.Seat))
                     return Reject("Passenger seat unavailable");
                 ClearAssignments(player);
-                Set(new CrewState(player, Mode.Riding, m.Home, key, 1, truck.Position));
+                Set(new CrewState(player, Mode.Riding, m.Home, key, i.Seat, truck.Position));
                 break;
             case ActionKind.Exit:
                 if (m.Mode == Mode.Walking || m.Current != key || m.Seat != i.Seat || !parked ||

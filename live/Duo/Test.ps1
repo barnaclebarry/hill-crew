@@ -25,6 +25,19 @@ if ($name.Name -cne 'HillCrew.DuoTests') { throw 'Missing isolated Duo assembly.
         if ($key -cmatch '^d[12]-') { "$key=$($duoChecks[$key])" }
     }
     if ($actual.Count -ne 1 -or $actual[0] -cne ('ROUTE '+($expected -join ' '))) { throw 'Route differs from the live contract.' }
+    . "$root/live/Duo/Evidence.ps1" -WithBlockedExit
+    $observed=@($result | Where-Object { $_ -cmatch '^BLOCKED ' })
+    if ($observed.Count -ne 1) { throw 'Missing managed blocked exit.' }
+    $proof=$observed[0].Substring(8) -csplit ' (?=d[12]-)'
+    $expected=@($duoChecks.Keys | Where-Object { $_ -cmatch '^d[12]-' })
+    if ($proof.Count -ne $expected.Count) { throw 'Unexpected blocked exit checkpoint count.' }
+    $ledger=@{}
+    for ($i=0;$i -lt $proof.Count;$i++) {
+        $check,$detail=$proof[$i] -csplit '=',2
+        if ($check -cne $expected[$i]) { throw 'Out-of-order blocked exit checkpoint.' }
+        Read-DuoDetail host $check $detail $ledger
+    }
+    if ($ledger.Count -ne 4) { throw 'Missing blocked exit landings.' }
     $result | Where-Object { $_ -cmatch '^PASS ' }
 }
 & "$PSScriptRoot/Test-Evidence.ps1" -Directory $dir
@@ -32,3 +45,4 @@ if ($name.Name -cne 'HillCrew.DuoTests') { throw 'Missing isolated Duo assembly.
 & "$PSScriptRoot/../Play/Build.ps1" -OutDir "$dir/viewer"
 if (!(Test-Path -LiteralPath "$dir/viewer/bin/HillCrew.Play.dll")) { throw 'Missing interactive client.' }
 "PASS 980 simulated Duo steps on two managed processes and both driver assignments"
+"PASS 1214 simulated Duo steps with temporary test curbs, seats 0 and 1 in both driver assignments"

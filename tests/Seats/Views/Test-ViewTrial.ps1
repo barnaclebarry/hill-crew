@@ -166,9 +166,10 @@ foreach($mutation in @(
 Write-Output 'PASS one contiguous Q gesture, release and post-wheel eye capture.'
 function New-ViewRows([string]$Step,[int]$Seat) {
     $walk=$Seat -eq -1
-    $sign=if ($Seat -eq 1) { 1 } else { -1 }
-    $offset=if ($Step -in 'Side','Ground') { 1.3*$sign } else { 0 }
-    $mode=@{-1='Walking';0='Driving';1='Riding'}[$Seat]
+    $sign=if ($Seat -in 1,3) { 1 } else { -1 }
+    $offset=if ($Seat -ge 2 -or $Step -in 'Side','Ground') { 1.3*$sign } else { 0 }
+    $z=if ($Seat -ge 2) {-.87} else {.75}
+    $mode=@{-1='Walking';0='Driving';1='Riding';2='Riding';3='Riding'}[$Seat]
     $native=if ($Seat -eq 0) { 'Hood' } else { 'Orbit' }
     $yaw=$sign*$(switch ($Step) { Side {172} Ground {134} default {0} })
     $pitch=if ($Step -eq 'Ground') {83} else {0}
@@ -180,15 +181,15 @@ function New-ViewRows([string]$Step,[int]$Seat) {
             selected=$native;live=$native;hood=!$walk;first=$walk -and $Step -notin 'Follow','Walking'
             lookYaw=$yaw;lookPitch=$pitch;worldYaw=$yaw;bodyYaw=0;yaw=$yaw;pitch=$pitch;roll=0
             eyeM=$(if ($Step -eq 'Follow'){4.25}else{0});fov=68;near=.045
-            lens=@{x=$x;y=1.45;z=.75};anchor=@{x=0;y=1.45;z=.75};ground=@{x=$x;y=0;z=.71}
+            lens=@{x=$x;y=1.45;z=$z};anchor=@{x=0;y=1.45;z=.75};ground=@{x=$x;y=0;z=$z-.04}
             groundHit=$Step -eq 'Ground';clear=$true;wall=$false;speed=0;steering=0;slope=0;dx=0;dy=0
             w=$frame -eq 10;s=$frame -eq 20;a=$frame -eq 30;d=$frame -eq 40;aimError=.1
         }
     }
 }
-function Test-ViewCase($Rows,[string]$Step,[string]$Case,[bool]$Pass,[string]$Scene='Parked') {
+function Test-ViewCase($Rows,[string]$Step,[string]$Case,[bool]$Pass,[string]$Scene='Parked',$Slot=$null) {
     [IO.File]::WriteAllLines($trace,[string[]]@($Rows | ForEach-Object { $_ | ConvertTo-Json -Depth 5 -Compress }))
-    try { $null=Test-ViewTrace -Trace $trace -Step $Step -Scene $Scene }
+    try { $null=Test-ViewTrace -Trace $trace -Step $Step -Scene $Scene -RearSlot $Slot }
     catch { if ($Pass) { throw }; return }
     if (!$Pass) { throw "Unexpected trace acceptance for $Case." }
 }
@@ -231,6 +232,43 @@ foreach ($seat in 0,1) {
     Test-ViewCase $rows Ground 'wall prevents sightline' $true Wall
     $rows[-1].clear=$false
     Test-ViewCase $rows Ground 'lens in wall' $false Wall
+}
+foreach ($seat in 0..3) {
+    $side=if ($seat -in 0,2) {-1} else {1}
+    if ([HillCrew.Local.ViewAim]::CabinSide($seat) -ne $side) { throw "Wrong outward turn in seat $seat." }
+    if ($seat -lt 2) { continue }
+    $slot=@{Seat=$seat;Truck=@{NetworkId=9;Generation=10};LocalDoor=@{X=1.05*$side;Z=-.87}
+        LocalView=@{Z=-.87;Y=1.45}}
+    foreach ($step in 'Side','Ground','Return') {
+        $rows=New-ViewRows $step $seat
+        Test-ViewCase $rows $step 'unbound rear view' $false
+        Test-ViewCase $rows $step 'matching rear view' $true Parked $slot
+        $slot.Truck.Generation++
+        Test-ViewCase $rows $step 'stale rear view' $false Parked $slot
+        $slot.Truck.Generation--
+        $rows[-1].lens.x*= -1
+        Test-ViewCase $rows $step 'opposite window' $false Parked $slot
+        $rows[-1].lens.x*= -1
+        $rows[-1].lens.z=.75
+        Test-ViewCase $rows $step 'front row view' $false Parked $slot
+    }
+}
+Write-Output 'PASS both rows, signed inspection and generation-bound rear windows.'
+$rideDir=Join-Path $dir 'four'
+[void][IO.Directory]::CreateDirectory($rideDir)
+foreach ($k in 'live','watch') { [IO.File]::WriteAllText("$rideDir/$k",'1') }
+[IO.File]::WriteAllText("$rideDir/mode.txt",'Controls')
+try { $null=Start-ViewCheck $rideDir Fourth Side -RearSlot $slot; throw 'Unmarked rear ride permitted.' }
+catch { if ($_.Exception.Message -notlike 'Extra camera aiming*') { throw } }
+[IO.File]::WriteAllText("$rideDir/fleet-drive",'Host')
+[IO.File]::WriteAllText("$rideDir/fleet",'4')
+foreach ($role in 'Host','Third','Guest') {
+    try { $null=Start-ViewCheck $rideDir $role Side -RearSlot $slot; throw 'Wrong rear assignment accepted.' }
+    catch { if ($_.Exception.Message -notlike 'Invalid rear inspection*') { throw } }
+}
+$right=Start-ViewCheck $rideDir Fourth Side -RearSlot $slot
+if ($right.rearSlot.Seat -ne 3 -or [IO.File]::ReadAllText("$rideDir/Fourth.view") -cnotmatch '^Side [0-9a-f]{32}$') {
+    throw 'The private fourth-player window request was not bound to the measured row.'
 }
 [IO.File]::WriteAllText("$dir/mode.txt",'Live')
 try { $null=Start-ViewCheck $dir Host Ground; throw 'Interactive view command permitted.' }

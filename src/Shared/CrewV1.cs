@@ -101,6 +101,11 @@ namespace HillCrew.V1
     public readonly record struct TrailState(int Driver,uint Sequence,TrailSignal Value,bool Snapshot);
     public readonly record struct CameraTarget(Vec World, float Yaw);
     public readonly record struct SeatPose(Truck Truck, int Seat, Vec World, Vec EulerDegrees);
+    // Vehicle-relative geometry resolved independently on each client. Never
+    // accept remote seat coordinates or allow an unmeasured rear position.
+    public readonly record struct CabinSeat(Truck Truck, int Seat, Vec LocalPosition, Vec LocalDoor, Vec LocalView);
+    public readonly record struct BrakeHold(Truck Truck, int Seat, uint Sequence, bool Held);
+    public readonly record struct BrakeState(int Player, BrakeHold Value);
     public readonly record struct ExitCheck(Truck Truck, int Seat, bool Safe, Vec Ground);
 
     // The connection supplies sender and sequence. The first motor press has
@@ -112,7 +117,7 @@ namespace HillCrew.V1
     public readonly record struct Pending(uint Id, Request Request);
     public readonly record struct Decision(Request Request, bool Accepted, string Reason);
 
-    // State replicated by the host. Seat 0 = driver, 1 = passenger, -1 = on foot.
+    // 0 drives, 1 front passenger, 2 and 3 rear if measured. Exterior riders stay on foot (-1).
     public readonly record struct CrewState(int Player, Mode Mode, Truck Home, Truck Current,
         int Seat, Vec Position);
     public readonly record struct MemberLeft(int Player, Truck Home);
@@ -122,6 +127,11 @@ namespace HillCrew.V1
     // The server resolves the local point against the current rigid body.
     // Release velocity is a local observation and never supplied by a peer.
     public readonly record struct RideContact(Truck Truck, Vec LocalPoint, Vec LocalNormal);
+    public enum GripPart : byte { None, Door, Bumper, Ladder, RollBar, RoofRack }
+    public readonly record struct GripContact(Truck Truck, GripPart Part, Vec LocalPoint, Vec LocalNormal);
+    public readonly record struct GripHold(bool Held);
+    public readonly record struct BedToggle;
+    public readonly record struct GripReleased(int Player, GripContact Contact, Vec Velocity);
     public readonly record struct SupportMotion(int Player, RideContact Contact, Vec World, Vec Velocity, Vec Delta);
     public readonly record struct SupportReleased(int Player, RideContact Contact, Vec Velocity, bool Jumped);
     public enum WaterMotion : byte { Dry, Wading, Swimming }
@@ -129,6 +139,9 @@ namespace HillCrew.V1
     {
         public bool Crouched { get; init; } = false;
         public RideContact Support { get; init; } = default;
+        public GripContact Grip { get; init; } = default;
+        public bool Hanging { get; init; } = false;
+        public bool BedSeated { get; init; } = false;
         public WaterMotion Water { get; init; } = WaterMotion.Dry;
         public float SurfaceY { get; init; } = 0;
         public float Stroke { get; init; } = 0;

@@ -65,6 +65,13 @@ public sealed partial class GameSession
     private int radialKeys;
     private bool holdingReel,holdingPay;
     private bool crouched;
+    private GripContact grip;
+    private bool seatedOnBed,grabbing;
+    private BrakeHold? brake;
+    private long renewBrake;
+    private uint brakeSequence;
+    public Func<GripContact> GripTarget { get; set; }
+    public Func<bool> CanSitOnBed { get; set; }
     private long afterUse, nextOffer;
     private Intent? displayed;
     private bool offeredCarry;
@@ -85,6 +92,32 @@ public sealed partial class GameSession
     public bool FirstPerson => self?.Mode==Mode.Walking && view?.FirstPerson==true;
     public bool Crouched => self?.Mode==Mode.Walking && crouched;
     public bool Swimming => self?.Mode==Mode.Walking && water==WaterMotion.Swimming;
+    public string BrakePrompt => !paused && !Picker.Open && self?.Mode==Mode.Riding &&
+        buttons.Bound(LocalButton.PassengerBrake) ?
+        $"Hold {Control(LocalButton.PassengerBrake)}   handbrake" : "";
+    public string GripPrompt
+    {
+        get
+        {
+            if(paused || self?.Mode!=Mode.Walking || Picker.Open || !buttons.Bound(LocalButton.Grip)) return "";
+            string keyName=Control(LocalButton.Grip);
+            if(grip.Part!=GripPart.None) return $"Release {keyName}   let go";
+            if(!HandsFree || seatedOnBed || GripTarget?.Invoke() is not {Part:not GripPart.None} target) return "";
+            string part=target.Part switch
+            {
+                GripPart.RoofRack=>"roof rack",
+                GripPart.RollBar=>"roll bar",
+                _=>target.Part.ToString().ToLowerInvariant()
+            };
+            return $"Hold {keyName}   grip {TruckLabel(target.Truck)} {part}";
+        }
+    }
+    private bool HandsFree => hooks!=null && !hooks.Carrying && !hooks.Awaiting && !hooks.PortableUiActive;
+    private bool BedReady => seatedOnBed || !Swimming && grip.Part==GripPart.None &&
+        !grabbing && CanSitOnBed?.Invoke()==true;
+    public string BedPrompt => !paused && !Picker.Open && self?.Mode==Mode.Walking &&
+        buttons.Bound(LocalButton.BedSit) && BedReady ?
+        $"{Control(LocalButton.BedSit)}   {(seatedOnBed ? "stand up" : "sit in bed")}" : "";
     public string SwimHint => !Swimming ? "" :
         walker?.CanClimbShore==true && buttons.Bound(LocalButton.Jump)
             ? $"WASD swim     W + {Control(LocalButton.Jump)} climb out" : "WASD swim";
@@ -97,9 +130,11 @@ public sealed partial class GameSession
     {
         if(DisposedOrAway()) return;
         PlacePhoto();
-        host.Bus.Emit(new RenderView { Crouched=Crouched,
+        host.Bus.Emit(new RenderView { Crouched=Crouched, BedSeated=seatedOnBed,
             Waterline=self?.Mode==Mode.Walking ? waterline : null });
-        effects?.RenderPassenger(!paused && self?.Mode==Mode.Riding && seats?.PassengerEye==true);
+        bool passenger=!paused && self?.Mode==Mode.Riding && seats?.PassengerEye==true;
+        effects?.RenderPassenger(passenger);
+        equipment?.RenderBrake(passenger);
     }
 
     private void ConnectContext(CrewBus bus)
@@ -110,6 +145,8 @@ public sealed partial class GameSession
         void Lost(Truck truck)
         {
             drivers.Remove(truck);
+            if(brake?.Truck==truck) StopBrake();
+            if(grip.Truck==truck) StopGrip();
             if(exitHold?.Truck==truck) exitHold=null;
             if(pendingSeat?.Truck==truck) pendingSeat=null;
             if(nearbyDoor?.Truck==truck) nearbyDoor=null;
@@ -129,10 +166,19 @@ public sealed partial class GameSession
                 reply.Request.Sender==world.Me && pendingSeat==reply.Request.Intent) pendingSeat=null;
         });
         bus.On<StanceChanged>(p=>{if(p.Player==world.Me) SetStance(!Swimming && p.Crouched);});
+        bus.On<GripReleased>(e=>
+        {
+            if(e.Player!=world.Me) return;
+            StopGrip();
+            grip=default;
+            buttons.Consume(LocalButton.Grip);
+        });
         bus.On<LocalPose>(p=>
         {
             if(p.Value.Player!=world.Me || self?.Mode!=Mode.Walking) return;
             feet=p.Value.Position;
+            seatedOnBed=p.Value.BedSeated;
+            grip=p.Value.Grip;
             waterline=p.Value.Water!=WaterMotion.Dry && float.IsFinite(p.Value.SurfaceY) ?
                 p.Value.SurfaceY : null;
             if(water!=p.Value.Water)
@@ -157,7 +203,7 @@ public sealed partial class GameSession
         bus.On<CrewState>(e=>
         {
             nextOffer=0;
-            if(displayed is { Kind:ActionKind.Board,Seat:1 } board &&
+            if(displayed is { Kind:ActionKind.Board } board && e.Seat==board.Seat &&
                 e.Mode==Mode.Riding && e.Current==board.Truck) displayed=null;
             if(e.Player==world.Me && e.Mode==Mode.Driving && pendingSeat is { Kind:ActionKind.ReturnHome } home &&
                 e.Current==home.Truck) pendingSeat=null;
@@ -191,6 +237,8 @@ public sealed partial class GameSession
         displayed=null;
         feet=null;
         water=WaterMotion.Dry;
+        grip=default;
+        seatedOnBed=false;
         waterline=null;
         crouched=false;
         view=null;
@@ -203,8 +251,61 @@ public sealed partial class GameSession
 
     private void EndLevers()
     {
+        StopBrake();
+        StopGrip();
         SetLever(ActionKind.ReelIn,ref holdingReel,false);
         SetLever(ActionKind.PayOut,ref holdingPay,false);
+    }
+
+    private uint BrakeSequence()
+    {
+        if(++brakeSequence==0) ++brakeSequence;
+        return brakeSequence;
+    }
+
+    private void StopBrake()
+    {
+        if(brake is not BrakeHold previous) return;
+        brake=null;
+        host?.Bus.Emit(previous with {Sequence=BrakeSequence(), Held=false});
+    }
+
+    private void StopGrip()
+    {
+        if(!grabbing) return;
+        grabbing=false;
+        host?.Bus.Emit(new GripHold(false));
+    }
+
+    private void RiderInput(bool active)
+    {
+        if(active && self is {Mode:Mode.Riding, Seat:>=1 and <=3} rider &&
+            drivers.ContainsKey(rider.Current) && seats.Capacity(rider.Current)>rider.Seat &&
+            buttons.Down(LocalButton.PassengerBrake) &&
+            (brake!=null || buttons.Press(LocalButton.PassengerBrake)))
+        {
+            if(brake==null || last>=renewBrake)
+            {
+                var request=new BrakeHold(rider.Current,rider.Seat,BrakeSequence(),true);
+                brake=request;
+                renewBrake=last+100;
+                host.Bus.Emit(request);
+            }
+        }
+        else StopBrake();
+
+        bool walking=active && self?.Mode==Mode.Walking;
+        if(walking && HandsFree && !seatedOnBed && buttons.Down(LocalButton.Grip) &&
+            (grabbing || buttons.Press(LocalButton.Grip)) &&
+            (grip.Part!=GripPart.None || GripTarget?.Invoke() is {Part:not GripPart.None}))
+        {
+            StopPush();
+            buttons.Consume(LocalButton.Push);
+            grabbing=true;
+            host.Bus.Emit(new GripHold(true));
+        }
+        else StopGrip();
+        if(walking && buttons.Press(LocalButton.BedSit) && BedReady) host.Bus.Emit(new BedToggle());
     }
 
     private void SetLever(ActionKind action,ref bool current,bool down)
@@ -220,7 +321,7 @@ public sealed partial class GameSession
         Dispatch(new Input(action,false));
     }
 
-    internal Vec InteractionEye(Vec floor) => floor with { Y=floor.Y+(Crouched ? 1.06f : 1.55f) };
+    internal Vec InteractionEye(Vec floor) => floor with { Y=floor.Y+(seatedOnBed ? .77f : Crouched ? 1.06f : 1.55f) };
 
     private bool CanSee(Intent candidate)
     {
@@ -245,7 +346,7 @@ public sealed partial class GameSession
             offers.Clear();
             nextOffer=last+65;
             nearbyDoor=hooks.Carrying ? null : seats.NearestDoor();
-            if(nearbyDoor is DoorTag door && feet.HasValue && !InteractionTarget.MarkerClear(
+            if(nearbyDoor is DoorTag door && feet.HasValue && !InteractionTarget.DoorClear(
                 InteractionEye(feet.Value),door.World,host.Bus.FindTruck(door.Truck))) nearbyDoor=null;
             if(!hooks.Carrying) seats.CollectDoors(offers);
             hooks.CollectUses(offers);
@@ -323,6 +424,7 @@ public sealed partial class GameSession
     // Leave the driver's native Q, Space, V and gear-shift actions alone.
     private void BeforeFrame(bool hasPlayer)
     {
+        seats.DoorClearance??=DoorClearance;
         ObserveScreen();
         PlacePhoto();
         bool tools=hooks.PortableUiActive;
@@ -365,6 +467,7 @@ public sealed partial class GameSession
             }
         }
         if(hovering && !Picker.Open) CloseMenu();
+        RiderInput(focus && !tools && !Picker.Open);
         if(focus && !tools && !Picker.Open && self is { Mode: Mode.Walking or Mode.Riding } actor)
             UpdateMap(actor);
         if(focus && walking && !tools && !Picker.Open && buttons.Press(LocalButton.Crouch))
@@ -377,6 +480,9 @@ public sealed partial class GameSession
                 Radial=focus && Picker.Page==PickerPage.Radial
             });
     }
+
+    private bool DoorClearance(Vec at,Vec handle,Truck truck) =>
+        InteractionTarget.DoorClear(InteractionEye(at),handle,host.Bus.FindTruck(truck));
 
     private void CloseMenu()
     {
@@ -548,6 +654,8 @@ public sealed partial class GameSession
             if(choice.Kind==ActionKind.Exit) return ExitPrompt;
             string action=choice.Kind switch
             {
+                ActionKind.Board when choice.Seat>=2 =>
+                    $"take {TruckLabel(choice.Truck)} rear {(choice.Seat==2 ? "left" : "right")} seat",
                 ActionKind.Board => choice.Seat==0 ? "drive" : Cab(choice.Truck)?.DriverAway==true ?
                     $"take {TruckLabel(choice.Truck)} passenger seat" : $"ride with {TruckLabel(choice.Truck)}",
                 ActionKind.TakeHook => $"take {TruckLabel(choice.Truck)} hook {choice.Target.Socket}",

@@ -12,13 +12,21 @@ internal static partial class Program
     private static void ContextChecks()
     {
         var stock = CrewSettings.Read(AppContext.BaseDirectory);
-        Check(stock.Controls.Count == 12 && stock.Controls["Use"] == "E" && stock.Controls["Menu"] == "Q" &&
+        using var raw = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(
+            Path.Combine(AppContext.BaseDirectory, "HillCrew.json")));
+        var controls = raw.RootElement.GetProperty("Controls");
+        var expected = new CrewSettings().Controls;
+        Check(controls.EnumerateObject().Count()==expected.Count &&
+            expected.All(p=>controls.GetProperty(p.Key).GetString()==p.Value),
+            "a fresh install lists every editable control with its current default");
+        Check(stock.Controls.Count == 15 && stock.Controls["Use"] == "E" && stock.Controls["Menu"] == "Q" &&
+            stock.Controls["PassengerBrake"]=="G" && stock.Controls["Grip"]=="Z" && stock.Controls["BedSit"]=="J" &&
             stock.Controls["Push"]=="H" && stock.Controls["Flashlight"]=="L" && stock.Controls["Map"]=="M" &&
             stock.Controls["Crouch"] == "C" && stock.Keys["Clip"] == "Ctrl+C" &&
             stock.Controls["View"] == "B" && stock.Controls["Sprint"] == "LeftShift" &&
             stock.Controls["Jump"] == "Space" && stock.Controls["Reel"] == "R" &&
             stock.Controls["Pay"] == "T" && stock.Controls["Cancel"] == "X",
-            "the shipped Controls map avoids the stock reset and feedback buttons");
+            "the local action map matches the published walking and cabin controls");
         var older = CrewSettings.Parse("{\"Keys\":{\"Board\":\"Ctrl+J\",\"Exit\":\"Ctrl+E\"}}");
         Check(older.Controls.OrderBy(x=>x.Key).SequenceEqual(stock.Controls.OrderBy(x=>x.Key)) &&
             older.Keys.SequenceEqual(stock.Keys),"a v0.3 file without Controls receives all new bindings");
@@ -35,7 +43,8 @@ internal static partial class Program
             (LocalButton.Use,"eKey"), (LocalButton.Menu,"qKey"), (LocalButton.View,"bKey"),
             (LocalButton.Sprint,"leftShiftKey"), (LocalButton.Jump,"spaceKey"), (LocalButton.Reel,"rKey"),
             (LocalButton.Pay,"tKey"), (LocalButton.Cancel,"xKey"), (LocalButton.Crouch,"cKey"),
-            (LocalButton.Push,"hKey"), (LocalButton.Flashlight,"lKey"), (LocalButton.Map,"mKey")
+            (LocalButton.Push,"hKey"), (LocalButton.Flashlight,"lKey"), (LocalButton.Map,"mKey"),
+            (LocalButton.Grip,"zKey"), (LocalButton.PassengerBrake,"gKey"), (LocalButton.BedSit,"jKey")
         })
         {
             buttons.Reset();
@@ -63,13 +72,24 @@ internal static partial class Program
             buttons.Down(LocalButton.Reel),"independent simultaneous controls");
         Frame("leftCtrlKey","rKey");
         Check(buttons.Release(LocalButton.Reel),"switching to a legacy shortcut releases motor input");
-        var custom = CrewSettings.Parse("{\"Keys\":{\"Board\":\"e\"},\"Controls\":{\"Menu\":\"Z\"}}");
+        var custom = CrewSettings.Parse("{\"Keys\":{\"Board\":\"e\"},\"Controls\":{\"Menu\":\"Z\",\"Grip\":\"U\"}}");
         buttons = new ContextInput(custom);
         Frame();
         Frame("eKey","zKey");
         Check(!buttons.Bound(LocalButton.Use) && buttons.Conflicts == "Use" &&
             !buttons.Press(LocalButton.Use) && buttons.Press(LocalButton.Menu) &&
             custom.Keys["Board"]=="e","a plain custom legacy key wins once without breaking other controls");
+        var gripRemap = new ContextInput(CrewSettings.Parse("{\"Controls\":{\"Grip\":\"U\"}}"));
+        gripRemap.Sample(true,_=>false);
+        gripRemap.Sample(true,key=>key=="zKey");
+        Check(!gripRemap.Down(LocalButton.Grip),"a custom grip leaves Z free");
+        gripRemap.Sample(true,key=>key=="uKey");
+        Check(gripRemap.Press(LocalButton.Grip),"a custom grip accepts a fresh U");
+        var menuClaimsGrip=new ContextInput(CrewSettings.Parse("{\"Controls\":{\"Menu\":\"Z\"}}"));
+        Check(!menuClaimsGrip.Bound(LocalButton.Grip) && menuClaimsGrip.Conflicts=="Grip" &&
+            menuClaimsGrip.Bound(LocalButton.Menu),"an existing Z remap wins over the inherited grip");
+        Expect<InvalidDataException>(()=>new ContextInput(CrewSettings.Parse(
+            "{\"Controls\":{\"Menu\":\"Z\",\"Grip\":\"Z\"}}")));
         buttons = new ContextInput(CrewSettings.Parse("{\"Controls\":{\"Menu\":\"C\"}}"));
         Frame();
         Frame("cKey");

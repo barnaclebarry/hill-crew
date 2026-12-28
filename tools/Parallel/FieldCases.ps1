@@ -1,5 +1,6 @@
 #Requires -Version 7.2
 . "$PSScriptRoot/Recovery.ps1"
+. "$PSScriptRoot/RideCases.ps1"
 # Bind each named trip to its own native evidence. A generic PASS, a survey,
 # or a parked map is insufficient even if it came from the right DLL.
 function Get-CrewFieldParameters([string]$Case,[string]$Driver) {
@@ -16,6 +17,8 @@ function Get-CrewFieldParameters([string]$Case,[string]$Driver) {
         'Map'   { $flags.Trial='Cabin'; $flags.Navigation=$true; $flags.MapDrive=$true }
         'Zoom'  { $flags.Trial='Cabin'; $flags.Navigation=$true; $flags.MapDrive=$true; $flags.ZoomMap=$true }
         'LitWalk' { return @{Traverse=$true;Driver=$Driver;DistanceM=65;LitWalk=$true} }
+        'GripMove'   { $flags.Trial='Cabin'; $flags.Grip=$true; $flags.GripMove=$true }
+        'BrakeDrive' { $flags.Trial='Cabin'; $flags.Brake=$true; $flags.BrakeDrive=$true }
         'Wheel' { $flags.Trial='Cabin'; $flags.WheelScreens=$true }
         'Shove' { $flags.PairShove=$true }
         'Roof'  { $flags.Terrain='Roof' }
@@ -161,6 +164,8 @@ function Get-CrewFieldProof([string]$Case,[string]$Driver,$Report,[string]$Revis
                 ($z.$other.levels -join ',') -cne '4,8,4,2,4') { throw 'Missing parked passenger zoom steps.' }
             $row.parkedZoom=$z.$other.levels
         }
+    } elseif ($Case -cin 'GripMove','BrakeDrive') {
+        Add-CrewRideCase $row $c $Driver $other
     } elseif ($Case -ceq 'Wheel') {
         . "$PSScriptRoot/../../live/Local/Proof/WheelImages.ps1"
         . "$PSScriptRoot/../../live/Local/Proof/WheelPhoto.ps1"

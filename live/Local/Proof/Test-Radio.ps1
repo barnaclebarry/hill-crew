@@ -47,6 +47,23 @@ foreach ($walker in 'Host','Guest') {
     Assert-CabinReplay (Test-RadioPair $before $walker $driver) "$walker settled"
     Assert-CabinReplay (Test-RadioPair $after $walker $driver $before) "$walker active native selection"
     Assert-CabinReplay (!(Test-RadioPair $after $walker $walker $before)) 'duplicate role'
+    $retained=New-RadioPair $walker $true
+    foreach ($v in $retained.Values) { $v.atMs+=600; $v.tick+=30 }
+    Assert-CabinReplay (Test-StationRetained $after $retained $walker $driver) 'held for 600 ms'
+    foreach ($role in $walker,$driver) {
+        $retained[$role].atMs--
+        Assert-CabinReplay (!(Test-StationRetained $after $retained $walker $driver)) "$role early hold"
+        $retained[$role].atMs++
+        $retained[$role].cabin.sequence++
+        Assert-CabinReplay (!(Test-StationRetained $after $retained $walker $driver)) "$role changed sequence"
+        $retained[$role].cabin.sequence--
+    }
+    # All readbacks agree with one another, but not with the original edit.
+    foreach ($v in $retained.Values) {
+        $v.radio.deck.index++; $v.radio.deck.track++; $v.radio.track++; $v.cabin.station.Track++
+    }
+    Assert-CabinReplay ((Test-RadioPair $retained $walker $driver $before) -and
+        !(Test-StationRetained $after $retained $walker $driver)) 'rewritten station with same receipt'
     foreach ($role in $walker,$driver) {
         foreach ($field in 'cabin.sequence','sequenceSeen','cabin.published','cabin.confirmed','receipts','cabin.refused',
             'truck.NetworkId','truck.Generation','station.Playing','station.Album','station.Track',

@@ -258,6 +258,22 @@ internal static partial class Spec
         Check(safe.Position.Y==down && safe.Position.X==low.X,"a low ceiling limits residual head and forward motion");
         view.Exit(0);
         Check(view.Place(low,dt,Open,true).Position.Y==down,"late crouch attachment snaps to the accepted eyes");
+        var bed = low with { Y=.77f };
+        int frames=(int)MathF.Round(.4f*rate);
+        for(int i=1;i<=frames;i++)
+        {
+            var at = bed with { X=bed.X+i*.03f, Y=bed.Y+i*.01f };
+            var rendered = view.Place(at,dt,Open,true,bedSeated:true);
+            float offset=rendered.Position.Y-at.Y;
+            Check(MathF.Abs(rendered.Position.X-at.X)<.001f && offset>=-.001f && offset<.291f,
+                "bed eye blends without delaying deck motion");
+            if(i==frames/2) Check(MathF.Abs(offset-.145f)<.015f,"halfway down after 200 ms");
+            if(i==frames) Check(MathF.Abs(offset)<.001f,"seated eyes settle after 400 ms");
+        }
+        var bedRise = view.Place(low,dt,Open,true);
+        Check(bedRise.Position.Y>.77f && bedRise.Position.Y<.8f,"standing from a bed starts smoothly");
+        for(int i=1;i<frames;i++) bedRise=view.Place(low,dt,Open,true);
+        Check(MathF.Abs(bedRise.Position.Y-down)<.001f,"bed to crouch finishes on the accepted eye");
         view.Read(Play with {Toggle=true},default);
         for(int i=0;i<rate;i++) view.Place(low,dt,Open,true);
         var thirdLow=view.Place(low,dt,Open,true);

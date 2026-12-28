@@ -7,7 +7,11 @@ namespace HillCrew.Host;
 
 // All inputs here are local UI / movement intents. Only the resolved interaction
 // or a held lever ever crosses the crew protocol.
-public enum LocalButton { Use, Menu, View, Sprint, Jump, Reel, Pay, Cancel, Crouch, Flashlight, Map, Push }
+public enum LocalButton
+{
+    Use, Menu, View, Sprint, Jump, Reel, Pay, Cancel, Crouch, Flashlight, Map, Push,
+    PassengerBrake, Grip, BedSit
+}
 
 public sealed class ContextInput
 {

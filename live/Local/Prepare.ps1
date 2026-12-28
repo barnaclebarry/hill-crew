@@ -1,7 +1,7 @@
 #Requires -Version 7.2
 # Copy only the verified cache. Never make hard links to a Steam installation.
 [CmdletBinding()]
-param([switch]$BuildOnly,[switch]$Full)
+param([switch]$BuildOnly,[switch]$Full,[ValidateRange(2,4)][int]$Windows=2)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'The local field lab requires Windows.' }
 . "$PSScriptRoot/../Native/Transaction.ps1"
@@ -9,6 +9,7 @@ $pinned=Join-Path $PSScriptRoot 'inventory.json'
 $stamp=Join-Path $PSScriptRoot 'assets.json'
 $checked=@{}
 if ([IO.File]::Exists($pinned)) {
+    if ($Windows -ne 2) { throw 'Extra fleet windows require a development checkout.' }
     $releaseRoot=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'HillCrew/Field/27598189/launcher'))
     $folder=([IO.DirectoryInfo]$PSScriptRoot).Parent.Parent
     if ($folder.Parent.FullName -ine $releaseRoot -or $folder.Name -cnotmatch '^[a-f0-9]{40}$') {
@@ -52,7 +53,8 @@ Assert-LabClosed
 $root = Join-Path $env:LOCALAPPDATA 'HillCrew/Field/27598189'
 Assert-LabPath $root
 [void][IO.Directory]::CreateDirectory($root)
-foreach ($role in 'Host','Guest') {
+$slots=@('Host','Guest','Third','Fourth')
+foreach ($role in $slots[0..($Windows-1)]) {
     $target=Join-Path $root $role
     Assert-LabPath $target
     if (!(Test-Path -LiteralPath $target)) {

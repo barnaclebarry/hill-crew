@@ -97,7 +97,8 @@ public sealed class DuoMod : MelonMod
                 }
                 phase = "keyboard";
                 keyboard = new DuoKeyboard();
-                trip = new DuoTrip(me, link, keyboard.Set, keyboard.Pressed, log.Report);
+                trip = new DuoTrip(me, link, keyboard.Set, keyboard.Pressed, log.Report,
+                    Environment.GetEnvironmentVariable("HILLCREW_LAB_BLOCKED_EXIT")=="1");
                 route = trip.Run().GetEnumerator();
                 phase = "trip";
                 return;

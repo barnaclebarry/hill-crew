@@ -76,8 +76,9 @@ public sealed class SeatControls : IDisposable
     internal bool Confirmed() => HasLease &&
         (port is not UnitySeatPort native || native.Confirmed(home));
 
-    public bool Apply(CrewState state) => Apply(state, false);
-    internal bool Apply(CrewState state, bool confirmedDeparture)
+    private int assigned;
+    public bool Apply(CrewState state) => Apply(state,null,false);
+    internal bool Apply(CrewState state,CabinSeat? measured,bool confirmedDeparture)
     {
         if (disposed) return false;
         if (state.Mode == Mode.Driving)
@@ -88,11 +89,12 @@ public sealed class SeatControls : IDisposable
         }
         if (state.Mode != Mode.Riding && state.Mode != Mode.Walking) return false;
         if (state.Home.Generation == 0 || (state.Mode == Mode.Riding &&
-            (state.Current.Generation == 0 || state.Current == state.Home || state.Seat != 1))) return false;
+            (state.Current.Generation == 0 || state.Current == state.Home || state.Seat is <1 or >3 ||
+            state.Seat!=1 && (measured?.Seat!=state.Seat || measured?.Truck!=state.Current)))) return false;
 
         // The home object might have been replaced during a teleport or garage visit.
         if (HasLease && home != state.Home && !Restore()) return false;
-        if (state.Mode == Mode && (Mode == Mode.Walking || Following == state.Current)) return true;
+        if (state.Mode == Mode && (Mode == Mode.Walking || Following == state.Current && assigned==state.Seat)) return true;
         try
         {
             bool continuing = confirmedDeparture && HasLease;
@@ -111,6 +113,8 @@ public sealed class SeatControls : IDisposable
             if (state.Mode == Mode.Riding)
             {
                 port.FollowTruck(state.Current);
+                (port as UnitySeatPort)?.PassengerSlot(measured);
+                assigned=state.Seat;
                 Following = state.Current;
             }
             else

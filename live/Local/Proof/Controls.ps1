@@ -8,6 +8,8 @@
 . "$PSScriptRoot/ViewTrial.ps1"
 . "$PSScriptRoot/CabinWalk.ps1"
 . "$PSScriptRoot/CabinGear.ps1"
+. "$PSScriptRoot/PassengerBrakeTrial.ps1"
+. "$PSScriptRoot/GripTrial.ps1"
 . "$PSScriptRoot/RadioTrial.ps1"
 . "$PSScriptRoot/WheelScreens.ps1"
 . "$PSScriptRoot/PushTrial.ps1"
@@ -289,7 +291,7 @@ function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,
 
 function Invoke-FieldControls([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,
         [ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',[switch]$Portable,[switch]$Own,[switch]$Standing,
-        [switch]$Navigation,[switch]$CabinGear) {
+        [switch]$Navigation,[switch]$CabinGear,[switch]$Brake) {
     if (![IO.File]::Exists("$Dir/mode.txt") -or [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls' -or
         ![IO.File]::Exists("$Dir/live") -or ![IO.File]::Exists("$Dir/watch") -or
         [IO.File]::Exists("$Dir/stop")) { throw 'An active supervised Controls run is required.' }
@@ -390,7 +392,17 @@ function Invoke-FieldControls([string]$Dir,[ValidateSet('Host','Guest')][string]
                 Save-RescueCheckpoint $Dir 'controls-map-drive' $report.mapDrive
             }
             $stage='passenger E exit and recovery'
+            if ($Brake) {
+                $stage='passenger brake press and release'
+                $report.brake=Invoke-PassengerBrakeTrial -Dir $Dir -Walker $walker -Driver $Driver
+                $stage='passenger E exit and recovery'
+            }
             $null=Invoke-ControlExit $Dir $walker Riding
+            if ([IO.File]::Exists("$Dir/grip-move")) {
+                $stage='release the grip on a moving door'
+                $report.gripMove=Invoke-GripMove $Dir $walker $Driver
+                if ($report.gripMove.status -cne 'PASS') { throw 'Moving door grip incomplete.' }
+            }
             if ($CabinGear) {
                 $left=Wait-FieldFact $Dir 'exit sound and released radio' {param($s)
                     $s[$walker].cabin.sequence -eq 0 -and !$s[$walker].cabin.truck.Generation -and

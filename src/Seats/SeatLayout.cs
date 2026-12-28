@@ -11,7 +11,7 @@ public interface ISeatVisual
     bool TryTransform(Truck truck, out Vec position, out Vec eulerDegrees);
 }
 
-/// <summary>One provisional two-seat cab. +X right, +Y up, +Z forward, in metres.</summary>
+/// <summary>Conservative front pair when cabin landmarks are unavailable. +X right, +Y up, +Z forward in metres.</summary>
 public readonly record struct SeatLayout(Vec Driver, Vec Passenger, Vec LeftDoor, Vec RightDoor, float Reach)
 {
     public static SeatLayout Standard => new(new(-.43f, .84f, .25f), new(.43f, .84f, .25f),

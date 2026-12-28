@@ -33,6 +33,29 @@ function Assert-Route([bool]$Condition,[string]$Name) {
 }
 $count=0
 try {
+    # On the measured portable drop the guest observed the game release bit
+    # once at +101 ms. The motor, operation and both cable readings were
+    # already off. Keep the full subsequent one-second window strict.
+    $drop=@{truck=4;owner=3;generation=12;anchor=9;driver='Host';walker='Host'}
+    $off=@{id=4;owner=3;operation=@{id=0};cable=@{generation=12;id=0;attached=$false}
+        stock=@{pull=$false;extend=$false;release=$true
+            cable=@{attached=$false;state='Disabled';motion='Still'}}}
+    Assert-Route (Test-PickerDropPulse $off $drop Guest 101 $false) 'remote input one sample behind an own-truck drop'
+    Assert-Route (!(Test-ReleasedCar $off $drop)) 'never count a release pulse as neutral'
+    foreach ($change in @(
+        {$age=0},{$age=251},{$seen=$true},{$peer='Host'},{$plan.anchor=0},
+        {$plan.walker='Guest'},{$plan.driver='Guest'},{$car.stock.release='true'},{$car.stock.release=$false},
+        {$car.cable.id=1},{$car.cable.attached=$true},{$car.stock.cable.attached=$true},
+        {$car.stock.cable.motion='Extending'},{$car.stock.cable.state='AttachedToMovableObject'},
+        {$car.operation.id=12},{$car.stock.extend=$true},{$car.stock.pull=$true},{$car.owner=2},{$car.cable.generation++}
+    )) {
+        $car=$off|ConvertTo-Json -Depth 6 -Compress|ConvertFrom-Json -AsHashtable
+        $plan=$drop.Clone(); $peer='Guest'; $seen=$false; $age=101
+        . $change
+        Assert-Route (!(Test-PickerDropPulse $car $plan $peer $age $seen)) "reject release input after $change"
+    }
+    $off.stock.release=$false
+    Assert-Route (Test-ReleasedCar $off $drop) 'fully neutral after drop'
     Assert-Route (Test-FieldFocusKey "00:01 focus binding exit plain eKey`r`n00:02 check exit released" exit) 'focus exit uses plain E'
     Assert-Route (Test-FieldFocusKey '00:01 focus binding return leftCtrlKey homeKey' return) 'focus return uses Ctrl+Home'
     Assert-Route (Test-FieldFocusKey '00:01 focus binding focus-wheel plain qKey' focus-wheel) 'release centered Q in a real window'
@@ -704,6 +727,8 @@ try {
     Test-StockFixtures $dir
     . "$PSScriptRoot/RoofTrial.ps1"
     Test-CrewTerrainFixtures
+    . "$PSScriptRoot/GripTrial.ps1"
+    Test-GripTrialFixtures
     & {
         $op='OpenRepairingUI'
         $a=@{local=$true;sent=$false;owner=3;vehicle=503;anchor=8;item=23;loaded=8;remaining=8;index=1;capacity=3;operation=$op}

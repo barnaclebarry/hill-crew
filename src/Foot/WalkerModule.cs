@@ -20,7 +20,7 @@ namespace HillCrew.Foot
         public bool CanStand(Vec feet, float radius, float height) => true;
     }
 
-    public sealed class WalkerModule : IModule
+    public sealed partial class WalkerModule : IModule
     {
         private sealed class Actor
         {
@@ -34,6 +34,7 @@ namespace HillCrew.Foot
             public long LastCheck = -1000;
             public long LastPose;
             public Vec WalkFeet;
+            public Vec? BedBoots;
             public long RetryVisual;
 
             public Actor(int player) => Rig = new HumanRig(player);
@@ -42,6 +43,7 @@ namespace HillCrew.Foot
         private readonly Dictionary<Truck, TruckView> trucks = new();
         private readonly Dictionary<int, Actor> actors = new();
         private readonly Dictionary<(Truck, int), SeatPose> seats = new();
+        private readonly Dictionary<(Truck, int), CabinSeat> cabin = new();
         private readonly FootMotor motor = new();
         private readonly IFootGround configured;
         private IFootGround ground,trail;
@@ -80,8 +82,11 @@ namespace HillCrew.Foot
             if (port is UnityFootPort unity)
             {
                 unity.Tracked=trucks;
+                unity.Doors=cabin;
                 trail=new WalkTerrain(unity);
             }
+            motor.Dropped=bus.Emit;
+            motor.SeatClear=SeatClear;
             motor.Moved=bus.Emit;
             motor.Released=bus.Emit;
             input = services?.GetService(typeof(IWalkingInput)) as IWalkingInput ?? port;
@@ -89,6 +94,7 @@ namespace HillCrew.Foot
             subscriptions.Add(bus.On<TruckView>(Track));
             subscriptions.Add(bus.On<TruckLost>(lost => Forget(lost.Truck)));
             subscriptions.Add(bus.On<SeatPose>(PlaceSeat));
+            subscriptions.Add(bus.On<CabinSeat>(LearnDoor));
             subscriptions.Add(bus.On<CrewState>(UpdateState));
             subscriptions.Add(bus.On<MemberLeft>(left =>
             {
@@ -97,8 +103,6 @@ namespace HillCrew.Foot
                 if (bodyOwner == left.Player) ReleaseBody();
                 Hide(actor);
                 actors.Remove(left.Player);
-                seats.Remove((left.Home, 0));
-                seats.Remove((left.Home, 1));
             }));
             subscriptions.Add(bus.On<RemotePose>(Receive));
             // HookModule drops the local line at cancel time. A round trip for
@@ -113,6 +117,8 @@ namespace HillCrew.Foot
             subscriptions.Add(bus.On<WinchReadback>(Cable));
             subscriptions.Add(bus.On<Input>(Handle));
             subscriptions.Add(bus.On<CrouchToggle>(_ => Toggle()));
+            subscriptions.Add(bus.On<BedToggle>(_ => ToggleBed()));
+            subscriptions.Add(bus.On<GripHold>(GripInput));
             subscriptions.Add(bus.On<Frame>(Tick));
         }
 
@@ -122,6 +128,7 @@ namespace HillCrew.Foot
                 actor.State.Mode!=Mode.Walking || crew.Current.NowMs<pendingUntil) return;
             try
             {
+                if (motor.Pose.BedSeated || motor.Pose.Grip!=default) return;
                 if (!motor.Toggle(trail,port))
                 {
                     Notify(motor.Pose.Crouched ? "Not enough headroom to stand." : "Wait for stable footing.");
@@ -209,6 +216,7 @@ namespace HillCrew.Foot
         {
             suspended=true;
             blockSprint=blockJump=true;
+            GripInput(default);
             motor.StopInput();
         }
         public void Resume() => suspended = false;
@@ -222,6 +230,15 @@ namespace HillCrew.Foot
         private void Forget(Truck key)
         {
             trucks.Remove(key);
+            for (int i=0;i<=3;i++)
+            {
+                seats.Remove((key,i));
+                cabin.Remove((key,i));
+            }
+            foreach (var actor in actors.Values)
+                if (actor.State.Mode!=Mode.Walking && actor.State.Current==key) Hide(actor);
+            if (offer.Truck==key) offer=default;
+            if (motor.Pose.Grip!=default && motor.Pose.Grip.Truck==key) motor.DropGrip(true);
             if (motor.Pose.Support!=default && motor.Pose.Support.Truck==key) motor.LoseDeck();
         }
 
@@ -231,10 +248,7 @@ namespace HillCrew.Foot
             // A replaced vehicle must not provide a stale exit or seat transform.
             foreach (var key in trucks.Keys)
                 if (key.NetworkId == view.Truck.NetworkId && key != view.Truck)
-                {
                     Forget(key);
-                    for (int seat=0; seat<=3; seat++) seats.Remove((key,seat));
-                }
             trucks[view.Truck]=view;
         }
 
@@ -244,7 +258,7 @@ namespace HillCrew.Foot
                 (state.Mode switch
                 {
                     Mode.Driving => state.Seat!=0 || state.Home!=state.Current,
-                    Mode.Riding => state.Seat!=1 || state.Current.Generation==0 || state.Home==state.Current,
+                    Mode.Riding => state.Seat is <1 or >3 || state.Current.Generation==0 || state.Home==state.Current,
                     Mode.Walking => state.Seat!=-1,
                     _ => true
                 })) return;
@@ -270,6 +284,7 @@ namespace HillCrew.Foot
             actor.LastCheck=-1000;
             actor.LastPose=crew.Current.NowMs;
             actor.WalkFeet=state.Position;
+            actor.BedBoots=null;
             actor.Hook=null;
             if (state.Mode == Mode.Walking)
                 actor.Remote.Start(new Pose(state.Player,state.Position,0,0,false));
@@ -282,6 +297,17 @@ namespace HillCrew.Foot
                 actor.State.Mode != Mode.Walking) return;
             try
             {
+                if (pose.BedSeated && (!pose.Crouched || pose.Carrying || pose.Grip!=default ||
+                    pose.Support==default || pose.Water!=WaterMotion.Dry)) return;
+                if (pose.Hanging && (pose.Grip==default || pose.Crouched || pose.Support!=default) ||
+                    pose.Grip!=default && (!GripPoint.Plausible(pose.Grip) || pose.Carrying ||
+                        pose.Water!=WaterMotion.Dry || pose.Support!=default && pose.Support.Truck!=pose.Grip.Truck)) return;
+                if (pose.Hanging)
+                {
+                    if (!Resolve(pose.Grip,out var point)) return;
+                    float allowance=.65f+MathF.Min(5,.32f*MathF.Sqrt(FootMath.DistanceSquared(default,point.Velocity)));
+                    if (FootMath.DistanceSquared(pose.Position,point.Hang)>allowance*allowance) return;
+                }
                 if (actor.Remote.Accept(pose,crew.Current.NowMs,trail))
                 {
                     actor.LastPose=crew.Current.NowMs;
@@ -296,7 +322,11 @@ namespace HillCrew.Foot
         // waiting until the next Tick would visibly trail a moving truck by one frame.
         private void PlaceSeat(SeatPose seat)
         {
-            bool valid=FootMath.Valid(seat.World) && FootMath.Valid(seat.EulerDegrees);
+            if (seat.Seat is <0 or >3 || seat.Truck.Generation==0) return;
+            bool valid=FootMath.Valid(seat.World) && FootMath.Valid(seat.EulerDegrees) &&
+                (seat.Seat<2 || cabin.ContainsKey((seat.Truck,seat.Seat)) &&
+                    trucks.TryGetValue(seat.Truck,out var truck) &&
+                    FootMath.DistanceSquared(truck.Position,seat.World)<=36);
             if (valid) seats[(seat.Truck,seat.Seat)]=seat;
             else seats.Remove((seat.Truck,seat.Seat));
             foreach (var actor in actors.Values)
@@ -337,15 +367,43 @@ namespace HillCrew.Foot
                 if (actor.Hook == cable.Truck) actor.Hook=null;
         }
 
+        private void LearnDoor(CabinSeat row)
+        {
+            var key=(row.Truck,row.Seat);
+            int side=row.Seat%2==0 ? -1 : 1;
+            if (row.Truck.Generation==0 || row.Seat is <0 or >3 || !FootMath.Valid(row.LocalPosition) ||
+                !FootMath.Valid(row.LocalDoor) || !FootMath.Valid(row.LocalView) ||
+                row.LocalDoor.X*side is <.45f or >2.25f || MathF.Abs(row.LocalDoor.Z)>3 ||
+                FootMath.DistanceSquared(row.LocalDoor,row.LocalPosition)>6.25f)
+            {
+                cabin.Remove(key);
+                if (row.Seat>=2) seats.Remove(key);
+                return;
+            }
+            cabin[key]=row;
+        }
+
         private bool Layout(CrewState state,out TruckView truck,out ExitLayout layout)
         {
             layout=default;
             if (!trucks.TryGetValue(state.Current,out truck) || !(MathF.Abs(truck.SpeedMps)<=ExitSolver.SpeedLimit))
                 return false;
-            if (port!=null) return port.TryLayout(truck,out layout);
-            seats.TryGetValue((state.Current,state.Seat),out var seat);
-            var angles=seat.EulerDegrees;
-            layout=new ExitLayout(truck.Position,angles.Y) { Pitch=angles.X,Roll=angles.Z };
+            if (port!=null)
+            {
+                if (!port.TryLayout(truck,out layout)) return false;
+            }
+            else
+            {
+                seats.TryGetValue((state.Current,state.Seat),out var seat);
+                var angles=seat.EulerDegrees;
+                layout=new ExitLayout(truck.Position,angles.Y) { Pitch=angles.X,Roll=angles.Z };
+            }
+            // Front exits retain measured tire clearance and the original
+            // fallback. A rear passenger must have a real rear sill.
+            if (state.Seat<2) return true;
+            if (!cabin.TryGetValue((state.Current,state.Seat),out var row)) return false;
+            layout=layout with {DoorForward=row.LocalDoor.Z,
+                DoorDistance=MathF.Max(layout.DoorDistance,MathF.Abs(row.LocalDoor.X)+ExitSolver.Radius+.20f)};
             return true;
         }
 
@@ -357,6 +415,7 @@ namespace HillCrew.Foot
             {
                 if (actor.State.Mode!=Mode.Walking) continue;
                 var p=actor.WalkFeet;
+                if (actor.BedBoots is Vec boots && SeatDistance(feet,p,boots)<.36f) return false;
                 if (feet.Y>=p.Y+ExitSolver.BodyHeight(actor.Crouched) || p.Y>=feet.Y+ExitSolver.Height) continue;
                 float x=feet.X-p.X,z=feet.Z-p.Z;
                 if (x*x+z*z<4*ExitSolver.Radius*ExitSolver.Radius) return false;
@@ -371,6 +430,7 @@ namespace HillCrew.Foot
             try
             {
                 if (!Layout(actor.State,out var view,out var layout)) return false;
+                RefreshOccupants(view);
                 if (emergency && ExitSolver.Find(view,seat,layout,ground,out _,false,Unoccupied).Safe) return false;
                 return ExitSolver.Validate(view,seat,layout,ground,feet,emergency,Unoccupied);
             }
@@ -388,6 +448,7 @@ namespace HillCrew.Foot
             {
                 if (Layout(state,out var truck,out var layout))
                 {
+                    RefreshOccupants(truck);
                     result=ExitSolver.Find(truck,state.Seat,layout,ground,out _,false,Unoccupied);
                     if (local && !result.Safe)
                     {
@@ -485,6 +546,7 @@ namespace HillCrew.Foot
                     {
                         var pose=Advance(actor,frame);
                         actor.WalkFeet=pose.Position;
+                        actor.BedBoots=Boots(pose);
                         AcceptStance(actor,pose.Crouched);
                         if (motor.HeadroomBlocked) Notify("Not enough headroom to stand.");
                         if (motor.Grounded) actor.Warned=false;
@@ -497,7 +559,9 @@ namespace HillCrew.Foot
                         actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,
                             !motor.Grounded && pose.Water!=WaterMotion.Swimming && motor.Traversal.Phase!=TraversalPhase.Mantle);
                         crew.Emit(new LocalPose(pose));
-                        crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + (pose.Crouched ? 1.06f : 1.55f) }, pose.Yaw));
+                        float eye=pose.BedSeated ? .77f : pose.Crouched ? 1.06f : 1.55f;
+                        crew.Emit(new CameraTarget(pose.Position with { Y=pose.Position.Y+eye },
+                            pose.BedSeated || pose.Grip!=default ? view?.Yaw ?? pose.Yaw : pose.Yaw));
                     }
                     catch (Exception error)
                     {
@@ -521,6 +585,18 @@ namespace HillCrew.Foot
                     var brace=actor.Remote.Brace(pose.Position,frame.NowMs);
                     bool airborne=pose.Water!=WaterMotion.Swimming && actor.Remote.Airborne(frame.NowMs) && brace.Mantle==0;
                     pose=pose with { Carrying=actor.Hook.HasValue };
+                    if (pose.Grip!=default)
+                    {
+                        pose=PeerGrip(pose);
+                        actor.WalkFeet=pose.Position;
+                        airborne=pose.Hanging;
+                    }
+                    if (pose.BedSeated)
+                    {
+                        pose=BedFacing(pose);
+                        actor.WalkFeet=pose.Position;
+                    }
+                    actor.BedBoots=Boots(pose);
                     Prepare(actor.Rig,pose,!airborne && pose.Water!=WaterMotion.Swimming,actor.Remote.Climb,brace);
                     actor.Rig.Walk(pose,frame.DeltaSeconds,actor.Remote.Travel,airborne);
                 }
@@ -530,6 +606,8 @@ namespace HillCrew.Foot
 
         private void Prepare(HumanRig rig,Pose pose,bool grounded,float climb,FootingSample brace=default)
         {
+            if (pose.Grip!=default && ResolveGrip(pose.Grip,out var point,out var normal,out var velocity))
+                rig.SetGrip(pose.Grip,point,normal,velocity);
             if (PrepareEquipment!=null)
                 try { PrepareEquipment(rig,pose); } catch (Exception e) { Report(e); }
             if (SetFooting==null && SetContacts==null) return;
@@ -563,11 +641,12 @@ namespace HillCrew.Foot
 
         public void FixedSupport()
         {
-            if (bodyOwner is not int player || motor.Pose.Support==default ||
+            if (bodyOwner is not int player || motor.Pose.Support==default && motor.Pose.Grip==default ||
                 !actors.TryGetValue(player,out var actor) || actor.State.Mode!=Mode.Walking) return;
             try
             {
                 motor.Follow(trail,port,true);
+                UpdateGrip(actor,crew.Current.NowMs,true);
                 actor.WalkFeet=motor.Pose.Position;
             }
             catch (Exception error)
@@ -622,7 +701,10 @@ namespace HillCrew.Foot
                 axes=axes with { Sprint=axes.Sprint && !blockSprint, Jump=axes.Jump && !blockJump };
             }
             float? facing=view is { } v && (v.FirstPerson || v.Steer) ? v.Yaw : null;
-            return motor.Step(frame.DeltaSeconds,axes,actor.Hook.HasValue,trail,port,facing);
+            CheckBed(actor,frame.NowMs);
+            motor.Step(frame.DeltaSeconds,axes,actor.Hook.HasValue,trail,port,facing);
+            UpdateGrip(actor,frame.NowMs);
+            return motor.Pose;
         }
 
         private void Report(Exception error)
@@ -636,6 +718,7 @@ namespace HillCrew.Foot
         {
             if (!actor.Visible) return;
             actor.Visible=false;
+            actor.BedBoots=null;
             try { port?.Hide(actor.State.Player); }
             catch (Exception error) { Report(error); }
         }
@@ -644,6 +727,12 @@ namespace HillCrew.Foot
         {
             if (!bodyOwner.HasValue) return;
             bodyOwner=null;
+            offer=default;
+            gripHeld=false;
+            nextGripCheck=0;
+            motor.DropGrip(false);
+            bedOffer=false;
+            nextBedCheck=0;
             motor.LoseDeck();
             nextShoreCheck=0;
             shore=false;
@@ -658,6 +747,7 @@ namespace HillCrew.Foot
             actors.Clear();
             trucks.Clear();
             seats.Clear();
+            cabin.Clear();
             view=null;
             modifiers=null;
             EmergencyGround=null;
@@ -673,7 +763,9 @@ namespace HillCrew.Foot
             if (ownsPort) port?.Dispose();
             ownsPort=false;
             suspended=false;
-            if (port is UnityFootPort unity) unity.Tracked=null;
+            if (port is UnityFootPort unity) { unity.Tracked=null; unity.Doors=null; }
+            motor.SeatClear=null;
+            motor.Dropped=null;
             motor.Moved=null;
             motor.Released=null;
             ground=trail=null;

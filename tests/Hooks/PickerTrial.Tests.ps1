@@ -232,13 +232,20 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place,[swit
     }
     function Wait-FieldFact($Dir,$Name,$Accept,$Timeout=8,$ToolUser='') {
         if (($sim.screen -ne 'None') -ne ($ToolUser -ceq $Operator)) { throw 'Unexpected synthetic tool user.' }
-        foreach ($n in 1..6) {
-            $sim.ms+=300
+        $transition=$Name -ceq 'Q cable release packet settled'
+        $intervals=if ($transition) {101,100,99} else {300,300,300,300,300,300}
+        foreach ($n in 1..$intervals.Count) {
+            $sim.ms+=$intervals[$n-1]
             $grant=0
             if ($n -le 2 -and $sim.step -eq 'reel') { $grant=31; $sim.length-=.2; $sim.z+=.12 }
             if ($n -le 2 -and $sim.step -eq 'pay') { $grant=32; $sim.length+=.2 }
             $sim.pair=@{Host=New-RouteView Host $grant;Guest=New-RouteView Guest $grant}
             if (!$sim.issued) { continue }
+            if ($transition -and $n -eq 1) {
+                # One remote network input came through at +101 ms, after
+                # the stock cable was already disabled on both machines.
+                ($sim.pair.Guest.cars | Where-Object id -eq $vehicleId).stock.release=$true
+            }
             foreach ($part in 'Host','Guest') {
                 if ($Operator -eq 'Guest' -and $Vehicle -eq 'Guest' -and $sim.step -in 'reel','pay') {
                     # The guest retires its own motor locally at key-up, then
@@ -363,6 +370,10 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place,[swit
     $routePlan=Get-Content -Raw -LiteralPath "$folder/picker-$Operator-$Vehicle-$($choice.kind)-plan.json" |
         ConvertFrom-Json -AsHashtable
     $first=@{}
+    if ($Operator -ceq 'Host' -and $Vehicle -ceq 'Host' -and $routePlan.anchor) {
+        Assert-Picker ($report.loadedWinch.observerReleasePulses -eq 1 -and
+            $report.loadedWinch.releaseSamples.Guest -ge 5) 'count release edge separately from neutral interval'
+    }
     $first[$Vehicle]=@{atMs=0;cars=$sim.pair[$Vehicle].cars}
     $trace=@(Read-PickerActions $folder $routePlan $Vehicle $first $sim.pair)
     $record=$trace | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'Clip' }

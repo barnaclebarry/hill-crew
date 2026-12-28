@@ -23,7 +23,7 @@ internal sealed class UnitySkin : IDisposable
     private static Type Unity(string name)=>Live.TypeOf("UnityEngine."+name) ??
         throw new MissingMemberException("UnityEngine."+name);
 
-    internal UnitySkin(uint jacket,bool leftArmOnly=false)
+    internal UnitySkin(uint jacket,bool? rightArm=null)
     {
         shader=FindShader();
         Place=PoseWriter();
@@ -34,26 +34,26 @@ internal sealed class UnitySkin : IDisposable
             var bind=Bindposes();
             for(int i=0;i<meshes.Length;i++)
             {
-                if(leftArmOnly && i<(int)Garment.Sleeves) continue;
+                if(rightArm.HasValue && i<(int)Garment.Sleeves) continue;
                 var mesh=meshes[i]=Activator.CreateInstance(Unity("Mesh"));
                 Live.Set(mesh,"name","HillCrew."+((Garment)i));
-                Upload(mesh,leftArmOnly?LeftArm(source.Skins[i]):source.Skins[i],bind);
+                Upload(mesh,rightArm.HasValue?Sleeve(source.Skins[i],rightArm.Value):source.Skins[i],bind);
             }
         }
         catch { Dispose(); throw; }
     }
 
     // The passenger camera may be out over the bonnet. Project only
-    // the left sleeve and glove from their original bind pose. Do not
+    // one sleeve and glove from their original bind pose. Do not
     // enable the seated body, the other hand, or an extra shadow.
-    internal static Pattern LeftArm(Pattern source)
+    internal static Pattern Sleeve(Pattern source,bool right)
     {
         var arm=new Pattern();
         int[] index=new int[source.Data.Count];
         for(int i=0;i<source.Data.Count;i++)
         {
             var v=source.Data[i];
-            if(v.P.X>=0) continue;
+            if(right?v.P.X<=0:v.P.X>=0) continue;
             index[i]=arm.Data.Count+1;
             arm.Data.Add(v);
         }

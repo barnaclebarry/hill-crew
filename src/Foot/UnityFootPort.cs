@@ -109,11 +109,14 @@ namespace HillCrew.Foot
             return true;
         }
 
-        private bool Ray(Vec top,float distance,int mask,object triggers,out object hit)
+        private bool Ray(Vec top,float distance,int mask,object triggers,out object hit) =>
+            Ray(top,new Vec(0,-1,0),distance,mask,triggers,out hit);
+
+        private bool Ray(Vec top,Vec direction,float distance,int mask,object triggers,out object hit)
         {
             hit=null;
             if (physics==null || hitType==null || triggers==null) return false;
-            object[] args={Live.Vector(top),Live.Vector(new Vec(0,-1,0)),Activator.CreateInstance(hitType),
+            object[] args={Live.Vector(top),Live.Vector(direction),Activator.CreateInstance(hitType),
                 distance,mask,triggers};
             Require(Live.Invoke(physics,"Raycast",out var result,args) && result is bool,"Physics.Raycast");
             hit=args[2];

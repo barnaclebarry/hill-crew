@@ -10,6 +10,6 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs;../PaneBounds.cs;../FieldPanes.cs" />
+    <Compile Include="Program.cs;../PaneBounds.cs;../FieldPanes.cs;../../Link/FieldRoster.cs" />
   </ItemGroup>
 </Project>

@@ -22,7 +22,7 @@ internal sealed class WalkingView
     private bool fresh, picking, waitLeft;
     private float length;
     private bool placed;
-    private float stance, origin, target, transition;
+    private float stance, origin, target, transition, duration = .22f;
     public float Distance { get; private set; } = 4.25f;
     public float Yaw { get; private set; }
     public float Pitch { get; private set; }
@@ -92,18 +92,23 @@ internal sealed class WalkingView
     }
 
     public ViewPose Place(Vec eye, float seconds, Func<Vector3, Vector3, float, float> clearance,
-        bool crouched = false, Func<Vector3, Vector3, float, float>? headroom = null, float? waterline = null)
+        bool crouched = false, Func<Vector3, Vector3, float, float>? headroom = null, float? waterline = null, bool bedSeated = false)
     {
         float dt = Math.Clamp(seconds, 0, .15f);
         // CameraTarget is the accepted eye at the current feet. Smooth only
         // the change in height, leaving terrain motion and jumping untouched.
-        float next = crouched ? 1 : 0;
+        const float seated = .77f;
+        float next = bedSeated ? seated : crouched ? 1.06f : 1.55f;
         if (!placed) { stance = origin = target = next; placed = true; }
-        if (target != next) { origin = stance; target = next; transition = 0; }
-        transition = Math.Min(.22f, transition + dt);
-        stance = origin + (target - origin) * Smooth(transition / .22f);
+        if (target != next)
+        {
+            duration = bedSeated || target == seated ? .40f : .22f;
+            origin = stance; target = next; transition = 0;
+        }
+        transition = Math.Min(duration, transition + dt);
+        stance = origin + (target - origin) * Smooth(transition / duration);
         var point = new Vector3(eye.X, eye.Y, eye.Z);
-        float rise = (target - stance) * (1.55f - 1.06f);
+        float rise = stance - target;
         headroom ??= clearance;
         if (rise > 0) rise = Math.Clamp(headroom(point, Vector3.UnitY, rise), 0, rise);
         // A crouched wader can rise into a swim in one frame. Limit any residual

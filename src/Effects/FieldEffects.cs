@@ -16,6 +16,7 @@ public sealed partial class FieldEffects : IDisposable
     private readonly IImpactPlayer audio;
     private readonly List<IDisposable> listeners = new();
     private readonly Dictionary<int, CrewState> people = new();
+    private readonly Dictionary<(Truck,int),CabinSeat> cabin = new();
     private readonly Dictionary<int, uint> steps = new(), doors = new();
     private readonly BootContacts boots = new();
     private ISurfaceProbe? ground;
@@ -44,7 +45,9 @@ public sealed partial class FieldEffects : IDisposable
         this.bus = bus;
         this.audio = audio;
         listeners.Add(bus.On<Reset>(_ => Clear()));
-        listeners.Add(bus.On<MemberLeft>(m => Forget(m.Player)));
+        listeners.Add(bus.On<MemberLeft>(m => { Forget(m.Player); ForgetSlots(m.Home); }));
+        listeners.Add(bus.On<TruckLost>(m => ForgetSlots(m.Truck)));
+        listeners.Add(bus.On<CabinSeat>(s => cabin[(s.Truck,s.Seat)]=s));
         listeners.Add(bus.On<CrewState>(State));
         listeners.Add(bus.On<StepHeard>(Step));
         listeners.Add(bus.On<DoorClosed>(Door));
@@ -66,6 +69,11 @@ public sealed partial class FieldEffects : IDisposable
             boots.Clear();
         }
         StateChanged(next);
+    }
+
+    private void ForgetSlots(Truck truck)
+    {
+        for(int i=0;i<4;i++) cabin.Remove((truck,i));
     }
 
     private static bool Fresh(Dictionary<int, uint> seen, int player, uint sequence)
@@ -113,11 +121,13 @@ public sealed partial class FieldEffects : IDisposable
     private void Door(DoorClosed close)
     {
         ++IncomingDoors;
-        if (close.Seat is < 0 or > 1 || !Fresh(doors, close.Player, close.Sequence) ||
+        if (close.Seat is < 0 or > 3 || !Fresh(doors, close.Player, close.Sequence) ||
             !TruckPose(close.Truck, out var origin, out var angles)) return;
         var layout = SeatLayout.Standard;
         // Match the handle used in SeatModule.Door, including rolled trucks.
-        var sill = close.Seat == 0 ? layout.LeftDoor : layout.RightDoor;
+        if (close.Seat>1 && !cabin.ContainsKey((close.Truck,close.Seat))) return;
+        var sill = cabin.TryGetValue((close.Truck,close.Seat),out var place) ? place.LocalDoor :
+            close.Seat == 0 ? layout.LeftDoor : layout.RightDoor;
         var handle = SeatLayout.World(origin, angles, sill with { Y = sill.Y + .85f });
         ++LocatedDoors;
         if (!audio.Play(new(Impact.Door, GroundKind.Metal, handle, 1, (int)close.Sequence & 3))) return;
@@ -164,6 +174,7 @@ public sealed partial class FieldEffects : IDisposable
     private void Clear()
     {
         people.Clear();
+        cabin.Clear();
         steps.Clear();
         doors.Clear();
         prepared = null;

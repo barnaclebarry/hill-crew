@@ -68,8 +68,11 @@ internal sealed partial class CrewAuthority
         next=default;
         if(!Waterline(pose,time,out swim)) return false;
         bool aboard=pose.Support!=default;
+        if(pose.BedSeated && (!aboard || !pose.Crouched || pose.SpeedMps>.1f ||
+            pose.Grip!=default || BedSurface?.Invoke(pose.Support)!=true)) return false;
         var before=poses.GetValueOrDefault(player);
         Vector3 delta=World(pose.Position)-World(member.Position);
+        if(!CheckGrip(member,before,pose,elapsed,out var gripSpeed)) return false;
         if(aboard)
         {
             var hit=pose.Support;
@@ -88,6 +91,17 @@ internal sealed partial class CrewAuthority
             }
             next=new(World(velocity),time+1350);
         }
+        else if(pose.Grip!=default)
+        {
+            if(before.Grip.Truck==pose.Grip.Truck && before.Grip.Part==pose.Grip.Part)
+            {
+                // Subtract measured truck travel for a sustained hold. Require
+                // the same contact throughout to keep switching hands honest.
+                if(!Near(before.Grip.LocalPoint,pose.Grip.LocalPoint,.18f)) return false;
+                delta=World(pose.Grip.LocalPoint)-World(before.Grip.LocalPoint);
+            }
+            next=new(gripSpeed,time+1350);
+        }
         else if(pose.Water!=WaterMotion.Swimming && carriedSpeed.TryGetValue(player,out var inertia) &&
             inertia.Until>time-elapsed)
         {
@@ -104,6 +118,44 @@ internal sealed partial class CrewAuthority
         }
         metres=delta.Length();
         return float.IsFinite(metres);
+    }
+
+    private bool CheckGrip(CrewState member,Pose prior,Pose pose,long elapsed,out Vector3 speed)
+    {
+        speed=default;
+        var pin=pose.Grip;
+        if(pin==default) return !pose.Hanging;
+        if(pin.Part is GripPart.None or >GripPart.RoofRack || pin.Truck.Generation==0 ||
+            !trucks.TryGetValue(pin.Truck,out var truck) || !Near(pin.LocalPoint,default,6) ||
+            !Unit(pin.LocalNormal) || pose.Water==WaterMotion.Swimming || pose.Carrying ||
+            carries.ContainsKey(member.Player) || pose.BedSeated ||
+            pose.Support!=default && pose.Support.Truck!=pin.Truck ||
+            pose.Hanging && (pose.Support!=default || pose.Crouched) || ResolveGrip==null ||
+            !ResolveGrip(pin,out var point,out var normal,out var velocity) || !Finite(point) ||
+            !Unit(normal) || !Near(velocity,default,100) || !Near(point,truck.Position,6)) return false;
+        speed=World(velocity);
+        // A rider may already be travelling at road speed on this truck.
+        // Measure acquisition relative to the last accepted footing.
+        if(prior.Grip.Truck!=pin.Truck && prior.Support.Truck!=pin.Truck)
+        {
+            var travel=elapsed is >=20 and <=350 ? (World(pose.Position)-World(member.Position))*(1000f/elapsed) : default;
+            if(speed.Length()>2.5f && (speed-travel).Length()>2.5f) return false;
+        }
+        var offset=World(point)-World(pose.Position);
+        // The owner's surface can be ahead of the latest client sample.
+        // Compensate only along measured velocity, never sideways or with
+        // an arbitrary distance allowance in every direction.
+        float height=pose.Hanging ? 1.77f : pose.Crouched ? .83f : 1.22f;
+        if(speed.LengthSquared()>.01f)
+        {
+            float seconds=Vector3.Dot(offset-Vector3.UnitY*height+World(normal)*.34f,speed)/speed.LengthSquared();
+            offset-=speed*Math.Clamp(seconds,-.1f,.32f);
+        }
+        float y=offset.Y;
+        offset.Y=0;
+        float radius=offset.Length();
+        if(pose.Hanging) return y is >=1.66f and <=1.88f && radius is >=.21f and <=.48f;
+        return radius is >=.18f and <=.74f && (pose.Crouched ? y is >=.38f and <=1.28f : y is >=.76f and <=1.69f);
     }
 
     private void CommitTerrain(Pose pose,Inertia speed,float swim)

@@ -231,6 +231,9 @@ function Invoke-CabinUse($Dir,$Walker,$Driver,[bool]$Hook) {
         if ([IO.File]::Exists("$Dir/ignition")) {
             $panel.ignition=Invoke-IgnitionTrial -Dir $Dir -Walker $Walker -Driver $Driver
         }
+        if ([IO.File]::Exists("$Dir/grip")) {
+            $panel.grip=Invoke-GripTrial -Dir $Dir -Walker $Walker -Driver $Driver
+        }
         if ([IO.File]::Exists("$Dir/shove")) {
             $panel.shove=Invoke-PanelTrial -Dir $Dir -Plan $plan
         }

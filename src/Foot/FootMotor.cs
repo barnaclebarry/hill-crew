@@ -75,6 +75,13 @@ namespace HillCrew.Foot
             float dt = FootMath.Delta(elapsed);
             Follow(world,port,false);
             HeadroomBlocked=false;
+            if (Pose.BedSeated || Pose.Hanging)
+            {
+                jumpHeld=axes.Jump;
+                Travel=default;
+                return Pose;
+            }
+            if (Pose.Grip!=default) { axes=default; facing=Pose.Yaw; }
             if (!float.IsFinite(axes.CameraYaw) || !(MathF.Abs(axes.Right) <= 1.01f) ||
                 !(MathF.Abs(axes.Forward) <= 1.01f)) axes = default;
             float input = MathF.Sqrt(axes.Right*axes.Right + axes.Forward*axes.Forward);
@@ -343,7 +350,7 @@ namespace HillCrew.Foot
                     clear=unity.BankClearance(next,ExitSolver.Radius,BodyHeight,support.NormalY);
                 if (clear) unity.SetBank(bank,support.NormalY);
             }
-            if (!clear) return false;
+            if (!clear || (x!=0 || z!=0) && SeatClear?.Invoke(feet,next)==false) return false;
             if (riseNow)
             {
                 rising=0;
@@ -429,6 +436,8 @@ namespace HillCrew.Foot
         private float liftFrom, liftTo;
         private ObservedLedge ledge;
         private IRideGround deck;
+        internal bool OnDeck => hasSample && to.Support!=default;
+        internal bool Bed => OnDeck && to.BedSeated;
         public FootingSample Brace(Vec feet,long now) => ledge.Sample(feet,now);
         public float Climb { get; private set; }
         public Vec Travel { get; private set; }
@@ -457,10 +466,11 @@ namespace HillCrew.Foot
                 // Preserve the host-approved world sample when the client
                 // cannot independently project this exact truck generation.
                 next=deck!=null && deck.Locate(next.Support,out var hit) ?
-                    next with {Position=hit.World} : next with {Support=default};
+                    next with {Position=hit.World} : next with {Support=default,BedSeated=false};
             }
             bool supported=terrain.TryFloor(next.Position,out var floor) && Trail.Supports(floor);
-            if (next.Water!=WaterMotion.Dry || to.Water!=WaterMotion.Dry || next.Support!=default || to.Support!=default)
+            if (next.Water!=WaterMotion.Dry || to.Water!=WaterMotion.Dry || next.Support!=default || to.Support!=default ||
+                next.Grip!=default || to.Grip!=default)
             {
                 ledge=default;
                 supported=false;
@@ -479,7 +489,7 @@ namespace HillCrew.Foot
             }
             // Both endpoints now refer to the current body pose. Translation
             // and yaw of a supporting truck never become leg travel.
-            Travel=from.Support.Truck==next.Support.Truck ?
+            Travel=next.Grip==default && from.Support.Truck==next.Support.Truck ?
                 new Vec(next.Position.X-from.Position.X,0,next.Position.Z-from.Position.Z) : default;
             liftTo=lift;
             to = next;
@@ -512,7 +522,8 @@ namespace HillCrew.Foot
             float stroke=to.Stroke;
             if (to.Water==WaterMotion.Swimming && from.Water==WaterMotion.Swimming)
                 stroke=(from.Stroke+((to.Stroke-from.Stroke+1)%1f)*t)%1f;
-            return to with { Position=p, Support=contact, Yaw=FootMath.Angle(from.Yaw,to.Yaw,t), Stroke=stroke,
+            return to with { Position=p, Support=contact, BedSeated=to.BedSeated && contact!=default,
+                Yaw=FootMath.Angle(from.Yaw,to.Yaw,t), Stroke=stroke,
                 SwimDirection=age>=350 ? default : to.SwimDirection,
                 SpeedMps=age>=350 ? 0 : from.SpeedMps + (to.SpeedMps-from.SpeedMps)*t };
         }

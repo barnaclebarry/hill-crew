@@ -667,7 +667,23 @@ function Invoke-PickerStroke([string]$Dir,$Plan,$Before,$Target) {
     }
     # Exercise the same unmodified X key that a walking player uses.
     Send-FieldAction $Dir $walker drop
-    $clear=Wait-FieldFact $Dir 'Q cable release' { param($s) Test-PickerDetached $s $Plan }
+    $firstOff=Wait-FieldFact $Dir 'Q cable release' { param($s) Test-PickerDetached $s $Plan }
+    $clear=$firstOff
+    if ($Plan.anchor -gt 0 -and $Plan.driver -ceq 'Host' -and $Plan.walker -ceq 'Host') {
+        $clear=Wait-FieldFact $Dir 'Q cable release packet settled' { param($s)
+            $s.Host.atMs-$firstOff.Host.atMs -ge 300 -and $s.Guest.atMs-$firstOff.Guest.atMs -ge 300 -and
+                (Test-PickerDetached $s $Plan)
+        }
+        foreach ($side in 'Host','Guest') {
+            $window=@(Read-LoadInterval $Dir $Plan $side $firstOff $clear -Detached -PickerTransition)
+            if ($window.Count -lt 3 -or $window[-1].atMs-$window[0].atMs -gt 750) {
+                throw "Incomplete $side release transition."
+            }
+            if ($side -ceq 'Guest') {
+                $result.observerReleasePulses=@($window | Where-Object { $_.stock.release }).Count
+            }
+        }
+    }
     $done=Wait-FieldFact $Dir 'sustained Q cable release' { param($s)
         $s.Host.atMs-$clear.Host.atMs -ge 1000 -and $s.Guest.atMs-$clear.Guest.atMs -ge 1000 -and
             (Test-PickerDetached $s $Plan)

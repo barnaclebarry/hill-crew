@@ -53,7 +53,7 @@ internal static class RoofTrial
         if (!File.Exists(path) || !File.Exists(Path.Combine(directory,"watch")) ||
             new FileInfo(path).Length is <1 or >24) return;
         var name=File.ReadAllText(path).Trim();
-        if (name is "Roof" or "Swim" or "Survey") ModeName=name;
+        if (name is "Roof" or "Swim" or "Survey" or "Bed") ModeName=name;
         var far=Path.Combine(directory,"far-bank");
         SwimTrial.FarEnabled=name=="Swim" && File.Exists(far) && new FileInfo(far).Length<=8 &&
             File.ReadAllText(far) is "Host" or "Guest";
@@ -155,7 +155,24 @@ internal static class RoofTrial
         float top=float.NegativeInfinity;
         var crest=origin;
         int panels=0;
-        foreach (var z in new[]{0f,.45f,-.45f,.9f,-.9f,1.35f,-1.35f})
+        bool bed=ModeName=="Bed";
+        // Never substitute the highest panel for a usable bed. Pick a
+        // standing-sized landing that the active game's truck and pad
+        // checks already accept, nearest its centreline first.
+        if (bed)
+        {
+            foreach (float z in new[]{-.55f,-.75f,-.95f,-1.15f,-1.35f,-1.55f,-1.75f,-1.95f,-2.15f,-2.35f})
+            {
+                if (!Panel(origin+forward*z,truck,out var panel,3.8f)) continue;
+                panels++;
+                if (!BedTrial.Pad(rider,truck,panel) ||
+                    !rider.Trail.CanStand(World(panel.point),ExitSolver.Radius,ExitSolver.Height)) continue;
+                top=panel.point.y;
+                crest=panel.point;
+                break;
+            }
+        }
+        else foreach (var z in new[]{0f,.45f,-.45f,.9f,-.9f,1.35f,-1.35f})
         {
             if (!Panel(origin+forward*z,truck,out var panel,3.8f)) continue;
             panels++;
@@ -211,6 +228,8 @@ internal static class RoofTrial
                     else continue;
                     if (!Panel(V(pad),truck,out var verified) || MathF.Abs(verified.point.y-pad.Y)>.10f ||
                         !rider.Trail.CanStand(pad,ExitSolver.Radius,ExitSolver.Height)) continue;
+                    if (bed && (MathF.Abs(verified.point.y-top)>.12f ||
+                        !BedTrial.Approach(rider,truck,verified,-outward))) continue;
                     var path=new {start=P(start),pad=P(pad),direction=P(direction),method,gap,
                         vault=method!="step"};
                     if (method=="jump") { jump=path;fallback=pad;continue; }
@@ -224,15 +243,26 @@ internal static class RoofTrial
                 break;
             }
         }
-        foreach (float z in new[]{1.38f,1.58f,1.19f,1.78f,1f,.8f})
-            Lane(right,forward*z,1.45f);
-        foreach (float x in new[]{0f,.35f,-.35f,.61f,-.61f})
-            Lane(forward,right*x,2.65f);
-        foreach (float z in new[]{1.38f,1.58f,1.19f,1.78f,1f,.8f})
-            Lane(-right,forward*z,1.45f);
-        foreach (float z in new[]{0f,-.55f,-1f,-1.4f}) {
-            Lane(right,forward*z,1.45f);
-            Lane(-right,forward*z,1.45f);
+        if (bed)
+        {
+            float z=Vector3.Dot(crest-origin,forward);
+            foreach (float delta in new[]{0f,-.18f,.18f,-.36f}) {
+                Lane(right,forward*(z+delta),1.9f);
+                Lane(-right,forward*(z+delta),1.9f);
+            }
+        }
+        else
+        {
+            foreach (float z in new[]{1.38f,1.58f,1.19f,1.78f,1f,.8f})
+                Lane(right,forward*z,1.45f);
+            foreach (float x in new[]{0f,.35f,-.35f,.61f,-.61f})
+                Lane(forward,right*x,2.65f);
+            foreach (float z in new[]{1.38f,1.58f,1.19f,1.78f,1f,.8f})
+                Lane(-right,forward*z,1.45f);
+            foreach (float z in new[]{0f,-.55f,-1f,-1.4f}) {
+                Lane(right,forward*z,1.45f);
+                Lane(-right,forward*z,1.45f);
+            }
         }
         // A sloped hood can reject every perpendicular approach. Walk a
         // little across its low end, but never credit a projected rise. The
@@ -311,7 +341,7 @@ internal static class RoofTrial
     private static object Guide(Rider r,Rigidbody truck)
     {
         vaultFrame=-1;
-        if (ModeName!="Roof" || !surveyed || !r.Local || !r.Walker.Grounded ||
+        if (ModeName is not ("Roof" or "Bed") || !surveyed || !r.Local || !r.Walker.Grounded ||
             r.Pose.SpeedMps>.1f || truck.linearVelocity.magnitude>.1f) return null;
         var p=r.Feet;
         if (!diagonal && suggestion!=null && Vector3.Distance(lastFoot,p)<.045f) return suggestion;
@@ -363,7 +393,8 @@ internal static class RoofTrial
             {
                 var facing=Quaternion.AngleAxis(yaw,Vector3.up)*forward;
                 if (Ledge.TryLanding(r.Trail,feet,World(facing),false,out var pad) &&
-                    pad.Y>feet.Y+ExitSolver.MaxStep && Panel(V(pad),truck,out _))
+                    pad.Y>feet.Y+ExitSolver.MaxStep && Panel(V(pad),truck,out var hit) &&
+                    (ModeName!="Bed" || BedTrial.Approach(r,truck,hit,facing)))
                     return suggestion=new {direction=At(facing),action="vault",via="mantle",distance};
             }
         }
@@ -385,7 +416,7 @@ internal static class RoofTrial
 
     internal static object Sample(GameSession active,FusionPlayer player)
     {
-        if (ModeName is not ("Roof" or "Survey")) return null;
+        if (ModeName is not ("Roof" or "Bed" or "Survey")) return null;
         try
         {
             if (!Observe(active,player,out var r) ||

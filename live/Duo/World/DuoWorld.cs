@@ -32,6 +32,7 @@ internal sealed class DuoWorld : IDisposable, IWalkingInput, IWaterProbe
     }
 
     private readonly List<object> owned = new();
+    private readonly List<object> curbs = new();
     private readonly Manager manager;
     private readonly object driverCab;
     private readonly Truck home;
@@ -110,6 +111,28 @@ internal sealed class DuoWorld : IDisposable, IWalkingInput, IWaterProbe
 
     public float CabOffset => Live.TryPosition(Live.Get(Live.Get(driverCab, "transform"), "position"), out var pos)
         ? pos.Z - Origin.Z : throw new InvalidOperationException("Missing cab position");
+
+    // Test geometry only. Never called in Play, in a stock session or on
+    // the ordinary Duo route. The floor, trucks and input remain unchanged.
+    internal void Curb(bool rightOnly)
+    {
+        if (manual || disposed || MathF.Abs(CabOffset)>.001f || curbs.Count!=(rightOnly ? 0 : 1))
+            throw new InvalidOperationException("Unexpected exit course");
+        void Add(float x,float z,float width,float length)=>curbs.Add(Create("Curb",
+            new Vec(Origin.X+x,Origin.Y+.15f,Origin.Z+z),new Vec(width,.30f,length)));
+        // The ordinary foot ray still hits the floor. The standing capsule
+        // overlaps a low lip 15 cm inboard. The outer route can step over it.
+        if (rightOnly) Add(1.5f,0,.08f,5.1f);
+        else
+        {
+            Add(-1.5f,0,.08f,5.1f);
+            Add(0,2.65f,3,.08f);
+            Add(0,-2.65f,3,.08f);
+        }
+    }
+
+    internal bool CurbsReleased=>disposed && owned.Count==0 && curbs.Count==4 &&
+        curbs.TrueForAll(o=>!Live.Alive(o) || Live.Get(o,"activeSelf") is false);
 
     public void Move(float metres)
     {

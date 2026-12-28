@@ -202,6 +202,9 @@ public sealed partial class GameSession : IDisposable
         walker.PrepareExit = seats.PrepareExit;
         host.Module<NetworkModule>().ValidateExit = walker.ValidateExit;
         host.Module<NetworkModule>().SetTerrain(walker.ResolveSupport,walker.TryWaterSurface);
+        CanSitOnBed=()=>walker.BedAvailable;
+        GripTarget=()=>walker.GripOffer;
+        host.Module<NetworkModule>().SetRiders(seats.Capacity,walker.ResolveGrip,walker.IsBed);
         walker.Notice = Inform;
         PreviewEmergencyExit = () => walker.EmergencyGround;
         TryEmergencyExit = walker.EmergencyExit;
@@ -359,6 +362,8 @@ public sealed partial class GameSession : IDisposable
              winch.HasPendingPeerRelease(game.LocalTruck));
         if ((!paused || delegated) && MotorBound && now >= last && now - last < WinchMotor.TimeoutMs)
             winch.MergeNative(game.LocalTruck, sample, now);
+        if ((!paused || relaying && PairedWindowFocused?.Invoke()==true) && now>=last && now-last<350)
+            seats.MergePassengerBrake(game.LocalTruck,sample,now);
         return true;
     }
 
@@ -429,6 +434,8 @@ public sealed partial class GameSession : IDisposable
             else if (hooks.Awaiting) lines.Add("Checking the hook...");
             else if (!Swimming && !hooks.Carrying && !attached) lines.Add($"Look at a nearby door or hook     {use} use");
             if (PushHint.Length > 0) lines.Add(PushHint);
+            if (GripPrompt.Length > 0) lines.Add(GripPrompt);
+            if (BedPrompt.Length > 0) lines.Add(BedPrompt);
             if (hooks.Preview is { } line)
             {
                 string hint = line.CanClip ? "" : line.Problem switch
@@ -450,6 +457,8 @@ public sealed partial class GameSession : IDisposable
             if (releaseWalkKeys) lines.Add("Release WASD to resume driving");
             var seatsLabel = SeatStatus(actor.Current);
             if (seatsLabel.Length > 0) lines.Add(seatsLabel);
+            if (BrakePrompt.Length > 0) lines.Add(BrakePrompt);
+            if (seats.BrakeSources.Length > 0) lines.Add(seats.BrakeSources);
             string door = ExitPrompt;
             lines.Add($"{door}     {viewKey} hood / exterior");
         }

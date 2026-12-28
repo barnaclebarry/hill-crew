@@ -143,7 +143,7 @@ internal sealed class TrailCourse
 
     // After a blocked strip, make a last search using real measurements at
     // right angles to the actual curves. Keep the native waypoint centre.
-    private bool TryBend(Rigidbody body,bool contour=false,bool slow=false)
+    private bool TryBend(Rigidbody body,bool contour=false,VehicleBase crawlCar=null)
     {
         if(!full || legs.Leg==0 || !road.Refined || remaining is <24 or >150 ||
             Gap(body.position,origin)>.45f || speed>.5f) return false;
@@ -152,7 +152,22 @@ internal sealed class TrailCourse
         float entry=MathF.Atan2(Vector3.Dot(heading,right),Vector3.Dot(heading,ahead));
         float exit=MathF.Atan2(Vector3.Dot(future,right),Vector3.Dot(future,ahead));
         if(!(MathF.Abs(entry)<=.96f && MathF.Abs(exit)<=1.5f)) return false;
-        atlas=new(remaining,entry,exit,road.Grid,archive!=null,contour,slow);
+        bool slow=crawlCar!=null;
+        var plan=new TrailAtlas(remaining,entry,exit,road.Grid,archive!=null,contour,slow);
+        if(slow)
+        {
+            if(crawlCar.wheelState==null) return false;
+            Span<System.Numerics.Vector2> mounts=stackalloc System.Numerics.Vector2[4];
+            int count=0;
+            foreach(var tyre in crawlCar.wheelState)
+            {
+                if(count>=4 || !tyre.enabled || tyre.wheelCol==null) return false;
+                var point=crawlCar.GetWheelLocalPosition(tyre.wheelCol);
+                mounts[count++]=new(point.x,point.z);
+            }
+            if(count!=4 || !plan.FitWheels(mounts)) return false;
+        }
+        atlas=plan;
         ResetSamples();
         return true;
     }
@@ -426,7 +441,7 @@ internal sealed class TrailCourse
                     else if(!atlas.Contour && atlas.Reason=="Disconnected" && TryBend(body,true))
                         return Halt();
                     else if(crawl!=null && atlas.Contour && !atlas.Crawl && atlas.Reason=="Disconnected" &&
-                        TryBend(body,true,true)) return Halt(); // One shared 25 s stationary limit.
+                        car!=null && TryBend(body,true,car)) return Halt(); // One shared 25 s stationary limit.
                     else Issue="NoDryApproach";
                 }
                 lastAdvance=now;
@@ -516,7 +531,7 @@ internal sealed class TrailCourse
         stage=Done ? "Stopped" : (legs.Finished || !full && checkpoint) ? "Braking" :
             atlas is {Done:false} || atlas==null && road?.Finished!=true ? "Survey" :
             second ? "Checkpoint" : "Gate",
-        firstSurvey,pathMark,crawl=crawl?.Sample(),
+        firstSurvey,pathMark,crawl=crawl?.Sample(),wheelSurvey=atlas?.WheelSurvey(),
         full,leg=legs.Leg,confirmed=legs.Confirmed,terminal=legs.Finished,latest=legs.Index,
         reached=legs.Reached,started=legs.Started,firstMarker=legs.FirstMarker,firstIndex=legs.FirstIndex,
         remaining, best, speed, peak, error, start, second, attempt, index, checkpoint, surveys, probes,

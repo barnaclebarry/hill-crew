@@ -13,10 +13,12 @@ param(
     [switch]$Refresh,
     [switch]$RebuildImage,
     [switch]$Json,
+    [switch]$BlockedExit,
     [int]$PlayOwner,
     [string]$PlayLease
 )
 $ErrorActionPreference='Stop'
+if ($BlockedExit -and $Suite -ne 'Duo') { throw '-BlockedExit requires the isolated Duo lab.' }
 if (!$IsWindows) { throw 'Use Docker Desktop with Linux containers on a Windows game development PC.' }
 . (Join-Path $PSScriptRoot '../Native/Transaction.ps1')
 . (Join-Path $PSScriptRoot 'Support.ps1')
@@ -122,6 +124,7 @@ function New-LabPlayer([int]$Index,[string]$Partner) {
         '--mount',"type=bind,source=$fixture,target=/fixture,readonly",
         '--env',"HILLCREW_LAB_RUN=$id",'--env',"HILLCREW_LAB_ENGINE=$engine",
         '--env',"HILLCREW_LAB_PLAY=$([int]$play)",
+        '--env',"HILLCREW_LAB_BLOCKED_EXIT=$([int]$BlockedExit.IsPresent)",
         '--env',"HILLCREW_LAB_PEER=$role",'--pull','never',$imageId,'sh','/fixture/launch.sh',$Mode)
     $cid=docker @client @argsList
     if ($LASTEXITCODE -or $cid -cnotmatch '\A[a-f0-9]{64}\z') { throw 'Failed to create an isolated lab container.' }
@@ -251,7 +254,7 @@ foreach ($player in $players) {
 }
 $pairStatus=''
 if ($duo) {
-    $pair=Get-LabResult $id $dir Duo
+    $pair=Get-LabResult $id $dir Duo -BlockedExit:$BlockedExit
     $reports+=$pair
     $pairStatus=$pair.Status
 }
@@ -264,6 +267,7 @@ $summary=[ordered]@{
     startupSeconds=[math]::Round($startup,2); image=$imageId; files=$digests; evidence=$reports
     signedIn='UNRUN'; twoPC='UNRUN'; online='UNRUN'; stockCable='UNRUN'
 }
+if ($BlockedExit) { $summary.blockedExitRequested=$true }
 Set-LabFile (Join-Path $dir 'summary.json') ($summary|ConvertTo-Json -Depth 10 -Compress)
 if ($Json) { $summary | ConvertTo-Json -Depth 10 -Compress }
 else {
@@ -277,6 +281,7 @@ else {
         if ($result.Problem) { "  $($result.Suite) $($result.Problem)" }
     }
     if ($duo -and $pair.Status -ceq 'PASS') {
+        if ($BlockedExit) { 'Blocked exit | Unity test geometry | seats 0 and 1 | both drivers | stock terrain and rear seats UNRUN' }
         "Duo | both drivers | $($pair.Packets) exchanged | $($pair.Poses) poses | $($pair.Dropped) deliberately dropped | online and stock cable UNRUN"
     }
     if ($state -ne 'PASS') {

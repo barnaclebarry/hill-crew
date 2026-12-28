@@ -145,6 +145,8 @@ internal static partial class Program
         OverlandNetworkRunner.Instance.SpawnedCharacters.Add(Runner.LocalPlayer, Local.Object);
         PlacementControls();
         WaterInteractionTests();
+        PassengerBrakeTests();
+        passes += ExteriorTests.Run();
         var camera = CameraFollowUpdater.ActiveCameraUpdater;
         var original = camera.parent;
         var winch = Local.vehicleBase.winch;
@@ -344,6 +346,7 @@ internal static partial class Program
         passes += EffectsTests.Run();
         passes += SwimPresentationTests.Run();
         passes += CabinTests.Run();
+        passes += RiderPoseTests.Run();
         Console.WriteLine($"PASS {passes} projected loader checks (offline)");
     }
 }
