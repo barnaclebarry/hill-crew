@@ -91,7 +91,7 @@ function New-FleetRide($Rows) {
 
 # Match the camera to its seat and all four observed avatar roots to the
 # expected truck generation. A temporarily walking person occupies no slot.
-function Test-FleetView($Plan,$Role,$Row,[switch]$Moving,[switch]$MusicMenu) {
+function Test-FleetView($Plan,$Role,$Row,[switch]$Moving,[switch]$MusicMenu,[switch]$OpeningMusic) {
     $start=$Plan.initial[$Role]
     $assignment=$Plan.mounted[$Role]
     $mode=if ($assignment.seat -lt 0) {'Walking'} elseif ($assignment.seat) {'Riding'} else {'Driving'}
@@ -100,10 +100,13 @@ function Test-FleetView($Plan,$Role,$Row,[switch]$Moving,[switch]$MusicMenu) {
     $cap=$Row.capacity
     # The rider's real music menu pauses local driving controls. Keep the
     # full roster, camera, cabin, handbrake and stationary checks active.
+    if ($OpeningMusic -and !$MusicMenu) { return $false }
     if ($MusicMenu) {
         if ($Moving -or $mode -cne 'Riding' -or $Row.state -cne 'StateMusicMenu' -or
-            $Row.paused -isnot [bool] -or !$Row.paused -or $Row.inputMap -cne 'MusicMenu' -or
-            $Row.navigation.top -cne 'MusicMenu') { return $false }
+            $Row.paused -isnot [bool] -or $Row.navigation.top -cne 'MusicMenu') { return $false }
+        if ($OpeningMusic) {
+            if ($Row.paused -or $Row.inputMap -cne 'UIWithCameraZoomAndOrbit') { return $false }
+        } elseif (!$Row.paused -or $Row.inputMap -cne 'MusicMenu') { return $false }
     } elseif ($Row.state -cne 'StateGame' -or $Row.paused -ne $false) { return $false }
     if (!$Row -or $Row.pid -ne $start.pid -or $Row.run -cne $start.run -or $Row.me -ne $start.me -or
         $Row.host -ne $start.host -or $Row.scene -cne $start.scene -or
@@ -508,9 +511,21 @@ function Measure-FleetIsolation($Plan,$Records,$Walker,$Driver,[switch]$Brake,$C
         $before=$Records[$role].frames[0]
         $other=$role -cnotin $Walker,$Driver
         $previous=$null
+        $openingAt=$null
         foreach ($s in $Records[$role].frames) {
             $music=!$Brake -and $role -ceq $Walker -and $s.state -ceq 'StateMusicMenu'
-            if (!(Test-FleetView $Plan $role $s -MusicMenu:$music) -or ($previous -and
+            # The game can push the menu onto the stack one frame before
+            # switching the input map. One observed transition took 90 ms.
+            # It earns no menu credit and must be immediately followed by
+            # a paused MusicMenu frame with the new map and a good read.
+            $opening=$music -and !$s.paused -and !$menuFrames -and $previous -and
+                $previous.state -ceq 'StateGame' -and $previous.inputMap -ceq $s.inputMap -and
+                !$s.radio.error -and $s.radio.changes -eq $before.radio.changes -and
+                $s.cabin.sequence -eq $before.cabin.sequence
+            if ($null -ne $openingAt -and (!$music -or !$s.paused -or $s.radio.error -or
+                $s.atMs-$openingAt -gt 175)) { throw 'Music menu input map did not settle.' }
+            $openingAt=if ($opening) { $s.atMs } else { $null }
+            if (!(Test-FleetView $Plan $role $s -MusicMenu:$music -OpeningMusic:$opening) -or ($previous -and
                 ($s.atMs -le $previous.atMs -or $s.atMs-$previous.atMs -gt 350))) { throw "$role cabin interrupted." }
             $previous=$s
             if ($music) {
@@ -521,7 +536,7 @@ function Measure-FleetIsolation($Plan,$Records,$Walker,$Driver,[switch]$Brake,$C
                     ($s.radio.error -or $s.radio.busy -isnot [bool] -or !$s.radio.busy))) {
                     throw 'Unexpected passenger menu or second selection.'
                 }
-                if (!$s.radio.error) { $menuFrames++ }
+                if (!$opening -and !$s.radio.error) { $menuFrames++ }
             } elseif ($role -ceq $Walker -and $menuFrames) { $menuClosed=$true }
             if (!$Brake -and ($s.brake.g -ne $false -or $s.brake.shown -ne $false -or
                 $s.brake.parking -ne $false -or $s.brake.accepted.Count)) { throw "Brake activity during music on $role." }

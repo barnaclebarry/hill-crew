@@ -332,6 +332,23 @@ foreach ($size in 4,2) {
     Reject-Convoy {Test-PassengerBrakeTrace $g Fourth Third} 'pair scope preserved'
     $g.Host.events+=@{action='accepted'}
     Reject-Convoy {Measure-FleetIsolation $p $g Fourth Third -Brake} 'leaked G'
+    # The stack changed 90 ms before the control map on a measured peer.
+    foreach ($case in 'settled','stuck','late','edit','wrong') {
+        $edge=New-DriveRecords $p $size '' Music
+        $pass=$edge.Fourth.frames
+        $pass[2].paused=$false
+        $pass[1].inputMap=$pass[2].inputMap='UIWithCameraZoomAndOrbit'
+        switch ($case) {
+            'stuck' { $pass[3].paused=$false;$pass[3].inputMap=$pass[2].inputMap }
+            'late' { $pass[3].atMs+=80 }
+            'edit' { $pass[2].cabin.sequence++ }
+            'wrong' { $pass[2].inputMap='Driving' }
+        }
+        if ($case -eq 'settled') {
+            $proof=Measure-FleetIsolation $p $edge Fourth Third -Confirmed $confirmed
+            Assert-Convoy ($proof.menuFrames -eq 6) 'opening stack earns no menu credit'
+        } else { Reject-Convoy {Measure-FleetIsolation $p $edge Fourth Third -Confirmed $confirmed} $case }
+    }
     $music.Fourth.frames[6].radio=@{error='WheelFailure'}
     $proof=Measure-FleetIsolation $p $music Fourth Third -Confirmed $confirmed
     Assert-Convoy ($proof.menuFrames -eq 6) 'split read receives no credit'
