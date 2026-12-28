@@ -137,7 +137,11 @@ public static class DepartureReplay
 $root=[IO.Path]::GetFullPath("$PSScriptRoot/../../../artifacts/fixture")
 $path=Join-Path $root ([guid]::NewGuid().ToString('N'))
 $null=[IO.Directory]::CreateDirectory($path)
-try { "Fleet departure checks: $([HillCrew.Local.DepartureReplay]::Run($path))" }
+try {
+    $count=[HillCrew.Local.DepartureReplay]::Run($path)
+    if ($count -lt 62) {throw 'Incomplete fleet departure replay.'}
+    "PASS $count supervised fleet departure checks"
+}
 finally {
     $actual=[IO.Path]::GetFullPath($path)
     if ([IO.Path]::GetDirectoryName($actual) -ceq $root) { Remove-Item -LiteralPath $actual -Recurse -Force }

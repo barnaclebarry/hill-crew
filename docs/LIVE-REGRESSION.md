@@ -192,6 +192,13 @@ After closing all three windows, `./tools/Read-FleetHang.ps1 -Run $id -Revision 
 
 `./live/Local/Start.ps1 -Controls -Fleet 4 -FleetWeather` lets all four owners step out using E at rest. It compares four wear channels on four body areas for every person from each of the four clients. The report counts matching observations and nonzero channels separately, so a clean coat never counts as proof of mud or snow. Once the trip has closed, run `./tools/Measure-SessionCost.ps1 -Run $id`. This route brackets frame intervals and Hill Crew payload bytes only while the four unseated models and their coatings are present. Timing includes the rest of the game and recorder. It measures the observed PC under load and cannot isolate GPU work or attribute a frame to one material.
 
+### Distinguish wheel spray from rain
+
+Run `./live/Local/Start.ps1 -Controls -WeatherCase Auto` as a separate trip. Both games read the weather twice while the drivers are parked. To reproduce just one condition, replace `Auto` with `Rain` or `Spray`. If the weather does not match, the route returns `UNRUN`. The nearby surface survey can suggest where to walk next. A sampled surface is evidence of terrain only.
+
+* **Rain** keeps both trucks parked. Compare the separate rises for each person in `weather.rain.actors`, then inspect the damp and wet views. Confirm the coat changes while visible from the other game.
+* **Spray** puts a crouching observer beside a measured wheel path in dry weather. Check that a stock plume reaches a visible body area, the material changes there, and the other client renders the same update. A pass beside the truck, a particle count or a ray blocked by bodywork is inconclusive.
+
 Read the actual paired material state and inspect the private renders. Wet swimming can show water coverage and washing. To claim an observed spray or snowfall, also require that specific event and the receiving character’s response.
 
 ## Handoff to the next worker
