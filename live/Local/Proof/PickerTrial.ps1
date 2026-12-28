@@ -152,7 +152,9 @@ function Measure-MapDrive($Rows,$Start,$Finish,[string]$Role,[string]$Driver) {
     }
     $mode=if ($passenger) {'Riding'} else {'Driving'}
     $previous=$previousCar=$null
-    $advance=$inputFrames=$repaints=0
+    $advance=$inputFrames=$repaints=$confirmed=0
+    $gas=$false
+    $presses=0
     $lastPaint=-1
     $errorM=$crop=0.0
     $alignment=1.0
@@ -175,6 +177,9 @@ function Measure-MapDrive($Rows,$Start,$Finish,[string]$Role,[string]$Driver) {
         }
         $car=$truck[0]
         if (!(Test-RescuePoint $car) -or !(Test-RescuePoint $other[0])) { throw 'Missing vehicle position.' }
+        if (($car.throttle -isnot [long] -and $car.throttle -isnot [int] -and $car.throttle -isnot [double]) -or
+            ![double]::IsFinite($car.throttle) -or [math]::Abs($car.throttle) -gt 1.001) {throw 'Missing confirmed input sample.'}
+        if ($car.throttle -gt .2) {$confirmed++}
         $moving=$previousCar -and $v.tick -gt $previous.tick -and (Get-FieldDistanceM $previousCar $car) -gt .05
         if ($moving) { $advance++ }
         if ($passenger) {
@@ -198,19 +203,28 @@ function Measure-MapDrive($Rows,$Start,$Finish,[string]$Role,[string]$Driver) {
             $shift=[math]::Sqrt($dx*$dx+$dy*$dy)*$map.span
         } else {
             if ($n.driving -isnot [bool] -or !$n.driving -or $n.inset) { throw 'Driver lost independent controls.' }
-            if (($car.throttle -is [long] -or $car.throttle -is [int] -or $car.throttle -is [double]) -and
-                $car.throttle -gt .2 -and $car.throttle -le 1.001) { $inputFrames++ }
+            $power=$n.frameThrottle
+            if ($n.throttlePressed -isnot [bool] -or
+                ($power -isnot [long] -and $power -isnot [int] -and $power -isnot [double]) -or
+                ![double]::IsFinite($power) -or $power -lt 0 -or $power -gt 1.001) {
+                throw 'Missing local driver action or consumed input.'
+            }
+            if ($n.throttlePressed -and !$gas) {$presses++}
+            $gas=$n.throttlePressed
+            if ($gas -and $power -gt .2 -and $previous -and $v.tick -gt $previous.tick) {$inputFrames++}
+            if ((!$previous -or $v.atMs -eq $b.atMs) -and ($gas -or $power -gt .01)) {throw 'Driver throttle was not released.'}
         }
         $previous=$v
         $previousCar=$car
     }
     $travel=Get-FieldDistanceM $origin[0] $previousCar
-    if ($advance -lt 3 -or $travel -lt 2 -or (!$passenger -and $inputFrames -lt 2) -or
+    if ($advance -lt 3 -or $travel -lt 2 -or (!$passenger -and ($inputFrames -lt 2 -or $presses -ne 1)) -or
         ($passenger -and ($repaints -lt 3 -or $shift -lt 2 -or [math]::Abs($travel-$shift) -gt .30))) {
         throw "Missing independent $Role input, travel or map tracking."
     }
-    if (!$passenger) { return [ordered]@{frames=$Rows.Count;metres=$travel;throttle=$inputFrames} }
-    return [ordered]@{frames=$Rows.Count;metres=$travel;mapM=$shift;movingRepaints=$repaints
+    if (!$passenger) { return [ordered]@{frames=$Rows.Count;metres=$travel;throttle=$inputFrames
+        presses=$presses;released=$true;lastConfirmed=$confirmed} }
+    return [ordered]@{frames=$Rows.Count;metres=$travel;mapM=$shift;movingRepaints=$repaints;lastConfirmed=$confirmed
         inverseErrorM=$errorM;crop=$crop;minAlignment=$alignment}
 }
 

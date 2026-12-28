@@ -369,6 +369,12 @@ internal static class NavigationTrial
                 requests=Live.Get(session,"MapRequests"),reason=Live.Get(session,"MapStage"),lookup=wheel.lookup,
                 top=maps == null || maps.Length == 0 ? "" : FieldProof.Asset(maps[0].ToString()),
                 orbit=GameInput.IsMapActive(GameInput.Map.UIWithCameraZoomAndOrbit),
+                // The input owner can drive while lastConfirmedInput still
+                // reads zero locally. Observe the current game action and the
+                // input frame consumed by the truck independently.
+                throttlePressed=state.Mode==Mode.Driving && GameInput.IsReady
+                    ? GameInput.PlayerInputActions.m_Driving_Throttle.IsPressed() : (bool?)null,
+                frameThrottle=state.Mode==Mode.Driving ? player.CurrentFrameInput.Throttle : (float?)null,
                 driving=GameInput.IsMapActive(GameInput.Map.Driving), modal=StateMapScreen.IsOpen
             };
         }
