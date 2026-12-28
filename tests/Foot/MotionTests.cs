@@ -697,6 +697,110 @@ namespace HillCrew.Foot.Tests
             }
         }
 
+        private static void StanceTests()
+        {
+            foreach (int hz in new[]{30,60,120})
+            foreach (int me in new[]{1,2})
+            {
+                var world=new Scene();
+                var bus=new Bus();
+                bus.SetPlayer(me,me==1);
+                using var walker=new WalkerModule(world);
+                walker.Bind(bus);
+                var drive=new CrewState(me,Mode.Driving,me==1 ? T1 : T2,me==1 ? T1 : T2,0,default);
+                var walk=drive with { Mode=Mode.Walking, Seat=-1 };
+                var opening=1.5f;
+                world.Room=(p,height)=>p.Z<=.20f || p.Y+height<=opening;
+                void Toggle()=>bus.Emit(new CrouchToggle());
+                int ms=(int)MathF.Round(1000f/hz);
+                Pose Step(WalkAxes axes=default)
+                {
+                    world.Axes=axes;
+                    bus.Tick(ms);
+                    return bus.Last<LocalPose>().Value;
+                }
+                bus.Emit(drive);
+                Toggle();
+                bus.Emit(walk);
+                Step();
+                walker.Suspend();
+                Toggle();
+                walker.Resume();
+                Test(bus.Count<StanceChanged>()==0,"ignore crouch while seated or in a menu");
+                var forward=new WalkAxes(0,1,0);
+                for(int i=0;i<hz/2;i++) Step(forward);
+                Test(world.Feet.Z<=.20f && world.Feet.Z>.12f,"standing volume stops at the beam");
+                var start=world.Feet;
+                Toggle();
+                var low=Step();
+                Test(low.Crouched && world.Feet==start && bus.Last<StanceChanged>()==new StanceChanged(me,true) &&
+                    Near(bus.Last<CameraTarget>().World.Y,1.06f),"feet fixed while eyes and pose follow accepted crouch");
+                // Attempt to stand just before entry, then walk into cover
+                // while rising. No standing sample can leak to the peer.
+                Toggle();
+                bool crouched=true;
+                for(int i=0;i<hz/2;i++) crouched &= Step(forward).Crouched;
+                Test(crouched && bus.Count<StanceChanged>()==1 && world.Feet.Z>.7f,
+                    "movement during rise remains possible under a 1.50m portal");
+                Toggle();
+                Test(Step().Crouched && bus.Events.OfType<string>().Count(s=>s=="Not enough headroom to stand.")==2,
+                    "attempted and interrupted stands each give one headroom cue");
+                var exert=forward with {Sprint=true,Jump=true};
+                var sprint=Step(exert);
+                Test(sprint.Crouched && walker.Grounded && Near(sprint.SpeedMps,1.25f) && Near(sprint.Position.Y,0),
+                    "no sprint or jump under a beam without a hook");
+                bus.Emit(new Decision(new Request(1,me,1,new Intent(ActionKind.TakeHook,T1)),true,""));
+                var carried=Step(exert);
+                Test(carried.Crouched && carried.Carrying && Near(carried.SpeedMps,1.25f),
+                    "hook remains in the lowered hand");
+                var sideways=Step(new WalkAxes(-1,0,0));
+                Test(sideways.Position.X<0 && Near(sideways.SpeedMps,1.25f),"strafe under cover");
+                var under=world.Feet;
+                world.Fault=true;
+                Step();
+                world.Fault=false;
+                for(int i=0;i<hz/2;i++) Step();
+                Test(world.Active && world.Feet==under && bus.Last<LocalPose>().Value.Crouched &&
+                    bus.Last<LocalPose>().Value.Carrying && bus.Count<Intent>()==0,"recover locally at actual stance");
+                for(int i=0;i<hz;i++) Step(new WalkAxes(0,-1,0));
+                Test(world.Feet.Z<0 && Step().Crouched,"no forced stand when leaving cover");
+                Toggle();
+                for(int i=0;i<hz/2;i++) Step();
+                Test(!Step().Crouched && bus.Count<StanceChanged>()==2 && !bus.Last<StanceChanged>().Crouched &&
+                    Near(bus.Last<CameraTarget>().World.Y,1.55f),"rise only after clear full-volume samples");
+                opening=1.18f;
+                Toggle();
+                for(int i=0;i<hz;i++) Step(forward);
+                Test(world.Feet.Z<=.20f && Step().Crouched,"a 1.18m slot rejects the lower capsule");
+                Toggle();
+                for(int i=0;i<hz/2;i++) Step();
+                for(int i=0;i<hz;i++) Step(forward);
+                Test(world.Feet.Z<=.20f && !Step().Crouched,"a 1.18m slot rejects standing");
+                opening=1.95f;
+                for(int i=0;i<hz;i++) Step(forward);
+                Test(world.Feet.Z>1.5f && !Step().Crouched,"a 1.95m slot admits standing");
+                Toggle();
+                Step();
+                bus.Emit(drive);
+                Test(!bus.Last<StanceChanged>().Crouched && !world.Active,"boarding clears stance");
+                bus.Emit(walk);
+                Test(!Step().Crouched,"unrelated exit starts upright");
+
+                var motor=new FootMotor();
+                world.FloorAt=q=>new Floor(q.Z,.7071f);
+                world.Room=(q,h)=>h<=1.27f;
+                world.SetBody(true,default);
+                motor.Start(me,default,0,true);
+                for(int i=0;i<hz;i++) motor.Step(1f/hz,exert,true,world,world);
+                Test(motor.Grounded && motor.Traversal.Phase==TraversalPhase.Scramble && motor.Pose.Crouched &&
+                    Near(motor.Pose.Position.Y,.9f),"current stance on a one-handed steep bank");
+                world.FloorAt=q=>new Floor(q.Z>.48f ? .65f : 0,1);
+                Test(Ledge.TryLanding(world,default,new Vec(0,0,1),true,out _,out _,false,ExitSolver.CrouchHeight) &&
+                    !Ledge.TryLanding(world,default,new Vec(0,0,1),true,out _),
+                    "ledge probes use the supplied clearance volume");
+            }
+        }
+
         private static void InputTests()
         {
             var bus=new Bus();

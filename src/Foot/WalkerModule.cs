@@ -30,7 +30,7 @@ namespace HillCrew.Foot
             public bool Visible;
             public Truck? Hook;
             public long RetryBody;
-            public bool Started,Warned;
+            public bool Started,Warned,Crouched;
             public long LastCheck = -1000;
             public long LastPose;
             public Vec WalkFeet;
@@ -102,7 +102,36 @@ namespace HillCrew.Foot
             subscriptions.Add(bus.On<Decision>(Decide));
             subscriptions.Add(bus.On<WinchReadback>(Cable));
             subscriptions.Add(bus.On<Input>(Handle));
+            subscriptions.Add(bus.On<CrouchToggle>(_ => Toggle()));
             subscriptions.Add(bus.On<Frame>(Tick));
+        }
+
+        private void Toggle()
+        {
+            if (suspended || bodyOwner!=crew.Current.Me || !actors.TryGetValue(crew.Current.Me,out var actor) ||
+                actor.State.Mode!=Mode.Walking || crew.Current.NowMs<pendingUntil) return;
+            try
+            {
+                if (!motor.Toggle(ground,port))
+                {
+                    Notify(motor.Pose.Crouched ? "Not enough headroom to stand." : "Wait for stable footing.");
+                    return;
+                }
+                AcceptStance(actor,motor.Pose.Crouched);
+            }
+            catch (Exception error)
+            {
+                ReleaseBody();
+                actor.RetryBody=crew.Current.NowMs+250;
+                Report(error);
+            }
+        }
+
+        private void AcceptStance(Actor actor,bool crouched)
+        {
+            if (actor.Crouched==crouched) return;
+            actor.Crouched=crouched;
+            crew.Emit(new StanceChanged(actor.State.Player,crouched));
         }
 
         public bool Grounded => bodyOwner.HasValue && motor.Grounded;
@@ -174,6 +203,7 @@ namespace HillCrew.Foot
             if (state.Player == crew.Current.Me)
             {
                 pendingUntil=0;
+                AcceptStance(actor,false);
                 EmergencyGround=null;
                 if (state.Mode!=Mode.Walking) view=null;
                 // The same recovery must warn again on a new local trip.
@@ -182,7 +212,7 @@ namespace HillCrew.Foot
             }
             if (state.Player == bodyOwner) ReleaseBody();
             Hide(actor);
-            actor.Started=actor.Warned=false;
+            actor.Started=actor.Warned=actor.Crouched=false;
             actor.RetryBody=0;
             actor.LastCheck=-1000;
             actor.LastPose=crew.Current.NowMs;
@@ -203,6 +233,7 @@ namespace HillCrew.Foot
                 {
                     actor.LastPose=crew.Current.NowMs;
                     actor.WalkFeet=pose.Position;
+                    actor.Crouched=pose.Crouched;
                 }
             }
             catch (Exception error) { Report(error); }
@@ -273,7 +304,7 @@ namespace HillCrew.Foot
             {
                 if (actor.State.Mode!=Mode.Walking) continue;
                 var p=actor.WalkFeet;
-                if (MathF.Abs(feet.Y-p.Y)>=ExitSolver.Height) continue;
+                if (feet.Y>=p.Y+ExitSolver.BodyHeight(actor.Crouched) || p.Y>=feet.Y+ExitSolver.Height) continue;
                 float x=feet.X-p.X,z=feet.Z-p.Z;
                 if (x*x+z*z<4*ExitSolver.Radius*ExitSolver.Radius) return false;
             }
@@ -401,6 +432,8 @@ namespace HillCrew.Foot
                     {
                         var pose=Advance(actor,frame);
                         actor.WalkFeet=pose.Position;
+                        AcceptStance(actor,pose.Crouched);
+                        if (motor.HeadroomBlocked) Notify("Not enough headroom to stand.");
                         if (motor.Grounded) actor.Warned=false;
                         if (!actor.Warned && motor.Traversal.Reason=="Blocked")
                         {
@@ -411,7 +444,7 @@ namespace HillCrew.Foot
                         actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,
                             !motor.Grounded && motor.Traversal.Phase!=TraversalPhase.Mantle);
                         crew.Emit(new LocalPose(pose));
-                        crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + 1.55f }, pose.Yaw));
+                        crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + (pose.Crouched ? 1.06f : 1.55f) }, pose.Yaw));
                     }
                     catch (Exception error)
                     {
@@ -484,7 +517,7 @@ namespace HillCrew.Foot
                 float yaw;
                 if (actor.Started)
                 {
-                    if (!FootMotor.TrySupport(ground,feet,motor.Traversal.LastSafeFeet,out feet))
+                    if (!FootMotor.TrySupport(ground,feet,motor.Traversal.LastSafeFeet,out feet,ExitSolver.BodyHeight(actor.Crouched)))
                         throw new InvalidOperationException("Waiting for clear footing. Ctrl+Home returns to your truck.");
                     yaw=motor.Pose.Yaw;
                 }
@@ -499,9 +532,9 @@ namespace HillCrew.Foot
                         MathF.Atan2(feet.X-truck.Position.X,feet.Z-truck.Position.Z)*180/MathF.PI : 0;
                     feet=feet with { Y=floor.Height };
                 }
-                motor.Start(frame.Me,feet,yaw);
+                motor.Start(frame.Me,feet,yaw,actor.Crouched);
                 bodyOwner=frame.Me;
-                port?.SetBody(true,feet);
+                FootMotor.BindBody(port,feet,ExitSolver.BodyHeight(actor.Crouched));
                 actor.Started=true;
             }
             var axes=suspended ? default : input?.ReadAxes() ?? default;

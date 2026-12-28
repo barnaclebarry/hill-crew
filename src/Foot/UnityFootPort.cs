@@ -29,7 +29,7 @@ namespace HillCrew.Foot
         private int waterMask, floorMask;
         private object body, transform, controller;
         private bool inputWarning, scrambling;
-        private float contactUp=1;
+        private float contactUp=1,bodyHeight=ExitSolver.Height;
 
 #if HILLCREW_MELON
         internal static bool InGame => true;
@@ -142,7 +142,7 @@ namespace HillCrew.Foot
                 depth=MathF.Max(0,surface.Y-feet.Y);
             }
             var start=feet with {Y=feet.Y+ExitSolver.MaxWaterDepth+.021f};
-            var end=feet with {Y=feet.Y+ExitSolver.Height};
+            var end=feet with {Y=feet.Y+bodyHeight};
             return Live.Call(physics,"CheckCapsule",Live.Vector(start),Live.Vector(end),.02f,waterMask,collide) is false;
         }
 
@@ -221,9 +221,32 @@ namespace HillCrew.Foot
                 Press(keys,"leftShiftKey") || Press(keys,"rightShiftKey") || StickSprint,Press(keys,"spaceKey"));
         }
 
-        public void SetBody(bool active,Vec feet)
+        public void SetBody(bool active,Vec feet) => SetBody(active,feet,ExitSolver.Height);
+
+        internal void Resize(float height)
+        {
+            if (height==bodyHeight) return;
+            // Shrink before lowering the centre. On the way up move the
+            // centre first. Neither intermediate shape dips through the floor.
+            bool Center(float h) => Live.Set(controller,"center",Live.Vector(new Vec(0,h/2,0)));
+            bool Size(float h) => Live.Set(controller,"height",h);
+            bool Apply(float h,bool lower) => lower ? Size(h) && Center(h) : Center(h) && Size(h);
+            if (Live.Alive(controller) && Apply(height,height<bodyHeight) &&
+                Live.Get(controller,"height") is float actual && MathF.Abs(height-actual)<.001f &&
+                Live.TryPosition(Live.Get(controller,"center"),out var center) &&
+                FootMath.DistanceSquared(center,new Vec(0,height/2,0))<.000001f)
+            {
+                bodyHeight=height;
+                return;
+            }
+            if (Live.Alive(controller)) Apply(bodyHeight,height>bodyHeight);
+            throw new InvalidOperationException("Character capsule could not change stance.");
+        }
+
+        internal void SetBody(bool active,Vec feet,float height)
         {
             var prior=body;
+            bodyHeight=height;
             scrambling=false;
             contactUp=1;
             body=transform=controller=null;
@@ -239,8 +262,8 @@ namespace HillCrew.Foot
                 var added=Live.Call(body,"AddComponent",type);
                 controller=character.IsInstanceOfType(added) ? added : Live.Component(body,character);
                 Require(Live.Alive(controller) &&
-                    Live.Set(controller,"height",ExitSolver.Height) &&
-                    Live.Set(controller,"center",Live.Vector(new Vec(0,ExitSolver.Height/2,0))) &&
+                    Live.Set(controller,"height",bodyHeight) &&
+                    Live.Set(controller,"center",Live.Vector(new Vec(0,bodyHeight/2,0))) &&
                     Live.Set(controller,"radius",ExitSolver.Radius) &&
                     Live.Set(controller,"stepOffset",ExitSolver.MaxStep) &&
                     Live.Set(controller,"slopeLimit",ExitSolver.SlopeLimitDegrees) &&
@@ -283,8 +306,8 @@ namespace HillCrew.Foot
                 {
                     var d=Scale((float)i/count);
                     var sample=new Vec(start.X+d.X,start.Y+d.Y,start.Z+d.Z);
-                    if (CanStand(sample,ExitSolver.Radius,ExitSolver.Height)) continue;
-                    if (scrambling && BankClearance(sample,ExitSolver.Radius,ExitSolver.Height,contactUp)) continue;
+                    if (CanStand(sample,ExitSolver.Radius,bodyHeight)) continue;
+                    if (scrambling && BankClearance(sample,ExitSolver.Radius,bodyHeight,contactUp)) continue;
                     if (i==1) return start;
                     delta=Scale((float)(i-1)/count);
                     break;

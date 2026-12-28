@@ -336,6 +336,28 @@ namespace HillCrew.Foot.Tests
             Test(control.height==ExitSolver.Height && control.slopeLimit==42 && body.active &&
                 control.radius==ExitSolver.Radius && body.layer==2,"capsule live and configured");
             Test(bus.Last<LocalPose>().Value.Position.Z<Check().Ground.Z,"controller motion");
+            Keyboard.current.dKey.isPressed=false;
+            var fixedFeet=body.transform.position;
+            bus.Emit(new CrouchToggle());
+            bus.Tick(50);
+            Test(control.height==1.27f && control.center==new Vector3(0,.635f,0) &&
+                control.radius==.30f && body.transform.position==fixedFeet && bus.Last<LocalPose>().Value.Crouched,
+                "live projection shrinks height and centre together, preserving boots and shoulder width");
+            Physics.Ceiling=1.50f;
+            bus.Emit(new CrouchToggle());
+            Keyboard.current.dKey.isPressed=true;
+            bus.Tick(50);
+            Test(control.height==1.27f && body.transform.position!=fixedFeet &&
+                bus.Last<LocalPose>().Value.Crouched,"same projected controller walks under cover after a blocked stand");
+            Physics.Ceiling=null;
+            Keyboard.current.dKey.isPressed=false;
+            fixedFeet=body.transform.position;
+            bus.Emit(new CrouchToggle());
+            for(int i=0;i<6;i++) bus.Tick(50);
+            Test(ReferenceEquals(control,body.GetComponent(typeof(CharacterController))) && control.height==1.82f &&
+                control.center==new Vector3(0,.91f,0) && body.transform.position==fixedFeet &&
+                !bus.Last<LocalPose>().Value.Crouched,"restore full standing volume in place");
+            Keyboard.current.dKey.isPressed=true;
             var root=GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0");
             var children=root.transform.Children;
             SkinnedMeshRenderer Skin(GameObject go)=>(SkinnedMeshRenderer)go.GetComponent(typeof(Renderer));

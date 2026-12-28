@@ -9,6 +9,7 @@ namespace HillCrew.Foot.Tests
     {
         public Func<Vec, Floor?> FloorAt = p => new Floor(0,1);
         public Predicate<Vec> Clear = _ => true;
+        public Func<Vec,float,bool> Room = (_,height) => height >= 1.8f;
         public bool TryFloor(Vec near, out Floor floor)
         {
             var value = FloorAt(near);
@@ -16,7 +17,7 @@ namespace HillCrew.Foot.Tests
             return value.HasValue;
         }
         public bool CanStand(Vec feet,float radius,float height) =>
-            radius >= .29f && height >= 1.8f && Clear(feet);
+            radius >= .29f && Room(feet,height) && Clear(feet);
     }
 
     internal sealed class Bus : ICrew
@@ -251,6 +252,7 @@ namespace HillCrew.Foot.Tests
             WalkTests();
             JumpTests();
             InputTests();
+            StanceTests();
             RigTests();
             AnimationTests();
             PlayerTests();

@@ -67,10 +67,10 @@ internal sealed partial class FootMotor
     // Rebind a lost or obstructed body close to the last accepted pose.
     // Small offsets resolve shallow penetration. Anything farther needs
     // a clear sweep back to still-valid footing, never through a solid wall.
-    internal static bool TrySupport(IFootGround world,Vec at,Vec lastSafe,out Vec feet)
+    internal static bool TrySupport(IFootGround world,Vec at,Vec lastSafe,out Vec feet,float height=ExitSolver.Height)
     {
         feet=default;
-        bool Valid(Vec p) => SupportedFeet(world,p) &&
+        bool Valid(Vec p) => SupportedFeet(world,p,height) &&
             (ExitSolver.Supported(world,p) || world.TryFloor(p,out var f) && !ExitSolver.Walkable(f) && Trail.Bank(world,p,f));
         if (!FootMath.Valid(at)) return false;
         if (Valid(at)) { feet=at; return true; }
@@ -80,25 +80,25 @@ internal sealed partial class FootMotor
             if (!world.TryFloor(p,out var f) || MathF.Abs(f.Height-at.Y)>ExitSolver.MaxStep) continue;
             p=p with {Y=f.Height};
             if (!Valid(p) || !world.CanStand(new Vec((at.X+p.X)/2,(at.Y+p.Y)/2,(at.Z+p.Z)/2),
-                ExitSolver.Radius,ExitSolver.Height)) continue;
+                ExitSolver.Radius,height)) continue;
             feet=p;
             return true;
         }
-        if (!SweptSupport(world,at,lastSafe,9)) return false;
+        if (!SweptSupport(world,at,lastSafe,9,height)) return false;
         feet=lastSafe;
         return true;
     }
 
-    private static bool SweptSupport(IFootGround world,Vec at,Vec lastSafe,float limit)
+    private static bool SweptSupport(IFootGround world,Vec at,Vec lastSafe,float limit,float height)
     {
         float delta=FootMath.DistanceSquared(at,lastSafe);
-        if (!(delta<=limit) || !SupportedFeet(world,lastSafe)) return false;
+        if (!(delta<=limit) || !SupportedFeet(world,lastSafe,height)) return false;
         int n=(int)MathF.Ceiling(MathF.Sqrt(delta)/.075f);
         for(int i=1;i<n;i++)
         {
             float u=i/(float)n;
             var p=new Vec(at.X+u*(lastSafe.X-at.X),at.Y+u*(lastSafe.Y-at.Y),at.Z+u*(lastSafe.Z-at.Z));
-            if (!world.CanStand(p,ExitSolver.Radius,ExitSolver.Height)) return false;
+            if (!world.CanStand(p,ExitSolver.Radius,height)) return false;
         }
         return true;
     }

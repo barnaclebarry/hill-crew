@@ -26,6 +26,9 @@ namespace HillCrew.Foot
     {
         public const float Radius = .30f;
         public const float Height = 1.82f;
+        // Maximum crouched cap on the moving skinned model was 1.2578 m.
+        public const float CrouchHeight = 1.27f;
+        public static float BodyHeight(bool crouched) => crouched ? CrouchHeight : Height;
         public const float SpeedLimit = .35f;
         public const float MaxStep = .32f;
         public const float MaxWaterDepth = .42f;
