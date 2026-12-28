@@ -49,6 +49,7 @@ param(
     [Parameter(ParameterSetName='Traverse')][switch]$Climb,
     [Parameter(ParameterSetName='Traverse')][switch]$HookClimb,
     [Parameter(ParameterSetName='Traverse')][switch]$MotorRange,
+    [Parameter(ParameterSetName='Traverse')][switch]$LitWalk,
     [Parameter(ParameterSetName='Traverse')][switch]$ParkFirst,
     [Parameter(ParameterSetName='Traverse')][switch]$ParkAtBank,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
@@ -85,6 +86,9 @@ $ErrorActionPreference='Stop'
 if ($HookClimb -and !$Climb) { throw 'Repeat an ascent with a hook using -Traverse -Climb -HookClimb.' }
 if ($MotorRange -and ($Climb -or $DistanceM -ne 65)) { throw 'Use -MotorRange on a separate -Traverse -DistanceM 65 run.' }
 if ($ParkFirst -and ($Climb -or $DistanceM -ne 1000)) { throw 'Use -ParkFirst only on the unladen kilometre walk.' }
+if ($LitWalk -and ($DistanceM -ne 65 -or $Climb -or $MotorRange -or $HookClimb -or $ParkFirst -or $ParkAtBank)) {
+    throw 'Use -Traverse -DistanceM 65 -LitWalk for a dedicated light run.'
+}
 if ($ParkAtBank -and ($ParkFirst -or $Driver -cne 'Guest' -or $Climb -or $DistanceM -ne 1000)) {
     throw 'Use -ParkAtBank only with -Traverse -Driver Guest -DistanceM 1000 and no other parking option.'
 }
@@ -295,6 +299,7 @@ try {
         }
         if ($Tow) { [IO.File]::WriteAllText("$run/tow.txt",$towRoute) }
         if ($Traverse) { [IO.File]::WriteAllText("$run/traverse",$Driver) }
+        if ($LitWalk) { [IO.File]::WriteAllText("$run/lit-walk",$Driver) }
         if ($MotorRange) { [IO.File]::WriteAllText("$run/motor-range",$Driver) }
         [IO.File]::WriteAllText("$run/watch",'active')
         [IO.File]::WriteAllText("$run/revision.txt",$sha)

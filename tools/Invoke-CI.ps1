@@ -24,6 +24,7 @@ $fixtures = [ordered]@{
     Field    = 'live/Local/Proof/Test.ps1'
     Panes    = 'live/Local/Panes/Test.ps1'
     Route    = 'live/Local/Proof/Test-Route.ps1'
+    LampWalk       = 'live/Local/Proof/Test-LampWalk.ps1'
     StepLatency    = 'live/Local/Proof/Test-StepLatency.ps1'
     WheelScreens   = 'live/Local/Proof/Test-WheelScreens.ps1'
     MapZoom        = 'live/Local/Proof/MapZoomChecks.ps1'

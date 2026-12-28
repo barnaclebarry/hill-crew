@@ -1,5 +1,6 @@
 #Requires -Version 7.2
 . "$PSScriptRoot/StepLatency.ps1"
+. "$PSScriptRoot/LampWalk.ps1"
 # Dot-source after Monitor, Exercise, Rescue and Controls. This is a supervised
 # signed-in field fixture. A replay never emits any input or starts a game.
 
@@ -315,6 +316,10 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
     }
     if ($Climb) { return Invoke-CrewClimbTrial $Dir $Driver $DistanceM -HookClimb:$HookClimb }
     $score=$pair=$motor=$parking=$null
+    $lit=([IO.File]::Exists("$Dir/lit-walk"))
+    if ($lit -and ($MotorRange -or $prepark -or $DistanceM -ne 65 -or
+        [IO.File]::ReadAllText("$Dir/lit-walk") -cne $Driver)) {throw 'Incorrect flashlight traversal.'}
+    $beamWatch=$null
     $time=[Diagnostics.Stopwatch]::StartNew()
     $stage='exit'
     try {
@@ -341,6 +346,18 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
         if ($MotorRange) {
             $motor=Start-MotorRange $Dir $walker $Driver
             $start=$motor.initial
+        }
+        if ($lit) {
+            $stage='raising the walking flashlight'
+            $off=Wait-FieldFact $Dir 'two unlit lamps before running' {param($s)
+                $s[$walker].mode -ceq 'Walking' -and $s[$walker].lamp.active -eq $false -and
+                    $s[$Driver].partnerLamp.active -eq $false -and $s[$Driver].partnerLamp.player -eq $s[$walker].me
+            }
+            Send-FieldAction $Dir $walker light
+            $start=Wait-FieldFact $Dir 'light in hand and seen by driver' {param($s)
+                Test-CrewLampPair $s $off $walker $Driver Walking $true
+            }
+            $beamWatch=New-LampWalk $start $walker $Driver
         }
         $score=New-TraverseScore $start $Driver $DistanceM
         $r=$score.report
@@ -373,6 +390,9 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
                     $line=@{ms=$v.atMs; mode=$v.mode; peer=(Get-FieldPerson $pair[$Driver] $v.me); body=$v.traversal}
                     Add-TraverseLog $path ($line | ConvertTo-Json -Compress -Depth 4)
                     Add-TraverseSample $score $pair
+                    if ($lit -and $v.traversal) {
+                        Add-LampWalk $beamWatch $pair (Get-FieldDistanceM $v.traversal $score.home)
+                    }
                     if ($motor) { Update-MotorRange $motor $pair }
                     $seen=$time.Elapsed.TotalSeconds
                 }
@@ -410,6 +430,15 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
         if ($score.phase -cne 'Done') { throw 'Distance route did not complete in time.' }
         Save-RescueCheckpoint $Dir 'traverse-home' $pair
         if ($motor) { $r.motorBoundary=Complete-MotorRange $motor $pair }
+        if ($lit) {
+            $stage='stowing flashlight after the sprint'
+            Send-FieldAction $Dir $walker light
+            $stowed=Wait-FieldFact $Dir 'walking light off on both sides' {param($s)
+                Test-CrewLampPair $s $start $walker $Driver Walking $false
+            }
+            Save-RescueCheckpoint $Dir 'traverse-stowed' $stowed
+            $r.litWalk=Measure-LampWalk $beamWatch $stowed
+        }
         $stage='deliberate recovery'
         Reset-ControlDriver $Dir $walker $score.home.id
         $r.returnReason='Ctrl+Home after arrival'
