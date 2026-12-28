@@ -150,7 +150,9 @@ function Test-PassengerBrakeTrace($Records,[string]$Walker,[string]$Driver,[swit
             $off.atMs-$release -gt 450 -or $last.atMs-$off.atMs -lt 250 -or
             $on.Count -lt 2 -or $on[-1].atMs-$on[0].atMs -lt 200 -or
             $on[-1].brake.inputTick -le $on[0].brake.inputTick -or $off.brake.inputTick -le $seen.brake.inputTick -or
-            (!$driverSide -and $keys -lt 2)) { throw "Incomplete $side stock rise, hold or release." }
+            (!$driverSide -and $keys -lt 2)) {
+            throw "Incomplete $side stock rise, hold or release. Held $($on.Count) samples. G $keys. Off at $($off.atMs-$release) ms. Tail $($last.atMs-$off.atMs) ms."
+        }
         $held[$side]=[ordered]@{samples=$on.Count;heldMs=$on[-1].atMs-$on[0].atMs;clearMs=$off.atMs-$release
             acceptedDownMs=$ack[0].atMs-$press;acceptedUpMs=$ack[-1].atMs-$release
             displayWindow=Measure-PassengerSignal $Records[$side].frames $ack $side shown}

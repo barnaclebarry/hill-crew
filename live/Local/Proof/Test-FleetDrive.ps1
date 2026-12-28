@@ -153,6 +153,10 @@ function New-WindowRecords($Plan) {
 
 $roles=@('Host','Guest','Third','Fourth')
 $owners=@{Host=4;Guest=3;Third=2;Fourth=1}
+foreach ($pair in @(@(849,900,$false),@(900,849,$false),@(850,850,$true),@(0,350,$false))) {
+    $clocks=@{Guest=@{atMs=8000+$pair[0]};Host=@{atMs=8000+$pair[1]}}
+    Assert-Convoy ((Test-ConvoyBrakeTail $clocks Guest Host 8000) -eq $pair[2]) 'wait for both release tails'
+}
 $initial=@{}
 foreach ($r in $roles) { $initial[$r]=@{driver=$r;seat=0} }
 # Replay all join orders at the stock four-truck spawn. Player names and

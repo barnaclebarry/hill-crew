@@ -651,6 +651,14 @@ function Invoke-FleetWindows($Plan) {
     return $result
 }
 
+# A preflight view can be hundreds of milliseconds old when G is pressed.
+# Record both streams through at least 450 ms for the confirmed echo and
+# 250 ms of release, plus one slow frame, after the real key-up.
+function Test-ConvoyBrakeTail($Rows,$Walker,$Driver,[long]$Released) {
+    return ($Released -gt 0 -and $Rows[$Walker].atMs-$Released -ge 850 -and
+        $Rows[$Driver].atMs-$Released -ge 850)
+}
+
 function Invoke-FleetDrive([string]$Dir,$Children) {
     $rows=@{}
     foreach ($role in 'Host','Guest','Third','Fourth') { $rows[$role]=Get-FieldSample $Dir $role }
@@ -697,9 +705,13 @@ function Invoke-FleetDrive([string]$Dir,$Children) {
                         Test-FleetCabins $s $walker $driver
                     }
                     Send-FleetKey $plan $a $walker $action
+                    $releasedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
                     $b=Wait-FleetParked $plan "$walker after $action" { param($s)
                         if ($s[$walker].atMs-$a[$walker].atMs -lt 1750) { return $false }
-                        if ($braking) { return Test-FleetCabins $s $walker $driver }
+                        if ($braking) {
+                            if (!(Test-ConvoyBrakeTail $s $walker $driver $releasedAt)) {return $false}
+                            return Test-FleetCabins $s $walker $driver
+                        }
                         Test-FleetCabins $s $walker $driver $a
                     }
                     if (!$braking) {
