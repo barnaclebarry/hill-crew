@@ -82,12 +82,22 @@ function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holdi
     $role=$Plan.walker
     $tree=if ($Holding -and !$Plan.anchor) { $Plan.end }
     $stuck=0
-    $pair=Wait-FieldFact $Dir 'matching walker' { param($s) Test-RescueWalker $s $Plan $Holding }
+    # Background tests can still use the gameplay map. A focus pause must
+    # interrupt the walk before the obstruction counter sees a stationary pose.
+    $after=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $ready={
+        param($s)
+        $v=$s[$role]
+        if ($v.atMs -le $after -or !(Test-RescueWalker $s $Plan $Holding)) { return $false }
+        if ($v.inputMap -cin 'GameHasNoFocus','No focus') { throw "$role walking interrupted by focus loss." }
+        return ($v.paused -is [bool] -and (Test-PlacementMap $v))
+    }
+    $pair=Wait-FieldFact $Dir "$role ready for unpaused walking" $ready
     for ($i=0; $i -lt 24; $i++) {
         $view=$pair[$role]
         $person=Get-FieldPerson $view $view.me
         if ($Board -and (Test-BoardApproach $pair $Plan)) { return $pair }
-        if ($Holding -and (Test-TargetInReach $view $Plan)) { return $pair }
+        if ($Holding -and !$Plan.standing -and (Test-TargetInReach $view $Plan)) { return $pair }
         $near=(Get-FieldDistanceM $person $Goal) -le $Radius
         if ($near -and !$Aim) { return $pair }
         # Turning moves the hand by half a metre. Once the walker is on the
@@ -101,10 +111,9 @@ function Move-RescueWalker([string]$Dir,$Plan,$Goal,[double]$Radius,[bool]$Holdi
             elseif ($action -ne 'walk-forward') { $action=$action.Replace('walk-','step-') }
         }
         Send-FieldAction $Dir $role $action
-        $release=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        $pair=Wait-FieldFact $Dir 'walker after a movement key' { param($s)
-            $s[$role].atMs -gt $release+250 -and (Test-RescueWalker $s $Plan $Holding)
-        }
+        # The settled release sample also precedes the next pulse.
+        $after=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+250
+        $pair=Wait-FieldFact $Dir "$role unpaused after $action" $ready
         $next=Get-FieldPerson $pair[$role] $view.me
         if ($Board -and (Test-BoardApproach $pair $Plan)) { return $pair }
         if ((Get-FieldDistanceM $next $person) -lt .08) { $stuck++ } else { $stuck=0 }
@@ -188,7 +197,8 @@ function Move-ClearOfTreeCable([string]$Dir,$Plan) {
     }
 }
 
-function New-RescuePlan($Pair,$Driver,$Survey,[switch]$Portable) {
+function New-RescuePlan($Pair,$Driver,$Survey,[switch]$Portable,[switch]$DirectUse,[switch]$Standing) {
+    if ($Standing -and (!$DirectUse -or $Portable)) { throw 'A standing tree requires a supervised E recovery.' }
     $walker=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
     $world=$Survey[$Driver]
     $car=$Pair[$Driver].cars | Where-Object id -eq $world.truck
@@ -208,27 +218,48 @@ function New-RescuePlan($Pair,$Driver,$Survey,[switch]$Portable) {
         throw 'The parked vehicles do not match this cabin route.'
     }
     $trees=@($slot.trees | Where-Object {
-        $_.clear -and $_.inRange -and !$_.moving -and $_.ground -and $_.distance -le $world.range -and
+        # FieldSurvey independently intersects native Winchable and Tree.
+        # A trunk itself can stop the raw ray. This only chooses a walking
+        # destination. The game must still validate the hook and offer E.
+        $candidate=if ($Standing) {
+            $_.standing -is [bool] -and $_.standing -and $_.inRange -is [bool] -and
+                ($_.clear -or ($_.contact.isTerrain -eq $true -and $_.hitGap -gt 0 -and $_.hitGap -le .35))
+        } else { $_.clear -and (!$DirectUse -or ($_.standing -is [bool] -and !$_.standing)) }
+        $candidate -and $_.inRange -and !$_.moving -and $_.ground -and $_.distance -le $world.range -and
         $_.distance -gt 2 -and $_.end.z -gt $slot.position.z
     } | Sort-Object distance)
     if (!$trees.Count) { throw 'No reachable winchable tree ahead of the cabin.' }
     $tree=$trees[0]
     $near=@($slot.trees | Where-Object { (Get-RescueDistance $_.end $tree.end) -le .2 })
     if ($near.Count -ne 1) { throw 'Tree endpoint is ambiguous.' }
+    $approach=$tree.ground.point
+    if ($DirectUse) { $plan.standing=[bool]$Standing }
+    if ($Standing) {
+        # The surveyed ground lies directly on the cable. Stop a short step
+        # to its side before aiming, away from the parked trucks (+Z).
+        $length=Get-FieldDistanceM $slot.position $tree.end
+        $dx=$tree.end.x-$slot.position.x
+        $dz=$tree.end.z-$slot.position.z
+        if ($length -lt 2 -or !(Test-RescuePoint $approach)) { throw 'No standing tree approach.' }
+        $offset=if ($dx -lt 0) { -.8/$length } else { .8/$length }
+        $approach=@{x=$approach.x-$dz*$offset; y=$approach.y; z=$approach.z+$dx*$offset}
+    }
     return $plan+@{
-        socket=$slot.index; origin=$slot.position; local=$slot.local; end=$tree.end; approach=$tree.ground.point
+        socket=$slot.index; origin=$slot.position; local=$slot.local; end=$tree.end; approach=$approach
     }
 }
 
-function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]$FocusedWalker,[switch]$InvalidGround,[switch]$DirectUse) {
-    if ($DirectUse -and ($FocusedWalker -or $InvalidGround -or $Until -notin 'Clip','Pull','Drive' -or
-        [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls')) { throw 'Direct use requires a supervised tree recovery.' }
+function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]$FocusedWalker,[switch]$InvalidGround,
+        [switch]$DirectUse,[switch]$Standing) {
+    if ($Standing -and (!$DirectUse -or $Until -eq 'Anchor')) { throw 'Use -Standing only with a supervised E tree recovery.' }
+    if ($DirectUse -and ($FocusedWalker -or $InvalidGround -or $Until -notin 'Clip','Pull','Drive','Anchor' -or
+        [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls')) { throw 'Direct use requires a supervised recovery.' }
     $stage='survey'
     try {
         $survey=Invoke-FieldSurvey $Dir
         $start=Get-FieldPair $Dir
         $useTool=$Until -in 'Portable','Anchor'
-        $plan=New-RescuePlan $start $Driver $survey -Portable:$useTool
+        $plan=New-RescuePlan $start $Driver $survey -Portable:$useTool -DirectUse:$DirectUse -Standing:$Standing
         $walker=$plan.walker
         $plan.home=$start[$walker].current
         $plan.focusedWalker=[bool]$FocusedWalker
@@ -255,7 +286,12 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         $walking=Wait-FieldFact $Dir 'both walkers at the same exit' { param($s)
             $s[$walker].atMs -gt $start[$walker].atMs+1600 -and (Test-RescueWalker $s $plan $false)
         }
-        if ($useTool) {
+        $carryAnchor=$DirectUse -and $Until -eq 'Anchor'
+        if ($carryAnchor) {
+            $stage='Q Tools placement and cancelled anchor preview'
+            $portable=Start-CarryAnchor $Dir $plan $survey $walking
+            $walking=Get-FieldPair $Dir
+        } elseif ($useTool) {
             $stage='portable placement'
             $portable=Invoke-PortableTrial $Dir $plan $survey -InvalidGround:$InvalidGround -Rear:($Until -eq 'Anchor')
             if ($Until -eq 'Portable') {
@@ -290,11 +326,14 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         if (!$useTool) { $null=Move-RescueWalker $Dir $plan @{x=$plan.approach.x;z=$aisle} .49 $true }
         # A first-person turn also moves the hand. On the E route let the
         # aimed verifier demand physical reach twice after facing the tree.
-        $null=Move-RescueWalker $Dir $plan $plan.approach .55 $true -Aim:(!$DirectUse)
+        $radius=if ($Standing) { .38 } else { .55 }
+        $null=Move-RescueWalker $Dir $plan $plan.approach $radius $true -Aim:(!$DirectUse)
         $aim=Wait-FieldFact $Dir 'matching stock approach' { param($s)
             (Test-RescueWalker $s $plan $true) -and ($DirectUse -or (Test-TargetInReach $s[$walker] $plan))
         }
-        if ($useTool) { $plan.end=$aim[$walker].hook.end }
+        # A direct portable route already has the exact raised eyelet from
+        # the cancelled Q preview. Never replace it with a nearby hover.
+        if ($useTool -and !$carryAnchor) { $plan.end=$aim[$walker].hook.end }
         Save-RescueCheckpoint $Dir 'target' $aim
         $stage='attachment'
         if ($DirectUse) {
@@ -324,6 +363,11 @@ function Invoke-FieldRescue([string]$Dir,[string]$Driver,[string]$Until,[switch]
         }
         $stage='loaded winch'
         $summary.loadedWinch=Invoke-LoadedWinch $Dir $plan
+        if ($carryAnchor) {
+            $stage='carried anchor identity and consumption after release'
+            $summary.portable.sequence=Complete-CarryAnchor $Dir $plan $start
+            $summary.portable.reuse='PASS'
+        }
         if ($FocusedWalker) { $summary.focusedWalker=$walker }
         if ($Until -eq 'Drive') {
             $stage='board, drive and return'

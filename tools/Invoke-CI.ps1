@@ -39,6 +39,12 @@ $fixtures = [ordered]@{
     Rigging  = 'live/Rigging/Test.ps1'
     Parallel = 'tools/Parallel/Test.ps1'
     Candidate = 'tools/Parallel/Test-Candidate.ps1'
+    Recovery = 'tools/Parallel/Test-Recovery.ps1'
+    Continuation = 'tools/Parallel/Test-Continuation.ps1'
+    Traverse = 'tests/Foot/Test-Traversal.ps1'
+    MotorRange = 'tests/Hooks/Test-MotorRange.ps1'
+    Character = 'tests/Foot/CharacterChecks.ps1'
+    Hands = 'tests/Runtime/Test-Hands.ps1'
     FieldDigest = 'tools/Parallel/Test-Field.ps1'
     Evidence = 'live/Evidence/Test.ps1'
     Lab      = 'live/Lab/Test.ps1'
@@ -118,8 +124,12 @@ function Invoke-CrewPackageChecks([object[]]$Alongside = @()) {
 
 function Get-CrewFixtureTasks($scripts) {
     foreach ($fixture in $scripts.GetEnumerator()) {
+        $arguments=$scriptArgs + $fixture.Value
+        # Runtime is part of the required package checks. Only the separate
+        # mesh projection and live-observer replay belong in the fixture job.
+        if ($fixture.Key -ceq 'Hands') { $arguments+='-Built' }
         @{
-            Name=$fixture.Key; Arguments=$scriptArgs + $fixture.Value; Pattern=$null
+            Name=$fixture.Key; Arguments=$arguments; Pattern=$null
             Required=@('(?m)^PASS\b')
         }
     }

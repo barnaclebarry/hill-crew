@@ -14,9 +14,9 @@ public sealed class NativeWinchPort : IWinchPort
     private const long IssueTimeoutMs = 2_000;
     private readonly Func<Truck, object?> resolve;
     private readonly Func<object, uint?>? portableIdentity;
-    private readonly record struct Endpoints(int? Mount, Vec LocalSocket, Vec Anchor, bool? Fixed, uint ObjectId, int? Body);
+    private readonly record struct Endpoints(int? Mount, Vec LocalSocket, Vec Anchor, bool? Fixed, uint ObjectId, int? Body, int Player);
     private readonly record struct Selection(int? Mount, Vec LocalSocket, Target Target, long Deadline);
-    private readonly record struct Cable(uint Id, Endpoints Ends, bool Matched, long ReleasingUntil = 0);
+    private readonly record struct Cable(uint Id, Endpoints Ends, bool Matched, Target Tow = default, long ReleasingUntil = 0);
     private readonly Dictionary<Truck, Cable> active = new();
     private readonly Dictionary<Truck, Selection> pending = new();
     private ICrew? crew;
@@ -112,7 +112,7 @@ public sealed class NativeWinchPort : IWinchPort
             Endpoint(Live.Get(winch, "WinchAttachPointInCar")) is not Vec socket ||
             Endpoint(Live.Get(winch, "WinchAnchorPoint")) is not Vec anchor) return false;
 
-        // Stock trees store a world point. Stock portables store a point local
+        // Fixed scenery stores a world point. Vehicles and portables store a point local
         // to the networked body. Keep the raw local point for cable identity.
         var fixedPoint = NativeHookPort.Flag(Live.Get(winch, "IsStaticAnchor"));
         var movable = fixedPoint is false ? Live.Get(winch, "WinchedMovableObjectRigidbody") : null;
@@ -121,23 +121,31 @@ public sealed class NativeWinchPort : IWinchPort
         uint objectId = Live.Alive(obj) && Live.Get(obj, "IsValid") is true &&
             Live.Get(Live.Get(obj, "Id"), "Raw") is uint id ? id : 0;
         int? bodyId = Live.Alive(body) ? Mount(body) : null;
+        var state = Live.Get(winch, "WinchState")?.ToString();
         bool portable = objectId != 0 && bodyId.HasValue && Live.Get(body, "isKinematic") is true &&
-            Live.Get(winch, "WinchState")?.ToString() == "AttachedToMovableObject" && Registered(objectId, obj);
-        var ends = new Endpoints(Mount(winch), socket, anchor, fixedPoint, objectId, bodyId);
+            state == "AttachedToMovableObject" && Registered(objectId, obj);
+        int player = state == "AttachedToOtherPlayer" && bodyId.HasValue &&
+            Live.Get(Live.Get(winch, "WinchedCarPlayerRef"), "RawEncoded") is int p ? p : 0;
+        var ends = new Endpoints(Mount(winch), socket, anchor, fixedPoint, objectId, bodyId, player);
+        bool SameTow(Target t) => player > 0 && VehicleTarget.Matches(resolve, t, body, objectId, player);
         if (!active.TryGetValue(truck, out var previous) || previous.Ends != ends ||
-            previous.Matched && ends.Fixed is false && !portable)
+            previous.Matched && ends.Fixed is false && !portable && !SameTow(previous.Tow))
         {
             if (serial == uint.MaxValue) return false;
             // Unrelated stock attachments are busy cables, never confirmation
-            // of this action. Compare in world coordinates exactly once.
+            // of this action. Compare towing sockets in each body's own frame.
             Vec? world = fixedPoint is true ? anchor : portable
                 ? Endpoint(Live.Call(winch.GetType(), "ToWorld", body, Live.Vector(anchor))) : null;
-            bool matched = pending.Remove(truck, out selection) && world is Vec point &&
+            bool matched = pending.Remove(truck, out selection) &&
                 ends.Mount.HasValue && ends.Mount == selection.Mount &&
-                objectId == selection.Target.ObjectId &&
-                HookPoints.Distance(socket, selection.LocalSocket) <= HookPoints.MatchTolerance &&
-                HookPoints.Distance(point, selection.Target.World) <= HookPoints.MatchTolerance;
-            previous = new(++serial, ends, matched);
+                (selection.Target.Kind == TargetKind.Vehicle
+                    ? SameTow(selection.Target) &&
+                      HookPoints.Distance(socket, selection.LocalSocket) <= HookPoints.VehicleTolerance &&
+                      HookPoints.Distance(anchor, selection.Target.DestinationLocal) <= HookPoints.VehicleTolerance
+                    : world is Vec point && objectId == selection.Target.ObjectId &&
+                      HookPoints.Distance(socket, selection.LocalSocket) <= HookPoints.MatchTolerance &&
+                      HookPoints.Distance(point, selection.Target.World) <= HookPoints.MatchTolerance);
+            previous = new(++serial, ends, matched, matched && player > 0 ? selection.Target : default);
             active[truck] = previous;
         }
         value = new(truck, previous.Id, true, length, tension, stall, slip);
@@ -162,9 +170,7 @@ public sealed class NativeWinchPort : IWinchPort
 
     private bool Clip(Truck truck, Target target, Hand? hand, bool manual = false)
     {
-        if (target.Socket < 1 || target.Kind is not (TargetKind.Tree or TargetKind.Portable) ||
-            (target.Kind == TargetKind.Portable) != (target.ObjectId != 0) ||
-            !HookPoints.Valid(target.World)) return false;
+        if (target.Socket < 1 || !HookPoints.Identified(truck, target) || !HookPoints.Valid(target.World)) return false;
         if (!Sample(truck, out var winch, out var initial) || initial.Attached ||
             pending.ContainsKey(truck) || !NativeHookPort.SelectionIdle(winch)) return false;
 
@@ -180,16 +186,28 @@ public sealed class NativeWinchPort : IWinchPort
         if (aim == null || !Live.Invoke(winch, "UpdatePotentialAnchorPoints", out var refresh, socket, false, aim)
             || refresh is false or int and < 0) return false;
         NativeHookPort.Point? selected = null;
+        HookAnchor? vehicle = null;
+        var locations = target.Kind == TargetKind.Vehicle ? new List<Vec>() : null;
         foreach (var point in NativeHookPort.Candidates(winch, origin))
         {
-            if (HookPoints.Distance(point.World, target.World) > HookPoints.MatchTolerance) continue;
+            if (target.Kind == TargetKind.Vehicle)
+            {
+                locations!.Add(point.World);
+                var collider = Live.Get(point.Native, "Collider");
+                if (!Live.Alive(collider) || NativeHookPort.Flag(Live.Get(point.Native, "IsRigidbody")) is not true) continue;
+                var far = VehicleTarget.Inspect(collider, point.World, truck, resolve, destination: target.Destination);
+                if (far is not HookAnchor tow || !HookPoints.SameVehicle(tow.At(target.Socket), target)) continue;
+                vehicle = tow;
+            }
+            else if (HookPoints.Distance(point.World, target.World) > HookPoints.MatchTolerance) continue;
             if (selected != null) return false;
             selected = point;
         }
         if (selected is not NativeHookPort.Point match ||
-            NativeHookPort.Inspect(winch, match, origin, hand, portableIdentity) is not HookAnchor anchor ||
+            NativeHookPort.InspectCandidate(winch, match, origin, hand, vehicle, portableIdentity) is not HookAnchor anchor ||
             anchor.Kind != target.Kind || anchor.ObjectId != target.ObjectId ||
             !anchor.InNativeRange || !anchor.Clear) return false;
+        if (locations != null && !NativeHookPort.UniqueLocation(locations, anchor.World)) return false;
         // The wire preserves each float. The wider ambiguity and compressed
         // readback tolerances must never let a nearby replacement take a Q clip.
         if (manual && !HookModule.SamePoint(anchor.At(target.Socket), target)) return false;

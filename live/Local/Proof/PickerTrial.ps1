@@ -197,6 +197,7 @@ function Get-PickerChoice($View,$Plan) {
         $p.selected.generation -ne $Plan.generation -or $p.selected.index -ne $Plan.socket) { return }
     $matching=@($p.targets | Where-Object {
         $_.kind -ceq $chosen.kind -and $_.objectId -eq $chosen.objectId -and $_.objectId -eq $Plan.anchor -and
+        (!$Plan.standing -or ($_.kind -ceq 'Tree' -and $_.stump -is [bool] -and !$_.stump)) -and
         (Get-RescueDistance $_.end $chosen.end) -le .002 -and (Test-PickerCandidate $View $_)
     })
     if ($matching.Count -eq 1) { return $matching[0] }
@@ -226,7 +227,8 @@ function Select-PickerPoint([string]$Dir,$Plan) {
         $target=Get-PickerChoice $view $Plan
         if ($target) { return $page }
         if ($i -eq $limit -or !@($view.picker.targets | Where-Object {
-            $_.objectId -eq $Plan.anchor -and (Test-PickerCandidate $view $_)
+            $_.objectId -eq $Plan.anchor -and (!$Plan.standing -or
+                ($_.kind -ceq 'Tree' -and $_.stump -is [bool] -and !$_.stump)) -and (Test-PickerCandidate $view $_)
         }).Count) { throw 'No unambiguous eligible point beyond hand reach for this socket.' }
         Send-FieldAction $Dir $walker next
         $page=Wait-PickerPage $Dir $Plan Points
@@ -252,18 +254,41 @@ function Read-PickerActions([string]$Dir,$Plan,[string]$Role,$Start,$Finish) {
     }
 }
 
-function Assert-PickerActions($Events,$Plan,[string]$Role) {
+function Assert-PickerActions($Events,$Plan,[string]$Role,[switch]$Carried) {
     $decisions=@($Events | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'Clip' })
     $issued=@($Events | Where-Object action -CEQ 'AttachToAnchorPoint')
-    $decision=$decisions[0].data
     $portable=$Plan.anchor -gt 0
+    if ($Carried) {
+        $takes=@($Events | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'TakeHook' })
+        # Check for both decisions before comparing their sequence numbers.
+        if (!$portable -or !$Plan.directUse) { throw "E pickup on $Role failed the direct portable route check." }
+        if (!$takes.Count) { throw "E pickup on $Role has no take decision." }
+        if ($takes.Count -gt 1) { throw "E pickup on $Role has duplicate take decisions." }
+        if (!$decisions.Count) { throw "E pickup on $Role has no clip decision." }
+        if ($decisions.Count -gt 1) { throw "E pickup on $Role has duplicate clip decisions." }
+        $take=$takes[0].data
+        if ($take.Accepted -ne $true) { throw "E pickup on $Role was not accepted." }
+        if ($take.Sequence -le 0 -or $take.Sequence -ge $decisions[0].data.Sequence) {
+            throw "E pickup on $Role must precede the clip."
+        }
+        if ($take.Ref -ne 0) { throw "E pickup on $Role has a manual selection reference." }
+        if ($take.Sender -ne $Plan.people[$Plan.walker]) { throw "E pickup on $Role has the wrong walker." }
+        if ($take.truck -ne $Plan.truck -or $take.generation -ne $Plan.generation) {
+            throw "E pickup on $Role has the wrong source truck or generation."
+        }
+        if ($take.socket -ne $Plan.socket) { throw "E pickup on $Role has the wrong socket." }
+        if ($take.kind -cne 'None' -or $take.ObjectId -ne 0) { throw "E pickup on $Role has a destination." }
+        if (!(Test-RescuePoint $take.end)) { throw "E pickup on $Role has no valid endpoint." }
+        if ((Get-RescueDistance $take.end $Plan.origin) -gt .2) { throw "E pickup on $Role missed the source point." }
+    }
+    $decision=$decisions[0].data
     $kind=if ($portable) { 'Portable' } else { 'Tree' }
     if ($decisions.Count -ne 1 -or $decision.Accepted -ne $true -or $decision.Sender -ne $Plan.people[$Plan.walker] -or
-        $decision.Sequence -le 0 -or $decision.Ref -ne 1 -or $decision.Cable -ne 0 -or
+        $decision.Sequence -le 0 -or $decision.Ref -ne [int](!$Carried) -or $decision.Cable -ne 0 -or
         $decision.truck -ne $Plan.truck -or $decision.generation -ne $Plan.generation -or
         $decision.socket -ne $Plan.socket -or $decision.kind -cne $kind -or $decision.ObjectId -ne $Plan.anchor -or
         (Get-RescueDistance $decision.end $Plan.end) -gt .002 -or $issued.Count -ne [int]($Role -eq $Plan.driver)) {
-        throw "Missing, duplicate or mismatched Q action on $Role."
+        throw "Missing, duplicate or mismatched clip action on $Role."
     }
     if ($issued.Count) {
         $call=$issued[0].data
@@ -392,7 +417,11 @@ function Test-PickerStart($Pair,[string]$Walker,[string]$Peer) {
 # Begin after exit near two stationary starter trucks. Driver always denotes
 # the selected truck's input owner, including the operator's own parked truck.
 function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$Walker,
-        [ValidateSet('Host','Guest')][string]$Driver,[switch]$Portable) {
+        [ValidateSet('Host','Guest')][string]$Driver,[switch]$Portable,[switch]$HoldOnly,[switch]$Standing) {
+    if ($Standing -and ($Portable -or $HoldOnly)) { throw 'Choose exactly one field target.' }
+    if ($HoldOnly -and ($Portable -or $Driver -cne $Walker -or ![IO.File]::Exists("$Dir/traverse"))) {
+        throw 'A held test cable requires a traversal run and the walking player''s own truck.'
+    }
     if ([IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls') { throw 'Requires a Controls run.' }
     $peer=if ($Walker -eq 'Host') { 'Guest' } else { 'Host' }
     $kind=if ($Portable) { 'Portable' } else { 'Tree' }
@@ -404,7 +433,7 @@ function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$W
         $selected=@($start[$Walker].cars | Where-Object owner -eq $owner)
         $personal=@($start[$Walker].cars | Where-Object local)
         if ($selected.Count -ne 1 -or $personal.Count -ne 1) { throw 'Ambiguous truck identity.' }
-        $plan=@{tag=$tag;run=$start.Host.run;driver=$Driver;walker=$Walker;owner=$owner;truck=$selected[0].id
+        $plan=@{tag=$tag;standing=[bool]$Standing;run=$start.Host.run;driver=$Driver;walker=$Walker;owner=$owner;truck=$selected[0].id
             generation=$selected[0].cable.generation;cable=0;home=$personal[0].id;anchor=0
             requests=$start[$Walker].picker.requests;people=@{Host=$start.Host.me;Guest=$start.Guest.me}
             pids=@{Host=$start.Host.pid;Guest=$start.Guest.pid};focusedWalker=$false
@@ -459,10 +488,13 @@ function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$W
             if ($side -eq 'Host') { $issued=$sequence }
             elseif ($sequence -ne $issued) { throw 'Clip decision sequence disagrees.' }
         }
+        if ($HoldOnly) { return @{plan=$plan;settled=$settled} }
         $stage='R pull, T extend, release and detach'
         $stroke=Invoke-PickerStroke $Dir $plan $before $target
         return [ordered]@{status='PASS';operator=$Walker;driver=$Driver;truck=$plan.truck;cable=$plan.cable
             socket=$plan.socket;kind=$kind;objectId=$plan.anchor;distanceM=$target.distance;handM=$target.handDistance
+            point=if ($Portable) { 'Portable' } elseif ($target.stump -isnot [bool]) { 'Unknown' }
+                elseif ($target.stump) { 'Stump' } else { 'Standing' }
             cancel='PASS';placement=if ($Portable) { 'PASS' } else { 'UNRUN' }
             sequence=$issued;loadedWinch=$stroke;online='UNRUN'}
     } catch {

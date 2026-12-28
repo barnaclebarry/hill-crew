@@ -30,7 +30,27 @@ internal static partial class Program
         Check(!Submit(point with {Target=tree with {Socket=129}}),"invalid socket");
         Check(!Submit(point with {Cable=1}) && !Submit(point with {Seat=1}) &&
               !Submit(point with {Ref=2}) && !Submit(hook with {Ref=1}),"reject unused fields");
+        var target = new Target(1,TargetKind.Vehicle,new Vec(2,0,0))
+        {
+            Destination = B, DestinationSocket = 3, DestinationLocal = new Vec(-.875f,.438f,0)
+        };
+        var tow = point with { Target = target };
+        Check(Submit(tow),"Q can select a live truck");
+        Check(Submit(point with {Target=tree with {Kind=TargetKind.World}}),"stock world anchor");
+        Check(!Submit(tow with {Target=target with {Destination=A}}) &&
+              !Submit(tow with {Target=target with {Destination=B with {Generation=2}}}) &&
+              !Submit(tow with {Target=target with {Destination=default}}),"no self or stale tow");
+        Check(!Submit(tow with {Target=target with {DestinationSocket=0}}) &&
+              !Submit(tow with {Target=target with {DestinationSocket=129}}) &&
+              !Submit(tow with {Target=target with {DestinationLocal=new Vec(0,float.NaN,0)}}),
+              "destination slot and local position required");
+        Check(!Submit(tow with {Target=target with {Kind=TargetKind.Tree}}) &&
+              !Submit(tow with {Target=target with {ObjectId=5}}) &&
+              !Submit(hook with {Target=hook.Target with {Destination=B}}),"no mixed anchor identities");
+        Check(!Submit(tow with {Ref=0}),"E tow needs a hook");
         Check(Submit(hook),"hand pickup");
+        Check(!Submit(tow with {Ref=0,Target=target with {World=tree.World}}),"E tow needs hand reach");
+        Check(Submit(tow with {Ref=0}),"carry to another truck");
         Check(!Submit(physical),"a carry still requires hand reach");
         Check(Submit(point),"select from the carried socket");
         Check(!Submit(point with {Truck=B}) && !Submit(point with {Target=tree with {Socket=2}}),
@@ -39,6 +59,15 @@ internal static partial class Program
         Check(Submit(new Intent(ActionKind.Exit,A),1) && !Submit(point,1),
             "cannot take the other person's loose hook");
         Check(auth.Observe(1,Cable) && !Submit(point),"no second attachment");
+        var towRequest = new Request(1,2,1,tow);
+        foreach (var value in new object[]{towRequest,new Decision(towRequest,true,"")})
+        {
+            var bytes = Wire.Encode(new Wire.Packet(1,123,1,value));
+            Check(Wire.TryDecode(bytes,out var packet) && value.Equals(packet.Value),"tow identity survives broadcast");
+            Check(!Wire.TryDecode(bytes[..^1],out _),"truncated tow rejected");
+            bytes[0]=6;
+            Check(!Wire.TryDecode(bytes,out _),"older wire rejected");
+        }
         var req = new Request(1,2,1,point);
         var payload=Wire.Encode(new Wire.Packet(1,123,1,req));
         Check(Wire.TryDecode(payload,out var decoded) && decoded.Value is Request r && r==req,"point mode survives wire");

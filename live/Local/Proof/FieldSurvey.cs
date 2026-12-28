@@ -128,17 +128,44 @@ internal static class FieldSurvey
         return new { point = At(hit.point), normal = At(hit.normal), layer = hit.collider.gameObject.layer };
     }
 
+    // Passive scene diagnostics. A Unity terrain can include a tree trunk
+    // and the ground in the same collider. Never infer eligibility from layer.
+    private static object TreeContact(RaycastHit hit, Vector3 end, Vector3 from)
+    {
+        if (hit.collider == null) return null;
+        var terrainCollider = Live.Component(hit.collider, Live.TypeOf("UnityEngine.TerrainCollider"));
+        var terrain = Live.Component(hit.collider, Live.TypeOf("UnityEngine.Terrain"));
+        bool back = Physics.Linecast(end, from, out var reverse);
+        var ground = Live.Call(terrain, "SampleHeight", hit.point);
+        var anchor = Live.Call(terrain, "SampleHeight", end);
+        float y = hit.collider.transform.position.y;
+        return new
+        {
+            point = At(hit.point), normal = At(hit.normal), isTerrain = Live.Same(terrainCollider, hit.collider),
+            floorAtHit = ground is float h ? y + h : (float?)null,
+            floorAtEnd = anchor is float a ? y + a : (float?)null,
+            reverse = back, reversePoint = back ? At(reverse.point) : (Point?)null,
+            reverseLayer = back && reverse.collider != null ? reverse.collider.gameObject.layer : -1
+        };
+    }
+
     private static object Socket(VehicleWinchSystem winch, Transform socket, int index, Vector3 forward, List<Tree> choices)
     {
         var from = socket.position;
         var trees = TerrainTreeManager.Instance;
         var points = new Il2CppSystem.Collections.Generic.List<Anchor>();
+        var trunks = new Il2CppSystem.Collections.Generic.List<Anchor>();
+        var standing = new HashSet<Vector3>();
         if (trees != null)
         {
             // Include behind-camera candidates in this independent survey. Manual
             // selection has its own camera filter and is observed separately.
             trees.GetCloseTrees(ref points, from, winch.MaxWinchRange, winch.verticalTolerance,
                 TreeFilter.Winchable, -1f, forward);
+            trees.GetCloseTrees(ref trunks, from, winch.MaxWinchRange, winch.verticalTolerance,
+                TreeFilter.Tree, -1f, forward);
+            for (int t = 0; t < trunks.Count; t++)
+                if (trunks[t] != null) standing.Add(trunks[t].Position);
         }
         var targets = new List<(bool eligible, float distance, object data)>();
         for (int i = 0; i < points.Count; ++i)
@@ -154,9 +181,12 @@ internal static class FieldSurvey
             var approach = Vector3.MoveTowards(end, from, .9f);
             targets.Add((inRange && clear && !point.IsRigidbody, distance, new
             {
-                end = At(end), distance, inRange, clear, moving = point.IsRigidbody,
+                end = At(end), distance, inRange, clear, standing = standing.Contains(end), moving = point.IsRigidbody,
                 hasCollider = collider != null, layer = collider == null ? -1 : collider.gameObject.layer,
                 blockedBy = clear || hit.collider == null ? -1 : hit.collider.gameObject.layer,
+                hitGap = clear ? -1 : Vector3.Distance(hit.point, end),
+                surface = clear || hit.collider == null ? null : hit.collider.GetType().Name,
+                contact = clear ? null : TreeContact(hit, end, from),
                 ground = Ground(approach)
             }));
         }

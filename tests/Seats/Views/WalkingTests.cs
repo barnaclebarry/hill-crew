@@ -20,6 +20,12 @@ namespace UnityEngine
         public static bool visible = true;
     }
 
+    // Null leaves the frame clock unavailable to tests that do not step it.
+    public static class Time
+    {
+        public static int? frameCount { get; set; }
+    }
+
     public sealed class Camera : Object
     {
         public static Camera main { get; } = new();
@@ -85,10 +91,78 @@ internal static partial class Spec
         mouse.delta.Value = default;
     }
 
+    // Exercise the actual input projection and final camera writer on a fresh walker.
+    private static void FollowAdapter(int hz)
+    {
+        using var bus = new CrewBus(new(3, 2, false, 0, 1f / hz));
+        using var seats = new SeatModule();
+        seats.Bind(bus);
+        bus.Track(T2, new Vehicle());
+        bus.Emit(Truck2);
+        bus.Emit(Drive);
+        bus.Emit(Walk);
+        bus.Emit(new CameraTarget(new(0, 1.55f, 0), 0));
+        var heading = default(LocalView);
+        bus.On<LocalView>(v => heading = v);
+        var mouse = UnityEngine.InputSystem.Mouse.current;
+        var lens = Camera.main.transform;
+        int frame = 0;
+        float Step(float dx = 0, bool left = false, bool right = false, float wheel = 0)
+        {
+            Time.frameCount = ++frame;
+            mouse.leftButton.isPressed = left;
+            mouse.rightButton.isPressed = right;
+            mouse.delta.Value = new(dx, 0, 0);
+            mouse.scroll.Value = new(0, wheel, 0);
+            bus.Emit(Play with { Toggle = frame == 1, AllowCursor = false });
+            bus.Emit(new RenderView());
+            var p = lens.position;
+            return new V(p.x, p.y - 1.4f, p.z).Length();
+        }
+
+        try
+        {
+            Step();
+            // 1,800 pixels over one second turns +252 degrees, wrapping to -108.
+            Step(left: true);
+            for (int i = 0; i < hz; i++) Step(1800f / hz, left: true);
+            Check(!heading.FirstPerson && !heading.Steer && MathF.Abs(heading.Yaw + 108) < .002f &&
+                lens.eulerAngles.y == heading.Yaw, $"Left drag orbits across the yaw wrap at {hz} Hz");
+            Step();
+            Step(right: true);
+            for (int i = 0; i < hz; i++) Step(-1800f / hz, right: true);
+            Check(heading.Steer && MathF.Abs(heading.Yaw) < .002f && lens.eulerAngles.y == heading.Yaw,
+                $"Right drag turns the walker at {hz} Hz");
+
+            float arm = Step(wheel: -120);
+            for (int i = 1; i < hz; i++) arm = Step();
+            Check(MathF.Abs(arm - 4.8f) < .002f, $"Wheel sets the follow distance at {hz} Hz");
+            Physics.FollowHit = new(.77f, new(new()));
+            Check(MathF.Abs(Step() - .745f) < .001f, $"Follow arm stops short of a wall at {hz} Hz");
+            Physics.FollowHit = null;
+            arm = Step();
+            var restored = lens.position;
+            lens.position = default; // A later stock pass has rewritten the camera.
+            bus.Emit(new RenderView());
+            Check(arm is > .745f and < 2 && lens.position == restored,
+                $"A second render restores the pose without advancing recovery at {hz} Hz");
+            for (int i = 1; i < hz; i++) arm = Step();
+            Check(MathF.Abs(arm - 4.8f) < .002f, $"Wall recovery retains the wheel setting at {hz} Hz");
+        }
+        finally
+        {
+            Time.frameCount = null;
+            Physics.FollowHit = null;
+            mouse.delta.Value = mouse.scroll.Value = default;
+            mouse.leftButton.isPressed = mouse.rightButton.isPressed = false;
+        }
+    }
+
     private static void ViewTests()
     {
         foreach (int rate in new[] { 30, 60, 120 })
         {
+            FollowAdapter(rate);
             float dt = 1f / rate;
             var view = new WalkingView();
             view.Exit(17);

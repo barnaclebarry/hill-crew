@@ -1,93 +1,81 @@
-# Hill Crew 0.4.0 alpha
+# Hill Crew 0.5.0 alpha
 
-**Install the same release on both PCs.** Version 0.4.0 uses protocol 6. Older builds cannot join this crew. Start a private session in the game and invite your friend as usual. Press **F9** in each truck to show the Hill Crew panel. If you changed the Help key, use that key instead. Wait for **Host** on one panel and **Guest** on the other. Check that both show version **0.4.0** and that the input counters advance. For an exact build match, compare the ten-character IDs printed by the installers.
-
-The player installer supports the normal Steam game on Windows x64. The [two-window developer launcher](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) has its own setup. Use a disposable save for testing. A copied folder can still share your Steam profile and cloud saves.
-
-The target is Steam build `27598189`. Check the [release verification](https://github.com/barnaclebarry/rv-over-the-hill-yet/blob/master/sprint/VERIFICATION.md) before testing. Separate-PC Steam play, controller input, long-distance terrain and seat alignment across vehicles still need playtesting.
+**Both PCs need the same build.** This guide covers wire protocol **7** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
 
 ## Install or update on Windows x64
 
-**Download a fresh installer on both PCs for this update.** Scripts from before 0.2.3 can fetch the latest mod while keeping the earlier Windows networking library. Close the game, download [Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) on each PC. Double-click it to update the usual Steam copy. For a separate test folder, use the command below instead. Save the installer for future updates. Windows may ask you to confirm the unsigned installer. Review the [source](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer) if unsure.
+1. Close the game. On each PC, [download a fresh Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd). No GitHub login is required. Windows may ask about the unsigned file. You can [review the installer](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer).
+2. **For the usual Steam copy**, double-click the file. If asked to locate the game, select `over the hill.exe`. **For a separate test copy**, use the PowerShell commands below. Keep the same target folder on updates.
+3. Compare the version, ten-character build ID and protocol printed on both PCs. A saved 0.4.0 installer also fetches the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). The script itself stays unchanged. Download a fresh copy for the new MelonLoader and Harmony checks, especially after disabling or restoring mods.
+4. Launch the updated copy yourself, through Steam for the usual install. Allow MelonLoader to finish its first launch. Start a private session and invite your friend as usual. In each truck press **F9**. Check for **Host** on one panel, **Guest** on the other and advancing input sample counts. **Solo** is for playing alone.
 
-The installer locates the game's Steam library. If it cannot identify a single copy, select `over the hill.exe` in the file picker. To target a separate test copy, open PowerShell in the installer folder and replace the example path with your test game folder. Run both commands in the same window.
+To update a separate copy, open PowerShell in the installer folder. Change the example path and run both commands in the same window.
 
 ```powershell
 $env:HILLCREW_GAME_DIR = 'D:\Games\over the hill test'
 & .\Install-HillCrew.cmd
 ```
 
-The script downloads the latest published master package and verifies it against the GitHub release digest and package checksums. It adds missing [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) and [JoofOTHFramework 1.2.0 for Windows, Hill Crew build 2](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/joof-1.2.0-hc2). If the installer finds a compatible MelonLoader DLL and `version.dll`, it keeps that setup without checking for additional loaders. Otherwise, it stops if it detects files from a partial or different loader. Repair the loader manually or select a clean test copy. The script never starts the game.
+The script checks the release digest and package checksums. It adds missing [MelonLoader 0.7.3](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) and [JoofOTHFramework 1.2.0, Hill Crew Windows build 2](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/joof-1.2.0-hc2). It backs up the mod and recognized build 1 framework files before replacing them. It keeps other compatible installations, settings and mods. Wheel Tuning is optional. If the script reports a partial loader or file conflict, repair that installation or use a clean test copy.
 
-Windows build 2 preserves the full 16-byte label on Fusion messages so the game can recognize co-op traffic. It includes the MIT license and omits the optional Proton shutdown timer. The installer recognizes the previous Hill Crew framework and notice by their exact checksums and backs them up before replacement. It keeps other compatible framework builds, custom settings and unrelated mods. If you supply your own library, check both players have the message fix. The two Windows builds both report version 1.2.0. The bundled `UserLibs/JoofOTHFramework.NOTICE.txt` identifies the build.
+The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/live/Local) exercises real game physics on one PC. Separate-PC Steam play, controller support, distant terrain and alignment on other vehicles still need playtesting. See the [verification record](https://github.com/barnaclebarry/rv-over-the-hill-yet/blob/master/sprint/VERIFICATION.md).
 
-Start the copy you installed to, through Steam for a normal installation, and allow the loader to complete its first-run setup. If a dependency prompt appears, check the [loader requirements](https://github.com/LavaGang/MelonLoader/tree/v0.7.3#requirements). Keep the same framework version on each PC.
+## Get out, explore and ride
 
-## Manual setup for a specific ZIP
-
-1. Start with matching copies of *over the hill*. The development target is Steam build `27598189`.
-2. Use [MelonLoader 0.7.3 for Windows x64](https://github.com/LavaGang/MelonLoader/releases/tag/v0.7.3) on the test copy. Let the loader prepare its game libraries once, then close the game.
-3. For co-op, use the [Windows build 2 framework ZIP](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/tag/joof-1.2.0-hc2) on both PCs. On a clean test copy, place `JoofOTHFramework.dll` in `UserLibs` and keep the included license and notice alongside it as `JoofOTHFramework.LICENSE.txt` and `JoofOTHFramework.NOTICE.txt`. Solo play can run without this library. Use a private session with matching copies of Hill Crew and the framework.
-4. From this build, copy `Mods/HillCrew.dll` and `UserData/HillCrew.json` to the corresponding directories under the test game's root. Keep a previous configuration if you have already customized it.
-5. Start the game and enter a truck. Wait until the Hill Crew panels show **Host** and **Guest** for co-op, or **Solo** when playing alone. Press **F9** to see the controls and input sample count. Move the steering control. The count should rise. If it stays at zero, use the stock driver winch controls and see the diagnostics below.
-
-For an older or development ZIP, copy the two mod files manually. The included installer always follows the latest master release. Wheel Tuning is optional and independent of the build.
-
-## First trip
-
-1. Park side by side on dry ground. Leave room for both doors. Each driver starts on the hood. Look toward your side, then down to check the ground. **B** switches to the exterior and back.
-2. Stop and press **E**. Each exit starts at eye height. Use **WASD** to move, hold **Left Shift** to sprint and press **Space** to jump. Press **B** to follow from behind. Left-drag to orbit, right-drag to turn your character and scroll to zoom.
-3. Look at your friend's **right door**. Wait for the **E ride** prompt, then press **E**. The driver keeps steering. You can inspect the passenger side independently. Stop before getting out. Approach your own left door and use **E** to drive again.
-4. For a recovery, park near a winchable tree. Take a hook or select a point using the steps below. Check the truck number and cable length on the HUD. Step clear of the truck’s path and the cable before you pull.
-
-### On-foot controls
-
-| Key | Action |
+| Default | Action |
 |---|---|
-| E | Use the highlighted door, socket or anchor. Tap again to confirm a new choice. |
-| Q | Tap for Winch. Hold and move the mouse or tap W, A, S or D to select a sector, then release Q. |
-| E or left click | In Winch, confirm the socket, then the attachment point. Aim, use A / D, press Tab or scroll to change the highlighted choice. |
-| R / T | Hold R to pull or T to pay out. Release to stop. |
-| X | Cancel the chooser, drop a loose hook or detach the selected cable. |
-| B | Toggle first person and third person. In a seat, toggle hood and exterior. |
-| F9 | Show the controls, version and input counter. |
-| Ctrl+Home | Return to your original truck where you left it. |
+| **E** | Stop with a clear door and step out in first person. Aim at your friend's right door to ride or your own left door to drive. Press once at the prompt. Each truck has one passenger seat. |
+| **WASD**, **Left Shift**, **Space** | Walk with **WASD**, hold **Left Shift** to sprint or tap **Space** to jump. On a continuous steep bank, keep walking to scramble up. |
+| **W + Space** | Face a low ledge, hold forward and tap jump. You need room overhead and a clear landing. Press **S** during the lift to back down. Carrying a hook reduces your reach. |
+| **B** | Switch between first person and follow on foot. Left-drag to orbit, right-drag to turn and scroll to zoom in follow view. In either seat, toggle hood and exterior. In hood view, move the mouse toward your door (left for the driver, right for the passenger), then look down. Tall grass can hide the ground. |
+| **Ctrl+Home** | Return to your original truck. Walking away alone won't recall you. Release movement keys before driving. |
+| **F9** | Toggle details, current controls, version and input count. |
 
-**Carry a hook.** Walk up to a free socket on either parked truck. Aim at the hook and tap **E**. Walk it to a tree or existing portable anchor. When the clip prompt appears, press **E** again. A loose hook exerts no force.
+## Winch by hand
 
-**Select a point.** Tap **Q**, choose the truck and hook, press **E**, then aim or cycle to a highlighted point and press **E**. The chooser uses the selected truck's native winch points and cable range. The point can be farther away than you can physically reach. Press **Q** or **X** to cancel. Wait for the cable length before using **R** or **T**.
+1. **Park both trucks.** Approach either truck with empty hands. Free hook points appear as circles. A **broken white circle** guides you closer. A **solid white circle** is within reach. The **larger gold circle with a dot** is your target. If icons can't draw, look for `o` and `[+]`.
+2. **Aim and press E** at the pickup prompt. Get your hand within **1.5 m** for pickup or clipping. The loose rope follows your glove. You can walk with it, but you can't sprint. It won't pull the truck yet. The display shows how much cable is left and the circles switch to possible destinations.
+3. **Walk to the other end.** Look for a circle on a winchable tree or stump, a placed ground anchor, a fixed scenery anchor or a free socket on another truck. Aim and press **E** once at the clip prompt. If the path is blocked or the target moves, reposition and aim again. Walking beyond the cable length drops the hook. Return to the truck and pick it up again.
+4. **Check the connection.** The remote replaces the hook. Look for the winch truck’s **P** number, cable length and tension. A slack line can read **0%**. At another truck you may also see **E take** for that truck’s own hook. You don’t need to press E again.
+5. **Step clear of the truck and line.** The remote favors your last attached truck, then the nearest truck with a cable in range. If branches hide your hand, walk out from under them before winching. Hold **R** to reel in or **T** to pay out. Watch the gloved hand press the remote and check the cable length for movement. Release both keys to stop before reversing or handing over.
+6. **Press X** with the menu closed to drop a loose hook or detach the selected cable. Releasing the motor keys leaves the line attached.
 
-**Place a ground anchor.** Equip a portable anchor with an available charge. Stand where you can see clear ground and the intended hook. Hold **Q**, move the mouse right or tap **D** to highlight **Tools**, then release **Q**. Choose the anchor in the game's Tools menu. Move the mouse over the terrain. When the preview is valid, tap **E** once to place it or use the game's cancel control to back out. The game checks the terrain and spends one charge on placement.
+**Taking turns.** Keep the cable attached and check the same driver number on both screens. Release both motor keys. The waiting player sees **P… is winching** while someone else runs the motor. When that message clears, the next player can press **R** or **T** on foot. The driver of the truck with the winch can use `[` or `]` from the seat.
 
-**Use that anchor.** Check for a clear line from the truck's hook to the anchor. A tree can block a point even inside winch range. Either carry the hook over or select the point with **Q**. Reusing the point costs no extra charge. Press **R** or **T** after leaving the menu. A key held through the preview won't start the winch.
+The remote works within **60 m of the truck with the winch**. The truck’s cable length limits where you can attach. You can keep exploring on foot beyond remote range.
 
-**While seated**, use **E** to exit when stopped and clear of obstacles. The driver's stock Q wheel, gears, brake and winch controls remain available. Hold **[** or **]** to operate a connected cable from the seat. Release to stop. **Ctrl+X** detaches.
+### Choose points from a distance
 
-### Settings and upgrades
+Tap **Q** on foot. Aim, scroll or use **A**, **D** or **Tab** to cycle. The top label names the current choice. A gold dot marks it in view. White circles show alternatives, even beyond hand reach. Press **E** or left-click to confirm the selected truck socket, then the destination. You can confirm an offscreen choice by its label or turn to see it first. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
 
-Close the game before editing `UserData/HillCrew.json`. The installer preserves existing settings and other mods. An older settings file gets the new defaults in memory. You can add the following top-level property alongside `Keys` to remap them. Include a comma between JSON properties.
+### Place a portable anchor
+
+Equip a charged anchor on **your own truck**, even when you plan to use a friend's winch. Hold **Q**, point right or tap **D** for **Tools**, then release **Q**. Select the anchor in the game's menu. Aim at clear ground and tap **E** once on a valid preview or use the game's cancel control. Placement spends one charge. Connect by hand or with **Q**. Reusing the point costs nothing.
+
+**While seated**, the driver keeps the game's controls and **Q** wheel. Hold `[` to reel or `]` to pay out. Release to stop. **Ctrl+X** detaches.
+
+## If something goes wrong
+
+- **Waiting for a compatible host** or no Guest panel. Compare installer IDs and check `UserLibs/JoofOTHFramework.NOTICE.txt` on both PCs. Windows builds 1 and 2 both report 1.2.0. Build 2 fixes co-op messages. Rejoin after restarting both games. If using your own compatible framework, check it includes the full 16-byte message label fix.
+- **No pickup circles.** Ask the driver to close the stock winch menu and free any attached cable. Move close to a free socket and face it.
+- **Stopped on a slope or after a jump.** Missing ground or a steep face can stop the walker. A snagged landing can put you back at your last foothold and shift your view. If the controller can’t recover safely, the mod can still return you to your truck.
+- **No movement or stuck controls.** Release both winch keys after a menu, lost focus or a range change. Return within range and press again. Remote input expires after 400 ms without a fresh command. The drum can take a few more frames to stop. Five seconds without mod communication can return a passenger to their truck. Rejoin and board again.
+- **Zero input samples.** Give the mod five seconds of active play to retry. Use the driver's stock winch until the count rises. If a door or landing is blocked, reposition the truck. If controls or camera stay stuck, end the session. For troubleshooting, set `Diagnostics` to true and record the game build, truck, step and Hill Crew messages. Omit account IDs and room codes.
+- **Roll back or remove.** Close the game. Restore a previous `UserData/HillCrew/Backups/HillCrew-*.bak` as `Mods/HillCrew.dll` or remove only that DLL. Leave shared dependencies in place. To undo a framework upgrade, restore the matching `JoofOTHFramework.dll-*.bak` and `JoofOTHFramework.NOTICE.txt-*.bak` from the same backup folder to their original names under `UserLibs`. Match the final identifier. Windows build 1 restores the message bug.
+
+## Settings and manual install
+
+With the game closed, edit `UserData/HillCrew.json`. Set `ShowHints` to false for fewer hints, `Multiplayer` to false for solo testing or `Enabled` to false to disable the mod. Existing settings inherit missing defaults. To remap actions, edit the `Controls` object. If missing, add `Controls` alongside `Keys`, using the values shown here.
 
 ```json
-"Controls": {
-  "Use": "E", "Menu": "Q", "View": "B", "Sprint": "LeftShift",
-  "Jump": "Space", "Reel": "R", "Pay": "T", "Cancel": "X"
+{
+  "Controls": {
+    "Use": "E", "Menu": "Q", "View": "B", "Sprint": "LeftShift",
+    "Jump": "Space", "Reel": "R", "Pay": "T", "Cancel": "X"
+  }
 }
 ```
 
-Use distinct single keys in `Controls`. `Keys` and `Help` also accept Ctrl chords. Letters, numbers, F1 through F12, Space, Tab, Home, End, Insert, Delete, PageUp, PageDown, Enter, Backspace and common punctuation are supported. Avoid the game's F and V shortcuts for feedback and vehicle reset. A custom plain key in the old map takes priority over a new binding on the same key. The HUD flags which action to rebind.
+Use distinct single keys within `Controls`. In `Help` and `Keys`, each base key must be unique across both groups, even for Ctrl combinations. A plain shortcut in either group takes priority over the same key in `Controls`. Open the panel with F9 or your saved `Help` shortcut to check for conflicts. Avoid the game's **F** and **V** shortcuts. Legacy shortcuts include **Ctrl+E** to exit, **Ctrl+J** to board, **Ctrl+G** to take a hook, **Ctrl+C** to clip, **Ctrl+B** to drop a loose hook and **Ctrl+P** for Tools.
 
-The original shortcuts still work. **Ctrl+E** exits, **Ctrl+J** boards at the nearest eligible door, **Ctrl+G** takes a hook, **Ctrl+C** clips it, **Ctrl+B** cancels and **Ctrl+P** opens Tools on foot. Replace a custom **Ctrl+F** boarding shortcut if it opens Feedback.
-
-Set `ShowHints` to false for fewer hints, `Multiplayer` to false for solo testing or `Enabled` to false to disable Hill Crew on the next start.
-
-## Limits and recovery
-
-- During a co-op connection the guest panel can be hidden or show **Waiting for a compatible host**. If it stays that way, check that both players installed the same package and the Windows build 2 framework, then restart both games and rejoin the private session. The host panel or truck count alone cannot confirm the guest connection.
-- The cab and door offsets use one provisional profile. Verify body alignment on a specific truck before driving. Long-distance terrain visibility and collision need live checks at 50 m, 250 m and 1 km.
-- One person operates each cable at a time. Release before changing directions or handing over. The motor stops after 400 ms without a fresh command. A stopped cable stays attached.
-- After a menu, lost focus or connection problem, release both winch keys and press again. Five seconds of silence on the mod connection can return a passenger to their own truck. Reconnect and board again.
-- If the truck pins your character or the ground disappears, the mod can return you to the driver seat. Release WASD to resume driving, check your parking brake and look for the attached cable before continuing.
-- If the input count stays at zero for five seconds of active play, the mod tries the next supported callback. Keep using the driver's stock controls until the counter rises. If the game cannot confirm clearance, brake state or a safe floor, stay seated or reposition the truck. If the camera or driving inputs behave unexpectedly, pause the test and exit the isolated session.
-- Set `Diagnostics` to true for local troubleshooting. Record the game build, vehicle model, the Hill Crew messages, whether the input count rose and which step failed. Exclude personal identifiers and room codes.
-- To roll back the mod, close the game. Copy a previous `UserData/HillCrew/Backups/HillCrew-*.bak` over `Mods/HillCrew.dll`. If you also need to undo the framework update, copy the matching `JoofOTHFramework.dll-*.bak` and `JoofOTHFramework.NOTICE.txt-*.bak` from the same backup folder over their original files in `UserLibs`. Match the final identifier in both filenames. Returning to Windows build 1 also restores the co-op message issue.
-- To remove the mod, remove only `Mods/HillCrew.dll`. Keep your settings in `UserData/HillCrew.json` if desired. Leave shared libraries used by other mods in place. Check ordinary driving, braking, camera and the stock winch before further testing.
+**For a specific ZIP**, prepare a clean test copy with MelonLoader 0.7.3 x64, run the game once and close it. For co-op put the Windows build 2 framework DLL, license and notice in `UserLibs` on both PCs as `JoofOTHFramework.dll`, `JoofOTHFramework.LICENSE.txt` and `JoofOTHFramework.NOTICE.txt`. From the desired Hill Crew ZIP, copy `Mods/HillCrew.dll` and `UserData/HillCrew.json` to matching folders under the game root. Keep an existing custom configuration.

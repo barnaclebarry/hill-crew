@@ -8,4 +8,4 @@ public readonly record struct ViewInput(bool Focused, bool Ui, bool Toggle)
     public bool Picking { get; init; } = false;
 }
 public readonly record struct RenderView();
-public readonly record struct LocalView(float Yaw, bool FirstPerson, bool Steer);
+public readonly record struct LocalView(float Yaw, bool FirstPerson, bool Steer, float Pitch = 0);

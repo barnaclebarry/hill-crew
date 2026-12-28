@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <LangVersion>10</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <UseAppHost>false</UseAppHost>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Projection.cs;../../tests/Runtime/HandTests.cs" />
+    <Compile Include="../../src/Hands/*.cs;../../src/Shared/CrewV1.cs" />
+    <Compile Include="../../src/Host/Live.cs;../../src/Host/CrewBus.cs" />
+    <Compile Include="../../src/Hooks/HookRenderer.cs;../../src/Hooks/HookPoints.cs" />
+  </ItemGroup>
+</Project>

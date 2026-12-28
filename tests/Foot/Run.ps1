@@ -11,7 +11,9 @@ if (Test-Path -LiteralPath $sdk) {
     exit $LASTEXITCODE
 }
 $paths = @((Join-Path $root 'src/Shared/CrewV1.cs'), (Join-Path $root 'src/Host/Live.cs')) + @(
-    Get-ChildItem -Path (Join-Path $root 'src/Foot'),$PSScriptRoot -Filter '*.cs' -File | ForEach-Object FullName
+    Get-ChildItem -Path (Join-Path $root 'src/Foot') -Filter '*.cs' -File -Recurse | ForEach-Object FullName
+    Get-ChildItem -Path $PSScriptRoot -Filter '*.cs' -File | ForEach-Object FullName
 )
+$paths += (Join-Path $root 'live/Local/Proof/TraversePath.cs')
 Add-Type -Path $paths
 [HillCrew.Foot.Tests.Program]::Main()

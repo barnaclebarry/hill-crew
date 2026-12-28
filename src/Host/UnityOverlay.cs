@@ -5,8 +5,10 @@ using HillCrew.V1;
 
 namespace HillCrew.Host;
 
-internal sealed class UnityOverlay
+internal sealed class UnityOverlay : IDisposable
 {
+    private readonly WinchRings rings = new();
+    public void Dispose() => rings.Dispose();
     private readonly Type gui = Live.TypeOf("UnityEngine.GUI");
     private readonly Type screen = Live.TypeOf("UnityEngine.Screen");
     private readonly Type rect = Live.TypeOf("UnityEngine.Rect");
@@ -16,7 +18,7 @@ internal sealed class UnityOverlay
     private object text, title, center, highlight, shadow;
     private object cross, ready, outline;
     private readonly object[] reticle = new object[5];
-    private float centerX, centerY;
+    private float centerX, centerY, centerYForRings;
     private int priorFont;
 
     public bool Available => gui != null && rect != null;
@@ -79,17 +81,44 @@ internal sealed class UnityOverlay
         Write(reticle[4], "+", active ? ready : cross);
     }
 
-    private void Marker(float x, float y, string mark, bool active)
+    private bool Marker(float x, float y, RingStyle state, float opacity)
     {
-        float s = priorFont * 2;
+        bool active = state == RingStyle.Aimed;
+        // The stock 34-unit icon measured 22.1 pixels at a 702px field height.
+        float s = Math.Clamp(centerYForRings*2*34f/1080f,16,56) * (active ? 1.26f : 1);
+        if (rings.Draw(Area(x-s/2,y-s/2,s,s),state,opacity)) return true;
+        string mark = active ? "[+]" : "o";
         Write(Area(x-s/2+1,y-s/2+1,s,s),mark,shadow);
         Write(Area(x-s/2,y-s/2,s,s),mark,active ? highlight : center);
+        return false;
+    }
+
+    // A glove can be close to a point outside the camera frustum. Use the
+    // exact same projection for the E prompt and the visible circle.
+    internal static bool CanAim(Vec world)
+    {
+        var camera=Live.Get(Live.TypeOf("UnityEngine.Camera"),"main");
+        var screen=Live.TypeOf("UnityEngine.Screen");
+        return Project(camera,world,Live.Get(screen,"width") as int? ?? 1280,
+            Live.Get(screen,"height") as int? ?? 720,out _);
+    }
+
+    private static bool Project(object camera,Vec world,float width,float height,out Vec point) =>
+        Live.TryPosition(Live.Call(camera,"WorldToScreenPoint",Live.Vector(world)),out point) &&
+        InView(point,width,height);
+
+    private static bool InView(Vec p,float width,float height)
+    {
+        float edge = Math.Clamp(height*34f/1080f,16,56)*.65f;
+        return float.IsFinite(p.Z) && p.Z > 0 && p.X>=edge && p.Y>=edge &&
+            p.X<=width-edge && p.Y<=height-edge;
     }
 
     private void Equipment(GameSession session, float width, float height, float rise)
     {
         var picker = session.Picker;
         float x = width/2, y = height/2;
+        session.BeginRingPaint();
         if (picker.Page == PickerPage.Radial)
         {
             float length = Math.Min(width * .29f,priorFont * 9f);
@@ -106,12 +135,32 @@ internal sealed class UnityOverlay
             return;
         }
         if (!session.ShowCrosshair) return;
+        var camera = Live.Get(Live.TypeOf("UnityEngine.Camera"),"main");
+        centerYForRings = height*.5f;
         if (!picker.Open)
         {
+            int countDrawn=0;
+            bool Render(Intent candidate, RingStyle style, float opacity)
+            {
+                if (!Project(camera,candidate.Target.World,width,height,out var point)) return false;
+                bool drawn=Marker(point.X,height-point.Y,style,opacity);
+                session.NoteRing(candidate,style,drawn,point);
+                return true;
+            }
+            var aimed=session.Offered;
+            var visible=session.VisibleRings;
+            for(int i=0;i<visible.Count && countDrawn<24;++i)
+            {
+                var cue=visible[i];
+                if (aimed.HasValue && InteractionTarget.Same(aimed.Value,cue.Intent)) continue;
+                if (Render(cue.Intent,cue.WithinReach ? RingStyle.Ready : RingStyle.Guide,cue.Opacity))
+                    ++countDrawn;
+            }
+            if (aimed is { Kind: ActionKind.TakeHook or ActionKind.Clip } selected)
+                Render(selected,RingStyle.Aimed,1);
             Crosshair(x,y,session.Offered.HasValue);
             return;
         }
-        var camera = Live.Get(Live.TypeOf("UnityEngine.Camera"),"main");
         int shown = 0;
         string direction = "";
         void Mark(int i)
@@ -119,19 +168,24 @@ internal sealed class UnityOverlay
             Vec at = picker.Page==PickerPage.Sockets ? picker.Sockets[i].World : picker.Points[i].Target.World;
             if (!Live.TryPosition(Live.Call(camera,"WorldToScreenPoint",Live.Vector(at)),out var pos)) return;
             bool current = i==picker.Index;
-            if (pos.Z<=0 || pos.X<10 || pos.Y<10 || pos.X>width-10 || pos.Y>height-10)
+            if (!InView(pos,width,height))
             {
                 if (current) direction = pos.Z<=0 ? "   /   behind" : pos.X<10 ? "   /   left" :
                     pos.X>width-10 ? "   /   right" : pos.Y<10 ? "   /   below" : "   /   above";
                 return;
             }
-            Marker(pos.X,height-pos.Y,current ? "[+]" : "o",current);
+            var style=current ? RingStyle.Aimed : RingStyle.Ready;
+            bool drawn=Marker(pos.X,height-pos.Y,style,1);
+            var identity=picker.Page==PickerPage.Sockets
+                ? new Intent(ActionKind.TakeHook,picker.Sockets[i].Truck,Target:picker.Sockets[i].Pickup)
+                : picker.Points[i];
+            session.NoteRing(identity,style,drawn,pos);
             shown++;
         }
         for (int i=0;i<Math.Min(picker.Count,64) && shown<20;++i) if (i!=picker.Index) Mark(i);
         if (picker.Index>=0 && picker.Index<picker.Count) Mark(picker.Index);
         string identity = picker.Socket is { } socket ? $"{session.TruckLabel(socket.Truck)}   /   Hook {socket.Index}" :
-            picker.Point is { } point ? point.Target.Kind==TargetKind.Tree ? "Tree" : "Ground anchor" :
+            picker.Point is { } point ? session.DestinationName(point.Target) :
             picker.Page==PickerPage.Points ? "No reachable anchor" : "No free winch";
         string count = picker.Index<0 ? "" : session.PickerDistanceM is float metres ?
             $"   {metres:0.0} m   {picker.Index+1}/{picker.Count}" : $"     {picker.Index+1} / {picker.Count}";

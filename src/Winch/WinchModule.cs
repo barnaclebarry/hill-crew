@@ -429,7 +429,7 @@ public sealed partial class WinchModule : IModule
             if (i.Kind == ActionKind.Clip)
             {
                 if (rig.Motor.Cable != 0 || i.Target.Socket <= 0 ||
-                    i.Target.Kind is not (TargetKind.Tree or TargetKind.Portable)) return;
+                    !Hooks.HookPoints.Identified(i.Truck, i.Target)) return;
                 issued = port is NativeWinchPort native ? native.TryClip(request) : port.TryClip(i.Truck, i.Target);
             }
             else

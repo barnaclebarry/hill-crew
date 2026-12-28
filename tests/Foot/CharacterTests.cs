@@ -1,0 +1,244 @@
+using System;
+using System.Numerics;
+using HillCrew.V1;
+using static HillCrew.Foot.Skeleton;
+
+namespace HillCrew.Foot.Tests;
+
+public static partial class Program
+{
+    private static void MeshChecks()
+    {
+        var prototype=new TrailMesh(new HumanRig(0).Jacket);
+        var palette=prototype.Palette.ToArray();
+        int vertices=0,triangles=0,blended=0;
+        var bound=new bool[Count];
+        foreach(var section in prototype.Skins)
+        {
+            vertices+=section.Data.Count;
+            triangles+=section.Faces.Count/3;
+            bool finite=true,consistent=true;
+            foreach(var vertex in section.Data)
+            {
+                var w=vertex.W;
+                finite &= float.IsFinite(vertex.P.LengthSquared()) && vertex.P.LengthSquared()<4 &&
+                    MathF.Abs(vertex.Normal.LengthSquared()-1)<.0002f;
+                consistent &= w.Blend>=0 && w.Blend<=.5f && (uint)vertex.Dye<palette.Length;
+                bound[(int)w.A]=true;
+                if(w.Blend>0) { blended++; bound[(int)w.B]=true; }
+            }
+            Test(finite && consistent,"normalized finite bind data, sorted two-bone influences and palette indices");
+            bool surface=section.Faces.Count%3==0;
+            for(int i=0;i<section.Faces.Count;i+=3)
+            {
+                var a=section.Data[section.Faces[i]];
+                var b=section.Data[section.Faces[i+1]];
+                var c=section.Data[section.Faces[i+2]];
+                surface &= a.Dye==b.Dye && a.Dye==c.Dye &&
+                    Vector3.Cross(b.P-a.P,c.P-a.P).LengthSquared()>1e-20f;
+            }
+            Test(surface,"triangles have area and constant atlas UVs");
+        }
+        Test(vertices is >8000 and <22000 && triangles is >12000 and <30000 && blended>1600 &&
+            Count<64 && palette.Length<=256,$"character budget {vertices} vertices, {triangles} faces, {blended} blends");
+        Test(Array.IndexOf(bound,false)==(int)Joint.Grip,"deforming joints and one marker socket");
+        for(int player=0;player<6;player++)
+        {
+            var jacket=new HumanRig(player).Jacket;
+            var actual=new TrailMesh(jacket);
+            bool equivalent=actual.Palette.Count==palette.Length;
+            for(int i=0;i<palette.Length;i++) equivalent &= actual.Palette[i]==TrailMesh.Color(palette,i,jacket);
+            for(int s=0;s<4;s++)
+            {
+                var a=prototype.Skins[s].Data;
+                var b=actual.Skins[s].Data;
+                equivalent &= a.Count==b.Count;
+                for(int j=0;j<a.Count;j++) equivalent &= a[j]==b[j];
+            }
+            Test(equivalent,$"shared mesh and individual palette for jacket {player}");
+        }
+    }
+
+    private static void StrideChecks()
+    {
+        foreach(int fps in new[]{30,60,120})
+        foreach(float speed in new[]{2.15f,5.4f})
+        foreach(var direction in new[]{Vector3.UnitZ,-Vector3.UnitZ,Vector3.UnitX,-Vector3.UnitX,
+            Vector3.Normalize(Vector3.UnitX+Vector3.UnitZ)})
+        {
+            var rig=new HumanRig(1);
+            float dt=1f/fps,slip=0,low=0,closest=10;
+            var last=Vector3.Zero;
+            int contacts=0;
+            for(int k=0;k<4*fps;k++)
+            {
+                var pose=new Pose(1,Game(direction*(k*dt*speed)),0,speed,false);
+                rig.Walk(pose,dt,Game(direction),false);
+                var sole=V(rig.LeftBoot.World);
+                if(k>fps)
+                {
+                    low=MathF.Min(low,sole.Y);
+                    closest=MathF.Min(closest,Vector3.Distance(sole,V(rig.RightBoot.World)));
+                    if(MathF.Abs(sole.Y)<.00001f && MathF.Abs(last.Y)<.00001f)
+                    {
+                        contacts++;
+                        slip=MathF.Max(slip,Vector3.Distance(sole,last));
+                    }
+                }
+                last=sole;
+            }
+            Test(contacts>=fps/5 && slip<.001f && low>-.003f && closest>.129f,
+                $"planted boot {direction} {speed}m/s {fps}hz, {contacts} contacts, {slip*1000:F2}mm drift, {closest:F3}m width");
+        }
+        var measured=new HumanRig(1);
+        var walk=new Pose(1,default,0,2.15f,true);
+        for(int i=0;i<32;i++) measured.Walk(walk,1/60f);
+        long before=GC.GetAllocatedBytesForCurrentThread();
+        for(int i=0;i<800;i++) measured.Walk(walk,1/60f);
+        long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+        Test(bytes==0,$"steady pose solver allocated {bytes} bytes over 800 evaluations");
+    }
+
+    private static void MountChecks()
+    {
+        static float E(float a)
+        {
+            a=Math.Clamp(a,0,1);
+            return a*a*(3-2*a);
+        }
+        foreach(int fps in new[]{30,60,120})
+        foreach(bool loaded in new[]{false,true})
+        {
+            var rig=new HumanRig(1);
+            float height=loaded?.72f:.96f;
+            const float lip=.46f;
+            var start=new Pose(1,default,0,0,loaded);
+            for(int i=0;i<fps;i++) rig.Walk(start,1f/fps);
+            int n=(int)(fps*(loaded?.94f:.82f));
+            float hand=1,boot=1,worst=0;
+            bool stable=true;
+            for(int i=0;i<=n;i++)
+            {
+                float t=(float)i/n;
+                var feet=new Vec(0,(height+.065f)*E(t/.47f)-.065f*E((t-.92f)/.08f),.78f*E((t-.47f)/.45f));
+                rig.SetFooting(0,0,1,t,height,0,new Vec(0,height,lip));
+                rig.Walk(start with {Position=feet},1f/fps);
+                var joints=rig.Joints;
+                var palm=joints[(int)Joint.WristL].Point(.036f,-.069f,0);
+                var expected=new Vector3(-.174f,height+.012f,lip+.045f);
+                hand=MathF.Min(hand,Vector3.Distance(palm,expected));
+                if(t is >.42f and <.65f)
+                {
+                    var error=MathF.Abs(rig.RightBoot.World.Y-height);
+                    boot=MathF.Min(boot,error);
+                    worst=MathF.Max(worst,error);
+                }
+                stable &= !rig.Airborne && rig.Carrying==loaded &&
+                    Vector3.Distance(joints[(int)Joint.ShoulderL].P,joints[(int)Joint.WristL].P)<.591f;
+                foreach(var j in joints) stable &= float.IsFinite(j.P.LengthSquared()+j.Q.LengthSquared());
+            }
+            Test(stable && boot<.002f && worst<.002f && hand<.002f,
+                $"mantle at {fps}Hz loaded={loaded}, planted boot {worst:F3}, left palm {hand:F3}");
+        }
+    }
+
+    private static void CharacterChecks()
+    {
+        MeshChecks();
+        StrideChecks();
+        MountChecks();
+        static float Distance(Vec a,Vec b)=>Vector3.Distance(V(a),V(b));
+        static bool Finite(Link link) =>
+            FootMath.Valid(Game(link.P)) && MathF.Abs(link.Q.LengthSquared()-1)<.0002f;
+        var level=new Pose(2,new Vec(43,7,-12),0,0,false);
+        foreach(int fps in new[]{30,60,120})
+        {
+            float dt=1f/fps;
+            var rig=new HumanRig(2);
+            var normal=new HumanRig(2);
+            var remote=new RigContact(new Vec(43.15f,8.338f,-11.56f),Turn(-10,-9,2));
+            var frame=new Link(V(remote.World),remote.Rotation);
+            bool finite=true, buttons=true, stable=true;
+            float maxReach=0,minimum=.8f;
+            for(int i=0;i<fps*2;i++)
+            {
+                float u=(float)i/fps;
+                var a=Game(frame.Point(u<1?-.015f:.015f,.016f,i%3==1?-.017f:-.021f));
+                var b=Game(frame.Point(.016f,.004f,i%4==2?.018f:.022f));
+                rig.SetEquipment(1,remote,a,b);
+                rig.Walk(level,dt);
+                normal.Walk(level,dt);
+                foreach(var part in rig.Joints) finite &= Finite(part);
+                buttons &= Distance(a,rig.RightThumbPad.World)<.0002f &&
+                    Distance(b,rig.RightIndexPad.World)<.0002f;
+                stable &= Distance(normal.Hand,rig.Hand)<.0002f;
+            }
+            Test(finite && rig.Joints.Length==Count,$"all {Count} finite animated joints at {fps}");
+            Test(buttons,$"thumb and index on moving IN, OUT and release faces at {fps}");
+            Test(stable,$"presentation never changes hook reach at {fps}");
+            rig.SetEquipment(0,default,default,default);
+            normal.SetFooting(0,.18f,.8f);
+            rig.SetFooting(0,.18f,.8f);
+            var carry=level with { Carrying=true };
+            var shown=new Vec(43.21f,8.333f,-11.53f);
+            for(int i=0;i<fps;i++)
+            {
+                rig.SetCarryDisplay(shown);
+                rig.Walk(carry,dt);
+                normal.Walk(carry,dt);
+                maxReach=MathF.Max(maxReach,Distance(rig.Hand,normal.Hand));
+            }
+            Test(maxReach<.0001f && Distance(rig.CarryDisplay.World,shown)<.002f,
+                $"camera-corrected grip leaves the gameplay grip alone at {fps}");
+            Test(MathF.Abs(rig.RightBoot.World.Y-7.18f)<.007f &&
+                MathF.Abs(rig.LeftBoot.World.Y-7)<.007f,$"uneven footing at {fps}");
+            var levelGrip=rig.Grip;
+            var points=rig.Joints;
+            var shank=points[(int)Joint.Grip];
+            bool wrapped=true;
+            for(int f=1;f<=4;f++)
+            {
+                int digit=(int)Digit(1,f);
+                var palm=shank.Local(points[digit].P);
+                var knuckle=shank.Local(points[digit+1].P);
+                var far=shank.Local(points[digit+2].P);
+                float radius=new Vector2(knuckle.X,knuckle.Y).Length();
+                wrapped &= radius is >.018f and <.04f && Vector3.Distance(palm,far)>.044f &&
+                    MathF.Abs(far.Z-palm.Z)<.001f;
+            }
+            Test(wrapped,$"all four fingers curl around the hook shank at {fps}");
+            foreach(float pitch in new[]{-74f,68f})
+            {
+                rig.SetCarryDisplay(shown,pitch);
+                rig.Walk(carry,dt);
+                Test(Distance(levelGrip.World,rig.Hand)<.0005f &&
+                    Quaternion.Dot(levelGrip.Rotation,rig.Grip.Rotation)>.9999f &&
+                    Quaternion.Dot(levelGrip.Rotation,rig.CarryDisplay.Rotation)<.9f,
+                    $"pitch {pitch} affects displayed hook only at {fps}");
+            }
+            rig.SetCarryDisplay(null);
+            rig.SetFooting(0,0,0);
+            var motion=level with { SpeedMps=2.15f };
+            Vector3 last=default;
+            int samples=0;
+            float worstSlip=0;
+            for(int i=0;i<fps*3;i++)
+            {
+                rig.Walk(motion with { Position=new Vec(43,7,-12+2.15f*i*dt) },dt,new(0,0,1),false);
+                var foot=V(rig.LeftBoot.World);
+                if(i>fps && MathF.Abs(foot.Y-7)<.0002f && MathF.Abs(last.Y-7)<.0002f)
+                {
+                    samples++;
+                    worstSlip=MathF.Max(worstSlip,Vector3.Distance(foot,last));
+                }
+                last=foot;
+                minimum=MathF.Min(minimum,foot.Y-7);
+            }
+            Test(samples>fps/2 && worstSlip<.022f && minimum>-.006f,
+                $"stance samples {samples} planted at {fps}, max drift {worstSlip:0.000} m");
+            rig.Sit(new SeatPose(T1,0,new Vec(1,2,3),new Vec(12,120,8)),dt);
+            Test(rig.Pelvis.World==new Vec(1,2,3) && !rig.Carrying &&
+                Distance(rig.RightWrist.World,rig.LeftWrist.World)>.30f,$"wheel contacts at {fps}");
+        }
+    }
+}

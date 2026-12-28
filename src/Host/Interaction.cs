@@ -67,6 +67,7 @@ public sealed partial class GameSession
         CloseMenu();
         EndLevers();
         offers.Clear();
+        ClearRings();
         placementPress=false;
         displayed=null;
         feet=null;
@@ -98,8 +99,12 @@ public sealed partial class GameSession
 
     private bool CanSee(Intent candidate)
     {
+        if (candidate.Kind is ActionKind.TakeHook or ActionKind.Clip &&
+            !UnityOverlay.CanAim(candidate.Target.World)) return false;
         if(!feet.HasValue) return true;
         var from=feet.Value with {Y=feet.Value.Y+1.45f};
+        if (candidate.Kind==ActionKind.TakeHook || candidate.Target.Kind==TargetKind.Vehicle)
+            return RingClear(from,candidate);
         return InteractionTarget.Clear(from,candidate,host.Bus.FindTruck(candidate.Truck));
     }
 
@@ -322,6 +327,15 @@ public sealed partial class GameSession
         router.Sample(true,key);
     }
 
+    internal string DestinationName(Target target) => target.Kind switch
+    {
+        TargetKind.Vehicle => $"{TruckLabel(target.Destination)}   /   Hook {target.DestinationSocket}",
+        TargetKind.Portable => "Ground anchor",
+        TargetKind.World => "Anchor",
+        TargetKind.Tree => hooks?.IsStump(target)==true ? "Stump" : "Tree",
+        _ => "Point"
+    };
+
     public string UsePrompt
     {
         get
@@ -332,7 +346,9 @@ public sealed partial class GameSession
                 ActionKind.Exit => seats.CanExit==false ? "" : "get out",
                 ActionKind.Board => choice.Seat==0 ? "drive" : $"ride with {TruckLabel(choice.Truck)}",
                 ActionKind.TakeHook => $"take {TruckLabel(choice.Truck)} hook {choice.Target.Socket}",
-                ActionKind.Clip => choice.Target.Kind==TargetKind.Tree ? "clip tree" : "clip ground anchor",
+                ActionKind.Clip => choice.Target.Kind == TargetKind.Vehicle
+                    ? $"clip {TruckLabel(choice.Target.Destination)} hook {choice.Target.DestinationSocket}"
+                    : "clip " + DestinationName(choice.Target).ToLowerInvariant(),
                 _ => ""
             };
             return action.Length==0 ? "" : $"{Control(LocalButton.Use)}   {action}";

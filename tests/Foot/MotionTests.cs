@@ -74,14 +74,428 @@ namespace HillCrew.Foot.Tests
             Test(falling.Position.Y<0 && falling.Position.Y>-.2f,"gravity");
             Test(Near(Move(default).Position.Y,-.36f) && Near(Move(default).Position.Y,-.65f),"grounded");
             ground.FloorAt=p=>null;
-            for (int i=0;i<4;i++) Move(default);
-            bool lost=false;
-            try { Move(default); } catch(InvalidOperationException) { lost=true; }
-            Test(lost,"controller cannot float indefinitely after terrain unload");
+            var edge=motor.Pose.Position;
+            for (int i=0;i<25;i++) Move(forward);
+            Test(motor.Pose.Position==edge && !motor.Grounded,"unloaded terrain holds the last step without returning to the car");
+            ground.FloorAt=p=>new Floor(-.65f,1);
+            Test(Move(forward).Position.X>edge.X && motor.Grounded,"movement resumes when terrain loads");
+            TrailTests();
+            MantleTests();
+            SurfaceLossTests();
+        }
+
+        private static void MantleTests()
+        {
+            // Same usable ray window as UnityFootPort. A top above the normal
+            // walking ray needs the higher deliberate reach sample.
+            Scene Step(float rise,float depth=4,float width=4,float water=0,float slope=1)
+            {
+                var s=new Scene();
+                s.FloorAt=p=>
+                {
+                    bool top=p.Z>=.48f && p.Z<=.48f+depth && MathF.Abs(p.X)<width/2;
+                    float y=top ? rise : 0;
+                    if (p.Y+.48f<y || p.Y-1.46f>y) return null;
+                    return new Floor(y,top ? slope : 1,top ? water : 0);
+                };
+                s.Clear=p=>p.Z<=.18f || p.Y>=rise-.03f;
+                s.SetBody(true,default);
+                return s;
+            }
+            bool Valid(Scene scene,bool carry=false) => Ledge.TryLanding(scene,default,new Vec(0,0,1),carry,out _);
+            Test(!Valid(Step(.32f)) && Valid(Step(.33f)) && Valid(Step(1.10f)) && !Valid(Step(1.11f)),
+                "finite step between ordinary walking and a tall wall");
+            Test(Valid(Step(.74f),true) && !Valid(Step(.75f),true),"a hook leaves one hand to brace");
+            Test(!Valid(Step(.9f,width:.32f)) && !Valid(Step(.9f,depth:.46f)),"both boots fit the landing");
+            Test(!Valid(Step(.85f,water:.43f)) && !Valid(Step(.8f,slope:.70f)),"steep or submerged landing");
+            var roof=Step(1);
+            roof.Clear=p=>p.Y<.77f || p.Z>.24f;
+            Test(!Valid(roof),"head clearance throughout lift");
+            roof.Clear=p=>p.Z<.38f || p.Z>.43f;
+            Test(!Valid(roof),"narrow overhang across the path despite a clear endpoint");
+            var gap=Step(.9f);
+            var prior=gap.FloorAt;
+            gap.FloorAt=p=>p.Z>.25f && p.Z<.45f ? null : prior(p);
+            Test(!Valid(gap),"no reaching over missing ground");
+
+            foreach (int hz in new[]{30,60,120})
+            {
+                foreach (bool carry in new[]{false,true})
+                {
+                    float height=carry ? .68f : 1.04f;
+                    var scene=Step(height);
+                    var motor=new FootMotor();
+                    motor.Start(2,default,0);
+                    var observer=new RemoteMotion();
+                    observer.Start(motor.Pose);
+                    int peerChecks=0;
+                    var visible=new Surface{FloorAt=scene.FloorAt,Clear=_=>{peerChecks++;return true;}};
+                    observer.Accept(motor.Pose,0,visible);
+                    bool observed=false;
+                    bool seen=false,continuous=true;
+                    float progress=0;
+                    for (int i=0;i<hz+4;i++)
+                    {
+                        var previous=scene.Feet;
+                        var axes=new WalkAxes(0,i==0 ? 1 : 0,0,false,true);
+                        var p=motor.Step(1f/hz,axes,carry,scene,scene,i==0 ? 0 : 90);
+                        int time=(i+1)*1000/hz;
+                        if (time%100==0) observer.Accept(p,time,visible);
+                        var held=observer.Brace(observer.Sample(time).Position,time);
+                        observed|=held.Mantle>.47f && held.Lip is Vec rim && Near(rim.Z,.49f) &&
+                            Near(rim.Y,height) && Near(held.Heading,0);
+                        continuous &= p.Position==scene.Feet && p.Carrying==carry &&
+                            FootMath.DistanceSquared(previous,scene.Feet)<.036f;
+                        if (motor.Traversal.Phase==TraversalPhase.Mantle)
+                        {
+                            seen=true;
+                            continuous &= !motor.Grounded && motor.Traversal.Progress>=progress &&
+                                motor.Traversal.Climb==1 && motor.Traversal.LastSafeFeet==default &&
+                                motor.Brace.Mantle==motor.Traversal.Progress && Near(motor.Brace.Height,height) &&
+                                motor.Brace.Lip is Vec lip && Near(lip.Y,height) && Near(lip.Z,.49f) &&
+                                Near(motor.Brace.Heading,0) && (i==0 || p.Yaw==90);
+                            progress=motor.Traversal.Progress;
+                        }
+                    }
+                    Test(continuous && seen && progress>.92f && motor.Grounded && scene.Starts==1 &&
+                        Near(scene.Feet.Y,height) && Near(scene.Feet.Z,.81f),
+                        $"continuous supported lift, {hz} Hz, carry={carry}, {scene.Feet}");
+                    Test(observed && peerChecks==1 && observer.Brace(scene.Feet,2000)==default,
+                        $"remote bracing uses the observed lift and a single pad check, {hz} Hz, carry={carry}, checks={peerChecks}");
+                    scene.Clear=_=>true;
+                    for (int i=0;i<hz;i++) motor.Step(1f/hz,new WalkAxes(0,-1,0),carry,scene,scene);
+                    Test(motor.Grounded && scene.Feet.Z<0 && Near(scene.Feet.Y,0),"land safely after walking down");
+                }
+                foreach (string interruption in new[]{"Hook","Unload","Block","Back"})
+                {
+                    var scene=Step(1.02f);
+                    var motor=new FootMotor();
+                    motor.Start(2,default,0);
+                    motor.Step(1f/hz,new WalkAxes(0,1,0,false,true),false,scene,scene);
+                    for(int i=0;i<hz/4;i++) motor.Step(1f/hz,default,false,scene,scene);
+                    Test(motor.Traversal.Phase==TraversalPhase.Mantle && scene.Feet.Y>.38f,"lift began");
+                    if (interruption=="Unload") scene.FloorAt=p=>p.Z<.48f ? new Floor(0,1) : null;
+                    if (interruption=="Block") scene.Clear=p=>p.Z<.18f || p.Z>.38f;
+                    for (int i=0;i<hz;i++)
+                        motor.Step(1f/hz,new WalkAxes(0,interruption=="Back" && i==0 ? -1 : 0,0),
+                            interruption=="Hook",scene,scene);
+                    Test(motor.Grounded && scene.Starts==1 && Near(scene.Feet.Y,0) && Near(scene.Feet.Z,0),
+                        $"reverse interrupted lift, {interruption}, {hz} Hz");
+                }
+                var high=Step(1.4f);
+                var fall=new FootMotor();
+                fall.Start(2,default,0);
+                bool mantle=false;
+                for(int i=0;i<hz*3;i++)
+                {
+                    fall.Step(1f/hz,new WalkAxes(0,1,0,true,i%3==0),false,high,high);
+                    mantle |= fall.Traversal.Phase==TraversalPhase.Mantle;
+                }
+                Test(!mantle && high.Feet.Z<=.18f,"no wall ascent by repeated forward jumps");
+                // Jump beside a real, reachable shelf. Vary when the player
+                // begins moving in flight and where in the 10 Hz pose stream
+                // takeoff lands. A late forward input must not imply a lift.
+                bool falseBrace=false,landed=true;
+                foreach (float rise in new[]{.35f,.52f,.68f,.74f,.8f,.86f,.96f})
+                for (int delay=1;delay<=hz/2;delay++)
+                for (int shift=0;shift<hz/10;shift++)
+                {
+                    var scene=Step(rise);
+                    var motor=new FootMotor();
+                    motor.Start(2,default,0);
+                    var remote=new RemoteMotion();
+                    remote.Start(motor.Pose);
+                    for (int i=0;i<hz;i++)
+                    {
+                        int time=i*1000/hz;
+                        var local=motor.Step(1f/hz,new WalkAxes(0,i>=delay ? 1 : 0,0,true,i==0),false,scene,scene);
+                        if ((i+shift)%(hz/10)==0) remote.Accept(local,time,scene);
+                        if (remote.Brace(remote.Sample(time).Position,time).Mantle>0)
+                        {
+                            if (!falseBrace) Console.WriteLine($"Unexpected brace at {hz} Hz rise={rise} delay={delay} shift={shift} t={time} {local}");
+                            falseBrace=true;
+                        }
+                    }
+                    landed &= motor.Grounded && scene.Starts==1;
+                }
+                Test(!falseBrace,$"ordinary jumps near a ledge never request a remote brace at {hz} Hz");
+                Test(landed,$"late forward input always lands on one of the two verified surfaces at {hz} Hz");
+            }
+            var bank=new Scene {FloorAt=p=>new Floor(p.Z,.7071f)};
+            var peer=new RemoteMotion();
+            peer.Start(new Pose(1,default,0,0,false));
+            Test(peer.Accept(new Pose(1,new Vec(0,1.14f,1),0,1,false),250,bank) &&
+                peer.Climb>.5f && !peer.Airborne(250),"peer braces on a steep bank instead of floating");
+        }
+
+        private static void SurfaceLossTests()
+        {
+            var world=new Scene();
+            var bus=new Bus();
+            using var walker=new WalkerModule(world);
+            walker.Bind(bus);
+            bus.Emit(View with { Truck=T2,Driver=2 });
+            bus.Emit(Riding with { Mode=Mode.Walking, Seat=-1, Position=default });
+            bus.Tick();
+            var parked=world.Feet;
+            world.Axes=new WalkAxes(0,1,0,true,true);
+            foreach(string reason in new[]{"MissingFloor","Water","Slope","Height"})
+            {
+                world.FloorAt=_=>reason switch {
+                    "Water" => new Floor(0,1,1),
+                    "Slope" => new Floor(0,.1f),
+                    "Height" => new Floor(3,1),
+                    _ => null
+                };
+                for(int i=0;i<48;i++) bus.Tick(50);
+                Test(walker.Traversal.Phase==TraversalPhase.Waiting && walker.Traversal.Reason==reason &&
+                    world.Active && world.Feet==parked && bus.Count<Intent>()==0,
+                    $"hold position without a forced return during {reason}");
+            }
+            world.FloorAt=p=>p.Z<0 ? new Floor(0,1) : null;
+            world.Axes=new WalkAxes(0,-1,0);
+            bus.Tick(50);
+            Test(walker.Grounded && world.Feet.Z<0 && world.Starts==1,"retreat onto verified footing");
+            world.FloorAt=_=>null;
+            bus.Tick(50);
+            bus.Emit(new Input(ActionKind.ReturnHome,true));
+            Test(bus.Count<Intent>()==1 && bus.Last<Intent>()==new Intent(ActionKind.ReturnHome,T2),
+                "manual recovery remains available while waiting");
+        }
+
+        private static void TrailTests()
+        {
+            BankProfile();
+            CompoundBank();
+            // The field capture stopped on a 27 degree face while a ray just
+            // 15 cm uphill met a 48.4 degree bank 13 cm higher.
+            var lower=new Floor(0,.8908f);
+            var join=new Surface { FloorAt=p=>p.Z<=.06f ? new Floor(p.Z*.51f,.8908f) :
+                new Floor(.0306f+(p.Z-.06f)*1.11f,.6633f) };
+            Test(Trail.Shoulder(join,default,lower,0,1,out var upper) &&
+                MathF.Abs(upper.Height-.13f)<.002f && !ExitSolver.Walkable(upper),
+                "start the bank contact at the lower hemisphere");
+            Test(!Trail.Shoulder(join,default,lower,0,-1,out _) &&
+                Trail.Neighbour(join,default,lower,out _),"stationary support does not require an active key");
+            var continuous=join.FloorAt;
+            foreach (string invalid in new[]{"Rise","Steep","Water","Hole"})
+            {
+                join.FloorAt=p=>p.Z<.07f ? lower : invalid switch {
+                    "Rise"=>new Floor(.31f,.66f), "Steep"=>new Floor(.13f,.52f),
+                    "Water"=>new Floor(.13f,.66f,.60f), _=>MathF.Abs(p.X)>.14f ? null : continuous(p)
+                };
+                Test(!Trail.Shoulder(join,default,lower,0,1,out _),$"reject seam at {invalid}");
+            }
+            foreach(int fps in new[]{30,60,120})
+            {
+                foreach(float degrees in new[]{35,42,45,50,52,55,65,90})
+                {
+                    float a=degrees*MathF.PI/180;
+                    float grade=degrees==90 ? 10 : MathF.Tan(a);
+                    var scene=new Scene {FloorAt=p=>new Floor(MathF.Max(0,p.Z)*grade,p.Z>0 ? MathF.Cos(a) : 1)};
+                    var motor=new FootMotor();
+                    scene.SetBody(true,default);
+                    motor.Start(2,default,0);
+                    for (int i=0;i<fps;i++)
+                        motor.Step(1f/fps,new WalkAxes(0,1,0,true),false,scene,scene);
+                    var top=motor.Pose.Position;
+                    if (degrees>52)
+                    {
+                        Test(top==default && motor.Grounded,$"block {degrees} degree bank at {fps} Hz");
+                        for (int i=0;i<fps*3;i++)
+                            motor.Step(1f/fps,new WalkAxes(0,1,0,true,i%3==0),false,scene,scene);
+                        Test(motor.Pose.Position.Z==0,"no repeated jumps up a cliff");
+                        continue;
+                    }
+                    Test(top.Z>1 && Near(top.Y,top.Z*grade) && motor.Grounded,"traverse a supported bank");
+                    if (degrees>42)
+                        Test(top.Z<1.21f && motor.Traversal.Phase==TraversalPhase.Scramble &&
+                            !ExitSolver.Walkable(new Floor(0,MathF.Cos(a))),"scramble only after exit");
+                    for(int i=0;i<fps*2 && motor.Pose.Position.Z>0;i++)
+                        motor.Step(1f/fps,new WalkAxes(0,-1,0,true),false,scene,scene);
+                    Test(motor.Grounded && motor.Pose.Position.Z<=0 && Near(motor.Pose.Position.Y,0),
+                        $"supported descent {degrees}° {fps}Hz from {top} to {motor.Pose.Position}, {motor.Traversal}");
+                }
+                var walker=new FootMotor();
+                var world=new Scene {FloorAt=p=>p.Z>0 ? new Floor(p.Z,.7071f) : new Floor(0,1)};
+                world.SetBody(true,default);
+                walker.Start(2,default,0);
+                for (int i=0;i<fps;i++) walker.Step(1f/fps,new WalkAxes(0,1,0,true),true,world,world);
+                Test(Near(walker.Pose.Position.Z,.9f) && walker.Pose.Carrying,"one free hand on the bank");
+                world.FloorAt=p=>new Floor(0,1);
+                world.SetBody(true,default);
+                walker.Start(2,default,0);
+                world.FloorAt=p=>p.Z>0 ? null : new Floor(0,1);
+                for (int i=0;i<fps*2;i++) walker.Step(1f/fps,new WalkAxes(0,1,0,true,true),false,world,world);
+                Test(walker.Grounded && world.Feet==default && walker.Pose.Position==default,
+                    "jump toward an unloaded tile returns to verified takeoff");
+            }
+        }
+
+        private static void CompoundBank()
+        {
+            // The lower normal and the sample at +15 cm are from a real
+            // 43.52° to 46.42° seam. The direction was oblique to both faces.
+            static Floor Sample(float z) => z<.063f
+                ? new Floor(.697f*z,.7251869f)
+                : new Floor(.043911f+.853f*(z-.063f),.6894026f);
+            var terrain=new Scene { FloorAt=p=>Sample(p.Z) };
+            var under=Sample(.02f);
+            var p=new Vec(0,under.Height,.02f);
+            Test(MathF.Abs(Sample(.15f).Height-.118f)<.001f && Trail.Bank(terrain,p,under) &&
+                Trail.SteeperBank(terrain,p,under,out var high) && high.NormalY==.6894026f,
+                "neighbour contact on two verified steep faces");
+            Test(!Trail.SteeperBank(terrain,p with {Y=p.Y+.05f},under,out _) &&
+                !Trail.SteeperBank(terrain,p,under with { WaterDepth=.7f },out _),
+                "no slope credit off the surface or in deep water");
+
+            // A sphere tangent to the upper plane needs another few mm of
+            // clearance during a short portion of this stride.
+            float Need(float z)=>ExitSolver.Radius/.6894026f+.043911f+.853f*(z-.063f)-Sample(z).Height;
+            float Height(float normal)=>ExitSolver.Radius/normal+.012f;
+            Test(Height(under.NormalY)<Need(p.Z) && Height(.6894026f)>Need(p.Z),
+                "reproduce the measured contact before the higher ray");
+            terrain.Clear=feet=>
+            {
+                var center=Sample(feet.Z);
+                return Height(center.NormalY)>=Need(feet.Z) ||
+                    Trail.SteeperBank(terrain,feet,center,out var next) && Height(next.NormalY)>=Need(feet.Z);
+            };
+            foreach (int hz in new[]{30,60,120})
+            foreach (bool holding in new[]{false,true})
+            {
+                var walker=new FootMotor();
+                terrain.SetBody(true,default);
+                walker.Start(2,default,0);
+                for (int i=0;i<hz/2;i++) walker.Step(1f/hz,new WalkAxes(0,1,0),holding,terrain,terrain);
+                Test(walker.Pose.Position.Z>.40f && walker.Grounded,"two-bank ascent with a verified footprint");
+                for (int i=0;i<hz/2;i++) walker.Step(1f/hz,new WalkAxes(0,-1,0),holding,terrain,terrain);
+                Test(walker.Pose.Position.Z<0 && walker.Grounded,"two-bank descent through the same contact");
+            }
+            foreach (var rejected in new Floor?[]{null,new Floor(.132f,.58f),new Floor(.132f,.68f,.62f),
+                new Floor(.45f,.69f),new Floor(.132f,.74f)})
+            {
+                terrain.FloorAt=q=>q.Z<.063f ? Sample(q.Z) : rejected;
+                Test(!Trail.SteeperBank(terrain,p,under,out _),"no unsupported high contact");
+            }
+        }
+
+        // Heights and normals sampled relative to the bank toe, from the
+        // paired climb and descent. These are terrain samples, not poses.
+        // Replay through the normal motor at three update rates, with and
+        // without a hook. Unity capsule contact is still a field check.
+        private static void BankProfile()
+        {
+            static Floor Height(float z)
+            {
+                float up(float angle) => MathF.Cos(angle*MathF.PI/180);
+                if (z<.35f) return new Floor(.314f*Math.Clamp(z,0,.35f),up(27.03f));
+                if (z<1.045f) return new Floor(.11f+1.10f*(z-.35f),up(48.45f));
+                return new Floor(.8745f+.65f*Math.Clamp(z-1.045f,0,.20f),up(35.51f));
+            }
+            foreach (int fps in new[]{30,60,120})
+            foreach (bool loaded in new[]{false,true})
+            {
+                var bank=new Scene {FloorAt=p=>Height(p.Z)};
+                bank.SetBody(true,default);
+                var walker=new FootMotor();
+                walker.Start(2,default,0);
+                bool uphill=false,downhill=false,supported=true;
+                void Walk(int sign)
+                {
+                    for (int f=0;f<fps*2;f++)
+                    {
+                        var pose=walker.Step(1f/fps,new WalkAxes(0,sign,0),loaded,bank,bank);
+                        supported&=walker.Grounded && pose.Carrying==loaded &&
+                            MathF.Abs(pose.Position.Y-Height(pose.Position.Z).Height)<.001f;
+                        if (walker.Traversal.Phase==TraversalPhase.Scramble)
+                        {
+                            if (sign>0) uphill|=Near(pose.SpeedMps,loaded ? .9f : 1.2f);
+                            else downhill|=Near(pose.SpeedMps,loaded ? 1.2f : 1.6f);
+                        }
+                        if (sign>0 ? pose.Position.Z>=1.12f : pose.Position.Z<=0) break;
+                    }
+                }
+                Walk(1);
+                Test(uphill && supported && walker.Pose.Position.Y>.90f,
+                    $"48.45 degree field ascent at {fps} Hz, carrying {loaded}");
+                Walk(-1);
+                Test(downhill && supported && walker.Pose.Position.Z<=0,
+                    $"field descent and return at {fps} Hz, carrying {loaded}");
+            }
+        }
+
+        private static void PinnedJumpTests()
+        {
+            // Reproduce the long walk's final jump in takeoff-local coordinates.
+            // The toe meets a lip after .688 m of travel. The centre ray still
+            // sees ground .257 m below the pinned, descending capsule.
+            void Replay(int hz,bool carrying,string fault="")
+            {
+                bool far=fault=="far";
+                float stop=far ? 5.4f*.5785f : .688f;
+                bool Clear(Vec p) => p.Z<=stop+.001f && (p.Z<stop-.03f || p.Y>=.227f);
+                var scene=new Scene
+                {
+                    FloorAt=p=>new Floor(p.Z>.6f ? -.02895f : 0,1),
+                    Clear=Clear
+                };
+                scene.SetBody(true,default);
+                var motor=new FootMotor();
+                motor.Start(1,default,0);
+                var axes=new WalkAxes(0,1,0,far,true);
+                void Advance(float seconds)
+                {
+                    while (seconds>.00001f)
+                    {
+                        float dt=MathF.Min(seconds,1f/hz);
+                        motor.Step(dt,axes,carrying,scene,scene);
+                        seconds-=dt;
+                    }
+                }
+                Advance(.32f);
+                Advance(.2585f);
+                var edge=scene.Feet;
+                Advance(.49f);
+                Test(Near(edge.Z,stop) && Near(edge.Y,.227675f) && scene.Feet==edge &&
+                    motor.Traversal.Phase==TraversalPhase.Airborne && motor.Traversal.Reason=="Clearance",
+                    $"hold the pinned descent before the deadline, {hz} Hz {fault}");
+                switch (fault)
+                {
+                    case "missing": scene.FloorAt=p=>p.Z<.05f ? null : new Floor(-.02895f,1); break;
+                    case "changed": scene.FloorAt=p=>new Floor(p.Z<.05f ? .2f : -.02895f,1); break;
+                    case "water": scene.FloorAt=p=>new Floor(-.02895f,1,p.Z<.05f ? .8f : 0); break;
+                    case "occupied": scene.Clear=p=>p.Z>.05f && Clear(p); break;
+                    case "wall": scene.Clear=p=>MathF.Abs(p.Z-.35f)>.05f && Clear(p); break;
+                    case "stuck": scene.Stuck=true; break;
+                }
+                bool emergency=false;
+                try { Advance(.01f); }
+                catch (InvalidOperationException e) when (e.Message=="Walking surface lost. Returning home.")
+                { emergency=true; }
+                if (fault!="")
+                {
+                    Test(emergency && scene.Feet==edge && scene.Starts==1,$"unsafe jump retreat refused: {fault}");
+                    return;
+                }
+                Test(!emergency && motor.Traversal.Phase==TraversalPhase.Waiting &&
+                    motor.Traversal.Reason=="Clearance" && !motor.Grounded &&
+                    scene.Feet==default && scene.Starts==1 && motor.Pose.Position==scene.Feet &&
+                    motor.Travel==default && motor.Pose.SpeedMps==0 && motor.Pose.Carrying==carrying,
+                    $"return to takeoff with the same controller, {hz} Hz carry={carrying}");
+                axes=new WalkAxes(0,-1,0,false,true);
+                Advance(.1f);
+                Test(motor.Grounded && scene.Feet.Z<-.2f,"back away without another jump from held input");
+            }
+            foreach (int hz in new[]{30,60,120})
+                foreach (bool carry in new[]{false,true}) Replay(hz,carry);
+            foreach (string fault in new[]{"missing","changed","water","occupied","wall","stuck","far"})
+                Replay(60,false,fault);
         }
 
         private static void JumpTests()
         {
+            PinnedJumpTests();
             var flat=new FlatGround();
             var high=new Vec(-317,640,411);
             flat.TryFloor(high,out _);
@@ -155,10 +569,16 @@ namespace HillCrew.Foot.Tests
                 motor.Start(2,default,0);
                 Tick();
                 ground.FloorAt=_=>null;
-                int failed=0;
-                try { for (;failed<fps*2;failed++) Tick(); }
-                catch (InvalidOperationException) { }
-                Test(failed>fps*.6f && failed<fps*1.45f,"bounded recovery over missing terrain");
+                int waiting=0;
+                for (;waiting<fps*2 && motor.Traversal.Phase!=TraversalPhase.Waiting;waiting++) Tick();
+                Test(waiting>fps*.54f && waiting<fps*.75f && !motor.Grounded &&
+                    motor.Pose.Position.Y>=-.07f,"bound falling when an entire tile unloads in air");
+                var hold=motor.Pose.Position;
+                for (int i=0;i<fps;i++) Tick();
+                Test(motor.Pose.Position==hold && motor.Traversal.Reason=="MissingFloor","wait for streamed floor");
+                ground.FloorAt=_=>new Floor(0,1);
+                Tick();
+                Test(motor.Grounded && Near(motor.Pose.Position.Y,0),"regain loaded floor without a fresh jump");
             }
         }
 
@@ -187,13 +607,17 @@ namespace HillCrew.Foot.Tests
             foreach(float speed in new[]{0,1.5f,2.15f,5.4f})
             {
                 bool planted=true;
+                int flight=0;
                 for(int frame=0;frame<100;frame++)
                 {
                     human.Walk(p with {SpeedMps=speed},.016f);
                     var soles=human.Pieces.ToArray().Where(a=>a.Rgb==0x282523).ToArray();
-                    planted &= soles.Length==2 && Near(soles.Min(a=>a.Center.Y-a.Size.Y/2),0);
+                    float low=soles.Min(a=>a.Center.Y-a.Size.Y/2);
+                    if (!Near(low,0)) flight++;
+                    planted &= soles.Length==2 && low>=-.0001f && low<.19f;
                 }
-                Test(planted,"grounded stance foot");
+                Test(planted && (speed<=2.15f ? flight==0 : flight is >=25 and <=55),
+                    "grounded walk and bounded sprint flight");
             }
         }
 
@@ -297,16 +721,25 @@ namespace HillCrew.Foot.Tests
             Action(ActionKind.CancelHook);
             bus.Tick();
             Test(!world.Visible[2].Carrying,"cancel");
+            Action(ActionKind.TakeHook);
+            bus.Emit(new Intent(ActionKind.CancelHook,T2));
+            bus.Tick();
+            Test(world.Visible[2].Carrying,"unrelated cancel leaves this hook");
+            bus.Emit(new Intent(ActionKind.CancelHook,T1));
+            bus.Tick();
+            Test(!world.Visible[2].Carrying && !bus.Last<LocalPose>().Value.Carrying,
+                "drop local hook with the rope before network approval");
             bus.Emit(Riding);
             Test(!world.Active && world.Stops==1,"release before boarding");
             bus.Tick();
             Test(world.Visible[2].Seated,"ride after exit");
             bus.Emit(walking);
             bus.Tick();
+            int beforeLoss=bus.Count<Intent>();
             world.Fault=true;
             bus.Tick();
             bus.Tick();
-            Test(!world.Active && bus.Count<Intent>()==2 && bus.Last<Intent>().Kind==ActionKind.ReturnHome,
+            Test(!world.Active && bus.Count<Intent>()==beforeLoss+1 && bus.Last<Intent>().Kind==ActionKind.ReturnHome,
                 "controller loss cleans and requests home once");
             world.Fault=false;
             bus.Emit(Riding);
@@ -317,7 +750,8 @@ namespace HillCrew.Foot.Tests
             bus.Emit(walking);
             world.Clear=_=>false;
             bus.Tick();
-            Test(!world.Active && bus.Count<Intent>()==3,"collision on approval");
+            Test(!world.Active && bus.Count<Intent>()==beforeLoss+2 && bus.Last<Intent>().Kind==ActionKind.ReturnHome,
+                "collision on approval");
             world.Clear=_=>true;
             bus.Emit(Riding);
             bus.Emit(walking);
@@ -387,6 +821,9 @@ namespace HillCrew.Foot.Tests
             bus.Emit(new RemotePose(pose));
             bus.Tick();
             Test(world.Visible.ContainsKey(1),"remote visibility restored");
+            bus.Emit(new Intent(ActionKind.CancelHook,T1));
+            bus.Tick();
+            Test(rig.Carrying,"local cancel never drops a remote carrier");
             Hook(ActionKind.CancelHook,2);
             bus.Emit(new RemotePose(pose with {Carrying=true}));
             bus.Tick();

@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using HillCrew.V1;
 using HillCrew.Host;
 using HillCrew.Hooks;
@@ -42,11 +43,13 @@ internal static partial class Program
         bus.Emit(new CrewState(2, Mode.Walking, T2, default, -1, default));
         bus.Emit(NearSocket);
         bus.Advance(bus.Current with { NowMs = 1 });
-        Check(module.Pickup?.Index == 2 && module.Pickup?.MaxRange == 10 && GameObject.All.Count == 1, "unfiltered index and marker");
+        int Ropes() => GameObject.All.Count(g => g.Line?.Positions.Length == 13 &&
+            g.Line.Positions[0] == socket.position);
+        Check(module.Pickup?.Index == 2 && module.Pickup?.MaxRange == 10 && Ropes() == 0, "unfiltered index before pickup");
         module.Highlight(null);
         Check(GameObject.All.Count == 0, "aimed door suppresses the nearest hook marker");
         module.Highlight(new Intent(ActionKind.TakeHook, T1, Target: module.Pickup!.Value.Pickup));
-        Check(GameObject.All.Count == 1, "aimed socket restores only its own marker");
+        Check(Ropes() == 0, "aiming alone never spawns a cable");
         Press(ActionKind.TakeHook);
         Check(outgoing.Count == 1 && outgoing[0].Target.Socket == 2, "native pickup intent");
         bus.Emit(new Decision(new Request(1, 2, 1, outgoing[0]), true, ""));
@@ -55,7 +58,7 @@ internal static partial class Program
         bus.Emit(NearTree);
         Check(module.Preview?.CanClip == true && GameObject.All.Count == 1, "carried rope alone while no clip is highlighted");
         module.Highlight(new Intent(ActionKind.Clip, T1, Target: module.Preview!.Value.Target));
-        Check(GameObject.All.Count == 2, "green stock marker");
+        Check(Ropes() == 1, "one cable while highlighting a stock target");
         var rope = GameObject.All[0].Line!;
         Check(rope.Positions[0] == socket.position && rope.Positions[^1] == new Vector3(7.5f, 1, 1), "line follows rendered hand");
         Physics.Blocker = new Collider();
@@ -91,8 +94,22 @@ internal static partial class Program
         Check(outgoing.Count == 1 && module.Preview?.CanClip == false, "failed refresh rejects stale anchor list");
         winch.CanRefresh = true;
         Press(ActionKind.Clip);
-        Check(outgoing.Count == 2 && outgoing[1].Target == A1.At(2), "hitting tree collider allowed");
+        Check(outgoing.Count == 2 && outgoing[1].Target == A1.At(2) with { Kind = TargetKind.World }, "hitting the selected stock scenery collider allowed");
         bus.Emit(new Decision(new Request(1, 2, 2, outgoing[1]), true, ""));
+        // The native vehicle can render its cable before the message for the
+        // operator arrives. A busy preview alone is not an attachment.
+        winch.ManualPointSelectionState = "SelectingWorldWinchPoint";
+        bus.Emit(NearTree);
+        Check(Ropes() == 1, "a busy menu alone leaves the hook in the hand");
+        winch.ManualPointSelectionState = "None";
+        winch.WinchIsAttached = true;
+        module.Highlight(outgoing[1]); // Retained preview from before the native change.
+        Check(Ropes() == 0, "a stale highlight cannot redraw a loose rope over the native cable");
+        bus.Emit(NearTree);
+        Check(Ropes() == 0, "hide loose line on stock attachment before the bus catches up");
+        winch.WinchIsAttached = false;
+        bus.Emit(NearTree);
+        Check(Ropes() == 1 && outgoing.Count == 2, "a reverted stock prediction restores the carry without a second clip");
         winch.WinchIsAttached = true;
         bus.Emit(NearTree);
         Check(outgoing.Count == 2 && module.Preview != null, "busy socket cannot cancel a pending confirmation");
@@ -122,10 +139,16 @@ namespace Il2Cpp
         public bool IsStaticAnchor = true, IsStalled, IsSlipping;
         public float NormalizedTension = .1f, RopeLength = 2.45f;
         public Vector3 WinchAttachPointInCar, WinchAnchorPoint;
+        public string? WinchState;
+        public TowPlayer WinchedCarPlayerRef;
+        public TowMount? WinchedMovableObjectRigidbody;
         public Transform carRigidbody = new();
         public int GetInstanceID() => 73;
-        public static Vector3 ToLocal(Transform body, Vector3 world) => new(
-            world.x-body.position.x, world.y-body.position.y, world.z-body.position.z);
+        public static Vector3 ToLocal(Transform body, Vector3 world)
+        {
+            float x = world.x-body.position.x, y = world.y-body.position.y, z = world.z-body.position.z;
+            return body.QuarterTurn ? new Vector3(-z,y,x) : new Vector3(x,y,z);
+        }
         internal int ExpectedSlot = 1, Committed;
         internal AnchorPoint? IssuedAnchor;
         public Transform?[] CarWinchPoints { get; set; } = Array.Empty<Transform?>();
@@ -176,24 +199,31 @@ namespace UnityEngine
     {
         public Vector3 position { get; set; }
         public Vector3 forward => new(3,0,0);
+        public int GetInstanceID() => GetHashCode();
+        public bool QuarterTurn;
+        public Il2Cpp.CarWinchPoint? Marker;
+        public object? GetComponent(Type type) => type == typeof(Il2Cpp.CarWinchPoint) ? Marker : null;
     }
     public sealed class Camera
     {
         public static Camera main { get; } = new();
         public Transform transform { get; } = new();
     }
-    public sealed class Collider : Object
+    public class Collider : Object
     {
         public object? attachedRigidbody { get; set; }
+        public Transform? transform;
+        public virtual object? GetComponent(Type type) => transform?.GetComponent(type);
     }
-    public readonly record struct RaycastHit(Collider? collider);
+    public readonly record struct RaycastHit(Collider? collider, Vector3 point = default, Vector3 normal = default);
     public static class Physics
     {
         internal static Collider? Blocker;
+        internal static Func<Vector3,Vector3,RaycastHit>? Contact;
         internal static Vector3? BlockFrom;
         public static bool Linecast(Vector3 a, Vector3 b, out RaycastHit hit)
         {
-            hit = new RaycastHit(BlockFrom == null || BlockFrom == a ? Blocker : null);
+            hit = Contact?.Invoke(a,b) ?? new RaycastHit(BlockFrom == null || BlockFrom == a ? Blocker : null);
             return hit.collider != null;
         }
     }

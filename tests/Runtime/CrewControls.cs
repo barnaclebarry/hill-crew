@@ -170,8 +170,8 @@ internal static partial class Program
             !Session.Offered.HasValue,
             "tapping Q offers the actual mounted socket and hides the physical prompt");
         Plain(K.eKey);
-        Assert(picker.Page==PickerPage.Points && picker.Point?.Target.Kind==TargetKind.Tree &&
-            hooks.SelectedSocket?.Index==1,"E selects the displayed truck and lists its stock endpoints");
+        Assert(picker.Page==PickerPage.Points && picker.Point?.Target.Kind==TargetKind.World &&
+            hooks.SelectedSocket?.Index==1,"E selects the displayed truck and lists the stock collider endpoint");
         Plain(K.tabKey);
         Assert(picker.Point.HasValue && winch.Clips==0,"cycling the endpoint cannot activate it");
         Application.isFocused=false;
@@ -203,12 +203,73 @@ internal static partial class Program
         Settle();
         Assert(Session.FirstPerson,"each exit defaults to first person");
         var original=Camera.main.transform;
+        var aim=Camera.main.Marker;
         Camera.main.transform=new AimTransform { position=new Vector3(position.x,position.y,position.z-.3f) };
         try
         {
             Settle();
             Assert(Session.Offered?.Kind==ActionKind.TakeHook && Session.UsePrompt.Contains("take P1 hook 1"),
                 "E is resolved to the aimed nearby socket instead of the closest door");
+            // In the live cabin approach the hand was within 1.1 m, but
+            // the socket was over 80 degrees to the right of the camera.
+            foreach (var hidden in new[]{new Vector3(1040,270,1),new Vector3(480,270,-1),
+                new Vector3(480,1,1),new Vector3(float.NaN,270,1)})
+            {
+                Camera.main.Marker=hidden;
+                Settle();
+                Assert(Session.Offered?.Kind!=ActionKind.TakeHook,"a hook outside the drawn frame cannot take E");
+            }
+            // At 960 x 540 the ring needs 11.05 px of clearance on each edge.
+            foreach (int inset in new[]{11,12})
+                foreach (var point in new[]{new Vector3(inset,270,1),new Vector3(Screen.width-inset,270,1),
+                    new Vector3(480,inset,1),new Vector3(480,Screen.height-inset,1)})
+                {
+                    Camera.main.Marker=point;
+                    Settle();
+                    Assert((Session.Offered?.Kind==ActionKind.TakeHook)==(inset==12),
+                        $"E follows the ring boundary at {point.x},{point.y}");
+                }
+            Camera.main.Marker=aim;
+            Settle();
+            Assert(Session.FirstPerson && Session.Offered?.Kind==ActionKind.TakeHook,
+                "turning back restores the visible E target");
+            Plain(K.bKey);
+            Settle();
+            Assert(!Session.FirstPerson && Session.Offered?.Kind==ActionKind.TakeHook,
+                "a visible socket also offers E in follow view");
+
+            // Hide the previous offer on the exact press. Do not allow the
+            // stale socket or redirect the same press to the nearby door.
+            Camera.main.Marker=new Vector3(480,270,-1);
+            Plain(K.eKey);
+            Settle();
+            Assert(seat.SuppressDriving && !hooks.Carrying && !hooks.Awaiting &&
+                Session.Offered?.Kind!=ActionKind.TakeHook,"an offscreen E press cannot take a hook or board");
+
+            // Q keeps its directional cue and keyboard selection behind the
+            // camera. E confirms the menu item rather than the physical offer.
+            Plain(K.qKey);
+            Assert(picker.Page==PickerPage.Sockets && picker.Socket?.Index==1 && !Session.Offered.HasValue &&
+                GUI.Text.Any(t=>t.Contains("behind")),"Q still labels a socket behind the player");
+            Plain(K.eKey);
+            Plain(K.tabKey);
+            Assert(picker.Page==PickerPage.Points && picker.Point.HasValue && hooks.SelectedSocket?.Index==1 &&
+                GUI.Text.Any(t=>t.Contains("behind")) && winch.Clips==0,
+                "Q confirms the hidden socket and permits browsing its points");
+            Plain(K.qKey);
+            Camera.main.Marker=aim;
+            Settle();
+            Assert(!picker.Open && !Session.FirstPerson && Session.Offered?.Kind==ActionKind.TakeHook,
+                "closing Q restores the onscreen follow-view offer");
+            Plain(K.eKey);
+            Settle();
+            Assert(hooks.Carrying && hooks.Preview.HasValue,"follow-view E picks up the visible hook");
+            Plain(K.xKey);
+            Settle();
+            Plain(K.bKey);
+            Settle();
+            Assert(Session.FirstPerson && !hooks.Carrying && !hooks.Awaiting &&
+                Session.Offered?.Kind==ActionKind.TakeHook,"X drops the hook and B restores the eye-view offer");
             socket.position=new Vector3(-9,.92f,.42f);
             Plain(K.eKey);
             Assert(!hooks.Carrying && seat.SuppressDriving,"a disappearing hook cannot redirect E to another action");
@@ -237,7 +298,7 @@ internal static partial class Program
             bus.Emit(new TruckLost(other));
             bus.Emit(new MemberLeft(2,other));
         }
-        finally { Camera.main.transform=original; socket.position=position; }
+        finally { Camera.main.Marker=aim; Camera.main.transform=original; socket.position=position; }
         K.wKey.isPressed=K.dKey.isPressed=true;
         Tap(K.homeKey);
         Settle();

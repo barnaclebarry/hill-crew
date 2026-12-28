@@ -90,6 +90,24 @@ try {
     Save-TestSide Guest (New-TestSide $false)
     $p=Get-FieldPair $dir
     Assert-Route (Test-FieldSpawn $p) 'two parked drivers'
+    $ready=@{Host=New-TestSide $true; Guest=New-TestSide $false}
+    foreach ($side in $ready.Host,$ready.Guest) {
+        $side.inputMap='Driving'; $side.paused=$false; $side.focus=$false
+        $side.view=@{truck=$side.current;generation=4}
+        $side.offer=@{kind='Exit';truck=$side.current;generation=4}
+    }
+    Assert-Route (!(Get-FieldControlIssue $ready)) 'both scripted keyboards usable without OS focus'
+    $ready.Guest.inputMap='Keyboard unavailable'
+    $ready.Guest.paused=$true
+    Assert-Route ((Test-FieldSpawn $ready) -and (Get-FieldControlIssue $ready) -ceq
+        'Guest keyboard unavailable') 'motor and spawn do not prove a usable keyboard'
+    $ready.Guest.inputMap='Driving'
+    Assert-Route ((Get-FieldControlIssue $ready) -ceq 'Guest driving input inactive') 'paused client'
+    $ready.Guest.paused=$false
+    $ready.Host.offer.generation=3
+    Assert-Route ((Get-FieldControlIssue $ready) -ceq 'Host exit prompt unavailable') 'stale prompt'
+    $ready.Host.offer.generation=4
+    Assert-Route (!(Get-FieldControlIssue $ready)) 'fresh pair after input recovery'
     Assert-Route (Test-FieldActor $p Driving) 'both drive'
     $survey=@{run=$p.Host.run;pid=$p.Host.pid;host=$true;atMs=$p.Host.atMs;tick=11
         driver=@{truck=502;owner=2;cable=@{attached=$false};sockets=@()}}
@@ -238,11 +256,45 @@ try {
         Assert-Route $failed 'ambiguous tree'
         $walker=$plan.walker
         $pair[$walker].mode='Walking'
-        $foreground=@{focus=$true;paused=$false;mode='Walking';inputMap='UIWithCameraZoomAndOrbit'}
+        $foreground=@{focus=$true;paused=$false;mode='Walking';inputMap='UIWithCameraZoomAndOrbit'
+            nativeTopMap='UIWithCameraZoomAndOrbit';orbitMapActive=$true}
         $background=@{focus=$false;paused=$true;relaying=$true;mode='Driving';inputMap='No focus';samples=11}
         $prior=@{samples=10}
         Assert-Route (Test-RescueFocusSample $foreground $plan $walker $null) 'focused walking window'
         Assert-Route (Test-RescueFocusSample $background $plan $driver $prior) 'background driver receives fresh samples'
+        foreach ($change in @({$sample.Remove('nativeTopMap')},{$sample.nativeTopMap='Driving'},
+            {$sample.nativeTopMap=@('UIWithCameraZoomAndOrbit')},{$sample.Remove('orbitMapActive')},
+            {$sample.orbitMapActive=$false},{$sample.orbitMapActive='True'},{$sample.orbitMapActive=1})) {
+            $sample=$foreground.Clone()
+            & $change
+            Assert-Route (!(Test-RescueFocusSample $sample $plan $walker $null)) "$walker rejects native map proof $change"
+        }
+        # Before pickup, Walking briefly retained the Driving map on exit.
+        # Between strides the focused walker paused and the driver lost relay
+        # for one sample. Both recovered before anyone touched the hook.
+        # Replay each interruption inside a loaded stroke. Recovery cannot
+        # make the bad sample valid, even when input counts keep advancing.
+        $staleMap=$foreground.Clone(); $staleMap.inputMap='Driving'
+        $coveredMap=$foreground.Clone(); $coveredMap.nativeTopMap='GameHasNoFocus'
+        $inactiveOrbit=$foreground.Clone(); $inactiveOrbit.orbitMapActive=$false
+        $pausedWalker=$foreground.Clone(); $pausedWalker.paused=$true
+        $lostRelay=$background.Clone(); $lostRelay.samples=12; $lostRelay.relaying=$false
+        $restored=$background.Clone(); $restored.samples=13
+        foreach ($stroke in @(
+            @{role=$walker;fault='stale map';views=@($foreground,$staleMap,$foreground)}
+            @{role=$walker;fault='covered orbit map';views=@($foreground,$coveredMap,$foreground)}
+            @{role=$walker;fault='inactive orbit map';views=@($foreground,$inactiveOrbit,$foreground)}
+            @{role=$walker;fault='pause';views=@($foreground,$pausedWalker,$foreground)}
+            @{role=$driver;fault='lost relay';views=@($background,$lostRelay,$restored)}
+        )) {
+            $previous=$null
+            $valid=foreach ($view in $stroke.views) {
+                Test-RescueFocusSample $view $plan $stroke.role $previous
+                $previous=$view
+            }
+            Assert-Route ($valid.Count -eq 3 -and $valid[0] -and !$valid[1] -and $valid[2]) `
+                "$($stroke.role) loaded stroke rejects transient $($stroke.fault)"
+        }
         foreach ($change in @({$sample.focus=$true},{$sample.relaying=$false},{$sample.inputMap='Driving'},
             {$sample.samples=10},{$sample.paused=$false},{$sample.mode='Riding'})) {
             $sample=$background.Clone()
@@ -262,6 +314,41 @@ try {
         }
         $plan.cable=15
         Assert-Route (Test-RescueClip $pair $plan) "$driver matching native endpoint"
+        # A cancelled menu may be followed by focus loss before or during W.
+        # Keep real obstructions distinct, even with a background test window.
+        & {
+            function Send-FieldAction($Dir,$Role,$Action) { ++$sim.moves }
+            function Wait-FieldFact($Dir,$Name,$Accept) {
+                $v=$sim.pair[$walker]
+                $v.focus=$false; $v.inputMap='UIWithCameraZoomAndOrbit'; $v.paused=$false
+                $v.atMs=0
+                Assert-Route (!(& $Accept $sim.pair)) 'reject stale walk snapshot'
+                if ($sim.moves) {
+                    $v.atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                    Assert-Route (!(& $Accept $sim.pair)) 'keep the release settling interval'
+                }
+                $v.atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+500
+                $v.paused=$null
+                Assert-Route (!(& $Accept $sim.pair)) 'require explicit unpaused state'
+                $v.paused=$true
+                Assert-Route (!(& $Accept $sim.pair)) 'reject paused gameplay map'
+                $v.paused=$sim.moves -eq $loseAt
+                if ($v.paused) { $v.inputMap='GameHasNoFocus' }
+                if (!(& $Accept $sim.pair)) { throw 'Expected a usable walking map.' }
+                return $sim.pair
+            }
+            foreach ($loseAt in 0,1,-1) {
+                $sim=@{pair=($pair | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashtable);moves=0}
+                $reason=''
+                try { $null=Move-RescueWalker $dir $plan @{x=0;z=20} .5 $false }
+                catch { $reason=$_.Exception.Message }
+                if ($loseAt -ge 0) {
+                    Assert-Route ($sim.moves -eq $loseAt -and $reason -like '*focus loss*') 'focus loss cannot count as a blocked path'
+                } else {
+                    Assert-Route ($sim.moves -eq 2 -and $reason -like 'Walking route blocked*') 'keep the two-pulse obstruction limit'
+                }
+            }
+        }
         # Replay the close front corner with only synthetic snapshots and
         # fixed short key strokes. No real observer or keyboard is called.
         & {

@@ -55,21 +55,35 @@ internal sealed partial class CrewAuthority
             if (pair.Value.Intent.Truck == key) Drop(pair.Key);
     }
 
+    private static bool NoVehicle(Target t) => t.Destination == default &&
+        t.DestinationSocket == 0 && t.DestinationLocal == default;
+
+    // Check both generations before dispatch. Only the game can confirm the
+    // destination slot, line and range against the current rigidbody pose.
+    private bool Anchor(Truck source, Target t) => t.Kind switch
+    {
+        TargetKind.Tree or TargetKind.World => t.ObjectId == 0 && NoVehicle(t),
+        TargetKind.Portable => t.ObjectId != 0 && NoVehicle(t),
+        TargetKind.Vehicle => t.ObjectId == 0 && t.Destination.NetworkId != source.NetworkId &&
+            t.Destination.Generation != 0 && trucks.ContainsKey(t.Destination) &&
+            t.DestinationSocket is >= 1 and <= 128 && Finite(t.DestinationLocal),
+        _ => false
+    };
+
     private string? InvalidHook(Request r, CrewState member, TruckView truck)
     {
         var i = r.Intent;
         var t = i.Target;
         if (member.Mode != Mode.Walking || !Near(member.Position,truck.Position,MaxDistanceM) ||
-            !Finite(t.World) || t.Socket is < 1 or > 256 || i.Cable != 0 || i.Seat != 0)
+            !Finite(t.World) || t.Socket is < 1 or > 128 || i.Cable != 0 || i.Seat != 0)
             return "Hook out of reach";
         if (cables.GetValueOrDefault(i.Truck).Attached) return "Cable already attached";
-        // Protocol 6. A manual point selection uses the game's reach from the
+        // A manual point selection uses the game's reach from the
         // socket. The driver resolves the current point again using the game.
         // A physical carry still needs a reachable hook close to the walker.
         if (i.Kind == ActionKind.Clip && i.Ref == 1)
         {
-            if (t.Socket > 128 || !(t.Kind == TargetKind.Tree && t.ObjectId == 0 ||
-                t.Kind == TargetKind.Portable && t.ObjectId != 0)) return "Invalid selection";
+            if (!Anchor(i.Truck,t)) return "Invalid selection";
             foreach (var hold in carries)
             {
                 if (hold.Key == r.Sender)
@@ -84,15 +98,14 @@ internal sealed partial class CrewAuthority
         if (i.Ref != 0 || !Near(t.World,member.Position,ReachM)) return "Hook out of reach";
         if (i.Kind == ActionKind.TakeHook)
         {
-            if (t.Kind != TargetKind.None || t.ObjectId != 0 || !Near(t.World,truck.Position,6) ||
+            if (!NoVehicle(t) || t.Kind != TargetKind.None || t.ObjectId != 0 || !Near(t.World,truck.Position,6) ||
                 carries.ContainsKey(r.Sender) || carries.Values.Any(x => x.Intent.Truck == i.Truck))
                 return "Socket unavailable";
             return null;
         }
         if (!carries.TryGetValue(r.Sender,out var carry) || carry.Intent.Truck != i.Truck ||
             carry.Intent.Target.Socket != t.Socket) return "Pick up this hook first";
-        return (t.Kind == TargetKind.Tree && t.ObjectId == 0) ||
-            (t.Kind == TargetKind.Portable && t.ObjectId != 0) ? null : "Invalid anchor";
+        return Anchor(i.Truck,t) ? null : "Invalid anchor";
     }
 }
 

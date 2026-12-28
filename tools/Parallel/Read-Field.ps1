@@ -6,13 +6,17 @@ Summarize saved field logs from one candidate. This never runs a test.
 Include the two Full and two Picker sessions before their first log appears.
 Any one of those logs enables all four rows and requires aimed E pickup
 and clip evidence on both Drive routes. The flag alone preserves legacy results.
+.PARAMETER Recovery
+Include the two E and Q towing assignments, both walks and the bank challenge.
+When reviewing a non-default length, pass that same DistanceM for the extra cutoff trip.
 .EXAMPLE
-./tools/Parallel/Read-Field.ps1
+./tools/Parallel/Read-Field.ps1 -Controls -Recovery
 .EXAMPLE
 ./tools/Parallel/Read-Field.ps1 -Candidate 0123456789abcdef0123456789abcdef -Controls -Json
 #>
 [CmdletBinding()]
-param([Alias('Id','Directory')][string]$Candidate, [switch]$Json, [Alias('RunControls')][switch]$Controls)
+param([Alias('Id','Directory')][string]$Candidate, [switch]$Json, [Alias('RunControls')][switch]$Controls,
+    [Alias('RunRecovery')][switch]$Recovery,[ValidateSet(50,65,250,1000)][int]$DistanceM=65)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'Candidate.ps1')
@@ -63,6 +67,8 @@ $observed = 'parked|carried|target|attached|cleared|control|reel|payout|detached
     '(?:before|tools|preview)-(?:cancel|place|repeat)|preview-default|ground|cancelled|placed|exhausted|refused'
 $stages = 'survey|exit|portable placement|rear socket for placed anchor|front socket|pickup|' +
     'portable approach|tree approach|attachment|step clear of the front cable|loaded winch|board, drive and return'
+$recoveryNames='TowQ-Host','TowQ-Guest','TowE-Host','TowE-Guest','Traverse-Host','Traverse-Guest','Climb-Host'
+if ($DistanceM -ne 65) { $recoveryNames+='Cutoff-Guest' }
 $controlNames = 'Controls-Full-Host','Controls-Full-Guest','Controls-Picker-Host','Controls-Picker-Guest'
 $controlStages = 'paired survey|default driving view and exterior toggle|walk, sprint, landing and orbit|' +
     'use own door|physical hook and passenger entry|independent cameras in both seats|' +
@@ -79,6 +85,7 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
     if (!$file.Exists) { return $row }
     $row.status = 'UNVERIFIED'
     if (($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 1MB) { return $row }
+    $challenge=$Name -cin $recoveryNames
     $control = $Name -cin $controlNames
     if ($control) {
         $null,$trial,$driver = $Name.Split('-')
@@ -98,6 +105,9 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
             elseif ($line -cmatch "^Observed ($observed) in both games\.$") { $row.checkpoint = $Matches[1] }
             elseif ($line -ceq 'Closing the pair and checking your saves') { $closing = $true }
             elseif ($line.StartsWith('{')) { $count++; $record = $line }
+            elseif ($challenge -and $line -cmatch '^Observed (tow-(?:Pickup|Clip|Guide|idle|reel|pay)|traverse-(?:start|far|still|home|motor)|climb-(?:survey|crest|home|truck)) in both games\.$') {
+                $row.checkpoint = $Matches[1]
+            }
             elseif ($control -and $line -ceq "Checking the $trial controls route with $driver driving") {
                 $row.checkpoint = 'paired survey'
             }
@@ -144,7 +154,24 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
                 $row.reason = 'build-mismatch'
                 return $row
             }
-            if ($control) {
+            if ($challenge) {
+                $kind,$driver=$Name.Split('-')
+                if ($kind -cin 'TowQ','TowE') {
+                    $proof=Get-CrewTowProof $data $Summary.revision $Summary.pluginSHA256 $driver ($kind -ceq 'TowE')
+                    foreach ($k in 'pullM','payM','towardM','released') { $row[$k]=$proof[$k] }
+                } elseif ($kind -ceq 'Climb') {
+                    $proof=Get-CrewClimbProof $data $Summary.revision $Summary.pluginSHA256 $driver 65
+                    foreach ($k in 'slopeDeg','riseM','truckTravelM','stuckSeconds') { $row[$k]=$proof[$k] }
+                    $row.hookClimbM=$proof.hookClimb.riseM
+                    $row.hookLengthM=$proof.hookClimb.maxLengthM
+                } else {
+                    $motor=$kind -ceq 'Cutoff' -or ($DistanceM -eq 65 -and $driver -ceq 'Guest')
+                    $target=if ($motor) { 65 } else { $DistanceM }
+                    $proof=Get-CrewTraversalProof $data $Summary.revision $Summary.pluginSHA256 $driver $target -MotorRange:$motor
+                    foreach ($k in 'reachedM','homewardM','driveAwayM','checks') { $row[$k]=$proof[$k] }
+                    if ($motor) { $row.cutoffM=$proof.motorBoundary.firstOutsideM }
+                }
+            } elseif ($control) {
                 $proof = Get-CrewControlProof $data $Summary.revision $Summary.pluginSHA256 $driver $trial
                 # Only relay the validator's measurements and role names.
                 # Keep the same stopMs convention as the recovery rows.
@@ -185,6 +212,12 @@ if ($Controls -or $hasControlLogs) {
     . (Join-Path $PSScriptRoot 'Controls.ps1')
     $names += $controlNames
 }
+if ($Recovery -or ($directory -and ($recoveryNames | Where-Object {
+    [IO.File]::Exists((Join-Path $directory.FullName "$_.log"))
+}))) {
+    . (Join-Path $PSScriptRoot 'Recovery.ps1')
+    $names += $recoveryNames
+}
 foreach ($name in $names) {
     try { $summary.routes[$name] = Read-CrewFieldLog $directory $name $summary }
     catch { $summary.routes[$name] = @{status='UNVERIFIED'; checkpoint=$null; reason='unreadable'} }
@@ -201,7 +234,10 @@ foreach ($route in $summary.routes.GetEnumerator()) {
         if ($row.Contains('jumpM')) {
             "jump $($row.jumpM)m  peer $($row.peerRiseM)m  drift $($row.driftDeg)deg  $($row.frames) captures"
         }
-        if ($row.Contains('pullM')) { "reel $($row.pullM)m  pay $($row.payM)m  stop $($row.stopMs)ms" }
+        if ($row.Contains('towardM')) { "reel $($row.pullM)m  pay $($row.payM)m  closer $($row.towardM)m" }
+        elseif ($row.Contains('reachedM')) { "reached $($row.reachedM)m  back $($row.homewardM)m  paired $($row.checks)" }
+        elseif ($row.Contains('slopeDeg')) { "slope $($row.slopeDeg)deg  rise $($row.riseM)m  stall $($row.stuckSeconds)s" }
+        elseif ($row.Contains('pullM')) { "reel $($row.pullM)m  pay $($row.payM)m  stop $($row.stopMs)ms" }
     } else {
         if ($row['reason']) { $row.reason }
         if ($row['failedAt']) { "at $($row.failedAt)" }

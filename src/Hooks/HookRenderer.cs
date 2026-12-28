@@ -1,26 +1,37 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Numerics;
+using HillCrew.Hands;
 using HillCrew.Host;
 using HillCrew.V1;
 
 namespace HillCrew.Hooks;
 
-// Temporary world-space line renderers. Never instantiate a collider, physics
-// joint, native winch or tracked network object. Destroy only our own objects.
+// One loose line per carrier. Screen-space point highlighting is owned by the HUD.
 internal sealed class HookRenderer
 {
+    private readonly ICrew? bus;
+    private readonly Equipment? equipment;
+    internal HookRenderer() { }
+    internal HookRenderer(ICrew bus)
+    {
+        this.bus = bus;
+        // Resolve while the bus is alive. Late teardown can retire a rope
+        // after its host has already discarded the service registry.
+        equipment = (bus as IServiceProvider)?.GetService(typeof(Equipment)) as Equipment;
+    }
+
     private sealed record Stroke(object Owner, object Renderer);
     private sealed class Rope
     {
         internal Stroke? Line;
-        internal Stroke? Marker;
+        internal readonly CableDrape Drape = new();
     }
 
     private readonly Dictionary<int, Rope> ropes = new();
-    private Stroke? pickup;
     private object? material;
-    private object? yellow;
+    private object? braid;
     private object? green;
     private object? orange;
     private readonly Type lineType = Live.TypeOf("UnityEngine.LineRenderer");
@@ -36,9 +47,18 @@ internal sealed class HookRenderer
     private void Init()
     {
         if (Live.Alive(material)) return;
+        if (equipment != null && GearAssets.Supported)
+        {
+            try
+            {
+                (material, braid) = GearAssets.Weave();
+                green = orange = GearAssets.Tint(0xFFFFFF);
+                return;
+            }
+            catch (Exception) { bus?.Report("Equipment", "Braided cable unavailable, using plain line"); }
+        }
         var shader = Live.Call(Live.TypeOf("UnityEngine.Shader"), "Find", "Sprites/Default");
         if (!Live.Alive(shader)) throw new InvalidOperationException("No unlit line shader");
-        yellow = New("Color", 1f, .78f, .22f, 1f);
         green = New("Color", .25f, 1f, .51f, 1f);
         orange = New("Color", 1f, .4f, .14f, 1f);
         material = New("Material", shader);
@@ -60,6 +80,14 @@ internal sealed class HookRenderer
                 !Live.Set(line, "startWidth", width) || !Live.Set(line, "endWidth", width))
                 throw new InvalidOperationException("No line renderer");
             stroke = new Stroke(go, line);
+            if (braid != null)
+            {
+                Live.Set(line, "generateLightingData", true);
+                Live.Set(line, "numCornerVertices", 3);
+                Live.Set(line, "numCapVertices", 3);
+                var mode = Live.TypeOf("UnityEngine.LineTextureMode");
+                if (mode != null) Live.Set(line, "textureMode", Enum.Parse(mode, "Tile"));
+            }
             return line;
         }
         catch
@@ -75,59 +103,84 @@ internal sealed class HookRenderer
         Live.Set(line, "endColor", color);
     }
 
-    private void Ring(ref Stroke? stroke, Vec point, object? color)
+    private readonly Type physics = Live.TypeOf("UnityEngine.Physics");
+    private readonly Type hit = Live.TypeOf("UnityEngine.RaycastHit");
+    private object? ignore;
+    private int ground;
+    private bool probesUnavailable;
+    private Func<Vec, float?>? floor;
+
+    // Match the walker ground probe. A truck's body can sit inside the sag
+    // even when the entire deck is below the line between the two pins.
+    internal static float? FloorHeight(object? hit) =>
+        hit != null && !Live.Alive(Live.Get(hit, "rigidbody")) && Live.TryPosition(Live.Get(hit, "point"), out var point)
+            ? point.Y : null;
+
+    private float? Floor(Vec p)
     {
-        const int segments = 12;
-        var line = Ensure(ref stroke, "hook target", segments + 1, .026f);
-        Paint(line, color);
-        for (int i = 0; i <= segments; i++)
+        if (probesUnavailable || physics == null || hit == null) return null;
+        try
         {
-            float t = 2 * MathF.PI * i / segments;
-            var v = new Vec(point.X + .13f * MathF.Cos(t), point.Y + .045f, point.Z + .13f * MathF.Sin(t));
-            Live.Call(line, "SetPosition", i, Live.Vector(v));
+            if (ignore == null)
+            {
+                ignore = Enum.Parse(Live.TypeOf("UnityEngine.QueryTriggerInteraction"), "Ignore");
+                int water = Live.Call(Live.TypeOf("UnityEngine.LayerMask"), "NameToLayer", "Water") is int n ? n : -1;
+                ground = ~((1 << 2) | (water < 0 ? 0 : 1 << water));
+            }
+            object?[] args = { Live.Vector(p with { Y = p.Y + .74f }), Live.Vector(new Vec(0, -1, 0)),
+                Activator.CreateInstance(hit), 1.55f, ground, ignore };
+            if (Live.Invoke(physics, "Raycast", out var result, args) && result is true)
+                return FloorHeight(args[2]);
         }
+        catch (Exception) { probesUnavailable = true; }
+        return null;
     }
 
-    internal void Hint(Vec? world)
-    {
-        if (!world.HasValue) { Remove(ref pickup); return; }
-        Init();
-        Ring(ref pickup, world.Value, yellow);
-    }
+    internal void Hint(Vec? world) { }
 
     internal void Show(HookLine hint)
     {
         if (!ropes.TryGetValue(hint.Hand.Player, out var rope)) ropes[hint.Hand.Player] = rope = new Rope();
-        Span<Vec> path = stackalloc Vec[13];
-        hint.Sample(path);
-        var line = Ensure(ref rope.Line, "carried line", path.Length, .022f);
+        Span<Vec> path = stackalloc Vec[CableDrape.Count];
+        if (equipment != null)
+        {
+            var eye = hint.Hand.World;
+            equipment.ShowHook(hint.Hand.Player);
+            if (equipment.CarryGrip(hint.Hand.Player, out var grip, out var rotation))
+                eye = HandSpace.Game(HandSpace.Point(grip) + Vector3.Transform(HandSpace.Swivel, rotation));
+            rope.Drape.Update(hint, eye, bus!.Current.NowMs, path, floor ??= Floor);
+        }
+        else hint.Sample(path);
+        var line = Ensure(ref rope.Line, "carried line", path.Length, equipment != null ? .017f : .022f);
         Paint(line, hint.CanClip ? green : orange);
         for (int i = 0; i < path.Length; i++)
             Live.Call(line, "SetPosition", i, Live.Vector(path[i]));
-        if (hint.CanClip) Ring(ref rope.Marker, hint.Target.World, green);
-        else if (hint.PlantSpot.HasValue) Ring(ref rope.Marker, hint.PlantSpot.Value, yellow);
-        else Remove(ref rope.Marker);
     }
 
     private void Remove(ref Stroke? stroke)
     {
         var old = stroke;
         stroke = null;
-        if (old != null && Live.Alive(old.Owner)) Live.Call(unityObject, "Destroy", old.Owner);
+        if (old != null && Live.Alive(old.Owner))
+        {
+            // Destroy is deferred. Disable first so no frame ever displays both loose and loaded lines.
+            Live.Set(old.Renderer, "enabled", false);
+            Live.Call(unityObject, "Destroy", old.Owner);
+        }
     }
 
     internal void Hide(int player)
     {
+        equipment?.ReleaseHook(player);
         if (!ropes.Remove(player, out var rope)) return;
         Remove(ref rope.Line);
-        Remove(ref rope.Marker);
     }
 
     internal void Clear()
     {
         foreach (var player in new List<int>(ropes.Keys)) Hide(player);
-        Remove(ref pickup);
         if (Live.Alive(material)) Live.Call(unityObject, "Destroy", material);
-        material = yellow = orange = green = null;
+        GearAssets.Destroy(braid);
+        braid = material = orange = green = null;
     }
 }

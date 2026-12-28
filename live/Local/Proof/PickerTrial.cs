@@ -37,7 +37,7 @@ internal static class PickerTrial
     private static readonly ConditionalWeakTable<CrewBus, Requests> requests = new();
     private static Vector3 World(Vec p) => new(p.X, p.Y, p.Z);
 
-    private static object Target(Intent intent, Vector3? origin, Vector3? hand)
+    private static object Target(Intent intent, Vector3? origin, Vector3? hand, HookModule hooks = null)
     {
         var target = intent.Target;
         var end = World(target.World);
@@ -45,6 +45,9 @@ internal static class PickerTrial
         {
             truck = intent.Truck.NetworkId, generation = intent.Truck.Generation, socket = target.Socket,
             kind = target.Kind.ToString(), objectId = target.ObjectId, end = At(end),
+            stump = hooks?.IsStump(target),
+            destination = target.Destination.NetworkId, destinationGeneration = target.Destination.Generation,
+            destinationSocket = target.DestinationSocket, destinationLocal = At(World(target.DestinationLocal)),
             distance = origin.HasValue ? Vector3.Distance(origin.Value, end) : (float?)null,
             handDistance = hand.HasValue ? Vector3.Distance(hand.Value, end) : (float?)null
         };
@@ -73,6 +76,7 @@ internal static class PickerTrial
         if (choices.Count > 128) return null;
         var sockets = new List<object>();
         var targets = new List<object>();
+        var stockTrees = new List<object>();
         object selected = null;
         foreach (var choice in choices)
         {
@@ -96,22 +100,31 @@ internal static class PickerTrial
             if (hooks.SelectedSocket is not HookSocket activeSlot || activeSlot.Truck != choice.Truck ||
                 activeSlot.Index != choice.Index) continue;
             selected = socket;
+            var stock = winch.WorldAnchorPoints;
+            for (int i = 0; stock != null && i < stock.Count && i < 256; i++)
+            {
+                var candidate = stock[i];
+                if (candidate != null && candidate.Collider == null && !candidate.IsRigidbody)
+                    stockTrees.Add(At(candidate.Position));
+            }
             if (Live.Get(hooks, "pickerTargets") is not List<Intent> offered || offered.Count > 256) return null;
             foreach (var intent in offered)
                 if (intent.Truck == choice.Truck && intent.Target.Socket == choice.Index)
-                    targets.Add(Target(intent, slot.position, hand));
+                    targets.Add(Target(intent, slot.position, hand, hooks));
         }
         var picker = Live.Get(active, "Picker");
         var chosen = Live.Get(picker, "Point");
         if (chosen is Intent request) chosen = request.Target;
         return new
         {
-            carrying = hooks.Carrying, awaiting = hooks.Awaiting, hand = At(hand), selected, sockets, targets,
+            carrying = hooks.Carrying, awaiting = hooks.Awaiting, hand = At(hand), selected, sockets, targets, stockTrees,
             stage = Live.Get(picker, "Page")?.ToString(),
             chosenSocket = Live.Get(picker, "Socket") is HookSocket current ? new
                 { truck = current.Truck.NetworkId, generation = current.Truck.Generation, index = current.Index } : null,
             chosenPoint = chosen is HillCrew.V1.Target point ? new
-                { kind = point.Kind.ToString(), objectId = point.ObjectId, end = At(World(point.World)) } : null,
+                { kind = point.Kind.ToString(), objectId = point.ObjectId, end = At(World(point.World)),
+                  destination = point.Destination.NetworkId, destinationGeneration = point.Destination.Generation,
+                  destinationSocket = point.DestinationSocket, destinationLocal = At(World(point.DestinationLocal)) } : null,
             requests = count.Count, last = count.Last
         };
     }

@@ -18,8 +18,12 @@ internal sealed class FieldCheck : IDisposable
     private readonly Action<string> log;
     private long next, until;
     private UnityKey modifier, key;
+    private readonly bool motorRange;
+    private object drumKeyboard;
+    private UnityKey drumIn, drumOut;
     private string action;
     private bool held, releasing;
+    internal bool MotorEdgeQueued { get; private set; }
 
     private readonly GroundTrial ground;
     private RearAim rear;
@@ -33,6 +37,7 @@ internal sealed class FieldCheck : IDisposable
         this.ground = ground;
         this.log = log;
         command = file;
+        motorRange = controls && File.Exists(Path.Combine(Path.GetDirectoryName(file), "motor-range"));
     }
 
     // Only installed for the explicit automated run. The real Unity keyboard,
@@ -53,6 +58,7 @@ internal sealed class FieldCheck : IDisposable
 
     public void Tick(bool allowed)
     {
+        MotorEdgeQueued = false;
         var now = Environment.TickCount64;
         try
         {
@@ -86,12 +92,14 @@ internal sealed class FieldCheck : IDisposable
                     if (now >= until) Finish(key.Up ? "released" : "release missed");
                     return;
                 }
+                bool motorKey = motorRange && (key == drumIn || key == drumOut);
                 if (!held && now >= until)
                 {
                     if (confirmingRear && rear?.Valid != true)
                     { Finish("cancelled changed anchor"); return; }
                     if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
                     key.Press();
+                    MotorEdgeQueued = motorKey;
                     held = true;
                     until = now + (action switch
                     {
@@ -104,7 +112,9 @@ internal sealed class FieldCheck : IDisposable
                 }
                 else if (held && now >= until)
                 {
-                    if (modifier == null || !key.Down) Finish(key.Down ? "released" : "missed");
+                    MotorEdgeQueued = motorKey;
+                    if (!key.Down) Finish("missed");
+                    else if (modifier == null && !motorKey) Finish("released");
                     else { key.Release(); releasing = true; until = now + 80; }
                 }
                 return;
@@ -185,7 +195,21 @@ internal sealed class FieldCheck : IDisposable
             confirmingRear = rearRequired && (request == "confirm-anchor" ||
                 request == "use" && StockExercise.Top<StatePortableWinchAnchorPositioning>() != null);
             var keyboard = UnityKey.Keyboard;
-            key = new UnityKey(keyboard, field);
+            if (motorRange && request is "pay" or "reel")
+            {
+                // Bind both buttons during the stationary payout. The route
+                // then holds W + Shift with the same private Unity keyboard.
+                // Do not change the idle-device guard in the shared key helper.
+                if (drumKeyboard == null && request == "pay")
+                {
+                    drumIn = new UnityKey(keyboard, "rKey");
+                    drumOut = new UnityKey(keyboard, "tKey");
+                    drumKeyboard = keyboard;
+                }
+                if (!Live.Same(keyboard, drumKeyboard)) throw new InvalidOperationException();
+                key = request == "pay" ? drumOut : drumIn;
+            }
+            else key = new UnityKey(keyboard, field);
             string chord = action switch
             {
                 "tools" => "qKey",

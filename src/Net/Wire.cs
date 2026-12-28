@@ -9,9 +9,9 @@ namespace HillCrew.Net;
 // Do not serialize local references or local monotonic clock values.
 internal static class Wire
 {
-    // v6 distinguishes manual stock point selection from a carried hook.
-    // A v5 peer would apply a hand-distance check to the former.
-    public const byte Version = 6;
+    // v7 carries the far truck generation, original socket and body-local
+    // attachment. A v6 peer only knows a point in world space.
+    public const byte Version = 7;
     public const int MaxBytes = 256;
     internal enum Phase : byte { Challenge, Reply, Ready, Probe, KeepAlive }
     internal readonly record struct Hello(Phase Phase, long Token = 0);
@@ -42,7 +42,9 @@ internal static class Wire
             var i = r.Intent;
             w.Write(r.Sender); w.Write(r.Sequence); w.Write((byte)i.Kind);
             TruckId(i.Truck); w.Write(i.Seat); w.Write(i.Target.Socket); w.Write((byte)i.Target.Kind);
-            Point(i.Target.World); w.Write(i.Target.ObjectId); w.Write(i.Ref); w.Write(i.Cable);
+            Point(i.Target.World); w.Write(i.Target.ObjectId);
+            TruckId(i.Target.Destination); w.Write(i.Target.DestinationSocket); Point(i.Target.DestinationLocal);
+            w.Write(i.Ref); w.Write(i.Cable);
         }
 
         w.Write(Version); w.Write(packet.Epoch); w.Write(packet.Session); w.Write(packet.Sequence);
@@ -89,7 +91,10 @@ internal static class Wire
             long session = rd.ReadInt64();
             uint sequence = UInt();
             Request RequestData() => new(epoch, Int(), UInt(), new Intent((ActionKind)rd.ReadByte(), TruckId(),
-                Int(), new Target(Int(),(TargetKind)rd.ReadByte(),Point(),UInt()), UInt(), UInt()));
+                Int(), new Target(Int(),(TargetKind)rd.ReadByte(),Point(),UInt())
+                {
+                    Destination = TruckId(), DestinationSocket = Int(), DestinationLocal = Point()
+                }, UInt(), UInt()));
             Control Stroke() => new(TruckId(),UInt(),UInt(),Int());
             object? value = (Tag)rd.ReadByte() switch
             {

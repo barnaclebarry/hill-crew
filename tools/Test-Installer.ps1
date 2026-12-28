@@ -61,6 +61,54 @@ function Receive-HillFile([string]$Url,[string]$OutFile) {
         else { throw 'Unexpected network address.' }
     [IO.File]::Copy($source,$OutFile)
 }
+function New-HillFixturePlugin([string]$Version) {
+    # Only the assembly identity is needed. Never download or run an old plugin.
+    $prior = Join-Path $fixture 'HillCrew.dll'
+    $source = Join-Path $fixture 'Prior.cs'
+    [IO.File]::WriteAllText($source,('[assembly: System.Reflection.AssemblyVersion("' + $Version + '.0")] internal class Prior {}'))
+    $compiler = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+    & $compiler /nologo /target:library "/out:$prior" $source
+    Confirm-HillTest ($LASTEXITCODE -eq 0 -and (Get-HillAssembly $prior 'HillCrew').ToString(3) -ceq $Version) "prior plugin identity $Version"
+    return $prior
+}
+function Get-HillFixtureState([string[]]$Except=@()) {
+    $rows = foreach ($item in Get-ChildItem -LiteralPath $game -Force -Recurse | Sort-Object FullName) {
+        if ($item.FullName -cin $Except) { continue }
+        if ($item.PSIsContainer) { $item.FullName }
+        else { "$($item.FullName)|$($item.LastWriteTimeUtc.Ticks)|$(Get-HillFileDigest $item.FullName)" }
+    }
+    return $rows -join "`n"
+}
+function Test-HillLoaderToggle([string]$Settings) {
+    $prior = New-HillFixturePlugin '0.4.0'
+    [IO.File]::Copy($prior,$plugin,$true)
+    [IO.File]::WriteAllText($config,$Settings)
+    $proxy = Join-Path $game 'version.dll'
+    $backupDir = Join-Path $game 'UserData/HillCrew/Backups'
+
+    # A player left MelonLoader installed but switched its proxy off.
+    [IO.File]::Move($proxy,"$proxy.disabled")
+    $off = Get-HillFixtureState
+    Confirm-HillRefusal { Install-HillCrew } 'partial or different loader'
+    Confirm-HillTest ((Get-HillFixtureState) -ceq $off) 'disabled loader leaves every file and backup untouched'
+
+    # Restore only the loader. Wheel Tuning can be absent during the upgrade.
+    [IO.File]::Move("$proxy.disabled",$proxy)
+    [IO.File]::Move($other,"$other.disabled")
+    $before = @(Get-ChildItem -LiteralPath $backupDir -Filter '*.bak' | ForEach-Object Name)
+    $protected = Get-HillFixtureState -Except $plugin
+    $count = $script:downloads
+    Install-HillCrew
+    $saved = @(Get-ChildItem -LiteralPath $backupDir -Filter '*.bak' | Where-Object { $_.Name -notin $before })
+    Confirm-HillTest ($script:downloads -eq $count+1 -and (Get-HillFileDigest $plugin) -ceq $build.pluginSHA256) 'restored loader updates only Hill Crew'
+    Confirm-HillTest ($saved.Count -eq 1 -and (Get-HillFileDigest $saved[0].FullName) -ceq (Get-HillFileDigest $prior)) 'single recoverable 0.4.0 backup'
+    Confirm-HillTest ((Get-HillFixtureState -Except $plugin,$saved[0].FullName) -ceq $protected) 'upgrade preserves loader, settings, disabled Wheel Tuning and earlier backups'
+
+    [IO.File]::Move("$other.disabled",$other)
+    $restored = Get-HillFixtureState
+    Install-HillCrew
+    Confirm-HillTest ($script:downloads -eq $count+2 -and (Get-HillFixtureState) -ceq $restored) 'repeat with Wheel Tuning enabled creates no backups or rewrites'
+}
 function Test-HillSettingsUpdates {
     # The public installer preserves existing settings verbatim. The runtime
     # supplies new controls in memory. Pin the exact default file at 03d4b9b.
@@ -99,14 +147,7 @@ function Test-HillSettingsUpdates {
         Custom04='{"Help":"F8","Controls":{"Use":"U","Menu":"M","Sprint":"RightShift","Jump":"RightAlt"}}'
     }
 
-    # An empty test-only assembly supplies the 0.3.0 identity checked by the
-    # installer. No previous release binary is downloaded or run.
-    $prior = Join-Path $fixture 'HillCrew.dll'
-    $source = Join-Path $fixture 'Prior.cs'
-    [IO.File]::WriteAllText($source,'[assembly: System.Reflection.AssemblyVersion("0.3.0.0")] internal class Prior {}')
-    $compiler = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-    & $compiler /nologo /target:library "/out:$prior" $source
-    Confirm-HillTest ($LASTEXITCODE -eq 0 -and (Get-HillAssembly $prior 'HillCrew').ToString(3) -ceq '0.3.0') 'prior plugin identity'
+    $prior = New-HillFixturePlugin '0.3.0'
     $backupDir = Join-Path $game 'UserData/HillCrew/Backups'
     foreach ($case in $layouts.Keys) {
         [IO.File]::Copy($prior,$plugin,$true)
@@ -130,6 +171,7 @@ function Test-HillSettingsUpdates {
             if ($attempt -eq 1) { $protected[$plugin] = @((Get-HillFileDigest $plugin),[IO.File]::GetLastWriteTimeUtc($plugin)) }
         }
     }
+    Test-HillLoaderToggle $layouts.Custom04
 }
 function Test-HillFrameworkUpdate {
     $dllName = 'UserLibs/JoofOTHFramework.dll'
@@ -298,6 +340,50 @@ try {
     [IO.File]::WriteAllText((Join-Path $conflict 'version.dll'),'another loader')
     Confirm-HillRefusal { Install-HillCrew } 'partial or different loader'
     Confirm-HillTest (![IO.Directory]::Exists((Join-Path $conflict 'Mods'))) 'no changes on conflict'
+
+    # Leave a real loader in place while the proxy or Harmony dependency is incomplete.
+    $net = Join-Path $conflict 'MelonLoader/net6'
+    [void][IO.Directory]::CreateDirectory($net)
+    [IO.File]::Copy($loader,(Join-Path $net 'MelonLoader.dll'))
+    $proxy = Join-Path $conflict 'version.dll'
+    $harmony = Join-Path $net '0Harmony.dll'
+    $good = Join-Path $game 'MelonLoader/net6/0Harmony.dll'
+    [IO.File]::Copy($good,$harmony)
+    [IO.File]::WriteAllBytes($proxy,[byte[]]::new(0))
+    Confirm-HillRefusal { Install-HillCrew } 'empty version\.dll'
+    # A loader update may stop during the header or after writing most sections.
+    $working = Join-Path $game 'version.dll'
+    foreach ($length in 2,([IO.FileInfo]::new($working).Length-1)) {
+        [IO.File]::Copy($working,$proxy,$true)
+        $stream = [IO.File]::OpenWrite($proxy)
+        try { $stream.SetLength($length) } finally { $stream.Dispose() }
+        $hash = Get-HillFileDigest $proxy
+        $changed = [IO.File]::GetLastWriteTimeUtc($proxy)
+        Confirm-HillRefusal { Install-HillCrew } 'invalid or incomplete x64 version\.dll'
+        Confirm-HillTest ((Get-HillFileDigest $proxy) -ceq $hash -and
+            [IO.File]::GetLastWriteTimeUtc($proxy) -eq $changed) 'truncated proxy untouched'
+    }
+    [IO.File]::Copy((Join-Path ([Environment]::SystemDirectory) 'version.dll'),$proxy,$true)
+    Confirm-HillTest (Test-HillProxy $proxy) 'accept another x64 DLL without a hash pin'
+    [IO.File]::Copy((Join-Path $game 'version.dll'),$proxy,$true)
+    [IO.File]::Delete($harmony)
+    Confirm-HillRefusal { Install-HillCrew } 'missing or empty 0Harmony'
+    [IO.File]::WriteAllBytes($harmony,[byte[]]::new(0))
+    Confirm-HillRefusal { Install-HillCrew } 'missing or empty 0Harmony'
+    [IO.File]::WriteAllText($harmony,'not an assembly')
+    Confirm-HillRefusal { Install-HillCrew } 'Cannot verify 0Harmony'
+    [IO.File]::Copy($loader,$harmony,$true)
+    Confirm-HillRefusal { Install-HillCrew } 'unrelated file'
+    Confirm-HillTest ((Get-HillFileDigest $harmony) -ceq (Get-HillFileDigest $loader)) 'foreign assembly preserved'
+    [IO.File]::Delete($harmony)
+    # The loader is read-only on update. A mod manager can hardlink its
+    # libraries. Reject a foreign assembly even through that path.
+    [void](New-Item -ItemType HardLink -Path $harmony -Target $loader)
+    try { Confirm-HillRefusal { Install-HillCrew } 'unrelated file' }
+    finally { [IO.File]::Delete($harmony) }
+    foreach ($folder in 'Mods','UserLibs','UserData') {
+        Confirm-HillTest (!(Test-Path -LiteralPath (Join-Path $conflict $folder))) 'no writes on incomplete loader'
+    }
     $broken = Join-Path $fixture 'rollback'
     New-HillFixture $broken
     [IO.File]::WriteAllText((Join-Path $broken 'Blocked'),'existing file')

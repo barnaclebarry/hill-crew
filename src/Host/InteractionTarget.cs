@@ -12,7 +12,7 @@ public static class InteractionTarget
     public static bool Same(Intent a, Intent b) =>
         a.Kind==b.Kind && a.Truck==b.Truck && a.Seat==b.Seat && a.Ref==b.Ref && a.Cable==b.Cable &&
         a.Target.Kind==b.Target.Kind && a.Target.Socket==b.Target.Socket && a.Target.ObjectId==b.Target.ObjectId &&
-        Distance(a.Target.World,b.Target.World)<=HookPoints.MatchTolerance &&
+        (a.Target.Kind==TargetKind.Vehicle || Distance(a.Target.World,b.Target.World)<=HookPoints.MatchTolerance) &&
         (a.Kind!=ActionKind.Clip || HookModule.SamePoint(a.Target,b.Target));
 
     private static float Length(float x,float y,float z) => MathF.Sqrt(x*x+y*y+z*z);
@@ -58,9 +58,18 @@ public static class InteractionTarget
     public static bool Clear(Vec from, Intent intent, object truck)
     {
         if (intent.Kind==ActionKind.Clip) return true; // stock line and hand checked by HookModule
+        return Visible(from,intent.Target.World,truck,false);
+    }
+
+    // Do not show far-side sockets through the truck. Accept the first hit at
+    // the end itself (a body shell, the tree surface or an exposed shackle).
+    internal static bool MarkerClear(Vec from, Vec end, object truck, bool terrainTree=false) =>
+        Visible(from,end,truck,true,terrainTree);
+
+    private static bool Visible(Vec from, Vec end, object truck, bool marker, bool terrainTree=false)
+    {
         var physics=Live.TypeOf("UnityEngine.Physics");
         if (physics==null) return true; // pure managed fixtures
-        var end=intent.Target.World;
         var query=Live.TypeOf("UnityEngine.QueryTriggerInteraction");
         object[] args={Live.Vector(from),Live.Vector(end),null,~(1<<2),
             query==null ? null : Enum.Parse(query,"Ignore")};
@@ -71,6 +80,16 @@ public static class InteractionTarget
         }
         if(result is false) return true;
         if(result is not true) return false;
+        if (marker)
+        {
+            if (!Live.TryPosition(Live.Get(args[2],"point"),out var contact)) return false;
+            float gap=Distance(contact,end);
+            // A tree contact must match its own trunk. The tolerance for
+            // exposed hardware does not make an intervening surface a tree.
+            if (terrainTree) return NativeHookPort.TreeSurface(end,args[2]);
+            if (gap<=.22f) return true;
+            if (gap>.67f) return false;
+        }
         var hit=Live.Get(args[2],"transform") ?? Live.Get(Live.Get(args[2],"collider"),"transform");
         var root=Live.Get(truck,"transform");
         if (!Live.Alive(hit) || !Live.Alive(root)) return false;

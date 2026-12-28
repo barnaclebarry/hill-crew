@@ -81,6 +81,7 @@ internal sealed class FieldProof : IDisposable
         public int owner { get; init; }
         public bool seated { get; init; }
         public bool carrying { get; init; }
+        public object gear { get; set; }
         public float x { get; init; }
         public float y { get; init; }
         public float z { get; init; }
@@ -115,6 +116,8 @@ internal sealed class FieldProof : IDisposable
         public int samples { get; set; }
         public bool motor { get; set; }
         public string inputMap { get; set; } = "";
+        public string nativeTopMap { get; set; } = "";
+        public bool? orbitMapActive { get; set; }
         public bool paused { get; set; } = true;
         public bool relaying { get; set; }
         public bool peerWindow { get; set; }
@@ -132,7 +135,11 @@ internal sealed class FieldProof : IDisposable
         public object hook { get; set; }
         public object offer { get; set; }
         public object motion { get; set; }
+        public object character { get; set; }
+        public object hands { get; set; }
+        public object traversal { get; set; }
         public object picker { get; set; }
+        public object rings { get; set; }
         public object view { get; set; }
         public object rig { get; set; }
         public object tools { get; set; }
@@ -199,7 +206,7 @@ internal sealed class FieldProof : IDisposable
         InField = s.inField;
         Both = s.both;
         if (controls)
-            Motion = JsonSerializer.Serialize(new {s.run,s.pid,s.me,s.atMs,s.tick,s.state,s.mode,s.crew,s.both,s.paused,s.motion,s.people});
+            Motion = JsonSerializer.Serialize(new {s.run,s.pid,s.me,s.atMs,s.tick,s.state,s.mode,s.crew,s.both,s.paused,s.motion,s.people,s.character});
         if (trace != null && s.crew)
         {
             trace.Record("field", s);
@@ -314,7 +321,8 @@ internal sealed class FieldProof : IDisposable
                     pull = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.AttachAndPullWinch),
                     extend = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ExtendWinch),
                     release = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ReleaseWinch),
-                    portable = FieldSurvey.Portable(authority)
+                    portable = FieldSurvey.Portable(authority),
+                    tow = controls ? TowTrial.Sample(winch, players) : null
                 };
             }
             s.cars.Add(car);
@@ -323,7 +331,8 @@ internal sealed class FieldProof : IDisposable
         var mine = s.cars.Find(c => c.local);
         var other = s.cars.Find(c => !c.local);
         bool toolUi = trace != null && s.state is nameof(StateSelectTool) or nameof(StatePortableWinchAnchorPositioning);
-        s.inField = mine != null && (s.state == nameof(StateGame) || toolUi) && s.area.Length > 0 && s.scene.Length > 0;
+        bool selecting = controls && s.state is nameof(StateCarWinchPointSelection) or nameof(StateWorldWinchPointSelection);
+        s.inField = mine != null && (s.state == nameof(StateGame) || toolUi || selecting) && s.area.Length > 0 && s.scene.Length > 0;
         s.both = s.inField && s.cars.Count == 2 && other != null && mine.id != other.id;
         try { ObserveMod(s, runner, mine, other); }
         catch (Exception e) { Report("mod", e); }
@@ -341,6 +350,18 @@ internal sealed class FieldProof : IDisposable
         s.inputMap = Asset(active.InputMap?.Invoke());
         s.paused = active.Paused;
         s.relaying = foreground != null && Live.Get(active, "relaying") is true;
+        if (scripted && foreground != null && s.focus && !s.paused)
+        {
+            // InputMap was sampled before seat transitions. Read the native
+            // stack independently now, without replacing that earlier label.
+            try
+            {
+                var maps = GameInput.GetActiveMaps();
+                if (maps != null && maps.Length > 0) s.nativeTopMap = Asset(maps[0].ToString());
+                s.orbitMapActive = GameInput.IsMapActive(GameInput.Map.UIWithCameraZoomAndOrbit);
+            }
+            catch (Exception e) { Report("foreground maps", e); }
+        }
         if (foreground != null && s.paused)
         {
             // The visible "No focus" label masks Unity's top map. Preserve the
@@ -389,16 +410,25 @@ internal sealed class FieldProof : IDisposable
                 p.Object.Id.Raw == state.Home.NetworkId);
             s.view = ViewTrial.Sample(player);
             s.picker = PickerTrial.Sample(player, active);
+            s.character = CharacterTrial.Sample(active, state.Player);
+            s.rings = ViewTrial.Rings(active);
             if (active.Offered is Intent shown)
                 s.offer = new
                 {
                     kind = shown.Kind.ToString(), truck = shown.Truck.NetworkId, generation = shown.Truck.Generation,
                     seat = shown.Seat, socket = shown.Target.Socket, type = shown.Target.Kind.ToString(),
-                    objectId = shown.Target.ObjectId, x = shown.Target.World.X, y = shown.Target.World.Y,
+                    objectId = shown.Target.ObjectId, destination = shown.Target.Destination.NetworkId,
+                    destinationSocket = shown.Target.DestinationSocket, destinationGeneration = shown.Target.Destination.Generation,
+                    destinationLocal = FieldSurvey.At(new Vector3(shown.Target.DestinationLocal.X, shown.Target.DestinationLocal.Y, shown.Target.DestinationLocal.Z)),
+                    x = shown.Target.World.X, y = shown.Target.World.Y,
                     z = shown.Target.World.Z, prompt = active.UsePrompt
                 };
+            s.traversal = TraverseTrial.Sample(player, active);
             if (state.Mode == Mode.Walking)
+            {
                 s.motion = MotionTrial.Sample(player, active);
+                s.hands = HandsTrial.Sample(active, state.Player);
+            }
         }
         s.trucks = (Live.Get(active, "game") as GameWorld)?.Count ?? 0;
         s.actors = (Live.Get(walkers, "actors") as System.Collections.IDictionary)?.Count ?? 0;
@@ -407,14 +437,15 @@ internal sealed class FieldProof : IDisposable
         foreach (var car in s.cars)
         {
             if (!walkers.TryGetHuman(car.owner, out var human) || human.Pieces.Length == 0) continue;
-            var hip = human.Pieces[0].Center;
+            var hip = human.Pelvis.World;
             var person = new Person { owner = car.owner, seated = human.Seated, carrying = human.Carrying,
                 x = hip.X, y = hip.Y, z = hip.Z };
             s.people.Add(person);
             if (Live.Get(Live.Get(Live.Get(walkers, "port"), "view"), "models") is not System.Collections.IDictionary models ||
-                Live.Get(models[car.owner], "Transforms") is not object[] pieces || pieces.Length == 0 ||
+                Live.Get(models[car.owner], "Bones") is not object[] pieces || pieces.Length != 55 ||
+                Live.Get(models[car.owner], "Skins") is not object[] skins || skins.Length != 4 ||
                 pieces[0] is not Transform piece || piece == null || !piece.gameObject.activeInHierarchy) continue;
-            var render = Live.Component(piece, typeof(Renderer)) as Renderer;
+            var render = skins[1] as Renderer;
             if (render == null || !render.enabled) continue;
             person.mesh = true;
             person.visible = render.isVisible;
@@ -429,6 +460,9 @@ internal sealed class FieldProof : IDisposable
             person.drawnLayer = camera != null && (camera.cullingMask & (1 << piece.gameObject.layer)) != 0;
             var shade = render.sharedMaterial?.shader;
             person.supported = shade != null && shade.isSupported;
+            if (controls && s.crew && active.Scripted && state.Mode == Mode.Driving && car.owner != s.me &&
+                !person.seated && person.visible && !person.outsideFrame && person.drawnLayer && person.supported)
+                person.gear = HandsTrial.Sample(active, car.owner);
             if (reported.Add("renderer" + car.owner))
                 log($"Avatar renderer layer {piece.gameObject.layer} shader {Asset(shade?.name?.Replace('/', '-'))} supported {person.supported}");
         }
@@ -454,7 +488,9 @@ internal sealed class FieldProof : IDisposable
                 var i = r.Intent;
                 trace.Record("decision", new { r.Sender, r.Sequence, d.Accepted, action = i.Kind.ToString(),
                     truck = i.Truck.NetworkId, generation = i.Truck.Generation, i.Cable, i.Ref,
-                    socket = i.Target.Socket, kind = i.Target.Kind.ToString(), i.Target.ObjectId, end = Where(i.Target.World) });
+                    socket = i.Target.Socket, kind = i.Target.Kind.ToString(), i.Target.ObjectId, end = Where(i.Target.World),
+                    destination = i.Target.Destination.NetworkId, destinationGeneration = i.Target.Destination.Generation,
+                    destinationSocket = i.Target.DestinationSocket, destinationLocal = Where(i.Target.DestinationLocal) });
             }));
             records.Add(observed.On<Control>(c => trace.Record("control", c)));
             records.Add(observed.On<DriveWinch>(pulse => trace.Record("pulse", pulse)));

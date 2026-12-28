@@ -27,7 +27,7 @@ namespace UnityEngine
         public bool Overlaps(Rect other) => x < other.x + other.width && other.x < x + width &&
             y < other.y + other.height && other.y < y + height;
     }
-    internal static class GUI
+    internal static partial class GUI
     {
         public static readonly List<Rect> Boxes = new();
         public static readonly object skin = new { label = new GUIStyle(null) };

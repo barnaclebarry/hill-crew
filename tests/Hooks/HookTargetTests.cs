@@ -17,6 +17,8 @@ internal static partial class Program
     // Request, obstruction and readback variations below are synthetic.
     private static void StockTreeTargets()
     {
+        UprightTrees();
+        VehicleTargets();
         RegisteredBody();
         TurnAtTree();
         foreach (int driver in new[] { 1, 2 })
@@ -33,6 +35,7 @@ internal static partial class Program
             var forest = TerrainTreeManager.Instance = new();
             forest.Trees.Add(tree);
             forest.Trees.Add(other);
+            forest.Stumps.Add(other);
             var take = new Intent(ActionKind.TakeHook,T1,Target: new Target(1,TargetKind.None,default));
             var target = new Target(1,TargetKind.Tree,Live.Position(tree.Position));
             var clip = new Intent(ActionKind.Clip,T1,Target: target);
@@ -53,9 +56,22 @@ internal static partial class Program
                 view.Emit(new Input(ActionKind.TakeHook,true));
                 Check(requests.Count == 1 && requests[0] == take, "unspooled socket pickup");
                 view.Emit(new Decision(new Request(1,walker,1,take),true,""));
+                var loose = new AnchorPoint { Position = tree.Position, IsRigidbody = true,
+                    Collider = new Collider { attachedRigidbody = system.carRigidbody } };
+                system.WorldAnchorPoints.Add(loose);
+                view.Emit(glove);
+                var hidden = new List<Intent>();
+                hooks.CollectUses(hidden);
+                hooks.CollectMarkers(hidden);
+                Check(hidden.Count == 1 && hidden[0].Target.World == Live.Position(other.Position) &&
+                    hooks.Preview?.CanClip == false && !hooks.Use(clip),
+                    "unsupported raw duplicate suppresses just the overlapping tree");
+                system.WorldAnchorPoints.Remove(loose);
                 view.Emit(glove);
                 Check(hooks.Preview?.CanClip == true && hooks.Preview?.Target == target,
                     "empty stock cache still shows the surveyed colliderless tree");
+                Check(hooks.IsStump(target with { World = Live.Position(other.Position) }) && !hooks.IsStump(target),
+                    "a stump is labelled only after a matching stock Stump query");
                 view.Emit(new Input(ActionKind.Clip,true));
                 Check(requests.Count == 2 && requests[1] == clip && system.Committed == 0,
                     "walker requests the stock tree without attaching on a proxy");
@@ -286,23 +302,28 @@ namespace Il2Cpp
 {
     public static class TerrainTreeManagerConfig
     {
-        public enum TreeProperties { None, Winchable }
+        public enum TreeProperties { None, Tree=2, Stump=8, Winchable=16 }
     }
 
     public sealed class TerrainTreeManager
     {
         public static TerrainTreeManager? Instance { get; set; }
-        public readonly List<AnchorPoint> Trees = new();
+        public readonly List<AnchorPoint> Trees = new(), Stumps = new(), Upright = new();
         public void GetCloseTrees(ref List<AnchorPoint> points, Vector3 from, float radius, float vertical,
             TerrainTreeManagerConfig.TreeProperties filter, float minDot, Vector3 forward)
         {
             // The observed unfiltered tree call is independent of the camera
             // vector used to refresh general winch candidates.
             if (points.Count != 0 || from != default || radius != 10 || vertical != 20 ||
-                filter != TerrainTreeManagerConfig.TreeProperties.Winchable ||
                 !float.IsNegativeInfinity(minDot) || forward != default)
                 throw new InvalidOperationException("Wrong stock manual tree query");
-            points.AddRange(Trees);
+            points.AddRange(filter switch
+            {
+                TerrainTreeManagerConfig.TreeProperties.Winchable => Trees,
+                TerrainTreeManagerConfig.TreeProperties.Tree => Upright,
+                TerrainTreeManagerConfig.TreeProperties.Stump => Stumps,
+                _ => throw new InvalidOperationException("Unexpected tree filter")
+            });
         }
     }
 }

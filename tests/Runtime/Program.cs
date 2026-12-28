@@ -222,7 +222,7 @@ internal static partial class Program
         Runner.IsResimulation = false;
         Tap(K.gKey);
         Assert(Session.Host.Module<HookModule>().Preview?.CanClip == true && GameObject.All.Any(o =>
-            !o.Dead && o.Name.Contains("carried line")), "hook, native candidate, line and marker via projected components");
+            !o.Dead && o.Name.Contains("carried line")), "hook, native candidate and hand line via projected components");
         var entry = winch.WorldAnchorPoints[0];
         var registry = MapNetworkManager.Instance.PlayerRefToPortableWinchAnchorNetworkObject;
         var obj = entry.Collider.Parent = new NetworkObject { Id = new { Raw = 71u } };
@@ -335,6 +335,7 @@ internal static partial class Program
         Mod.OnDeinitializeMelon();
         Assert(Mod.HarmonyInstance.Removed == 1 && Mod.HarmonyInstance.Callback == null && GameObject.All.All(o => o.Dead),
             "quit and deinitialize are idempotent");
+        passes += HandTests.Run();
         Console.WriteLine($"PASS {passes} projected loader checks (offline)");
     }
 }

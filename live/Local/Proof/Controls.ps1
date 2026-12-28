@@ -3,6 +3,7 @@
 # goes through the two Unity test devices. Never interact with other programs.
 . "$PSScriptRoot/StockReference.ps1"
 . "$PSScriptRoot/MotionTrial.ps1"
+. "$PSScriptRoot/CharacterTrial.ps1"
 . "$PSScriptRoot/PickerTrial.ps1"
 . "$PSScriptRoot/ViewTrial.ps1"
 . "$PSScriptRoot/CabinWalk.ps1"
@@ -198,6 +199,7 @@ function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,
         $tracks[$side]=@(Get-Content -LiteralPath $file | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable -Depth 8 })
     }
     $motion=Measure-CrewMotionTrial -Rows $tracks[$Walker]
+    $motion.character=Measure-CrewCharacterTrial -Rows $tracks[$Walker]
     $motion.peer=Measure-PeerMotion $before $Walker $tracks[$Walker] $tracks[$Driver]
     Send-FieldAction $Dir $Walker view
     $null=Wait-FieldFact $Dir 'follow mode with complete local human' { param($s) Test-ControlWalker $s $Walker $false }
@@ -214,7 +216,7 @@ function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,
 }
 
 function Invoke-FieldControls([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,
-        [ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',[switch]$Portable,[switch]$Own) {
+        [ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',[switch]$Portable,[switch]$Own,[switch]$Standing) {
     if (![IO.File]::Exists("$Dir/mode.txt") -or [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls' -or
         ![IO.File]::Exists("$Dir/live") -or ![IO.File]::Exists("$Dir/watch") -or
         [IO.File]::Exists("$Dir/stop")) { throw 'An active supervised Controls run is required.' }
@@ -281,7 +283,8 @@ function Invoke-FieldControls([string]$Dir,[ValidateSet('Host','Guest')][string]
             $stage='Q selection and native cable'
             $owner=if ($Own) { $walker } else { $Driver }
             $null=Invoke-ControlExit $Dir $walker
-            $report.winch=Invoke-PickerRoute -Dir $Dir -Walker $walker -Driver $owner -Portable:$Portable
+            $report.winch=Invoke-PickerRoute -Dir $Dir -Walker $walker -Driver $owner -Portable:$Portable -Standing:$Standing
+            if ($Standing -and $report.winch.point -cne 'Standing') { throw 'The selected point was not a standing tree.' }
             if ($report.winch.status -cne 'PASS' -or $report.winch.operator -ne $walker -or
                 $report.winch.driver -ne $owner -or $report.winch.truck -ne $start[$owner].current -or
                 $report.winch.loadedWinch.detached -ne $true) { throw 'Incomplete picker route on the selected truck.' }

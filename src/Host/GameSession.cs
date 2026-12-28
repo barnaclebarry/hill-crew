@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using HillCrew.Foot;
+using HillCrew.Hands;
 using HillCrew.Hooks;
 using HillCrew.Net;
 using HillCrew.Seats;
@@ -33,6 +34,7 @@ public sealed partial class GameSession : IDisposable
     private CrewHost host;
     private SeatModule seats;
     private WalkerModule walker;
+    private Equipment equipment;
     private WinchModule winch;
     private HookModule hooks;
 
@@ -109,6 +111,15 @@ public sealed partial class GameSession : IDisposable
         services?.Invoke(bus);
         if (bus.GetService(typeof(IPortablePort)) == null && NativePortablePort.TryCreate(bus) is { } tools)
             bus.Register<IPortablePort>(tools);
+        bus.Register(equipment = new Equipment(bus));
+        // Before the hook renderer handles Hand, publish the glove contacts
+        // from this frame. The original interaction position is left intact.
+        bus.On<Hand>(hand =>
+        {
+            if (walker == null || !walker.TryGetHuman(hand.Player, out var rig) || rig.Seated) return;
+            var grip = rig.CarryDisplay;
+            equipment.Display(hand.Player, grip.World, grip.Rotation, rig.RightThumbPad.World, rig.RightIndexPad.World);
+        });
         ConnectContext(bus);
         bus.On<CrewState>(s =>
         {
@@ -145,6 +156,16 @@ public sealed partial class GameSession : IDisposable
         host.Start();
         if (!host.Complete) throw new InvalidOperationException("Incomplete crew modules");
         walker = host.Module<WalkerModule>();
+        walker.PrepareEquipment = (rig, pose) =>
+        {
+            bool eye = pose.Player == world.Me && FirstPerson;
+            float pitch = eye ? view?.Pitch ?? 0 : 0;
+            var glove = equipment.Prepare(pose, eye, pitch, paused && pose.Player == world.Me);
+            rig.SetCarryDisplay(glove.CarryDisplay,pitch);
+            rig.SetEquipment(glove.Raised, new RigContact(glove.Center,glove.Rotation), glove.ThumbPad,glove.IndexPad);
+        };
+        walker.SetContacts = static (rig,f) =>
+            rig.SetFooting(f.LeftRise,f.RightRise,f.Climb,f.Mantle,f.Height,f.Heading,f.Lip);
         seats = host.Module<SeatModule>();
         winch = host.Module<WinchModule>();
         hooks = host.Module<HookModule>();
@@ -264,6 +285,7 @@ public sealed partial class GameSession : IDisposable
         StatusChanged(connected ? game.Status : "Waiting for a compatible host");
         if (releaseWalkKeys && connected && !paused && !MovingOnFoot()) releaseWalkKeys = false;
         AfterFrame(connected);
+        UpdateRings();
         hooks.Highlight(ShowCrosshair && !Picker.Open && buttons.Bound(LocalButton.Use) ? displayed : null);
     }
 
@@ -356,7 +378,7 @@ public sealed partial class GameSession : IDisposable
                     HookProblem.BeyondCable => "Move closer to the truck",
                     HookProblem.Obstructed => "Clear the path to the anchor",
                     HookProblem.Ambiguous => "Move closer to one anchor",
-                    _ => "Approach a tree or ground anchor"
+                    _ => "Approach a marked point on a truck, tree or anchor"
                 };
                 if (hint.Length != 0) lines.Add(hint);
                 lines.Add($"{line.RemainingMetres:0.0} m left     {cancel} drop hook");
@@ -430,6 +452,8 @@ public sealed partial class GameSession : IDisposable
             host = null;
             seats = null;
             winch = null;
+            equipment?.Dispose();
+            equipment = null;
             walker = null;
             hooks = null;
             self = null;

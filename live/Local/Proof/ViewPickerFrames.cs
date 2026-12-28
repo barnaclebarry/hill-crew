@@ -14,6 +14,17 @@ public sealed class ViewPickerFrames
     public void Observe(string request, string page, Action<string> capture)
     {
         if (page is not ("Radial" or "Sockets" or "Points") || !seen.Add(page)) return;
+        Save(request, "picker." + page, capture);
+    }
+
+    internal void ObserveRings(string request, string frame, Action<string> capture)
+    {
+        if (frame is not ("Approach" or "TakeHook" or "Carrying" or "Clip") || !seen.Add(frame)) return;
+        Save(request, "rings." + frame, capture);
+    }
+
+    private static void Save(string request, string suffix, Action<string> capture)
+    {
         try
         {
             if (Path.GetFileName(request) is not ("Host.view" or "Guest.view")) return;
@@ -22,7 +33,7 @@ public sealed class ViewPickerFrames
             if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
                 !File.Exists(watch) || (DateTime.UtcNow - File.GetLastWriteTimeUtc(watch)).TotalSeconds is < 0 or > 60 ||
                 File.ReadAllText(Path.Combine(run, "mode.txt")).Trim() != "Controls") return;
-            var file = Path.ChangeExtension(request, ".picker." + page + ".png");
+            var file = Path.ChangeExtension(request, "." + suffix + ".png");
             if (!File.Exists(file)) capture(file);
         }
         catch (Exception) { /* Optional images never interrupt a supervised control sequence. */ }

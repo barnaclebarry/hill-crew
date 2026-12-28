@@ -1,67 +1,59 @@
-# Test open co-op
+# Playtest Hill Crew 0.5.0
 
-Use [the real one-PC pair](../live/Local/README.md) on a prepared Windows development machine. Keep the regular Steam install, personal saves and other mods separate. The [verification record](VERIFICATION.md) describes measured results. The procedures below specify what to check each time.
+Use the [player controls](../QUICKSTART.md) with matching builds and wire protocol **7**. Record measured results in [verification](VERIFICATION.md). This is a procedure. A local game pair can show real vehicle movement and replicated controls. A two-PC Steam join needs its own result.
 
-## Start with the fastest relevant test
+## Quick route for two players
 
-| Change | Development check | Real game check |
-| --- | --- | --- |
-| Walking, seats or input | `./Build.ps1 -Suite Host` and `./live/People/Test.ps1` | `./live/Local/Start.ps1 -Exercise` |
-| Anchor selection and reach | `./Build.ps1 -Suite Hooks` | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Clip` |
-| Winch controls and cable identity | `./Build.ps1 -Suite Winch`, `./Build.ps1 -Suite Linked` | `./live/Local/Start.ps1 -Rescue -Driver Guest -Until Pull` |
-| Placement and stock inventory | `./live/Local/Proof/Test-Route.ps1` | `./live/Local/Start.ps1 -Rescue -Driver Host -Until Portable` |
-| Movement, contextual E and both views | `./tests/Foot/Test-Controls.ps1`, `./tests/Seats/Views/Test-ViewTrial.ps1` | `./live/Local/Start.ps1 -Controls -Driver Host -Trial Full` |
-| Q, placement and own truck | `./tests/Hooks/PickerTrial.Tests.ps1` | `./live/Local/Start.ps1 -Controls -Driver Guest -Trial Picker -Own -Portable` |
-| E pickup and tree clip under load | `./tests/Hooks/CarryUse.Tests.ps1` | `./live/Local/Start.ps1 -Rescue -Driver Guest -DirectUse -Until Drive` |
-| 0.4.0 release | `./tools/Test-Candidate.ps1 -RunLab -Json` | `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -Json` |
+Park side by side on Emerald Lake with clear doors and a winchable tree nearby. Check **F9** for matching versions, **Host** and **Guest** and advancing input counts. Repeat with the other driver.
 
-The release command includes one cabin run, two walking and camera runs with a borrowed winch, two own-truck portable picker runs, two tree recoveries with a passenger drive and two loaded portable recoveries. Both players take each role. Keep the two-window desk free. Only use a trusted clean build with the backed-up disposable slot. The stock reference and foreground switching checks run separately.
+1. **Check both cameras.** Start on the hood. Look down the near side and at the ground. Toggle **B** twice. Stop and hold **E** through a single exit. Expect first person on foot. Walk, sprint, jump, then try **B**, left-drag orbit, right-drag turning and wheel zoom. Reverse and strafe. The camera should stay steady and pull in near a wall.
+2. **Walk the hook.** Approach the other parked truck. Check broken white circles at a distance, solid white in reach and a larger gold ring with a dot on the aimed point. Press **E**. Check the glove, hook and moving rope in both views. Expect no pull. Press **X** once and check the glove and line both clear. Pick up again.
+3. **Attach and pull.** Check for new circles on eligible trees, stumps, anchors and another truck. Try an obstructed path, then approach a clear point and name the socket and target before pressing **E** at the clip prompt. Check both cable ends visually. Compare the driver number and length on both screens. Keep throttle at zero. Step clear of the cable and branches until you can see the remote. Hold **T**, release, hold **R**, release, then press **X**. Compare finger presses with the remote, actual line length, tension, movement toward the target above parked drift, neutral and final detachment on both screens.
+4. **Tow another truck.** Start fresh with both trucks stopped. Connect a free socket on one truck to a free point on the other. Try once by hand and once with **Q**. Cycle with **Tab** and confirm each end with **E**. Repeat the pull. Watch the cable endpoint follow the moving truck. Before detaching, check the same driver number on both screens and release both keys. Wait for **is winching** to clear. Have the other player take over with **R** or **T** on foot, or `[` or `]` in the driver seat of the truck with the winch. Confirm **X** inside the chooser only cancels selection. A moved or unavailable target must never silently select its neighbor.
+5. **Use the game's Tools.** Equip a charged portable anchor on the walking player's own truck. On foot hold **Q**, tap **D** and release **Q**. Try cancel and invalid ground, then place once with **E** on clear ground. Confirm one charge spent, the same anchor visible to both players and no extra cost to reuse it. Clip the rear hook to that anchor. A key held through placement must not run the winch.
+6. **Climb and return.** Try a continuous bank and a low ledge with **W + Space**. Compare an empty hand with a carried hook. Test **S** to back down, a blocked landing and a steep face. Walking beyond 60 m should leave the walker on foot. The remote must stop out of range. Move back in range, release the keys and press again. Check **Ctrl+Home** and release movement keys before driving.
+7. **Ride together.** Aim at the other truck's right door and press **E**. Only the driver steers. Check independent passenger sightlines, occupied-seat refusal, blocked exit and a safe exit after stopping. Use the left door to drive your own truck. Inspect the hands, feet, seat, garment and gear in motion. Record any clipping or camera discomfort even if the automated checks pass.
 
-## Check the camera and movement
+To check the portable anchor by hand, run `./live/Local/Start.ps1 -Rescue -Driver Host -Until Anchor -DirectUse` on a prepared test PC. Repeat with `-Driver Guest`. The walker places one anchor through Tools, cancels a Q preview and uses E at the other truck and the anchor. Verify one charge, the same registered anchor after X and a loaded pull. This opt-in route is separate from the release matrix.
 
-Start with a hood view. Inspect the near tire and ground, look down the length of the truck, then return to forward. Toggle **B** twice. Stop and press **E** once. Hold it through the transition and verify you stay outside. On foot check eye height, free look, walking, sprinting with Left Shift and one jump per Space press. Toggle **B** to third person. Run forward and backward, then left and right for five seconds. The view should stay steady. Orbit with left drag, turn with right drag and adjust distance with the wheel. Check the camera shortens at a wall and recovers smoothly.
+## Repeat a failing check
 
-Board with **E** at the other truck's right door. The passenger looks down the opposite side while the driver looks forward. Try both seat assignments and inspect each local capture. Repeat on a slope and in motion when testing a new vehicle. A passing numerical check still needs a human assessment of visibility and comfort.
+Use x64 PowerShell 7.2 or later at the repository root. Run the relevant offline test first. For real game checks, follow the [one-PC setup](../live/Local/README.md). Use a trusted clean revision, a backed-up disposable slot 5 and an available desktop. Run **one signed-in pair at a time**. Append the flags below to `./live/Local/Start.ps1`. Swap **Host** and **Guest** to reverse roles.
 
-## Walk through the recovery
-
-1. Start with two parked trucks. Exit one truck and walk to the other. Take the free bumper hook with **E**. Check both views. The loose line should exert no force.
-2. Carry the hook to one clear, reachable stock tree. Turn out of reach and confirm the clip hint disappears. Step back and clip once with **E**. Check the cable owner, socket, fixed endpoint and length on both clients.
-3. Leave the throttle at zero. Hold **R** to reel under load. Compare chassis travel toward the fixed endpoint against parked drift. Release, check neutral with the same cable, hold **T** to pay out, let go and press **X**. Both players should see the cable stay detached.
-4. Go to the right door and press **E**. The passenger boards immediately. Only the driver should steer. Drive, stop and get out. Use **Ctrl+Home** to recover your original truck.
-5. In a fresh session hold **Q**, tap **D** and release **Q** on foot. Choose the equipped portable anchor, cancel and check the remaining count. Confirm on valid ground, check one stock charge and locate the placed object in both views. Carry the rear hook to it and repeat the loaded recovery. Reuse of the point must cost nothing.
-6. Swap players. Check a passenger entering while the owner is outside, an occupied seat, safe dismount, a blocked door and a lost control message. A silent operator must stop by the first motor tick at or after 400 ms since the last accepted command. Releasing and pressing again must work without touching the driver's keyboard.
-
-Also try the range picker. Tap **Q** on foot, select a free socket with **E** and select a reachable point with **E**. Exercise both trucks and change targets with Tab. Confirm a removed or ambiguous point cannot attach. Try **X** before confirming, then check cancellation during a carry and detachment with the line active.
-
-## Solo baseline
-
-The historical 0.2.2 engine and supervised Steam recordings both passed on build 27598189. Compare DLL hashes before attributing a result to a release. To reproduce the signed-in route, follow the [native guide](../live/Native/README.md) with the Emerald Lake starter and `-RequireHook`. A 9-event trip can prove the walking loop. The repository baseline requires all 11 events. A carried hook is a preview until the stock system confirms attachment.
-
-## Remaining two-PC matrix
-
-Confirm two separate development setups, isolated saves and cloud state, no active personal gameplay and a safe test window. Another profile in the personal game is insufficient. If unavailable, leave tests UNRUN and continue offline. Use matching builds in a private session. Record the development baseline, model, socket and location. No third-party gameplay mod is required.
-
-| Day | Test and pass condition | Result |
+| Check | Fast test without the game | Local game flags |
 |---|---|---|
-| 1 | Establish stock controls. With a stock cable already attached, run step 2's controls and step 3. Swap driver and operator while P1 remains host. | UNRUN |
-| 1 | Follow T1 from parked T2 at 50 m, 250 m and 1 km. Check terrain, collision and truck visibility at each stop, then restore T2 controls. | UNRUN |
-| 2 | Run the full fixture twice. Both players see the human, carry, clip and release. Reboard, ride away and exit on solid ground. A blocked exit keeps P2 seated. | UNRUN |
-| 3 | Disconnect P2 mid-pull. Verify neutral, no stale command after rejoin and no stuck camera, brake or input. Test driver departure separately. | UNRUN |
-| 3 | Verify an idle healthy ride and loss of just the mod command channel. At five seconds of silence expect the original controls to return. Reconnect and board again. | UNRUN |
-| 3 | Use an anchor placed through the game. Both players must see the same endpoint. Replace it just before the clip and verify rejection of the old ID. Hill Crew must spend no inventory. | UNRUN |
-| 3 | Check a garage or scene transition, then remove only Hill Crew. Verify normal controls and saves. | UNRUN |
-| 3 | Optional compatibility repeat only if Wheel Tuning is independently available in the isolated setup. Record versions. | UNRUN |
+| Walking and seats | `./Build.ps1 -Suite Host` | `-Exercise` |
+| Views and movement | `./tests/Foot/Test-Controls.ps1` | `-Controls -Driver Host -Trial Full` |
+| Character and glove contacts | `./tests/Foot/CharacterChecks.ps1`, `./tests/Runtime/Test-Hands.ps1` | `-Controls -Driver Guest -Trial Full` |
+| Walk-up circles, clip, load and ride | `./tests/Hooks/CarryUse.Tests.ps1` | `-Rescue -Driver Host -DirectUse -Until Drive` |
+| Q on your truck and portable placement | `./tests/Hooks/PickerTrial.Tests.ps1` | `-Controls -Driver Guest -Trial Picker -Own -Portable` |
+| Portable anchor under load | `./live/Local/Proof/Test-Route.ps1` | `-Rescue -Driver Guest -Until Anchor` |
+| Tow by hand or Q | `./Build.ps1 -Suite Hooks`, `./Build.ps1 -Suite Linked` | `-Tow -Driver Host -Hand` for E or `-Tow -Driver Host` for Q |
+| Walk out and back | `./tests/Foot/Test-Traversal.ps1` | `-Traverse -Driver Guest -DistanceM 65` |
+| Bank comparison and second climb with a hook | `./Build.ps1 -Suite Foot` | `-Traverse -Driver Host -DistanceM 65 -Climb -HookClimb` |
+| Motor boundary | `./tests/Hooks/Test-MotorRange.ps1`, `./Build.ps1 -Suite Winch` | `-Traverse -Driver Guest -DistanceM 65 -MotorRange` |
 
-## Evidence per attempt
+On a prepared development PC, start with `./tools/Test-Candidate.ps1 -RunLab -Json` for CI and the isolated Unity lab. For the supervised release check, run the following once the desktop and disposable profile are free.
 
-Copy one row per attempt. Use PASS, FAIL, BLOCKED or UNRUN. Omit account IDs and room codes.
+```powershell
+./tools/Test-Candidate.ps1 -RunLab -RunControls -RunRescue -RunRecovery -DistanceM 65 -Json
+```
 
-| Run / build | Fake or live | Driver / operator | Expected / observed, elapsed ms | Result | Log or clip / owner |
-|---|---|---|---|---|---|
-| 0.2.2 · 27598189 | Isolated Unity | No account | Batch engine checks over 7,549 ms | PASS | [26 milestones](../live/Evidence/recorded/Engine.json) |
-| 0.2.2 · 27598189 | Scripted single player | Local driver | Exit, carry, cancel, walk, board in 12,500 ms from Staging | PASS | [11 milestones](../live/Evidence/recorded/Solo.json) |
+This adds the cabin route and both driving assignments for controls, portable selection, tree and anchor recovery, hand and Q towing and a 65 m round trip. The suite measures the 60 m motor cutoff on one of those walks. It also compares the walker and the truck on one bank and requires a second ascent carrying the hook. Run longer walks at 250 m and 1 km, focus switching (`-FocusCheck`) and seated tow reference (`-Tow -Driver Host -Baseline`) separately. A stock observation is a comparison point. Record whether the mod met each criterion.
 
-**If blocked** — Keep driver-operated winching when remote control fails. Limit travel to the last verified distance if streaming fails. Mark the original tests failed or blocked.
+Use the [solo route](../live/Native/README.md) with `-RequireHook` for all 11 milestones. The historical [engine](../live/Evidence/recorded/Engine.json) and [solo](../live/Evidence/recorded/Solo.json) recordings describe 0.2.2 on game build 27598189. Match binary hashes before attributing a recording to a new release.
 
-**Rollback** — On uncontrolled motion, lost controls or a conflict with personal gameplay, stop development testing. Restore only the isolated development baseline and verify ordinary driving when safe. Never stop a personal game.
+## Separate-PC Steam checks
+
+Use matching builds, isolated saves and a private session. Record each result independently. Keep **UNRUN** until tested on two separate PCs.
+
+| Check | Result |
+|---|---|
+| Join, verify both roles and run the quick route twice with the driver swapped. Repeat with a stock cable already attached. | UNRUN |
+| Track a walking player and moving truck at 50 m, 250 m and 1 km. Compare terrain, collision, visibility and return to driving. | UNRUN |
+| Disconnect the operator mid-pull. Expect neutral by the first motor tick at or after 400 ms since the last accepted command. Rejoin without stale input. Repeat for driver disconnect. | UNRUN |
+| Compare a healthy idle passenger with loss of mod messages for five seconds. Check original controls return, reconnect and board again. | UNRUN |
+| Replace a placed anchor just before confirmation. Reject the old target without spending another charge. | UNRUN |
+| Change scene or garage. Remove just Hill Crew and check ordinary driving, braking, camera, winch and saves. Repeat with Wheel Tuning if available. | UNRUN |
+
+Log the build ID, game build, vehicle model, route, roles, socket, expected and observed behavior, elapsed time and evidence location. Use **PASS**, **FAIL**, **BLOCKED** or **UNRUN**. Omit room codes and account IDs. If controls stick or a truck moves unexpectedly, stop the test and restore the isolated baseline. Keep personal gameplay separate.

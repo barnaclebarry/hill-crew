@@ -35,10 +35,11 @@ internal static class MotionTrial
         var controller=Live.Get(port,"controller") as CharacterController;
         if (controller==null || !controller.enabled || !controller.gameObject.activeInHierarchy ||
             Live.Get(Live.Get(port,"view"),"models") is not IDictionary models ||
-            Live.Get(models[owner],"Transforms") is not object[] pieces || pieces.Length!=human.Pieces.Length ||
-            pieces.Length==0 || pieces[0] is not Transform hip || hip==null ||
+            Live.Get(models[owner],"Bones") is not object[] pieces || pieces.Length!=55 ||
+            pieces[0] is not Transform hip || hip==null ||
             pieces[^1] is not Transform glove || glove==null ||
-            Live.Component(glove.gameObject,typeof(Renderer)) is not Renderer hand || hand==null ||
+            Live.Get(models[owner],"Skins") is not object[] skins || skins.Length!=4 ||
+            skins[3] is not Renderer hand || hand==null || !hand.gameObject.activeInHierarchy ||
             Live.Get(models[owner],"UpperBody") is not IList upper || upper.Count==0)
             return null;
         int hidden=0;
@@ -56,7 +57,7 @@ internal static class MotionTrial
             bodyYaw=hip.eulerAngles.y, viewYaw=view.Item1, cameraYaw=camera.transform.eulerAngles.y,
             firstPerson=view.Item2, upperHidden=hidden==upper.Count, upperVisible=hidden==0,
             gloveEnabled=hand.enabled && glove.gameObject.activeInHierarchy,
-            handError=Vector3.Distance(glove.position,Position(human.Hand)),
+            handError=Vector3.Distance(glove.position,Position(human.CarryDisplay.World)),
             poseError=Vector3.Distance(p,Position(pose.Position)),
             input=new
             {

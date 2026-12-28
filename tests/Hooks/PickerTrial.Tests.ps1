@@ -1,6 +1,8 @@
 #Requires -Version 7.2
 # Synthetic route checks. Only the separate signed-in field run proves a real cable.
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/../../live/Local/Monitor.ps1"
+. "$PSScriptRoot/../../live/Local/Proof/CarryUse.ps1"
 . "$PSScriptRoot/../../live/Local/Proof/Exercise.ps1"
 . "$PSScriptRoot/../../live/Local/Proof/Rescue.ps1"
 . "$PSScriptRoot/../../live/Local/Proof/StockReference.ps1"
@@ -35,6 +37,15 @@ foreach ($role in 'Host','Guest') {
     $after.picker.requests=1
     Assert-Picker (!(Test-PickerIdle $before $after)) 'cancel must not issue an intent'
     Assert-Picker (Test-PickerCandidate $before $target) 'stock point beyond hand reach'
+    $plan=@{owner=1;truck=11;generation=1;socket=2;anchor=0;standing=$true}
+    $before.picker.stage='Points'
+    $before.picker.chosenPoint=$target
+    Assert-Picker (!(Get-PickerChoice $before $plan)) 'missing native stump flag is not proof'
+    $target.stump=$true
+    Assert-Picker (!(Get-PickerChoice $before $plan)) 'no credit for a stump on a standing tree route'
+    $target.stump=$false
+    Assert-Picker ($null -ne (Get-PickerChoice $before $plan)) 'positive standing tree evidence'
+    $target.Remove('stump')
     $before.picker.targets=@()
     Assert-Picker (!(Test-PickerCandidate $before $target)) 'removed while shown'
     $before.picker.targets=@($target,$target)
@@ -63,7 +74,7 @@ foreach ($role in 'Host','Guest') {
 # Replay the full chooser and placement route with synthetic roles. Shadow
 # every field input and observation function here. Keep the production readers
 # for the stock call order, decisions, cable motion and stable detach.
-function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
+function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place,[switch]$Carried) {
     $folder=[IO.Path]::GetFullPath("$PSScriptRoot/../../artifacts/synthetic-picker/$Operator-$Vehicle-$Place")
     $null=[IO.Directory]::CreateDirectory($folder)
     [IO.File]::WriteAllText("$folder/mode.txt",'Controls')
@@ -199,6 +210,13 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
                 cable=@{generation=1;id=[int]$busy;attached=$busy;length=$c.length}
                 stock=@{facing=@{x=0;y=0;z=1};pull=$driverOp -eq 31;extend=$driverOp -eq 32;release=$false;cable=$c;portable=$reg}}
         }
+        if ($Carried) {
+            $view.current=$vehicleId
+            $view.people=foreach ($who in $people.Values) {
+                @{owner=$who;x=0;y=0;z=15;seated=$who -eq $people[$Vehicle];carrying=$false
+                    mesh=$true;supported=$true;drawnLayer=$true}
+            }
+        }
         return $view
     }
     function Wait-FieldFact($Dir,$Name,$Accept,$Timeout=8,$ToolUser='') {
@@ -248,6 +266,81 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
         $sim.step=''
         if (!(& $Accept $sim.pair)) { throw "Synthetic state did not match $Name." }
         return $sim.pair
+    }
+    if ($Carried) {
+        # The preview is cancelled before pickup. Observe one real placement
+        # sequence in the replay and no Q clip, then a carried E clip.
+        $first=Wait-FieldFact $folder initial { $true }
+        $survey=@{}
+        $survey[$Vehicle]=@{owner=$people[$Vehicle];truck=$vehicleId;sockets=@($slot);range=10;facing=@{z=1}}
+        $plan=New-RescuePlan $first $Vehicle $survey -Portable -DirectUse
+        $plan.directUse=$true
+        $plan.home=10+$people[$Operator]
+        $report=Start-CarryAnchor $folder $plan $survey $first
+        Assert-Picker (($sim.keys -join ',') -ceq
+            'tools,choose-anchor,cancel-tools,tools,choose-anchor,aim-rear,use,tools,cancel-tools,menu,next,use,next,menu' -and
+            $sim.issued -eq 0 -and $sim.spent -eq 1 -and $report.preview -ceq 'cancelled' -and
+            $plan.anchor -eq 42 -and (Get-RescueDistance $plan.end $choice.end) -eq 0 -and
+            (Get-RescueDistance $plan.end $plan.basePoint) -gt .2) 'bind the registered eyelet, not its base'
+        $take=@{action='TakeHook';Accepted=$true;Sender=$people[$Operator];Sequence=7;Ref=0;Cable=0
+            truck=$vehicleId;generation=1;socket=2;ObjectId=0;kind='None';end=$base}
+        $clip=$take.Clone()
+        $clip.action='Clip'; $clip.Sequence=8; $clip.ObjectId=42; $clip.kind='Portable'; $clip.end=$choice.end
+        foreach ($role in 'Host','Guest') {
+            Write-PickerFixture $role decision $take
+            Write-PickerFixture $role decision $clip
+        }
+        Write-PickerFixture $Vehicle AttachToAnchorPoint $native
+        Assert-Picker ((Complete-CarryAnchor $folder $plan $first) -eq 8) 'same E decision and charge on release'
+        # The reader must keep both decisions in the same millisecond and
+        # ignore an identical pickup just beyond the observation window.
+        Write-PickerFixture $Vehicle decision $take 1
+        $captured=@(Read-PickerActions $folder $plan $Vehicle $first $sim.pair)
+        $later=@{}
+        $later[$Vehicle]=@{atMs=$sim.ms+1}
+        $withRepeat=@(Read-PickerActions $folder $plan $Vehicle $first $later)
+        $serialized=$plan | ConvertTo-Json -Depth 12 -Compress
+        $restored=$serialized | ConvertFrom-Json -AsHashtable -Depth 12
+        Assert-Picker ((Assert-PickerActions $captured $restored $Vehicle -Carried) -eq 8) 'round-tripped carried plan'
+        $checks=[ordered]@{
+            'failed the direct portable route check.'={ $changed.directUse=$false }
+            'has no take decision.'={ $records=@($targetClip) }
+            'has duplicate take decisions.'={ $records=$withRepeat }
+            'has no clip decision.'={ $records=@($source) }
+            'has duplicate clip decisions.'={ $records+=@($targetClip) }
+            'was not accepted.'={ $source.data.Accepted=$false }
+            'must precede the clip.'={ $source.data.Sequence=8 }
+            'has a manual selection reference.'={ $source.data.Ref=1 }
+            'has the wrong walker.'={ $source.data.Sender++ }
+            'has the wrong source truck or generation.'={ $source.data.generation++ }
+            'has the wrong socket.'={ $source.data.socket++ }
+            'has a destination.'={ $source.data.ObjectId=42 }
+            'has no valid endpoint.'={ $source.data.end=$null }
+            'missed the source point.'={ $source.data.end.x+=.25 }
+        }
+        foreach ($why in $checks.Keys) {
+            $changed=$serialized | ConvertFrom-Json -AsHashtable -Depth 12
+            $records=@($captured | ConvertTo-Json -Depth 12 -Compress | ConvertFrom-Json -AsHashtable -Depth 12)
+            $source=$records | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'TakeHook' }
+            $targetClip=$records | Where-Object { $_.action -ceq 'decision' -and $_.data.action -ceq 'Clip' }
+            . $checks[$why]
+            $problem=''
+            try { $null=Assert-PickerActions $records $changed $Vehicle -Carried } catch { $problem=$_.Exception.Message }
+            Assert-Picker ($problem -ceq "E pickup on $Vehicle $why") 'specific pickup failure without private data'
+        }
+        foreach ($change in @('spent','replaced','manual','extra')) {
+            switch ($change) {
+                spent { $sim.pair[$Operator].tools.charges++ }
+                replaced { (Get-AnchorRegistry $sim.pair[$Vehicle] $plan).id++ }
+                manual { $sim.pair[$Operator].picker.requests++ }
+                extra { Write-PickerFixture $Vehicle AttachToAnchorPoint $native }
+            }
+            $refused=$false
+            try { $null=Complete-CarryAnchor $folder $plan $first } catch { $refused=$true }
+            Assert-Picker $refused "reject $change after carried attachment"
+            $sim.pair=@{Host=New-RouteView Host 0;Guest=New-RouteView Guest 0}
+        }
+        return
     }
     $report=Invoke-PickerRoute -Dir $folder -Walker $Operator -Driver $Vehicle -Portable:$Place
     $expected=if ($Place) { "tools,choose-anchor,cancel-tools,tools,choose-anchor,$aim,use,tools,cancel-tools," } else { '' }
@@ -320,6 +413,7 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place) {
 foreach ($operator in 'Host','Guest') {
     foreach ($vehicle in 'Host','Guest') {
         foreach ($place in $true,$false) { Test-PickerScript $operator $vehicle $place }
+        if ($operator -ne $vehicle) { Test-PickerScript $operator $vehicle $true -Carried }
     }
 }
 . "$PSScriptRoot/PlacementAim.Tests.ps1"

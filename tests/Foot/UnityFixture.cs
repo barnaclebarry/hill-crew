@@ -59,7 +59,71 @@ namespace UnityEngine
         public Material material=new();
         public Material sharedMaterial;
     }
-    public partial class Material : Object { public Color color; }
+    public enum TextureFormat { RGBA32 }
+    public enum FilterMode { Point, Bilinear }
+    public enum SkinQuality { Bone1, Bone2 }
+    public class Texture2D : Object
+    {
+        public FilterMode filterMode=FilterMode.Bilinear;
+        public readonly Color[,] Palette;
+        public bool Applied;
+        public Texture2D(int width,int height,TextureFormat format,bool mipmap)
+        {
+            if(format!=TextureFormat.RGBA32 || mipmap) throw new ArgumentException();
+            Palette=new Color[width,height];
+        }
+        public void SetPixel(int x,int y,Color c) => Palette[x,y]=c;
+        public void Apply(bool mips,bool release) => Applied=release && !mips;
+    }
+    public struct BoneWeight
+    {
+        public int boneIndex0 { get; set; }
+        public int boneIndex1 { get; set; }
+        public float weight0 { get; set; }
+        public float weight1 { get; set; }
+    }
+    public struct Matrix4x4
+    {
+        public float m00,m11,m22,m33,m03,m13,m23;
+    }
+    public class Mesh : Object
+    {
+        public Vector3[] vertices { get; set; }
+        public Vector3[] normals { get; set; }
+        public Vector2[] uv { get; set; }
+        public int[] triangles { get; set; }
+        public Matrix4x4[] bindposes { get; set; }
+        public BoneWeight[] boneWeights { get; set; }
+        public void RecalculateBounds()
+        {
+            if(vertices.Length!=normals.Length || vertices.Length!=uv.Length ||
+                vertices.Length!=boneWeights.Length || triangles.Length%3!=0 || bindposes.Length<1)
+                throw new ArgumentException("Mesh stream mismatch.");
+        }
+    }
+    public class SkinnedMeshRenderer : Renderer
+    {
+        public Transform rootBone;
+        public Transform[] bones { get; set; }
+        public bool updateWhenOffscreen;
+        public Mesh sharedMesh;
+        public SkinQuality quality;
+    }
+    public partial class Material : Object
+    {
+        public Color color;
+        public Texture2D mainTexture;
+#if !CREW_LOADER_TEST
+        public Material() {}
+        public Material(Shader shader) {}
+#endif
+    }
+#if !CREW_LOADER_TEST
+    public class Shader : Object
+    {
+        public static Shader Find(string name) => new();
+    }
+#endif
     public class Transform
     {
         public GameObject owner;
@@ -103,6 +167,7 @@ namespace UnityEngine
         }
         public Component AddComponent(Type type)
         {
+            if(FailRender && typeof(Renderer).IsAssignableFrom(type)) return null;
             var c=(Component)Activator.CreateInstance(type);
             c.owner=this;
             Components.Add(c);
@@ -114,6 +179,8 @@ namespace UnityEngine
     public class Camera
     {
         public static Camera main=new();
+        public Vector3 Marker=new(480,270,1);
+        public Vector3 WorldToScreenPoint(Vector3 point) => Marker;
         public Transform transform=new();
     }
 }
@@ -149,6 +216,7 @@ namespace HillCrew.Foot.Tests
     {
         private static void AdapterTests()
         {
+            CharacterChecks();
             var bus=new Bus();
             bus.SetPlayer(0,true);
             var vehicle=new GameObject("fixture");
@@ -229,20 +297,31 @@ namespace HillCrew.Foot.Tests
             Test(bus.Last<LocalPose>().Value.Position.Z<Check().Ground.Z,"controller motion");
             var root=GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0");
             var children=root.transform.Children;
-            Test(children.All(item=>item.layer==0),"display pieces are visible on the default world layer");
-            Test(root.active && children.Count==seated.Pieces.Length && children.All(item=>
-                item.GetComponent(typeof(Collider)) is Collider col && !col.enabled && col.Dead),
-                "all original meshes, no model collisions");
-            var colors=children.Select(c=>((Renderer)c.GetComponent(typeof(Renderer))).sharedMaterial).Distinct().ToArray();
-            Test(colors.Length>=6 && colors.Length<children.Count,"materials shared");
-            var glove=children.Last().transform.position;
+            SkinnedMeshRenderer Skin(GameObject go)=>(SkinnedMeshRenderer)go.GetComponent(typeof(Renderer));
+            var skins=children.Select(Skin).ToArray();
+            var meshes=skins.Select(r=>r.sharedMesh).ToArray();
+            var material=skins[0].sharedMaterial;
+            var atlas=material.mainTexture;
+            var bones=skins[0].bones;
+            Test(root.active && children.Count==4 && children.All(item=>item.layer==0) &&
+                GameObject.All.All(item=>item.GetComponent(typeof(Collider))==null),
+                "four skinned sections on world layer with no decorative physics bodies");
+            Test(skins.All(r=>r.rootBone==bones[0] && r.bones.SequenceEqual(bones) &&
+                r.updateWhenOffscreen && r.quality==SkinQuality.Bone2 && r.sharedMaterial==material) &&
+                atlas.Applied && atlas.filterMode==FilterMode.Point,"one two-weight rig and atlas per player");
+            Test(meshes.Distinct().Count()==4 && meshes.All(m=>m.bindposes.Length==Skeleton.Count &&
+                m.bindposes[0].m13==-.925f && m.bindposes[0].m33==1 && m.uv.All(p=>
+                    atlas.Palette[(int)(16*p.x),(int)(16*p.y)].a==1)),
+                "shared bind space and valid palette samples");
+            var glove=bones[^1].position;
             Test(bus.Last<Hand>().World==new Vec(glove.x,glove.y,glove.z),"rendered glove matches bus");
             int allocated=GameObject.All.Count;
             bus.Tick();
             Test(GameObject.All.Count==allocated,"render reuse");
             bool Visible(GameObject obj) => ((Renderer)obj.GetComponent(typeof(Renderer))).enabled;
             module.SetView(0,true,false);
-            Test(children.Count(Visible)==19 && Visible(children.Last()),"hide only the head and torso immediately");
+            Test(children.Count(Visible)==3 && !Visible(children[1]) && Visible(children.Last()),
+                "hide only the head and torso immediately");
             bus.Tick(50);
             Test(bus.Last<LocalPose>().Value.Yaw==0 && bus.Last<LocalPose>().Value.Position.X>Check().Ground.X,
                 "first-person strafe follows explicit look heading");
@@ -262,12 +341,18 @@ namespace HillCrew.Foot.Tests
             var peer=GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.3");
             Test(peer.transform.Children.All(Visible),"local eye view leaves remote head and torso visible");
             bus.Emit(state);
-            Test(!body.active && body.Dead && root.Dead && colors.All(c=>c.Dead),"boarding cleanup");
+            Test(!body.active && body.Dead && root.Dead && material.Dead && atlas.Dead &&
+                bones.All(b=>b.owner.Dead),"boarding clears skeleton, material and palette");
+            var peerCoat=Skin(peer.transform.Children[0]).sharedMaterial;
+            Test(peer.transform.Children.Select(c=>Skin(c).sharedMesh).SequenceEqual(meshes) &&
+                !peerCoat.Dead && peerCoat.mainTexture.Palette[0,0]!=atlas.Palette[0,0],
+                "same mesh set, distinct jacket and independent lifetime");
             bus.Tick();
             Test(GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0").transform.Children.All(Visible),
                 "boarding restores full rig");
             module.Dispose();
-            Test(GameObject.All.All(o=>o==vehicle || o.Dead),"no remaining display objects");
+            Test(GameObject.All.All(o=>o==vehicle || o.Dead) && meshes.All(m=>m.Dead) &&
+                peerCoat.Dead && peerCoat.mainTexture.Dead,"no remaining character resources");
 
             var rig=new HumanRig(2);
             rig.Walk(new Pose(2,default,0,0,false),.1f);
@@ -277,6 +362,19 @@ namespace HillCrew.Foot.Tests
             GameObject.FailRender=false;
             Test(fault && GameObject.All.All(o=>o==vehicle || o.Dead),"failed spawn rolls back pieces");
             port.Show(rig);
+            using(var display=new UnityHumanView())
+            {
+                for(int i=0;i<50;i++) display.Draw(rig);
+                long startBytes=GC.GetAllocatedBytesForCurrentThread();
+                for(int i=0;i<600;i++) display.Draw(rig);
+                long steady=GC.GetAllocatedBytesForCurrentThread()-startBytes;
+                Test(steady==0,$"steady projected skin allocated {steady} bytes over 600 frames");
+                var scene=GameObject.All.Last(o=>o.Name=="HillCrew.Human.2" && !o.Dead);
+                UnityEngine.Object.Destroy(scene);
+                display.Draw(rig);
+                var replacement=GameObject.All.Last(o=>o.Name=="HillCrew.Human.2" && !o.Dead);
+                Test(replacement!=scene && replacement.active,"rebuild after external scene destruction");
+            }
             port.Dispose();
             Test(GameObject.All.All(o=>o==vehicle || o.Dead),"recovery and final cleanup");
         }

@@ -5,13 +5,18 @@ play. -Check loads and verifies the pair then closes. -Survey reads stock
 targets and equipment from the parked drivers. -Stock runs a single private
 game with Hill Crew disabled for a stock trace. Add -ToolsOnly to
 skip the tree and exercise the placed anchor from the rear socket.
+-Tow -Driver Host runs the vehicle to vehicle check. Add -Baseline for seated stock selection.
+-Traverse -DistanceM 50 tests the walking player with the other player seated.
+-Traverse -DistanceM 1000 -ParkFirst parks south of the cabin before the walker exits.
+-Traverse -Driver Guest -DistanceM 1000 -ParkAtBank uses the Host's fifth stop before the bank.
+Add -Climb to survey real ledges, or -MotorRange with 65 m to drive the remote through its limit.
 -Controls -Driver Host runs the paired 0.4 checks with Guest on foot.
 Use -Trial Walk|Cabin|Picker to rerun a single stage. Picker can exercise
 the walker's -Own truck and -Portable inventory.
 -Exercise drives the fixed local route. -FocusCheck waits for a tester to select each window.
 -Rescue -Driver Host -Until Pull uses a walking Guest for a real cable test.
-Add -DirectUse for aimed E pickup and tree clip with R/T/X on foot. Use
-it with Clip, Pull or Drive. The separate legacy and focus runs preserve
+Add -DirectUse for aimed E pickup and tree or portable clip with R/T/X on foot. Use
+it with Clip, Pull, Drive or Anchor. Separate legacy and focus runs preserve
 previous shortcut coverage.
 Add -FocusedWalker to keep the actual foreground checks and manually focus
 the walking window through the entire trial. Drive adds a passenger ride
@@ -29,25 +34,49 @@ param(
     [Parameter(ParameterSetName='Stock')][switch]$ToolsOnly,
     [Parameter(ParameterSetName='Stock')][Parameter(ParameterSetName='Rescue')][switch]$InvalidGround,
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
+    [Parameter(ParameterSetName='Tow',Mandatory)][switch]$Tow,
+    [Parameter(ParameterSetName='Tow')][switch]$Baseline,
+    [Parameter(ParameterSetName='Tow')][switch]$Hand,
+    [Parameter(ParameterSetName='Traverse',Mandatory)][switch]$Traverse,
+    [Parameter(ParameterSetName='Traverse')][ValidateSet(50,65,250,1000)][int]$DistanceM=50,
+    [Parameter(ParameterSetName='Traverse')][switch]$Climb,
+    [Parameter(ParameterSetName='Traverse')][switch]$HookClimb,
+    [Parameter(ParameterSetName='Traverse')][switch]$MotorRange,
+    [Parameter(ParameterSetName='Traverse')][switch]$ParkFirst,
+    [Parameter(ParameterSetName='Traverse')][switch]$ParkAtBank,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
     [Parameter(ParameterSetName='Controls')][switch]$Own,
+    [Parameter(ParameterSetName='Controls')][Parameter(ParameterSetName='Rescue')][switch]$Standing,
     [Parameter(ParameterSetName='Rescue',Mandatory)][switch]$Rescue,
     [Parameter(ParameterSetName='Rescue')][switch]$DirectUse,
     [Parameter(ParameterSetName='Rescue')][switch]$FocusedWalker,
+    [Parameter(ParameterSetName='Tow')][Parameter(ParameterSetName='Traverse')]
     [Parameter(ParameterSetName='Controls')][Parameter(ParameterSetName='Rescue')][ValidateSet('Host','Guest')][string]$Driver='Host',
     [Parameter(ParameterSetName='Rescue')][ValidateSet('Clip','Pull','Portable','Drive','Anchor')][string]$Until='Pull',
     [Parameter(ParameterSetName='Switch')][switch]$FocusCheck,
     [Parameter(ParameterSetName='Play')][Collections.IDictionary]$ProgressState
 )
 $ErrorActionPreference='Stop'
+if ($HookClimb -and !$Climb) { throw 'Repeat an ascent with a hook using -Traverse -Climb -HookClimb.' }
+if ($MotorRange -and ($Climb -or $DistanceM -ne 65)) { throw 'Use -MotorRange on a separate -Traverse -DistanceM 65 run.' }
+if ($ParkFirst -and ($Climb -or $DistanceM -ne 1000)) { throw 'Use -ParkFirst only on the unladen kilometre walk.' }
+if ($ParkAtBank -and ($ParkFirst -or $Driver -cne 'Guest' -or $Climb -or $DistanceM -ne 1000)) {
+    throw 'Use -ParkAtBank only with -Traverse -Driver Guest -DistanceM 1000 and no other parking option.'
+}
+if ($Hand -and $Baseline) { throw 'Select either a seated baseline or a physical carry.' }
+$towRoute=if($Baseline){'Baseline'}elseif($Hand){'Hand'}else{'Walker'}
 if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
     throw 'Use -InvalidGround with -Stock or -Rescue -Until Portable.'
 }
+if ($Standing -and $Rescue -and !$DirectUse) { throw 'Use -Standing with -DirectUse for a physical tree recovery.' }
+if ($Standing -and $Controls -and ($Portable -or $Trial -notin 'Full','Picker')) { throw 'Use -Standing with Full or Picker on terrain.' }
 if (($Own -or $Portable) -and $Trial -notin 'Full','Picker') { throw 'Use -Own or -Portable with Full or Picker.' }
-if ($DirectUse -and ($Until -notin 'Clip','Pull','Drive' -or $FocusedWalker -or $InvalidGround)) {
-    throw 'Use -DirectUse with a supervised tree recovery, Clip, Pull or Drive.'
+$carryAnchor=$Rescue -and $DirectUse -and $Until -eq 'Anchor'
+if ($DirectUse -and ($Until -notin 'Clip','Pull','Drive','Anchor' -or $FocusedWalker -or $InvalidGround -or
+    ($carryAnchor -and $Standing))) {
+    throw 'Use -DirectUse for Clip, Pull, Drive or Anchor. Standing only applies to trees.'
 }
 if ($FocusedWalker -and $Until -ne 'Pull') { throw 'Use -FocusedWalker only with -Rescue -Until Pull.' }
 if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
@@ -55,10 +84,16 @@ if (!$IsWindows -or $env:GITHUB_ACTIONS -or ![Environment]::UserInteractive) {
 }
 . "$PSScriptRoot/FieldFiles.ps1"
 . "$PSScriptRoot/Monitor.ps1"
-if ($Exercise -or $Controls -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
-if ($Exercise -or $Rescue -or $Controls) { . "$PSScriptRoot/Proof/Rescue.ps1" }
-if ($Controls) { . "$PSScriptRoot/Proof/Controls.ps1" }
-if ($DirectUse) {
+$scriptedControls=$Controls -or $Traverse -or $Tow
+if ($Exercise -or $scriptedControls -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
+if ($Exercise -or $Rescue -or $scriptedControls) { . "$PSScriptRoot/Proof/Rescue.ps1" }
+if ($scriptedControls -or $carryAnchor) { . "$PSScriptRoot/Proof/Controls.ps1" }
+if ($Tow -or $MotorRange) { . "$PSScriptRoot/Proof/TowTrial.ps1" }
+$checkEquipment=$carryAnchor -or ($Tow -and !$Baseline) -or ($DirectUse -and $Until -in 'Drive','Pull') -or
+    ($Controls -and $Trial -in 'Full','Picker')
+if ($checkEquipment) { . "$PSScriptRoot/Proof/HandsTrial.ps1" }
+if ($Traverse) { . "$PSScriptRoot/Proof/TraverseTrial.ps1" }
+if ($DirectUse -or $Tow -or $HookClimb) {
     . "$PSScriptRoot/Proof/ViewTrial.ps1"
     . "$PSScriptRoot/Proof/CarryUse.ps1"
 }
@@ -69,7 +104,8 @@ function Write-FieldProgress([string]$Line,[int]$Percent) {
         $ProgressState.Percent=$Percent
     } else { Write-Host $Line }
 }
-function Get-RunningField([string]$Directory,$Children) {
+function Get-RunningField([string]$Directory,$Children,[switch]$CheckControls) {
+    $blockedAt=$null
     $note='Waiting for the two trucks'
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $nextCheck=0
@@ -94,7 +130,16 @@ function Get-RunningField([string]$Directory,$Children) {
                 'Spawning both trucks at the cabin', 'Checking seats, controls and the Hill Crew connection')[$step]
             Write-FieldProgress $note (38+10*$step)
         }
-        if ($step -eq 5 -and (Test-FieldSpawn (Get-FieldPair $Directory))) {
+        $pair=if ($step -eq 5) { Get-FieldPair $Directory }
+        $spawned=$step -eq 5 -and (Test-FieldSpawn $pair)
+        $issue=if ($spawned -and $CheckControls) { Get-FieldControlIssue $pair }
+        if ($issue) {
+            if ($null -eq $blockedAt) { $blockedAt=$timer.ElapsedMilliseconds }
+            if ($timer.ElapsedMilliseconds-$blockedAt -ge 10000) {
+                throw "Scripted controls never became ready before the first action. $issue."
+            }
+        } else { $blockedAt=$null }
+        if ($spawned -and !$issue) {
             if (++$consecutive -ge 3 -and $nextCheck -le $timer.ElapsedMilliseconds) {
                 $nextCheck=$timer.ElapsedMilliseconds+1000
                 try {
@@ -147,12 +192,15 @@ try {
         $run=New-FieldTrip $base
         if ($Stock) { Install-FieldBuild $base -Stock } else { Install-FieldBuild $base }
         $mode=if ($InvalidGround -and $Stock){'StockGround'}elseif ($InvalidGround){'RescueGround'}
-            elseif ($Controls -or $DirectUse){'Controls'}elseif ($FocusedWalker){'FocusedRescue'}elseif ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}
+            elseif ($scriptedControls -or $DirectUse){'Controls'}elseif ($FocusedWalker){'FocusedRescue'}elseif ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}
             elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
             elseif ($Stock -and $ToolsOnly){'StockTools'}elseif ($Stock){'Stock'}else{'Live'}
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
+        if ($Tow) { [IO.File]::WriteAllText("$run/tow.txt",$towRoute) }
+        if ($Traverse) { [IO.File]::WriteAllText("$run/traverse",$Driver) }
+        if ($MotorRange) { [IO.File]::WriteAllText("$run/motor-range",$Driver) }
         [IO.File]::WriteAllText("$run/watch",'active')
         [IO.File]::WriteAllText("$run/revision.txt",$sha)
         $initial=$null
@@ -164,8 +212,13 @@ try {
                 area=$observation.area; stock=$observation}
         } else {
             Write-FieldProgress 'Launching Host and Guest' 37
-            foreach ($side in 'Host','Guest') { $launched[$side]=Start-FieldGame $base $run $side }
-            $initial=Get-RunningField $run $launched
+            # The two native game processes share an analytics database. Avoid
+            # simultaneous startup writes (observed SQLITE lock and native exit).
+            $launched.Host=Start-FieldGame $base $run Host
+            Start-Sleep -Milliseconds 1850
+            if ($launched.Host.HasExited) { throw 'Host exited before starting the guest.' }
+            $launched.Guest=Start-FieldGame $base $run Guest
+            $initial=Get-RunningField $run $launched -CheckControls:($mode -ceq 'Controls')
         }
         if ($initial) {
             $result=[ordered]@{status='CONNECTED';revision=$sha;plugin=$mod;loopback=$true;area=$initial.area;
@@ -174,12 +227,26 @@ try {
             $result|ConvertTo-Json -Compress|Set-Content -LiteralPath "$run/ready.json"
             Write-FieldProgress 'Ready on Emerald Lake. Click a window or use Alt+Tab.' 100
             if ($ProgressState) { $ProgressState.Ready=$true }
-            if ($Controls) {
+            if ($Tow) {
+                Write-FieldProgress "Testing vehicle attachment with $Driver as source" 100
+                $result.tow=Invoke-TowTrial $run $Driver -Baseline:$Baseline -Hand:$Hand
+                if ($result.tow.status -cne 'PASS' -or !$result.tow.release -or
+                    $result.tow.driver -cne $Driver -or $result.tow.route -cne $towRoute -or
+                    !$result.tow.source -or !$result.tow.destination -or $result.tow.source -eq $result.tow.destination) {
+                    throw 'Missing or mismatched vehicle attachment observations.'
+                }
+            } elseif ($Traverse) {
+                Write-FieldProgress "Testing walking at $DistanceM metres with $Driver driving" 100
+                if ($MotorRange -or $Climb) { $null=Invoke-FieldSurvey $run }
+                $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM -Climb:$Climb -MotorRange:$MotorRange -HookClimb:$HookClimb -ParkFirst:$ParkFirst -ParkAtBank:$ParkAtBank
+                if ($result.traverse.status -cne 'PASS' -or $result.traverse.driver -cne $Driver -or
+                    $result.traverse.targetM -ne $DistanceM) { throw 'Missing or incomplete traversal observations.' }
+            } elseif ($Controls) {
                 Write-FieldProgress "Checking the $Trial controls route with $Driver driving" 100
-                $result.controls=Invoke-FieldControls $run $Driver $Trial -Portable:$Portable -Own:$Own
+                $result.controls=Invoke-FieldControls $run $Driver $Trial -Portable:$Portable -Own:$Own -Standing:$Standing
             } elseif ($Rescue) {
                 Write-FieldProgress "Testing a walking recovery with $Driver driving" 100
-                $result.rescue=Invoke-FieldRescue $run $Driver $Until -FocusedWalker:$FocusedWalker -InvalidGround:$InvalidGround -DirectUse:$DirectUse
+                $result.rescue=Invoke-FieldRescue $run $Driver $Until -FocusedWalker:$FocusedWalker -InvalidGround:$InvalidGround -DirectUse:$DirectUse -Standing:$Standing
             } elseif ($Exercise) {
                 Write-FieldProgress 'Testing walking, boarding, driving and the hook in both games' 100
                 $result.route=Invoke-FieldExercise $run
@@ -209,10 +276,17 @@ try {
             }
             $after=Complete-FieldTrip $run
             if ($result -and !$issue) {
+                if ($checkEquipment) {
+                    $operator=if ($Tow) { $result.tow.operator } elseif ($Controls) { $result.controls.walker } else { $result.rescue.operator }
+                    $handRows=@(Read-HandsTrial -Dir $run -Role $operator)
+                    $expectHook=$DirectUse -or $Hand -or ($Controls -and $Trial -ceq 'Full')
+                    $result.hands=Measure-HandsTrial -Rows $handRows -RequireHook:$expectHook -RequireNeutral `
+                        -RequireIn -RequireOut -RequireRelease -RequireMotor
+                }
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
                     elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
                     elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}
-                    elseif ($Survey -or $Stock){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $Controls){'PASS'}else{'CLOSED'}
+                    elseif ($Survey -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges
                 $result.screenSettingsRestored=$after.resolutionRestored

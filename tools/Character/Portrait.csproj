@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <LangVersion>10</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <UseAppHost>false</UseAppHost>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);HILL_STUDIO</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup>
+    <GearSource Condition="'$(GearSource)'==''">../../src/Hands</GearSource>
+    <DefineConstants Condition="Exists('$(GearSource)/RecoveryKit.cs')">$(DefineConstants);HILL_GEAR</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(GearSource)/RecoveryKit.cs')">
+    <Compile Include="$(GearSource)/RecoveryKit.cs;$(GearSource)/GearMesh.cs;$(GearSource)/HandMotion.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Shared/CrewV1.cs;../../src/Foot/**/*.cs;../../src/Host/Live.cs;*.cs" />
+  </ItemGroup>
+</Project>

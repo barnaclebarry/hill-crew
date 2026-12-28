@@ -17,7 +17,13 @@ public readonly record struct HookSocket(Truck Truck, int Index, Vec World, floa
 public readonly record struct HookAnchor(TargetKind Kind, Vec World, uint ObjectId = 0,
     bool Clear = true, bool InNativeRange = true)
 {
-    public Target At(int socket) => new(socket, Kind, World, ObjectId);
+    public Truck Destination { get; init; } = default;
+    public int DestinationSocket { get; init; } = 0;
+    public Vec DestinationLocal { get; init; } = default;
+    public Target At(int socket) => new(socket, Kind, World, ObjectId)
+    {
+        Destination = Destination, DestinationSocket = DestinationSocket, DestinationLocal = DestinationLocal
+    };
 }
 
 public enum HookProblem
@@ -30,7 +36,8 @@ public enum HookProblem
 public readonly record struct HookLine(Hand Hand, HookSocket Socket, Target Target, HookProblem Problem)
 {
     public Vec? PlantSpot { get; init; } = null;
-    public bool CanClip => Problem == HookProblem.None && Target.Kind is TargetKind.Tree or TargetKind.Portable;
+    public bool CanClip => Problem == HookProblem.None && Target.Kind is
+        TargetKind.Tree or TargetKind.World or TargetKind.Portable or TargetKind.Vehicle;
     public float RemainingMetres => MathF.Max(0, Socket.MaxRange - HookPoints.Distance(Socket.World, Hand.World));
 
     // The renderer can reuse its vertex buffer. Low slack as the player approaches the range limit.
@@ -108,12 +115,32 @@ public static class HookPoints
         return Distance(socket.World, hand.World) > socket.MaxRange ? HookProblem.BeyondCable : HookProblem.None;
     }
 
-    private static bool Identified(TargetKind kind, uint id) =>
-        (kind == TargetKind.Tree && id == 0) || (kind == TargetKind.Portable && id != 0);
+    internal static bool Identified(Truck source, Target t)
+    {
+        if (t.Kind == TargetKind.Vehicle)
+            return t.ObjectId == 0 && t.Destination.NetworkId != 0 && t.Destination.NetworkId != source.NetworkId &&
+                t.Destination.Generation != 0 && t.DestinationSocket is > 0 and <= 128 && Valid(t.DestinationLocal);
+        if (t.Destination != default || t.DestinationSocket != 0 || t.DestinationLocal != default) return false;
+        return (t.Kind is TargetKind.Tree or TargetKind.World && t.ObjectId == 0) ||
+            (t.Kind == TargetKind.Portable && t.ObjectId != 0);
+    }
+
+    // Both point transforms are passed through ToLocal. Stock compressed
+    // readback rounds each component to a millimetre.
+    internal const float LocalTolerance = .002f;
+    // Parked selection uses both identities and the original slot location.
+    // Under load the rendered socket can drift over 15 mm on the guest.
+    internal const float VehicleTolerance = .01f;
+
+    internal static bool SameVehicle(Target actual, Target shown) =>
+        actual.Kind == TargetKind.Vehicle && shown.Kind == actual.Kind && actual.Socket == shown.Socket &&
+        actual.ObjectId == 0 && shown.ObjectId == 0 && actual.Destination == shown.Destination &&
+        actual.DestinationSocket == shown.DestinationSocket && Valid(actual.World) && Valid(shown.World) &&
+        Distance(actual.DestinationLocal, shown.DestinationLocal) <= VehicleTolerance;
 
     internal static HookProblem Validate(Hand? hand, HookSocket socket, HookAnchor anchor)
     {
-        if (!Usable(socket) || !Identified(anchor.Kind, anchor.ObjectId) ||
+        if (!Usable(socket) || !Identified(socket.Truck, anchor.At(socket.Index)) ||
             hand.HasValue && !Valid(hand.Value.World) || !Valid(anchor.World)) return HookProblem.InvalidPoint;
         if (!anchor.InNativeRange || Distance(socket.World, anchor.World) > socket.MaxRange ||
             hand.HasValue && Distance(socket.World, hand.Value.World) > socket.MaxRange) return HookProblem.BeyondCable;
@@ -163,7 +190,7 @@ public static class HookPoints
         IReadOnlyList<HookAnchor> anchors, out int index)
     {
         index = -1;
-        if (target.Socket != socket.Index || !Identified(target.Kind, target.ObjectId) ||
+        if (target.Socket != socket.Index || !Identified(socket.Truck, target) ||
             !Valid(target.World)) return HookProblem.InvalidPoint;
         int found = -1;
         for (int i = 0; i < anchors.Count; ++i)
@@ -171,13 +198,23 @@ public static class HookPoints
             var a = anchors[i];
             // The stock fixed-end readback contains a position. An overlapping
             // portable and tree cannot be distinguished by that readback either.
-            if (!Valid(a.World) ||
-                Distance(target.World, a.World) > MatchTolerance) continue;
+            if (!Valid(a.World)) continue;
+            if (target.Kind == TargetKind.Vehicle)
+            {
+                if (!SameVehicle(a.At(socket.Index), target)) continue;
+            }
+            else if (Distance(target.World, a.World) > MatchTolerance) continue;
             if (found >= 0) return HookProblem.Ambiguous;
             found = i;
         }
         if (found < 0 || anchors[found].Kind != target.Kind || anchors[found].ObjectId != target.ObjectId)
             return HookProblem.NoAnchor;
+        if (target.Kind == TargetKind.Vehicle)
+        {
+            for (int i = 0; i < anchors.Count; ++i)
+                if (i != found && Distance(anchors[i].World, anchors[found].World) <= MatchTolerance)
+                    return HookProblem.Ambiguous;
+        }
         var problem = Validate(hand, socket, anchors[found]);
         if (problem == HookProblem.None) index = found;
         return problem;

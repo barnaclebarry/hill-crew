@@ -177,6 +177,10 @@ $anchor.rescue.loadedWinch.reel.settleTicks=28
 $anchor.rescue.portable=@{owner=3; item=17; anchor=80; place='PASS'; clip='PASS'; cancel='PASS'; repeat='unavailable'}
 Assert-CrewRescueResult $anchor $revision $hash Guest Anchor
 $badRescues=@(
+    { $r.cable='missing' }
+    { $r.truck=3.25 }
+    { $r.socket=$true }
+    { $r.directUse=@{} }
     { $r.operator='Host' }
     { $r.driver='Guest' }
     { $r.online='PASS' }
@@ -206,6 +210,10 @@ $badRescues=@(
     { $r.loadedWinch.controlDriftM=.1 }
 )
 $badAnchors=@(
+    { $r.portable.anchor='80' }
+    { $r.portable.owner=1.5 }
+    { $r.portable.cancel=$true }
+    { $r.directUse=@{clip=@{objectId=81}} }
     { $r.loadedWinch.reel.transitMs=801 }
     { $r.loadedWinch.reel.settleMs=783 }
     { $r.loadedWinch.reel.settleTicks=46 }
@@ -232,16 +240,33 @@ foreach ($until in 'Drive','Anchor') {
 # Reuse the same loaded-pull evidence. An aimed carry also needs two ordered
 # observations of the exact physical hook and tree on the walking client.
 $aimed=$valid | ConvertTo-Json -Depth 7 | ConvertFrom-Json -AsHashtable
+$aimed.hands=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;squeezes=1;stowed=18
+        reeling=11;payingOut=6;stalled=0;peakSagM=.218;peakRiseMm=0;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
 $aimed.rescue.directUse=@{
     pickup=@{step='Pickup';owner=1;kind='TakeHook';type='None';prompt='E   take P1 hook 1';truck=7;socket=1
-        generation=2; objectId=0; firstTick=71; lastTick=74; aimError=.35
+        generation=2; objectId=0; firstTick=71; lastTick=74; aimError=.35; textured=$true
         picture=('Guest.view.'+('a'*32)+'.png'); trace=('Guest.view.'+('a'*32)+'.ndjson')}
-    clip=@{step='Clip';owner=1;kind='Clip';type='Tree';prompt='E   clip tree';truck=7;socket=1
-        generation=2; objectId=0; firstTick=120; lastTick=128; aimError=.02
+    clip=@{step='Clip';owner=1;kind='Clip';type='Tree';prompt='E   clip tree'; point='Standing'; handM=.981;truck=7;socket=1
+        generation=2; objectId=0; firstTick=120; lastTick=128; aimError=.02; textured=$true
         picture=('Guest.view.'+('b'*32)+'.png'); trace=('Guest.view.'+('b'*32)+'.ndjson')}
 }
 Assert-CrewRescueResult $aimed $revision $hash Host Drive -DirectUse
 $badUses=@(
+    { $p.generation=$c.generation=2.5 }
+    { $c.firstTick=120.4 }
+    { $p.objectId=$false }
+    { $p.textured=$false }
+    { $c.textured=$false }
+    { $p.textured=1 }
+    { $c.textured='true' }
+    { $p.Remove('textured') }
+    { $c.Remove('textured') }
+    { $c.point='Stump' }
+    { $c.handM=1.501 }
+    { $c.handM=[double]::NaN }
+    { $field.hands.hook=0 }
+    { $field.hands.Remove('peakRiseMm') }
+    { $field.hands.neutral=0 }
     { $r.Remove('directUse') }
     { $p.kind='Clip' }
     { $c.type='Portable' }
@@ -273,6 +298,72 @@ foreach ($case in $badUses) {
     try { Assert-CrewRescueResult $field $revision $hash Host Drive -DirectUse } catch { $refused=$true }
     if (!$refused) { throw "Unexpected aimed carry acceptance for $case" }
 }
+# A direct peer carry must hit the placed network body, not just any
+# reachable gold offer. Keep the legacy Anchor and the two tree cases distinct.
+$carried=$aimed | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
+$carried.rescue.tree='UNRUN'
+$carried.rescue.passengerDrive='UNRUN'
+$carried.rescue.portable=@{owner=3; item=17; anchor=80; place='PASS'; clip='PASS'; cancel='PASS'
+    repeat='unavailable'; preview='cancelled'; reuse='PASS'; sequence=14}
+$eye=$carried.rescue.directUse.clip
+$eye.prompt='E   clip ground anchor'
+$eye.point='Portable'
+$eye.type='Portable'
+$eye.objectId=80
+$eye.end=@{x=5.5;y=1.0;z=-6.75}
+$badCarries=@(
+    { $r.portable.preview=$true }
+    { $r.portable.reuse=$true }
+    { $r.portable.sequence=0 }
+    { $r.portable.sequence='14' }
+    { $p.objectId=80 }
+    { $c.objectId=0 }
+    { $c.objectId=81 }
+    { $c.objectId='80' }
+    { $c.type='Tree' }
+    { $c.point='Standing' }
+    { $c.prompt='E   clip tree' }
+    { $c.Remove('end') }
+    { $c.end.z=[double]::NaN }
+    { $c.end.x=$false }
+    { $c.handM=1.501 }
+    { $c.textured=$false }
+    { $c.firstTick=$p.lastTick }
+    { $r.portable.owner=$p.owner }
+    { $r.portable.anchor=$r.truck; $c.objectId=$r.truck }
+    { $r.portable.anchor=81 }
+    { $r.portable.item='17' }
+    { $r.portable.cancel='UNRUN' }
+    { $r.portable.preview='UNRUN' }
+    { $r.portable.place='UNRUN' }
+    { $r.portable.repeat='available' }
+    { $r.portable.reuse='UNRUN' }
+    { $r.loadedWinch.detached=$false }
+    { $r.loadedWinch.reel.peakTension=0 }
+    { $field.hands.hook=0 }
+)
+$carryChecks=0
+foreach ($driver in 'Host','Guest') {
+    $walker=if ($driver -eq 'Host') { 'Guest' } else { 'Host' }
+    $example=$carried | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
+    $example.rescue.driver=$driver
+    $example.rescue.operator=$walker
+    foreach ($mark in $example.rescue.directUse.pickup,$example.rescue.directUse.clip) {
+        $mark.picture=$mark.picture.Replace('Guest',$walker)
+        $mark.trace=$mark.trace.Replace('Guest',$walker)
+    }
+    Assert-CrewRescueResult $example $revision $hash $driver Anchor -DirectUse
+    $carryChecks++
+    foreach ($case in $badCarries) {
+        $field=$example | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
+        $r=$field.rescue; $p=$r.directUse.pickup; $c=$r.directUse.clip
+        . $case
+        $refused=$false
+        try { Assert-CrewRescueResult $field $revision $hash $driver Anchor -DirectUse } catch { $refused=$true }
+        if (!$refused) { throw "Unexpected $driver portable carry acceptance for $case" }
+        $carryChecks++
+    }
+}
 . "$PSScriptRoot/Controls.ps1"
 function New-ControlCapture([string]$Role,[string]$Step,[int]$Truck,[int]$Seat) {
     $side=2*$Seat-1
@@ -295,12 +386,15 @@ foreach ($driver in 'Host','Guest') {
         $load.Remove('payout')
         $source.Remove('rescue')
         $source.seconds=110
+        $source.hands=$aimed.hands
         $source.controls=@{status='PASS';driver=$driver;walker=$walker;trial=$trial;home=8;truck=7;online='UNRUN'
             winch=@{status='PASS';operator=$walker;driver=if($full){$driver}else{$walker}
                 truck=if ($full){7}else{8};kind=if($full){'Tree'}else{'Portable'};objectId=if($full){0}else{32}
                 sequence=17;cable=23;socket=1;cancel='PASS';distanceM=6;handM=5.8;online='UNRUN'
                 placement=if ($full){'UNRUN'}else{'PASS'};loadedWinch=$load}}
         $wrong=@(
+            { $field.hands.stowed=0 }, { $field.hands.release=0 }, { $field.hands.maxContactMm=7 }
+            { $field.hands.peakRiseMm=2.001 }
             { $field.status='OBSERVED' }, { $field.savesAndMods='changed' }, { $field.revision='a'*39 }
             { $c.trial='Walk' }, { $c.driver=$walker }, { $c.winch.online='PASS' }, { $c.winch.cancel='UNRUN' }
             { $c.winch.sequence=0 }, { $c.winch.handM=1.5 }, { $c.winch.operator=$driver }
@@ -314,7 +408,9 @@ foreach ($driver in 'Host','Guest') {
             $c.hood=New-ControlCapture $walker Driver 8 0
             $c.walk=@{actor=$walker;observer=$driver;status='PASS';motion=@{
                 walkM=.8;sprintM=1.85;jumpHeightM=.86;airborneSamples=9;flightMs=663;heldMs=1320;yawDriftDeg=.3
-                samples=87;peer=@{samples=78;riseM=.77;travelM=2.6}}
+                samples=87;peer=@{samples=78;riseM=.77;travelM=2.6}
+                character=@{samples=87;vertices=17300;faces=24288;skinBakes=4;strideMm=1372;wristMm=555
+                    maxGloveMm=5.3;maxBootMm=.16;maxDriftMm=0}}
                 eye=New-ControlCapture $walker Eye 8 -1
                 follow=New-ControlCapture $walker Follow 8 -1
                 turns=New-ControlCapture $walker Walking 8 -1}
@@ -332,6 +428,8 @@ foreach ($driver in 'Host','Guest') {
                 }
             }
             $wrong+=@(
+                { $c.walk.motion.character.skinBakes=3 }, { $c.walk.motion.character.maxGloveMm=12 }
+                { $c.walk.motion.character.samples=86 }, { $c.walk.motion.character.wristMm=35 }
                 { $c.walk.motion.samples=2 }, { $c.walk.motion.jumpHeightM=0 }, { $c.walk.turns.maxYawDrift=22 }
                 { $c.walk.follow.picture=$c.walk.eye.picture }, { $c.walk.actor=$driver }
                 { $c.walk.motion.peer.riseM=0 }, { $c.hood.truck=$c.truck }, { $c.hook.aim.aimError=2 }
@@ -377,4 +475,4 @@ foreach ($driver in 'Host','Guest') {
         }
     }
 }
-"PASS $($controlChecks+$cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+$badUses.Count+6) synthetic candidate checks"
+"PASS $($controlChecks+$cases.Count+$mutations.Count+$badRuns.Count+$badRescues.Count+$badAnchors.Count+$badUses.Count+$carryChecks+6) synthetic candidate checks"

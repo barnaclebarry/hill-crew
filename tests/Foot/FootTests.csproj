@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Shared/CrewV1.cs;../../src/Host/Live.cs;../../src/Foot/**/*.cs;*.cs" />
+    <Compile Include="../../live/Local/Proof/TraversePath.cs" />
   </ItemGroup>
 </Project>

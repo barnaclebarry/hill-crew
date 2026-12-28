@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -114,6 +115,7 @@ internal static class ViewTrial
         private readonly IDisposable observer;
         private readonly StringBuilder trace = new();
         private readonly long started = Environment.TickCount64;
+        private readonly ViewAim.MouseStart mouseStart = new();
         private long settled;
         private int lastFrame = -1, sentFrame = -10;
         private bool done;
@@ -144,8 +146,10 @@ internal static class ViewTrial
             if (step is not ("Side" or "Ground" or "Return" or "Aim")) return true;
             if (step == "Aim" ? !value.first : !value.hood) throw new InvalidOperationException("mode");
             var mouse = Mouse.current;
-            if (mouse == null || !mouse.enabled || !mouse.added ||
-                mouse.leftButton.isPressed || mouse.rightButton.isPressed) throw new InvalidOperationException("mouse");
+            bool present = mouse != null && mouse.added && mouse.enabled;
+            bool pressed = present && (mouse.leftButton?.isPressed == true || mouse.rightButton?.isPressed == true);
+            bool available = present && mouse.leftButton != null && mouse.rightButton != null && mouse.delta != null;
+            if (!mouseStart.Ready(step == "Aim", value.ms - started, available, pressed)) return false;
             float yaw, pitch, rate;
             if (target.HasValue)
             {
@@ -172,7 +176,8 @@ internal static class ViewTrial
                 if (!float.IsFinite(rate) || rate is < .08f or > .35f)
                     throw new InvalidOperationException("sensitivity");
                 var motion = Vector2.ClampMagnitude(new Vector2(x / rate, y / rate), 95);
-                InputControlExtensions.QueueValueChange<Vector2>(mouse.delta, motion, -1d);
+                try { InputControlExtensions.QueueValueChange<Vector2>(mouse.delta, motion, -1d); }
+                catch (InvalidOperationException e) { throw new InvalidOperationException("mouse-queue", e); }
                 sentFrame = value.frame;
             }
             return false;
@@ -195,6 +200,9 @@ internal static class ViewTrial
                 ScreenCapture.CaptureScreenshot(file + ".png");
                 Finish(null);
             }
+            catch (InvalidOperationException e) when (e.Message is "mouse-held" or "mouse-lost" or
+                "mouse-unavailable" or "mouse-timeout" or "mouse-queue" or "target" or "mode" or "pitch" or "sensitivity")
+            { Finish("aim-" + e.Message); }
             catch (Exception error) { Finish(error.GetBaseException().GetType().Name); }
         }
 
@@ -207,6 +215,39 @@ internal static class ViewTrial
             File.WriteAllText(file + ".ndjson", trace.ToString());
             File.WriteAllText(file + ".done", error ?? "captured");
         }
+    }
+
+    // Only a supervised Controls run can ask for a screenshot. Record the last
+    // completed paint rather than recomputing projection or simulating input.
+    private static readonly ViewPickerFrames ringFrames = new();
+    internal static object Rings(GameSession session)
+    {
+        var result = new List<object>();
+        if (Live.Get(session, "Painted") is not System.Collections.IEnumerable paint) return result;
+        foreach (var entry in paint)
+        {
+            if (Live.Get(entry, "Point") is not Intent p || Live.Get(entry, "Screen") is not Vec s) continue;
+            result.Add(new
+            {
+                kind = p.Kind.ToString(), truck = p.Truck.NetworkId, generation = p.Truck.Generation,
+                socket = p.Target.Socket, type = p.Target.Kind.ToString(), objectId = p.Target.ObjectId,
+                destination = p.Target.Destination.NetworkId, destinationGeneration = p.Target.Destination.Generation,
+                destinationSocket = p.Target.DestinationSocket, x = s.X, y = s.Y, depth = s.Z,
+                world = new { x = p.Target.World.X, y = p.Target.World.Y, z = p.Target.World.Z },
+                style = Live.Get(entry, "Style")?.ToString(), textured = Live.Get(entry, "Textured") is true
+            });
+        }
+        return result;
+    }
+
+    private static void WatchRings(string request)
+    {
+        var session = Session;
+        if (session is not { Scripted:true, Paused:false, ShowCrosshair:true } || session.Picker.Open ||
+            Live.Get(session, "Painted") is not System.Collections.IList { Count:>0 } painted) return;
+        string frame = session.Offered is Intent offer && offer.Kind is ActionKind.TakeHook or ActionKind.Clip ?
+            offer.Kind.ToString() : Live.Get(painted[0], "Point") is Intent { Kind: ActionKind.Clip } ? "Carrying" : "Approach";
+        ringFrames.ObserveRings(request, frame, ScreenCapture.CaptureScreenshot);
     }
 
     private static Capture current;
@@ -236,6 +277,9 @@ internal static class ViewTrial
     internal static void Tick(string request, bool allowed)
     {
         WatchPicker(request, allowed);
+        HandsTrial.Capture(request, allowed ? Session : null);
+        if (allowed) CharacterTrial.Capture(request, Session);
+        if (allowed && current == null) WatchRings(request);
         if (current != null) { current.Update(allowed); return; }
         if (!File.Exists(request)) return;
         var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(request);

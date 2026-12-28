@@ -5,6 +5,21 @@ Set-StrictMode -Version Latest
 . "$PSScriptRoot/../../../live/Local/Proof/ViewTrial.ps1"
 Add-Type -LiteralPath "$PSScriptRoot/../../../live/Local/Proof/ViewAim.cs"
 Add-Type -LiteralPath "$PSScriptRoot/../../../live/Local/Proof/ViewPickerFrames.cs"
+# Only a missing device at the start of a supervised walker's aim may wait.
+$gate=[HillCrew.Local.ViewAim+MouseStart]::new()
+if ($gate.Ready($true,0,$false,$false) -or $gate.Ready($true,420,$false,$false) -or
+    !$gate.Ready($true,799,$true,$false) -or !$gate.Ready($true,2200,$true,$false)) {
+    throw 'Mouse startup did not defer and then accept a ready input device.'
+}
+foreach ($reason in 'mouse-lost','mouse-held','mouse-timeout','mouse-unavailable') {
+    $m=[HillCrew.Local.ViewAim+MouseStart]::new()
+    if ($reason -eq 'mouse-lost') { $m=$gate }
+    if ($reason -eq 'mouse-timeout') { $null=$m.Ready($true,10,$false,$false) }
+    try {
+        $null=$m.Ready($reason -ne 'mouse-unavailable',800,$reason -eq 'mouse-timeout',$reason -eq 'mouse-held')
+        throw 'Accepted a blocked mouse.'
+    } catch { if ($_.Exception.GetBaseException().Message -cne $reason) { throw } }
+}
 foreach ($side in -1,1) {
     # The measured 60-degree inward stop prevents taking a shortcut through
     # the opposite side. A walking camera has no such stop at the yaw seam.

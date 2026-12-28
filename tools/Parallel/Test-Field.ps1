@@ -14,12 +14,14 @@ $id = '1' * 32
 $dir = Join-Path $candidates $id
 [void][IO.Directory]::CreateDirectory($scripts)
 [void][IO.Directory]::CreateDirectory($dir)
-foreach ($name in 'Candidate.ps1','Controls.ps1','Read-Field.ps1') {
+foreach ($name in 'Candidate.ps1','Controls.ps1','Recovery.ps1','Read-Field.ps1') {
     [IO.File]::Copy((Join-Path $PSScriptRoot $name),(Join-Path $scripts $name))
 }
 $reader = Join-Path $scripts 'Read-Field.ps1'
 $revision = 'a' * 40
 $hash = 'b' * 64
+$equipment=@{samples=240;hook=68;drawing=2;neutral=79;pressedIn=13;pressedOut=8;release=1;squeezes=1;stowed=18
+        reeling=11;payingOut=6;stalled=0;peakSagM=.218;peakRiseMm=.1;maxRigMm=.05;maxContactMm=.05;maxPinMm=0}
 $pair = @{
     status='PASS'; revision=$revision; plugin=$hash; seconds=83; area='R1A1_Valley'
     loopback=$true; dynamicBodies=2; crew=$true; input=$true; savesAndMods='unchanged'
@@ -48,16 +50,17 @@ function New-CrewRecovery([string]$Driver,[string]$Kind,[switch]$DirectUse) {
     } elseif ($DirectUse) {
         $owner = if ($Driver -eq 'Host') { 1 } else { 2 }
         $label = if ($Driver -eq 'Host') { "P$owner" } else { "Truck $($r.truck)" }
-        $hook = @{truck=$r.truck; socket=$r.socket; owner=$owner; generation=2; objectId=0; aimError=.2}
+        $hook = @{truck=$r.truck; socket=$r.socket; owner=$owner; generation=2; objectId=0; aimError=.2; textured=$true}
         $pickup = "$($r.operator).view." + ('a' * 32)
         $clip = "$($r.operator).view." + ('b' * 32)
         $r.directUse = @{
             pickup=$hook + @{step='Pickup'; kind='TakeHook'; type='None'; prompt="E   take $label hook $($r.socket)"
                 firstTick=71; lastTick=74; picture="$pickup.png"; trace="$pickup.ndjson"}
-            clip=$hook + @{step='Clip'; kind='Clip'; type='Tree'; prompt='E   clip tree'
+            clip=$hook + @{step='Clip'; kind='Clip'; type='Tree'; prompt='E   clip tree'; point='Standing'; handM=.981
                 firstTick=120; lastTick=128; picture="$clip.png"; trace="$clip.ndjson"}
         }
     }
+    if ($DirectUse) { return $pair + @{rescue=$r;hands=$equipment} }
     return $pair + @{rescue=$r}
 }
 function New-CrewFieldCapture([string]$Role,[string]$Step,[int]$Truck,[int]$Seat) {
@@ -97,7 +100,9 @@ function New-CrewFieldControls($Driver,$Trial) {
         $c.walk = @{
             actor=$walker; observer=$Driver; status='PASS'
             motion=@{walkM=.7; sprintM=1.8; jumpHeightM=.87; heldMs=1250; airborneSamples=12; flightMs=620
-                samples=80; yawDriftDeg=.2; peer=@{samples=77; travelM=3.11; riseM=.81}}
+                samples=80; yawDriftDeg=.2; peer=@{samples=77; travelM=3.11; riseM=.81}
+                character=@{samples=80;vertices=17300;faces=24288;skinBakes=4;strideMm=1372;wristMm=555
+                    maxGloveMm=5.3;maxBootMm=.16;maxDriftMm=0}}
             eye=New-CrewFieldCapture $walker Eye 8 -1
             follow=New-CrewFieldCapture $walker Follow 8 -1
             turns=New-CrewFieldCapture $walker Walking 8 -1
@@ -118,7 +123,7 @@ function New-CrewFieldControls($Driver,$Trial) {
             }
         }
     }
-    return $pair + @{controls=$c}
+    return $pair + @{controls=$c;hands=$equipment}
 }
 function Write-CrewFieldFixture($Name,$Report) {
     $Report | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath "$dir/$Name.log"
@@ -317,6 +322,41 @@ Assert-CrewDigest ($rows.'Drive-Host'.status -eq 'RECORDED' -and $rows.'Drive-Gu
 Write-CrewFieldFixture Drive-Guest (New-CrewRecovery Host Drive -DirectUse)
 Assert-CrewDigest ((Read-CrewFixture).routes.'Drive-Guest'.status -eq 'UNVERIFIED') 'wrong driver'
 
+# New field challenges share the session and DLL verification of the other logs.
+$missing=& $reader -Id ('f' * 32) -RunControls -Recovery -Json | ConvertFrom-Json -AsHashtable
+Assert-CrewDigest ($missing.routes.Count -eq 16) 'all release routes listed'
+$load=@{pullM=.49;payM=.58;peak=19358.2;towardM=.24;idleM=.001;released=13}
+$tow=$pair+@{hands=$equipment;tow=@{status='PASS';route='Hand';driver='Host';operator='Guest';release=$true
+    source=12;sourceSocket=4;destination=11;destinationSocket=3;online='UNRUN'
+    pullM=.49;payM=.58;towardM=.24;peers=@{Host=$load;Guest=$load}}}
+Write-CrewFieldFixture TowE-Host $tow
+Write-CrewFieldFixture TowQ-Host $tow
+$walk=$pair+@{traverse=@{status='PASS';driver='Host';walker='Guest';targetM=65;reachedM=65.4;furthestM=65.4
+    homewardM=63.24;maxPeerGapM=.37;checks=302;driveAwayM=7.3;stationary='PASS';milestones=@(50,59,61)
+    peerVisible=$true;returnReason='Ctrl+Home after arrival';motorBoundary='UNRUN';scramble='UNRUN';mantle='UNRUN'
+    farPeer='Visible';farGapM=.002;farFloorGapM=0}}
+Write-CrewFieldFixture Traverse-Host $walk
+'Observed climb-crest in both games.','Observed PRIVATE in both games.' | Set-Content "$dir/Climb-Host.log"
+$rows=(Read-CrewFixture).routes
+Assert-CrewDigest ($rows.'TowE-Host'.status -eq 'RECORDED' -and $rows.'TowE-Host'.towardM -eq .24 -and
+    $rows.'TowQ-Host'.status -eq 'UNVERIFIED') 'tow assignment isolated'
+Assert-CrewDigest ($rows.'Traverse-Host'.status -eq 'RECORDED' -and $rows.'Traverse-Host'.checks -eq 302 -and
+    $rows.'Climb-Host'.checkpoint -ceq 'climb-crest') 'walk and climb progress'
+$unpainted = New-CrewRecovery Host Drive -DirectUse
+$unpainted.rescue.directUse.clip.textured=$false
+Write-CrewFieldFixture Drive-Host $unpainted
+$tow.hands=$equipment.Clone()
+$tow.hands.Remove('peakRiseMm')
+Write-CrewFieldFixture TowE-Host $tow
+$walk.traverse.farFloorGapM=$null
+Write-CrewFieldFixture Traverse-Host $walk
+$rows=(Read-CrewFixture).routes
+Assert-CrewDigest ($rows.'TowE-Host'.status -eq 'UNVERIFIED' -and
+    $rows.'TowE-Host'.reason -eq 'invalid-evidence') 'missing cable rise measurement'
+Assert-CrewDigest ($rows.'Drive-Host'.status -eq 'UNVERIFIED' -and
+    $rows.'Drive-Host'.reason -eq 'invalid-evidence') 'missing clip circle'
+Assert-CrewDigest ($rows.'Traverse-Host'.status -eq 'UNVERIFIED' -and
+    $rows.'Traverse-Host'.reason -eq 'invalid-evidence') 'missing floor measurement at the far stop'
 $partial = '2' * 32
 $work = Join-Path $candidates $partial
 [void][IO.Directory]::CreateDirectory($work)

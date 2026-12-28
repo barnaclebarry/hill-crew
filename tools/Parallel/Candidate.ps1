@@ -22,6 +22,31 @@ function Assert-CrewPair($Field,$Revision,$FixtureHash) {
     }
 }
 
+# One session only. Count distinct visual contacts and require motion of the
+# native cable while those same buttons were held. No credit for a UI hint.
+function Assert-CrewEquipment($Hands,[bool]$PhysicalHook) {
+    Set-StrictMode -Version Latest
+    foreach ($key in 'samples','hook','drawing','neutral','pressedIn','pressedOut','release','squeezes','stowed',
+            'reeling','payingOut','stalled') {
+        $n=$Hands.$key
+        if (($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0 -or $n -gt $Hands.samples) {
+            throw "Invalid equipment count for $key."
+        }
+    }
+    foreach ($key in 'peakSagM','peakRiseMm','maxRigMm','maxContactMm','maxPinMm') {
+        $n=$Hands.$key
+        if ($n -isnot [ValueType] -or $n -is [bool] -or ![double]::IsFinite($n) -or $n -lt 0) {
+            throw "Invalid equipment measure for $key."
+        }
+    }
+    if (($PhysicalHook -and !$Hands.hook) -or !$Hands.neutral -or !$Hands.release -or $Hands.squeezes -ne $Hands.release -or !$Hands.stowed -or
+        !$Hands.reeling -or !$Hands.payingOut -or $Hands.reeling -gt $Hands.pressedIn -or
+        $Hands.payingOut -gt $Hands.pressedOut -or $Hands.peakSagM -gt 1.2 -or $Hands.peakRiseMm -gt 2 -or
+        $Hands.maxRigMm -gt 5 -or $Hands.maxContactMm -gt 5 -or $Hands.maxPinMm -gt 5) {
+        throw 'Incomplete hand, remote, switch or cable proof.'
+    }
+}
+
 function Assert-CrewFieldResult($Field,$Revision,$FixtureHash) {
     Set-StrictMode -Version Latest
     Assert-CrewPair $Field $Revision $FixtureHash
@@ -106,31 +131,69 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
     Assert-CrewPair $Field $Revision $FixtureHash
     $r = $Field.rescue
     $walker = if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
-    if ($r.driver -cne $Driver -or $r.operator -cne $walker -or $r.online -cne 'UNRUN' -or
-        $r.truck -lt 1 -or $r.cable -lt 1 -or $r.socket -lt 1) { throw 'Wrong crew or missing physical attachment.' }
+    if ($Driver -cne $r.driver -or $walker -cne $r.operator -or 'UNRUN' -cne $r.online) { throw 'Wrong crew.' }
+    $ids=@($r.truck,$r.cable,$r.socket)
+    if ($Until -ceq 'Anchor') { $ids+=@($r.portable.owner,$r.portable.item,$r.portable.anchor) }
+    foreach ($id in $ids) {
+        if (($id -isnot [int] -and $id -isnot [long]) -or $id -lt 1) { throw 'Missing physical attachment ID.' }
+    }
+    $hasOffer=if ($r -is [Collections.IDictionary]) { $r.Contains('directUse') }
+        else { $null -ne $r.PSObject.Properties['directUse'] }
+    if ($hasOffer -ne [bool]$DirectUse) { throw 'Unexpected or missing aimed carry evidence.' }
     if ($DirectUse) {
-        if ($Until -cne 'Drive') { throw 'Aimed carry requires a tree recovery.' }
+        Assert-CrewEquipment $Field.hands $true
         $take=$r.directUse.pickup
         $clip=$r.directUse.clip
         foreach ($a in $take,$clip) {
-            foreach ($value in $a.owner,$a.truck,$a.generation,$a.socket,$a.objectId,$a.firstTick,$a.lastTick,$a.aimError) {
-                if ($value -isnot [ValueType] -or $value -is [bool] -or ![double]::IsFinite($value) -or $value -lt 0) {
-                    throw 'Missing or invalid aimed carry sample.'
+            if ($a.textured -isnot [bool] -or !$a.textured) {
+                throw 'Missing a painted circle at pickup or clip.'
+            }
+            foreach ($value in $a.owner,$a.truck,$a.generation,$a.socket,$a.objectId,$a.firstTick,$a.lastTick) {
+                if (($value -isnot [int] -and $value -isnot [long]) -or $value -lt 0) {
+                    throw 'Missing or invalid aimed carry identity or tick.'
                 }
             }
+            if ($a.aimError -isnot [ValueType] -or $a.aimError -is [bool] -or
+                ![double]::IsFinite($a.aimError) -or $a.aimError -lt 0) { throw 'Invalid aim measurement.' }
             if ($a.owner -lt 1 -or $a.owner -ne [int]$a.owner -or $a.truck -ne $r.truck -or $a.socket -ne $r.socket -or $a.generation -lt 1 -or
-                $a.objectId -ne 0 -or $a.lastTick -le $a.firstTick -or $a.aimError -gt .5 -or
+                $a.lastTick -le $a.firstTick -or $a.aimError -gt .5 -or
                 $a.picture -cnotmatch ("^"+$walker+'\.view\.[0-9a-f]{32}\.png$') -or
                 $a.trace -cne ($a.picture -creplace '\.png$','.ndjson')) {
                 throw 'Aimed carry does not match the recorded truck, socket or walker.'
             }
         }
         $label="(?:P$([int]$take.owner)|Truck $([int]$take.truck))"
+        if ($Until -ceq 'Anchor') {
+            $placed=$r.portable
+            if (($placed.sequence -isnot [int] -and $placed.sequence -isnot [long]) -or
+                $placed.sequence -lt 1) { throw 'Missing accepted clip sequence.' }
+            if ($placed.owner -eq $take.owner -or $placed.anchor -eq $r.truck -or
+                'cancelled' -cne $placed.preview -or 'PASS' -cne $placed.reuse -or
+                'Portable' -cne $clip.type -or $clip.objectId -ne $placed.anchor -or
+                $clip.prompt -cnotmatch '^E +clip ground anchor$') {
+                throw 'The aimed anchor must match the peer placement and the single charge.'
+            }
+            foreach ($v in $clip.end.x,$clip.end.y,$clip.end.z) {
+                if ($v -isnot [ValueType] -or $v -is [bool] -or ![double]::IsFinite($v)) {
+                    throw 'Missing portable eyelet position.'
+                }
+            }
+            $expected='Portable'
+        } else {
+            if ($clip.type -cne 'Tree' -or $clip.objectId -ne 0 -or $clip.prompt -cnotmatch '^E +clip (tree|stump)$') {
+                throw 'Expected an aimed tree or stump.'
+            }
+            $expected=if ($clip.prompt -cmatch 'stump$') { 'Stump' } else { 'Standing' }
+        }
+        if ($expected -cne $clip.point -or $clip.handM -isnot [ValueType] -or $clip.handM -is [bool] -or
+            ![double]::IsFinite($clip.handM) -or $clip.handM -lt 0 -or $clip.handM -gt 1.5) {
+            throw 'Missing in-reach evidence for the exact target.'
+        }
         if ($take.owner -ne $clip.owner -or $take.step -cne 'Pickup' -or $take.kind -cne 'TakeHook' -or $take.type -cne 'None' -or
             $take.prompt -cnotmatch "^E +take $label hook $([int]$r.socket)$" -or $clip.step -cne 'Clip' -or
-            $clip.kind -cne 'Clip' -or $clip.type -cne 'Tree' -or $clip.prompt -cnotmatch '^E +clip tree$' -or
+            $clip.kind -cne 'Clip' -or $take.objectId -ne 0 -or
             $take.picture -ceq $clip.picture -or $take.generation -ne $clip.generation -or $take.lastTick -ge $clip.firstTick) {
-            throw 'Missing ordered E pickup and tree clip.'
+            throw 'Missing ordered E pickup and clip.'
         }
     }
     $load = $r.loadedWinch
@@ -161,9 +224,8 @@ function Assert-CrewRescueResult($Field,$Revision,$FixtureHash,
         }
     } else {
         $p = $r.portable
-        if ($r.tree -cne 'UNRUN' -or $r.passengerDrive -cne 'UNRUN' -or $p.cancel -cne 'PASS' -or
-            $p.place -cne 'PASS' -or $p.clip -cne 'PASS' -or $p.repeat -cne 'unavailable' -or
-            $p.item -lt 1 -or $p.anchor -lt 1 -or $p.owner -lt 1) { throw 'Portable placement or reuse missing.' }
+        if ('UNRUN' -cne $r.tree -or 'UNRUN' -cne $r.passengerDrive -or 'PASS' -cne $p.cancel -or
+            'PASS' -cne $p.place -or 'PASS' -cne $p.clip -or 'unavailable' -cne $p.repeat) { throw 'Portable placement or reuse missing.' }
     }
     foreach ($number in $metrics) {
         if ($number -isnot [ValueType] -or $number -is [bool] -or ![double]::IsFinite($number) -or $number -lt 0) {

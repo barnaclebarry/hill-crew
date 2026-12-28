@@ -195,6 +195,39 @@ function Get-HillAssembly([string]$Path,[string]$Expected) {
     return $identity.Version
 }
 
+function Test-HillProxy([string]$Path) {
+    # Read only the PE headers. Never load the proxy or require a particular build.
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
+    try {
+        $file = $reader.BaseStream
+        if ($file.Length -lt 64 -or $reader.ReadUInt16() -ne 0x5A4D) { return $false }
+        $file.Position = 60
+        $pe = [long]$reader.ReadUInt32()
+        if ($pe -lt 64 -or $pe+26 -gt $file.Length) { return $false }
+        $file.Position = $pe
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { return $false }
+        $count = $reader.ReadUInt16()
+        $file.Position = $pe+20
+        $optional = $reader.ReadUInt16()
+        if (!$count -or $count -gt 96 -or $optional -lt 112 -or
+            !($reader.ReadUInt16() -band 0x2000) -or $reader.ReadUInt16() -ne 0x20B) { return $false }
+        # Every file-backed section must fit, including the last one after an interrupted copy.
+        $table = $pe+24+$optional
+        $end = $table+40*$count
+        if ($end -gt $file.Length) { return $false }
+        $data = $false
+        for ($i=0; $i -lt $count; ++$i) {
+            $file.Position = $table+40*$i+16
+            $size = [long]$reader.ReadUInt32()
+            $offset = [long]$reader.ReadUInt32()
+            if (!$size) { continue }
+            if ($offset -lt $end -or $offset+$size -gt $file.Length) { return $false }
+            $data = $true
+        }
+        return $data
+    } finally { $reader.Dispose() }
+}
+
 function Get-HillPrerequisites([string]$Root,[string]$Temp) {
     $plan = [ordered]@{}
     $loader = Get-HillSafePath $Root 'MelonLoader/net6/MelonLoader.dll'
@@ -204,6 +237,17 @@ function Get-HillPrerequisites([string]$Root,[string]$Temp) {
         if ($version -lt [version]'0.7.3' -or $version -ge [version]'0.8.0') {
             throw "Found MelonLoader $version. Use a separate game copy with MelonLoader 0.7.3 or another compatible 0.7.x build."
         }
+        if ([IO.FileInfo]::new($proxy).Length -eq 0) {
+            throw 'Found an empty version.dll. Repair MelonLoader or select a clean copy.'
+        }
+        if (!(Test-HillProxy $proxy)) {
+            throw 'Found an invalid or incomplete x64 version.dll. Repair MelonLoader or select a clean copy.'
+        }
+        $harmony = Get-HillSafePath $Root 'MelonLoader/net6/0Harmony.dll'
+        if (![IO.File]::Exists($harmony) -or [IO.FileInfo]::new($harmony).Length -eq 0) {
+            throw 'Missing or empty 0Harmony.dll. Repair MelonLoader or select a clean copy.'
+        }
+        [void](Get-HillAssembly $harmony '0Harmony')
         Write-Host "Keeping existing MelonLoader $version."
     } else {
         foreach ($conflict in 'version.dll','MelonLoader','winhttp.dll','winmm.dll','doorstop_config.ini','BepInEx') {
@@ -214,7 +258,7 @@ function Get-HillPrerequisites([string]$Root,[string]$Temp) {
         Write-Host 'Getting MelonLoader 0.7.3 x64 from LavaGang on GitHub...'
         $file = Join-Path $Temp 'loader.zip'
         Receive-HillFile $loaderUrl $file
-        $payload = Read-HillArchive $file $loaderHash @('MelonLoader/net6/MelonLoader.dll','version.dll') -Loader
+        $payload = Read-HillArchive $file $loaderHash @('MelonLoader/net6/MelonLoader.dll','MelonLoader/net6/0Harmony.dll','version.dll') -Loader
         foreach ($name in $payload.Keys | Sort-Object) { $plan[$name] = $payload[$name] }
     }
     $frameworkName = 'UserLibs/JoofOTHFramework.dll'
@@ -351,8 +395,11 @@ function Install-HillCrew {
         Install-HillPlan $root $plan
         Write-Host "Hill Crew $($build.version) installed. Build $($build.sourceRevision.Substring(0,10)), protocol $($build.wireVersion)." -ForegroundColor Green
         Write-Host 'Update both PCs with this file. Start the copy you installed to and press F9 in a truck.'
-        if ($build.version -eq '0.4.0') {
+        if ([version]$build.version -ge [version]'0.4.0') {
             Write-Host 'Default controls include E to get out or use, B for the camera and Q on foot for winch and tools.'
+            if ([version]$build.version -ge [version]'0.5.0') {
+                Write-Host 'Press E at a truck circle to take a hook, then E at a marked target to clip. Check the cable length. R pulls, T pays out, X detaches.'
+            }
         }
         Write-Host 'For your regular installation, launch through Steam. For a test copy, keep using the same target folder on updates.'
         Write-Host 'MelonLoader may finish setting up its runtime on the first launch.'

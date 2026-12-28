@@ -2,37 +2,39 @@
 
 [![Windows build and regression](https://github.com/barnaclebarry/rv-over-the-hill-yet/actions/workflows/release.yml/badge.svg?branch=master)](https://github.com/barnaclebarry/rv-over-the-hill-yet/actions/workflows/release.yml)
 
-**Hill Crew** is an experimental Windows x64 co-op mod for *over the hill*. Park and press **E** to step out in first person. Walk, sprint or jump, grab a hook, place an anchor or ride beside a friend. Work either truck's winch directly. Each truck has one passenger seat.
-
-## Try both players on one PC
-
-On a prepared Windows PC, open Steam and double-click **Over the Hill - Local Co-op**. Two game windows automatically load Emerald Lake with the real trucks parked side by side. Click a window or use Alt+Tab to change players. Close either window to finish. See [setup, controls and live checks](live/Local/README.md) for the developer launcher, one-account setup and disposable save requirements.
+**Hill Crew** is an experimental Windows x64 co-op mod for *over the hill*. Step out in first person, walk a hook from one truck to another and work the winch from the ground. Each truck has room for a driver and one passenger. Friends can ride along and use each other's winches without a permission prompt.
 
 ## Install or update on both PCs
 
-1. Close the game. Use a disposable save for testing. [Download Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) on each PC. GitHub sign-in is unnecessary.
-2. For your usual Steam installation, double-click the installer. **For a separate test copy**, follow the [PowerShell instructions](QUICKSTART.md#install-or-update-on-windows-x64) to set `HILLCREW_GAME_DIR` and run the script in that same shell. Double-clicking can select your usual Steam installation.
-3. Start the copy you installed to and invite your friend to a private game. Once the Hill Crew panels show **Host** and **Guest**, press **F9** in both trucks to compare versions.
-4. Park, press **E** to get out and aim at the other truck's passenger door. Press **E** again to ride. Press **B** for an exterior camera. On foot, tap **Q** to choose a winch or hold **Q** and point right for Tools. Confirm with **E**. Hold **R** to pull or **T** to pay out.
+1. Close the game. [Download Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) on each PC. No GitHub login is required.
+2. Double-click the file to update the usual Steam copy. For a separate test copy, [set the target folder in PowerShell](QUICKSTART.md#install-or-update-on-windows-x64) first. The installer checks downloads, adds missing dependencies and keeps compatible loaders, settings and other mods, including Wheel Tuning.
+3. Start the game, use a disposable save and invite your friend to a private session. Press **F9** in each truck. Look for **Host** and **Guest** and check both versions. For an exact match, compare the ten-character build IDs printed by the installers.
 
-The installer adds the pinned loader and multiplayer framework when missing, checks download digests, preserves compatible installations and settings, and backs up a replaced Hill Crew DLL. It leaves Wheel Tuning and other mods in place. See the [installer source](installer/Install-HillCrew.ps1), [controls and recovery](QUICKSTART.md) or [latest package](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest).
+This guide covers **0.5.0** (wire protocol **7**). The installer always follows the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). If it reports an earlier version, use the guide bundled with that build. See the [installer source](installer/Install-HillCrew.ps1) and [setup, controls and rollback](QUICKSTART.md).
 
-**Version 0.4.0** uses protocol 6. Update both PCs and follow the game's usual private co-op join flow. The separate-PC Steam connection still needs a playtest. [Verification](sprint/VERIFICATION.md) distinguishes background engine checks, the local game pair and online play. See the [playtest guide](sprint/PLAYTEST.md) for a short route through each feature.
+## Try a recovery
+
+- **Park and step out with E.** Walk with **WASD**, sprint with **Left Shift** and jump with **Space**. Hold **W** and tap **Space** at a low ledge to climb. **B** toggles first person and follow on foot, or hood and exterior in a seat.
+- **Aim at a bumper circle.** Move closer until it turns gold with a dot. Press **E** to take the hook. The rope follows your glove. Walk to a marked tree, stump, placed anchor or free point on a second truck and press **E** once at the clip prompt. Tap **Q** to pick both ends from a distance instead.
+- **Look for the remote and cable length.** If you see **E take** at the second truck, that prompt is for its own hook. Check the winch truck’s number and stand clear. Hold **R** to pull or **T** to pay out on the handheld remote. Release to stop. **X** cancels a selection, drops a loose hook or detaches the selected line.
+- **Ride home.** Aim at your friend's right door and press **E**. Use your own left door to drive again. Walking away won't recall you. **Ctrl+Home** returns you to your truck.
+
+## Try both players on one PC
+
+On a [prepared development PC](live/Local/README.md), open Steam and double-click **Over the Hill - Local Co-op**. Two real game windows load Emerald Lake with the trucks parked together. Click a window or use **Alt+Tab** to switch. Close either window to finish. This developer setup is separate from the player installer.
+
+The one-PC pair exercises the game's vehicles and physics. A private Steam session on two separate PCs still needs a playtest. See the [verification record](sprint/VERIFICATION.md) and [playtest route](sprint/PLAYTEST.md).
 
 ## Build from a clean checkout
 
-Use Git and x64 PowerShell 7.2 or later on Windows. The first run downloads checksum-pinned .NET 6 build tools, loader references and a framework fixture to the local Git directory. It requires no Steam installation.
+Use Git and x64 PowerShell 7.2 or later on Windows. The first run downloads checksum-pinned .NET 6 tools, loader references and a framework fixture. It requires no Steam installation.
 
 ```powershell
 pwsh -NoProfile -File ./tools/Invoke-CI.ps1
 ```
 
-The command builds the plugin, runs the regression suites and writes the six release assets to `artifacts/publish/`. A source ZIP can also run `./tools/Prepare-Build.ps1 -Sdk -LoaderReferences` followed by `./Build.ps1 -Mode All`. Use a Git checkout for packaging.
+CI builds the plugin, runs regressions and stages six assets in `artifacts/publish/`. From a source ZIP, run `./tools/Prepare-Build.ps1 -Sdk -LoaderReferences` then `./Build.ps1 -Mode All`. Use a Git checkout for packaging.
 
-For a quick local check run `./Build.ps1 -Suite Runtime` after preparation. This drives the plugin through the observed solo trip with simulated game inputs. The same observers check the result in Unity and offline.
+After preparation, `./Build.ps1 -Suite Runtime` replays the solo route offline. [Play-HillCrew.cmd](Play-HillCrew.cmd) opens a [simulated practice yard](live/Play/README.md) with **Tab** to switch and **F5** to reset. For the real map use [Play-OverTheHill.cmd](Play-OverTheHill.cmd) after local setup.
 
-**Practice yard.** [Play-HillCrew.cmd](Play-HillCrew.cmd) opens a separate [simulated course](live/Play/README.md) for quick tests without Steam. Press Tab to switch and F5 to reset. For the game map and real vehicle physics use [Play-OverTheHill.cmd](Play-OverTheHill.cmd) after [setup](live/Local/README.md).
-
-On a prepared development PC, `./tools/Test-Candidate.ps1 -RunLab` runs CI and the two-player Unity lab together without signing into Steam. After reviewing the code and confirming the disposable profile, add `-RunField -Json` for the cabin route or `-RunControls -RunRescue -Json` for the two-driver movement, camera and winch suite.
-
-See [parallel development](docs/TEAM.md), [live test setup](live/README.md) and [protected releases](CONTRIBUTING.md). This repository excludes game libraries, personal mods and saves.
+See [parallel development](docs/TEAM.md), [live test setup](live/README.md) and [protected releases](CONTRIBUTING.md). The repository excludes game libraries, personal mods and saves.
