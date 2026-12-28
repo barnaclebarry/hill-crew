@@ -241,6 +241,33 @@ foreach ($change in @(
     & $change
     Test-HandsRefusal $ordered $change
 }
+# Real Guest exit. Pose changed at t, the next sample had hands at
+# t+84, then a matching Exit decision arrived at t+142.
+$guestLog=Get-Content "$trace/Host.rescue.ndjson" | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable }
+foreach ($e in $guestLog) {
+    if ($e.action -eq 'field') { $e.data.host=$false }
+    if ($e.atMs -eq 299) { $e.atMs=$e.data.atMs=$e.data.hands.ms=287 }
+    if ($e.atMs -eq 232) { $e.atMs=345 }
+}
+$guestLog | Sort-Object atMs | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 9 } | Set-Content "$trace/Guest.rescue.ndjson"
+$delayed=@(Read-HandsTrial -Dir $trace -Role Guest)
+$edgeReplay=Measure-HandsTrial -Rows $delayed
+if ($edgeReplay.seatTransitions -ne 1 -or $edgeReplay.samples -ne 4) { throw 'Lost Guest seat transition.' }
+foreach ($change in @(
+    { $delayed[0].handEvents[1].atMs=388 },
+    { $delayed[0].handEvents[1].data.truck=7 },
+    { $delayed[0].handEvents[1].data.generation=2 },
+    { $delayed[0].handEvents[1].data.Accepted=$false },
+    { $delayed[0].handEvents+=@($delayed[0].handEvents[1]) },
+    { $delayed[0].host=$true },
+    { $delayed[1].hands=$null },
+    { $delayed[1].motion.frame=8 }
+)) {
+    $delayed=@(Read-HandsTrial -Dir $trace -Role Guest)
+    & $change
+    Test-HandsRefusal $delayed $change
+}
+'PASS observed delayed Guest exit and 8 invalid transitions rejected'
 $orphan=Copy-HandsRow $rows[0]
 $orphan.hands.loose=$false; $orphan.hands.knots=0; $orphan.hands.lineDrawn=$false
 Test-HandsRefusal @($orphan) 'cancelled hook displayed without rope'

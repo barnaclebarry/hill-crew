@@ -78,9 +78,16 @@ function Measure-HandsTrial {
         $arrived=@($next.people.Where({ $_.owner -eq $v.me -and !$_.seated -and $_.mesh }))
         $key=@($v.handEvents.Where({ $_.action -ceq 'key' -and $_.data.key -ceq 'Exit' -and
             $_.data.Held -eq $true -and $_.atMs -le $v.atMs }))
+        # On Guest an authoritative pose can render before the reliable
+        # decision arrives. Allow one extra capture interval for that receipt
+        # only. The missing sample still has to be a single empty seat edge.
+        $receiptEnd=$next.atMs
+        if ($v.host -is [bool] -and !$v.host -and $prev.host -eq $false -and $next.host -eq $false) {
+            $receiptEnd=[math]::Min([long]$next.atMs+100,[long]$v.atMs+200)
+        }
         $exit=@($v.handEvents.Where({ $_.action -ceq 'decision' -and $_.data.action -ceq 'Exit' -and
             $_.data.Sender -eq $v.me -and $_.data.Accepted -eq $true -and $_.data.truck -eq $prev.current -and
-            $_.data.generation -eq $prev.view.generation -and $_.atMs -ge $prev.atMs -and $_.atMs -le $next.atMs }))
+            $_.data.generation -eq $prev.view.generation -and $_.atMs -ge $prev.atMs -and $_.atMs -le $receiptEnd }))
         return $prev.run -ceq $v.run -and $prev.pid -eq $v.pid -and $prev.me -eq $v.me -and
             $next.run -ceq $v.run -and $next.pid -eq $v.pid -and $next.me -eq $v.me -and
             $prev.mode -cin 'Driving','Riding' -and $prev.crew -and $prev.both -and !$prev.paused -and
