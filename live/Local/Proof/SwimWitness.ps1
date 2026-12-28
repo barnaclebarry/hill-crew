@@ -46,7 +46,7 @@ function Get-WitnessStop($Actor,$Partner,[bool]$Observer) {
     return ($range -le 3.15 -or $Actor.swimmer.Immersion -ge .75)
 }
 
-function Move-SwimWitness($Dir,$Role,$Other,$Plan,$Pair,[bool]$Observer) {
+function Move-SwimWitness($Dir,$Role,$Other,$Plan,$Pair,[bool]$Observer,[switch]$Sidestep) {
     $driver=if ($Observer) {$Role} else {$Other}
     if ((Get-TerrainGap $Pair[$Role].motion $Plan.start) -gt .45) {
         throw "$Role did not return to the surveyed departure."
@@ -60,17 +60,21 @@ function Move-SwimWitness($Dir,$Role,$Other,$Plan,$Pair,[bool]$Observer) {
                 !$v.motion.firstPerson -or !$v.view.first -or !(Test-FieldParked $Pair)) {
                 throw "Changed $Role walker, viewpoint or parked trucks."
             }
-            if (Get-WitnessStop $v $Pair[$Other] $Observer) { return $Pair }
+            if ((Get-WitnessStop $v $Pair[$Other] $Observer) -and !$Sidestep) { return $Pair }
             $at=$v.motion
             $remaining=Get-FieldDistanceM $at $point
-            if ($remaining -le .32) { break }
+            if ($Sidestep -and $remaining -le .22) { return $Pair }
+            if ($Sidestep -and ($steps -ge 12 -or $remaining -gt 2.25 -or !$Pair[$Other].swimmer.treading)) {
+                throw 'Lost the measured side approach.'
+            }
+            if (!$Sidestep -and $remaining -le .32) { break }
             if (++$steps -gt 80) { throw 'Shore approach exceeded the step budget.' }
             Assert-WitnessArmed $Dir $driver
             $dx=($point.x-$at.x)/$remaining
             $dz=($point.z-$at.z)/$remaining
             $yaw=[math]::Atan2($dx,$dz)*180/[math]::PI
             if ((Get-ViewDelta $v.view.worldYaw $yaw) -gt 6) { Set-TerrainHeading $Dir $Role $at $dx $dz }
-            $small=$Observer -and ($v.swimmer.Immersion -gt .48 -or (Get-FieldDistanceM $at $Pair[$Other].motion) -lt 4)
+            $small=$Sidestep -or ($Observer -and ($v.swimmer.Immersion -gt .48 -or (Get-FieldDistanceM $at $Pair[$Other].motion) -lt 4))
             $key=if ($small) { 'step-forward' }
                 elseif ($point -ne $Plan.legs[0] -and $v.swimmer.mode -ceq 'Dry' -and $remaining -gt 3) { 'sprint' }
                 elseif ($remaining -gt 1.5) { 'walk-forward' } elseif ($remaining -gt .83) { 'stride' } else { 'step-forward' }
@@ -83,6 +87,9 @@ function Move-SwimWitness($Dir,$Role,$Other,$Plan,$Pair,[bool]$Observer) {
                     !$m.input.sprint -and !$m.input.jump -and (Test-FieldParked $s)
             }
             if ((Get-FieldDistanceM $Pair[$Role].motion $at) -lt .06) { throw "Blocked $Role shore approach." }
+            if ($Sidestep -and (Get-FieldDistanceM $Pair[$Role].motion $point) -ge $remaining) {
+                throw 'Observer moved away from the measured spot.'
+            }
         }
     }
     throw 'No usable swimmer and observer separation along these surveyed paths.'
@@ -96,7 +103,7 @@ function Get-WitnessPoint($P) {
 
 # Score the independently projected face at the end of an ordinary, settled
 # camera request, bracketed by two actual player observations on both clients.
-function Measure-SwimWitness($Before,$After,$Driver,$Walker,$Sight,$Aim,$Frame) {
+function Measure-SwimWitness($Before,$After,$Driver,$Walker,$Sight,$Aim,$Frame,[switch]$AllowStep) {
     Set-StrictMode -Version Latest
     $ErrorActionPreference='Stop'
     $o=$Before[$Driver]
@@ -118,12 +125,12 @@ function Measure-SwimWitness($Before,$After,$Driver,$Walker,$Sight,$Aim,$Frame) 
         if (!(Test-TerrainNumber $value)) { throw 'Missing lens or water measurement.' }
     }
     $span=[math]::Abs($Sight.left.x-$Sight.right.x)
-    if ($Sight.mask -ne 15 -or $Sight.clear -isnot [bool] -or !$Sight.clear -or $Sight.facing -lt .7 -or
+    if ($Sight.mask -ne 15 -or $Sight.clear -isnot [bool] -or $Sight.facing -lt .7 -or
         $Sight.range -lt 1.4 -or $Sight.range -gt 5.5 -or $Sight.head.y-$Sight.water -lt .08 -or
         $Sight.origin.y-$Sight.water -lt .4 -or [math]::Abs($Sight.SurfaceY-$Sight.water) -gt .1 -or
         [math]::Abs((Get-TerrainGap $Sight.head $Sight.origin)-$Sight.range) -gt .01 -or
         (Get-TerrainGap $Sight.origin (Get-WitnessPoint $After[$Driver].swimmer.observer)) -gt .05 -or $span -lt 20 -or $span -gt .25*$Sight.width) {
-        throw 'Swimmer too small, submerged, occluded or facing away.'
+        throw 'Swimmer too small, submerged or facing away.'
     }
     foreach ($p in $Sight.pixels,$Sight.left,$Sight.right) {
         if ($p.z -lt 1 -or $p.x -lt .2*$Sight.width -or $p.x -gt .8*$Sight.width -or
@@ -155,9 +162,32 @@ function Measure-SwimWitness($Before,$After,$Driver,$Walker,$Sight,$Aim,$Frame) 
             }
         }
     }
+    if (!$Sight.clear) {
+        if (!$AllowStep -or !$Sight.step) { throw 'Occluded swimmer without a safe alternate view.' }
+        $step=$Sight.step
+        Assert-TerrainPoint $step.start
+        Assert-TerrainPoint $step.target
+        $length=Get-FieldDistanceM $step.start $step.target
+        $range=Get-FieldDistanceM $step.target $Sight.head
+        if (!(Test-TerrainNumber $step.samples) -or $step.samples -lt 3 -or $step.samples -gt 11 -or
+            [math]::Abs($length-.22*($step.samples-1)) -gt .01 -or $range -lt 1.4 -or $range -gt 4.8 -or
+            $Sight.water-$step.target.y -gt 1 -or [math]::Abs($step.start.y-$step.target.y) -gt $length+.01 -or
+            (Get-TerrainGap $step.start $After[$Driver].motion) -gt .05) { throw 'Invalid observer sidestep.' }
+        return [ordered]@{status='Occluded';role=$Sight.observer;truck=$Sight.home;generation=$Sight.generation
+            start=$step.start;legs=@($step.target);picture=$Aim.picture}
+    }
     [ordered]@{status='PASS';observer=$Driver;swimmer=$Walker;picture=$Aim.picture;frames=$Aim.frames
         headSpanPixels=[math]::Round($span,1);rangeM=[math]::Round($Sight.range,2)
         headAboveWaterM=[math]::Round($Sight.head.y-$Sight.water,3);clearRays=3}
+}
+
+function Test-WitnessReleased($Pair,[long]$Due) {
+    foreach ($role in 'Host','Guest') {
+        $view=$Pair[$role].view
+        if ($Pair[$role].atMs -lt $Due -or $view.shoreReleased -isnot [bool] -or !$view.shoreReleased -or
+            $view.w -or $view.a -or $view.s -or $view.d) { return $false }
+    }
+    return $true
 }
 
 function Invoke-SwimWitness([string]$Dir,[ValidateSet('Host','Guest')]$Driver) {
@@ -187,40 +217,54 @@ function Invoke-SwimWitness([string]$Dir,[ValidateSet('Host','Guest')]$Driver) {
     }
     $pair=Invoke-ControlExit $Dir $Driver
     $pair=Move-SwimWitness $Dir $Driver $walker $plans[$Driver] $pair $true
-    $eye=Get-WitnessPoint $pair[$Driver].swimmer.observer
-    $null=Invoke-ViewAim -Run $Dir -Role $walker -World @($eye.x,$eye.y,$eye.z)
-    $since=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-    $before=Wait-FieldFact $Dir 'swimmer facing the shore' {param($s)
-        $s[$Driver].atMs -gt $since+350 -and $s[$walker].atMs -gt $since+350 -and
-            $s[$Driver].partnerSwimmer.treading -and (Test-ControlWalker $s $Driver)
+    $attempt=0
+    while ($true) {
+        Assert-WitnessArmed $Dir $Driver
+        $eye=Get-WitnessPoint $pair[$Driver].swimmer.observer
+        $null=Invoke-ViewAim -Run $Dir -Role $walker -World @($eye.x,$eye.y,$eye.z)
+        $since=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $before=Wait-FieldFact $Dir 'swimmer facing the shore' {param($s)
+            $s[$Driver].atMs -gt $since+350 -and $s[$walker].atMs -gt $since+350 -and
+                $s[$Driver].partnerSwimmer.treading -and (Test-ControlWalker $s $Driver)
+        }
+        Save-RescueCheckpoint $Dir 'shore-before' $before
+        $head=Get-WitnessPoint $before[$Driver].partnerSwimmer.head
+        $range=Get-FieldDistanceM $eye $head
+        if ($range -lt 1.4 -or $range -gt 5.2) { throw 'No close view from firm footing.' }
+        # A half-metre offset keeps the centre reticle off the face and hands.
+        $x=$head.x+.5*($head.z-$eye.z)/$range
+        $z=$head.z-.5*($head.x-$eye.x)/$range
+        Assert-WitnessArmed $Dir $Driver
+        $aim=Invoke-ViewAim -Run $Dir -Role $Driver -World @($x,($head.y-.08),$z)
+        $frame=Get-Content -LiteralPath "$Dir/$($aim.trace)" -Tail 1 | ConvertFrom-Json -AsHashtable
+        $after=Wait-FieldFact $Dir 'observer after the shore photograph' {param($s)
+            $s[$Driver].view.frame -gt $frame.frame -and $s[$walker].view.ms -gt $frame.ms -and
+                (Test-ControlWalker $s $Driver)
+        }
+        Save-RescueCheckpoint $Dir 'shore-after' $after
+        $sight=Get-Content -Raw -LiteralPath ([IO.Path]::ChangeExtension("$Dir/$($aim.picture)",'sight.json')) |
+            ConvertFrom-Json -AsHashtable
+        $report=Measure-SwimWitness $before $after $Driver $walker $sight $aim $frame -AllowStep:($attempt -lt 3)
+        if ($report.status -ceq 'PASS') { break }
+        if ($report.status -cne 'Occluded') { throw 'Unknown witness result.' }
+        $attempt++
+        Save-RescueCheckpoint $Dir "shore-blocked-$attempt" $report
+        $pair=Move-SwimWitness $Dir $Driver $walker $report $after $true -Sidestep
     }
-    Save-RescueCheckpoint $Dir 'shore-before' $before
-    $head=Get-WitnessPoint $before[$Driver].partnerSwimmer.head
-    $range=Get-FieldDistanceM $eye $head
-    if ($range -lt 1.4 -or $range -gt 5.2) { throw 'No close view from firm footing.' }
-    # A half-metre offset keeps the centre reticle off the face and hands.
-    $x=$head.x+.5*($head.z-$eye.z)/$range
-    $z=$head.z-.5*($head.x-$eye.x)/$range
-    Assert-WitnessArmed $Dir $Driver
-    $aim=Invoke-ViewAim -Run $Dir -Role $Driver -World @($x,($head.y-.08),$z)
-    $frame=Get-Content -LiteralPath "$Dir/$($aim.trace)" -Tail 1 | ConvertFrom-Json -AsHashtable
-    $after=Wait-FieldFact $Dir 'observer after the shore photograph' {param($s)
-        $s[$Driver].view.frame -gt $frame.frame -and $s[$walker].view.ms -gt $frame.ms -and
-            (Test-ControlWalker $s $Driver)
-    }
-    Save-RescueCheckpoint $Dir 'shore-after' $after
-    $sight=Get-Content -Raw -LiteralPath ([IO.Path]::ChangeExtension("$Dir/$($aim.picture)",'sight.json')) |
-        ConvertFrom-Json -AsHashtable
-    $report=Measure-SwimWitness $before $after $Driver $walker $sight $aim $frame
+    $report.repositions=$attempt
     foreach ($role in $Driver,$walker) { Reset-ControlDriver $Dir $role $start[$role].current }
+    $due=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+100
     $end=Wait-FieldFact $Dir 'restored parked hoods' {param($s)
-        (Test-ControlMount $s.Host Driving $true) -and (Test-ControlMount $s.Guest Driving $true) -and (Test-FieldParked $s)
+        (Test-ControlMount $s.Host Driving $true) -and (Test-ControlMount $s.Guest Driving $true) -and
+            (Test-FieldParked $s) -and (Test-WitnessReleased $s $due)
     }
     foreach ($role in $Driver,$walker) {
         if ($start[$role].pid -ne $end[$role].pid -or $start[$role].me -ne $end[$role].me -or
             $start[$role].current -ne $end[$role].current -or $start[$role].view.generation -ne $end[$role].view.generation -or
             !(Test-FieldStill $start $end $start[$role].me)) { throw 'A parked truck changed.' }
     }
+    Save-RescueCheckpoint $Dir 'shore-neutral' $end
     $report.restored=$true
+    $report.neutral=$true
     return $report
 }

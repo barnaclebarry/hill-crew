@@ -293,4 +293,8 @@ try {
     foreach ($name in 'live','watch','mode.txt','radio','ignition') { [IO.File]::Delete("$dir/$name") }
     [IO.Directory]::Delete($dir)
 }
+if (!('HillCrew.Local.SongWindowTests' -as [type])) {
+    Add-Type -Path "$PSScriptRoot/SongWindow.cs","$PSScriptRoot/SongWindowTests.cs"
+}
+$count+=[HillCrew.Local.SongWindowTests]::Check()
 Write-Host "PASS $count paired radio, ignition and wheel checks."

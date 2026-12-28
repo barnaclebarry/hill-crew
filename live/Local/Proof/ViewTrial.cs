@@ -28,7 +28,9 @@ internal static class ViewTrial
         float worldYaw, float bodyYaw, float yaw, float pitch, float roll, float eyeM,
         float fov, float near, Point lens, Point anchor, Point ground, bool groundHit,
         bool clear, bool wall, float speed, float steering, float slope, float dx, float dy,
-        bool w, bool a, bool s, bool d, float aimError);
+        bool w, bool a, bool s, bool d, float aimError,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        bool? shoreReleased);
 
     private static GameSession Session => Live.Get(Melon<CrewMod>.Instance, "session") as GameSession;
     private static readonly Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<RaycastHit> sideHits = new(64L);
@@ -197,7 +199,8 @@ internal static class ViewTrial
             ground, clear, wall, car.cachedRigidbody.linearVelocity.magnitude, player.lastConfirmedInput.Steering,
             Vector3.Angle(Vector3.up, root.up), delta.x, delta.y, keys?.wKey?.isPressed == true,
             keys?.aKey?.isPressed == true, keys?.sKey?.isPressed == true, keys?.dKey?.isPressed == true,
-            target.HasValue ? Vector3.Angle(ray, target.Value - from) : -1);
+            target.HasValue ? Vector3.Angle(ray, target.Value - from) : -1,
+            state.Mode==Mode.Driving ? SwimWitness.Released(keys,delta) : null);
     }
 
     private sealed class Capture

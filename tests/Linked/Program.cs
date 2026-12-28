@@ -40,6 +40,8 @@ internal static partial class Program
                 !int.TryParse(args[1], out trips) || trips is < 3 or > 10000 ||
                 !int.TryParse(args[2], out seed)))
                 throw new ArgumentException("Use --stress <trips per driver from 3 to 10000> <seed>");
+            CheckSeatTransitions(1);
+            CheckSeatTransitions(2);
             Scenario(1);
             Scenario(2);
             RunStress(1,seed,trips);

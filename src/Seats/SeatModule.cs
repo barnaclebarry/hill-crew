@@ -108,6 +108,15 @@ public sealed partial class SeatModule : IModule
         actors[state.Player] = state;
         if (state.Player != bus.Current.Me || !changed) return;
 
+        // Submitted exists only after a positive brake readback and a fresh
+        // exit/door check. Match the actual host assignment, never a stale
+        // snapshot, a new home truck or an unrelated change of seat.
+        bool confirmedDeparture = departure is { Submitted: Intent request } plan &&
+            plan.Source.Player == state.Player && plan.Source.Home == state.Home &&
+            bus.Current.NowMs - plan.Start is >= 0 and <= 2400 && Stopped(plan.Source) &&
+            state.Current == request.Truck && (request.Kind == ActionKind.Exit && state.Mode == Mode.Walking &&
+                state.Position == request.Target.World ||
+                request.Kind == ActionKind.Board && state.Mode == Mode.Riding && state.Seat == request.Seat);
         departure = null;
         brakeWarning = false;
         CanExit = null;
@@ -123,7 +132,7 @@ public sealed partial class SeatModule : IModule
             Recover("Invalid truck ownership");
             return;
         }
-        if (controls?.Apply(state) == false)
+        if (controls?.Apply(state, confirmedDeparture) == false)
         {
             Recover("Could not apply local controls");
             return;

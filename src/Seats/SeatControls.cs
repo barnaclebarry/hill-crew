@@ -76,7 +76,8 @@ public sealed class SeatControls : IDisposable
     internal bool Confirmed() => HasLease &&
         (port is not UnitySeatPort native || native.Confirmed(home));
 
-    public bool Apply(CrewState state)
+    public bool Apply(CrewState state) => Apply(state, false);
+    internal bool Apply(CrewState state, bool confirmedDeparture)
     {
         if (disposed) return false;
         if (state.Mode == Mode.Driving)
@@ -94,9 +95,18 @@ public sealed class SeatControls : IDisposable
         if (state.Mode == Mode && (Mode == Mode.Walking || Following == state.Current)) return true;
         try
         {
+            bool continuing = confirmedDeparture && HasLease;
             if (!HasLease && !Prepare(state.Home)) return false;
             if (Mode == Mode.Driving && !Confirmed())
-                throw new InvalidOperationException("Home parking brake not confirmed");
+            {
+                if (!continuing || port is not UnitySeatPort native)
+                    throw new InvalidOperationException("Home parking brake not confirmed");
+                // The host already accepted this checked departure. A brake
+                // mode change in transit must keep the original lease and
+                // driving lock while CheckTrip continues any pending retry.
+                if (!native.MaintainBrake(home))
+                    report("Home brake changed after confirmation. Keeping driving input locked.");
+            }
 
             if (state.Mode == Mode.Riding)
             {

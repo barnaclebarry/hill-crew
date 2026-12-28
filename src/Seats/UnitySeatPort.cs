@@ -174,7 +174,12 @@ internal sealed partial class UnitySeatPort : ISeatPort, ISeatVisual
             throw new InvalidOperationException("Passenger truck lost or replaced");
         // A covered map, a real tow, or a delayed brake must not dismount a
         // passenger or teleport a walker. Maintain only our own input lease.
-        var owner = HomeInput(state.Home);
+        return MaintainBrake(state.Home);
+    }
+
+    internal bool MaintainBrake(Truck home)
+    {
+        var owner = HomeInput(home);
         if (Secure(BrakeMode(owner))) { nextEngage = 0; return true; }
         if (bus.Current.NowMs < nextEngage) return false;
         nextEngage = bus.Current.NowMs + 1000;
