@@ -111,13 +111,34 @@ function Get-ViewDelta([double]$A,[double]$B) {
     [Math]::Abs([Math]::IEEERemainder($A - $B,360))
 }
 
+# Rear lenses must reach the actual window on the observed truck generation.
+# Wider tires move the lens farther out. A shortened wall sweep is not proof.
+function Test-RearWindow($View,$Slot,[string]$Step) {
+    if (!$Slot -or $Slot.Seat -notin 2,3 -or $Slot.Seat -ne $View.seat -or
+        $Slot.Truck.NetworkId -ne $View.truck -or $Slot.Truck.Generation -ne $View.generation -or
+        !$View.clear) { return $false }
+    $side=if ($Slot.Seat -eq 2) {-1} else {1}
+    $z=if ($Step -in 'Side','Ground') { $Slot.LocalDoor.Z } else { $Slot.LocalView.Z }
+    foreach ($value in $Slot.LocalDoor.X,$Slot.LocalView.Y,$z) {
+        if ($value -isnot [ValueType] -or $value -is [bool] -or ![double]::IsFinite($value)) { return $false }
+    }
+    return ($side*$Slot.LocalDoor.X -gt 0 -and
+        $side*$View.lens.x -ge [math]::Abs($Slot.LocalDoor.X)+.25-.08 -and
+        $View.lens.y -ge $Slot.LocalView.Y-.08 -and [math]::Abs($View.lens.z-$z) -le .08)
+}
+
 function Test-ViewTrace {
     param(
         [Parameter(Mandatory)][string]$Trace,
         [Parameter(Mandatory)][ValidateSet('Driver','Eye','Follow','Walking','Forward','Side','Ground','Return','Aim')][string]$Step,
-        [ValidateSet('Parked','Slope','Wall')][string]$Scene='Parked'
+        [ValidateSet('Parked','Slope','Wall')][string]$Scene='Parked',
+        $RearSlot
     )
     $rows=@([IO.File]::ReadLines($Trace) | ForEach-Object { ConvertFrom-Json -InputObject $_ -ErrorAction Stop })
+    Test-ViewSamples $rows $Step $Scene $RearSlot ([IO.Path]::GetFileName($Trace))
+}
+
+function Test-ViewSamples($Rows,[string]$Step,[string]$Scene,$RearSlot,[string]$Name,[switch]$Settled) {
     if ($rows.Count -lt 4) { throw "Too few rendered samples for $Step." }
     $first=$rows[0]
     $last=$rows[-1]
@@ -171,21 +192,25 @@ function Test-ViewTrace {
             continue
         }
         $driver=$r.seat -eq 0 -and $r.mode -ceq 'Driving'
-        $rider=$r.seat -eq 1 -and $r.mode -ceq 'Riding'
+        $rider=$r.seat -in 1,2,3 -and $r.mode -ceq 'Riding'
         $expected=if ($driver) { 'Hood' } else { 'Orbit' }
         if ((!$driver -and !$rider) -or ($Step -eq 'Driver' -and !$driver) -or !$r.hood -or
             $r.selected -cne $expected -or $r.live -cne $expected -or [Math]::Abs($r.steering) -gt .025) {
             throw "Incorrect mount, native view or unexpected steering at $Step frame $($r.frame)."
         }
-        if ($Step -ne 'Forward' -and $r.ms -lt ($last.ms-450)) { continue }
+        if (!$Settled -and $Step -ne 'Forward' -and $r.ms -lt ($last.ms-450)) { continue }
         $held++
-        $side=if ($driver){-1}else{1}
+        $side=if ($r.seat -in 0,2){-1}else{1}
+        if (($RearSlot -or $r.seat -ge 2) -and (!(Test-RearWindow $r $RearSlot $Step) -or
+            ($Scene -eq 'Parked' -and $r.speed -gt .15))) {
+            throw "Lens missed the measured rear window at $Step frame $($r.frame)."
+        }
         $wall=$Scene -eq 'Wall' -and $r.wall
         $obstructed=$obstructed -or $wall
         if ($Step -in 'Driver','Forward','Return') {
             $errorM=[Math]::Sqrt([Math]::Pow($r.lens.x-$r.anchor.x,2)+[Math]::Pow($r.lens.y-$r.anchor.y,2)+
                 [Math]::Pow($r.lens.z-$r.anchor.z,2))
-            if ($errorM -gt .3 -or [math]::Abs($r.yaw) -gt 8 -or [math]::Abs($r.pitch) -gt 18) {
+            if ((!$RearSlot -and $errorM -gt .3) -or [math]::Abs($r.yaw) -gt 8 -or [math]::Abs($r.pitch) -gt 18) {
                 throw "Forward hood did not settle at $Step frame $($r.frame)."
             }
             continue
@@ -216,21 +241,32 @@ function Test-ViewTrace {
         step=$Step; scene=$Scene; frames=$rows.Count; durationMs=$duration; firstMs=$first.ms; lastMs=$last.ms
         mode=$last.mode; truck=$last.truck; generation=$last.generation; seat=$last.seat; yaw=$last.yaw
         pitch=$last.pitch; maxYawDrift=$maxYaw; travel=$move; ground=$last.groundHit; obstruction=$obstructed
-        aimError=$last.aimError; trace=[IO.Path]::GetFileName($Trace)
+        aimError=$last.aimError; trace=$Name
     }
 }
 
 function Start-ViewCheck {
     param(
         [Parameter(Mandatory)][string]$Run,
-        [Parameter(Mandatory)][ValidateSet('Host','Guest')][string]$Role,
+        [Parameter(Mandatory)][ValidateSet('Host','Guest','Third','Fourth')][string]$Role,
         [Parameter(Mandatory)][ValidateSet('Driver','Eye','Follow','Walking','Forward','Side','Ground','Return','Aim')][string]$Step,
         [ValidateSet('Parked','Slope','Wall')][string]$Scene='Parked',
-        [double[]]$World
+        [double[]]$World,
+        $RearSlot
     )
     if ([IO.File]::ReadAllText("$Run/mode.txt").Trim() -cne 'Controls' -or
         ![IO.File]::Exists("$Run/live") -or ![IO.File]::Exists("$Run/watch") -or
         [IO.File]::Exists("$Run/stop")) { throw 'A supervised Controls pair is required.' }
+    $rear=$RearSlot -and $Step -cin 'Side','Ground','Return' -and $Scene -ceq 'Parked' -and
+        (($Role -ceq 'Guest' -and $RearSlot.Seat -eq 2) -or ($Role -ceq 'Fourth' -and $RearSlot.Seat -eq 3))
+    if ($RearSlot -and !$rear) { throw 'Invalid rear inspection role or step.' }
+    if (($rear -or $Role -in 'Third','Fourth') -and
+        ((!$rear -and ($Role -cnotin 'Third','Fourth' -or $Step -cne 'Aim')) -or
+        ![IO.File]::Exists("$Run/fleet-drive") -or
+        [IO.File]::ReadAllText("$Run/fleet").Trim() -cne '4' -or
+        [IO.File]::ReadAllText("$Run/fleet-drive").Trim() -cne 'Host')) {
+        throw 'Extra camera aiming requires a marked four-player ride.'
+    }
     $token=[guid]::NewGuid().ToString('N')
     $prefix="$Run/$Role.view.$token"
     $command="$Step $token"
@@ -243,7 +279,7 @@ function Start-ViewCheck {
     }
     [IO.File]::WriteAllText("$prefix.pending",$command)
     [IO.File]::Move("$prefix.pending","$Run/$Role.view")
-    [pscustomobject]@{run=$Run;role=$Role;step=$Step;scene=$Scene;file=$prefix}
+    [pscustomobject]@{run=$Run;role=$Role;step=$Step;scene=$Scene;file=$prefix;rearSlot=$RearSlot}
 }
 
 function Finish-ViewCheck {
@@ -262,7 +298,7 @@ function Finish-ViewCheck {
                 catch [IO.IOException] { Start-Sleep -Milliseconds 110; continue }
                 if ($bytes.Length -gt 1024 -and [Convert]::ToHexString($bytes,0,8) -ceq '89504E470D0A1A0A' -and
                     [Convert]::ToHexString($bytes,$bytes.Length-8,8) -ceq '49454E44AE426082') {
-                    $check=Test-ViewTrace -Trace "$file.ndjson" -Step $Request.step -Scene $Request.scene
+                    $check=Test-ViewTrace -Trace "$file.ndjson" -Step $Request.step -Scene $Request.scene -RearSlot $Request.rearSlot
                     $check | Add-Member -NotePropertyName picture -NotePropertyValue ([IO.Path]::GetFileName("$file.png"))
                     $check | Add-Member -NotePropertyName role -NotePropertyValue $Request.role
                     return $check

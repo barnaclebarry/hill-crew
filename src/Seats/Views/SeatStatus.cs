@@ -5,10 +5,17 @@ using static HillCrew.Seats.SeatLayout;
 
 namespace HillCrew.Seats;
 
-internal readonly record struct CabStatus(string Driver, string Passenger, bool DriverAway = false)
+internal readonly record struct CabStatus(string Driver, string Passenger, bool DriverAway = false,
+    string? RearLeft=null,string? RearRight=null)
 {
-    internal string Label(int seat) => seat==0 ? $"Driver {Driver}" : $"Passenger {Passenger}";
-    public override string ToString() => $"{Label(0)}   /   {Label(1)}";
+    internal string Label(int seat) => seat switch
+    {
+        0=>$"Driver {Driver}", 1=>RearLeft==null ? $"Passenger {Passenger}" : $"Front {Passenger}",
+        2 when RearLeft!=null=>$"Rear left {RearLeft}", 3 when RearRight!=null=>$"Rear right {RearRight}",
+        _=>""
+    };
+    public override string ToString() => RearLeft==null ? $"{Label(0)}   /   {Label(1)}" :
+        $"{Label(0)}   /   {Label(1)}   /   {Label(2)}   /   {Label(3)}";
 }
 
 internal readonly record struct DoorTag(Truck Truck, int Seat, Vec World);
@@ -22,25 +29,26 @@ public sealed partial class SeatModule
         if (!trucks.TryGetValue(key, out var truck)) return null;
         if (!actors.TryGetValue(truck.Driver, out var owner) || owner.Home != key)
             return new CabStatus("syncing", "syncing");
-        int? passenger = null;
-        bool disputed = false;
-        foreach (var actor in actors.Values)
+        bool here = request?.Truck == key;
+        string Rider(int seat)
         {
-            if (actor.Mode != Mode.Riding || actor.Current != key || actor.Seat != 1 ||
-                !trucks.TryGetValue(actor.Home, out var home) || home.Driver != actor.Player) continue;
-            if (passenger.HasValue) { disputed = true; break; }
-            passenger = actor.Player;
+            int? passenger = null;
+            foreach (var actor in actors.Values)
+            {
+                if (!ValidRider(actor.Player,key,seat)) continue;
+                if (passenger.HasValue) return "switching";
+                passenger = actor.Player;
+            }
+            if (here && request?.Seat==seat && (!passenger.HasValue || passenger == bus.Current.Me))
+                return "switching";
+            return passenger.HasValue ? $"P{passenger}" : FreeSeat(truck,seat) ? "empty" : "unavailable";
         }
         bool driving = owner.Mode == Mode.Driving && owner.Current == key;
         string left = driving ? $"P{owner.Player}" : $"P{owner.Player} away";
-        string right = disputed ? "switching" : passenger.HasValue ? $"P{passenger}" :
-            FreeSeat(truck) ? "empty" : "unavailable";
-        bool here = request?.Truck == key;
         if (owner.Player == bus.Current.Me && (driving && SuppressDriving || here && request?.Seat == 0))
             left = "switching";
-        if (here && request?.Seat==1 && (!passenger.HasValue || passenger == bus.Current.Me))
-            right = "switching";
-        return new CabStatus(left, right, !driving);
+        return Capacity(key)==4 ? new CabStatus(left,Rider(1),!driving,Rider(2),Rider(3)) :
+            new CabStatus(left,Rider(1),!driving);
     }
 
     // A full seat still needs a label. This read-only marker never enters the
@@ -55,9 +63,9 @@ public sealed partial class SeatModule
         {
             if (MathF.Abs(truck.SpeedMps)>Parked || Distance(from,truck.Position)>5 ||
                 !Transform(truck,out var world,out var angles)) continue;
-            for (int seat = 0; seat < 2; seat++)
+            for (int seat = 0; seat < Capacity(truck.Truck); seat++)
             {
-                var sill = World(world,angles,seat == 0 ? Layout.LeftDoor : Layout.RightDoor);
+                var sill = World(world,angles,cabins[truck.Truck].Slots[seat].LocalDoor);
                 float d = Distance(from,sill);
                 if (!float.IsFinite(d) || d>best) continue;
                 best = d;

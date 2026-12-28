@@ -26,6 +26,8 @@ internal sealed partial class CrewAuthority
             Finite(contact) && Near(actor.Position,contact,ReachM) && Near(contact,target.Position,6);
         switch (input)
         {
+            case BrakeHold brake:
+                return PassengerBrake(actor,brake,now);
             case TrailSignal trail:
                 return ObserveTrail(actor,trail,now);
             case LampAim lamp:
@@ -122,6 +124,7 @@ internal sealed partial class CrewAuthority
 
     private void ExpireActivities()
     {
+        ExpireBrakes();
         if (pushes.Count!=0)
             foreach (var (player,old) in pushes.ToArray())
                 if (time-old.at>=350 || !members.TryGetValue(player,out var actor) || actor.Mode!=Mode.Walking ||
@@ -135,6 +138,7 @@ internal sealed partial class CrewAuthority
 
     private void ClearActivities(int player,Truck truck)
     {
+        RetireBrakes(player,truck);
         attempts.Remove(truck);
         EndLight(player);
         lastStep.Remove(player);
@@ -150,6 +154,7 @@ internal sealed partial class CrewAuthority
     private void ActivityTransition(CrewState before,CrewState after)
     {
         if (before.Mode==after.Mode && before.Current==after.Current && before.Seat==after.Seat) return;
+        if (before.Mode==Mode.Riding) ReleaseBrake(before.Player);
         if (before.Mode==Mode.Driving) EndTrail(before.Current);
         if (after.Mode==Mode.Riding) ShowTrail(after);
         if (pushes.TryGetValue(after.Player,out var previous)) EndPush(after.Player,previous.push.Value.Truck);
@@ -188,6 +193,7 @@ public sealed partial class NetworkModule
         subscriptions.Add(crew.On<IgnitionRequest>(LocalActivity));
         subscriptions.Add(crew.On<RadioChoice>(LocalActivity));
         subscriptions.Add(crew.On<TrailSignal>(LocalActivity));
+        subscriptions.Add(crew.On<BrakeHold>(LocalActivity));
     }
 
     private void LocalActivity<T>(T value) where T:struct

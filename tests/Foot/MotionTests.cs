@@ -86,7 +86,7 @@ namespace HillCrew.Foot.Tests
             RideTests();
         }
 
-        private sealed class MovingDeck : Scene,IRideGround,IWaterSurface
+        private class MovingDeck : Scene,IRideGround,IWaterSurface
         {
             internal Truck Truck=T1;
             internal Vec Origin,Velocity;

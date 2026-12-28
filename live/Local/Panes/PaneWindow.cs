@@ -9,6 +9,18 @@ internal sealed class PaneWindow
 {
     private const uint GetWorkArea = 0x0030, NoActivate = 0x0010, NoZOrder = 0x0004, NoOwnerZOrder = 0x0200;
     private readonly bool host;
+    private static string role;
+    private static int position, count=2;
+
+    private static bool convoy;
+
+    internal static void Configure(string name,int slot,int total,bool compactDrive=false)
+    {
+        role=name;
+        position=slot;
+        count=total;
+        convoy=compactDrive && total==4;
+    }
     private IntPtr handle;
 
     public PaneWindow(bool host) => this.host = host;
@@ -48,7 +60,7 @@ internal sealed class PaneWindow
         }
         if (handle == IntPtr.Zero || !Own(handle)) return false;
         Generation++;
-        SetWindowTextW(handle, host ? "over the hill | Hill Crew | Host" : "over the hill | Hill Crew | Guest");
+        SetWindowTextW(handle, "over the hill | Hill Crew | " + (role ?? (host ? "Host" : "Guest")));
         return true;
     }
 
@@ -58,7 +70,7 @@ internal sealed class PaneWindow
             !SystemParametersInfoW(GetWorkArea, 0, out Rect work, 0) ||
             !GetWindowRect(handle, out Rect outer) || !GetClientRect(handle, out Rect inner)) return false;
         var bounds = new PaneBounds(work.Left, work.Top, work.Width, work.Height)
-            .Fit(host, outer.Width - inner.Width, outer.Height - inner.Height);
+            .Tile(count, position, host, outer.Width - inner.Width, outer.Height - inner.Height,convoy);
         return bounds.Width > 0 && Own(handle) &&
             SetWindowPos(handle, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height,
                 NoActivate | NoZOrder | NoOwnerZOrder);

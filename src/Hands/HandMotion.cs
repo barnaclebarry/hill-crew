@@ -54,6 +54,7 @@ internal sealed class HandMotion
         Math.Clamp(value + (on ? step : -step), 0, 1);
 
     internal void ReleaseHook() => gate = heldFor = 0;
+    internal void Stow() => raise = approach = press = trigger = gate = heldFor = 0;
 
     internal HandPose Sample(Pose actor, float pitch, bool eye, float dt,
         bool remote, Panel lamp, Direction button, Direction motor, bool release, long now, float? eyeAdvance = null,

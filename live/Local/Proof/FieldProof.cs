@@ -20,9 +20,12 @@ namespace HillCrew.Local;
 /// <summary>Passive main-thread sample. Observe the game even when Hill Crew is not connected yet.</summary>
 internal sealed class FieldProof : IDisposable
 {
+    internal readonly SessionCost Cost=new();
     private readonly PushTrial pushTrial=new();
     internal string PushDirectory { get; set; }
     internal FieldLoadout Loadout { get; set; }
+    internal FieldRoster Roster;
+    internal GripBindingsTrial GripBindings;
     private readonly bool host, controls;
     private bool scripted;
     internal string Motion { get; private set; }
@@ -123,6 +126,8 @@ internal sealed class FieldProof : IDisposable
         public string mode { get; set; } = "";
         public uint current { get; set; }
         public int samples { get; set; }
+        public long messagesSent { get; set; } = -1;
+        public long bytesSent { get; set; } = -1;
         public int batchesSent { get; set; }
         public int groupedReceived { get; set; }
         public bool motor { get; set; }
@@ -159,7 +164,12 @@ internal sealed class FieldProof : IDisposable
         public object pairedShove { get; set; }
         public object cabin { get; set; }
         public object trail { get; set; }
+        public object capacity { get; set; }
+        public object brake { get; set; }
         public object roof { get; set; }
+        public object bed { get; set; }
+        public object grip { get; set; }
+        public object riderPose { get; set; }
         public object swim { get; set; }
         public object swimmer { get; set; }
         public object partnerSwimmer { get; set; }
@@ -174,6 +184,7 @@ internal sealed class FieldProof : IDisposable
         public object tools { get; set; }
         public object inventory { get; set; }
         public object kit { get; set; }
+        public int expected { get; set; }
         public bool? selectable { get; set; }
     }
 
@@ -235,8 +246,11 @@ internal sealed class FieldProof : IDisposable
         ReturnedToMenu = played && s.state == nameof(StateMainMenu);
         InField = s.inField;
         Both = s.both;
+        if (controls && scripted) Cost.Sample(s.crew && !s.paused,s.expected,s.messagesSent,s.bytesSent,s.batchesSent);
         if (controls)
-            Motion = JsonSerializer.Serialize(new {s.run,s.pid,s.me,s.atMs,s.tick,s.state,s.mode,s.crew,s.both,s.paused,s.motion,s.people,s.character,s.roof,s.swim});
+            Motion = JsonSerializer.Serialize(new {s.run,s.pid,s.me,s.atMs,s.tick,s.state,s.mode,s.crew,s.both,s.paused,s.motion,s.people,s.character,s.roof,s.swim,s.bed,s.grip,s.riderPose});
+        if (trace!=null && GripBindings!=null && (s.crew || s.state==nameof(StateFeedbackMenu)))
+            GripBindings.Observe(trace,s.mode,s.grip,s.state,s.paused,s.atMs);
         if (trace != null && s.crew)
         {
             trace.Record("field", s);
@@ -352,14 +366,15 @@ internal sealed class FieldProof : IDisposable
                     extend = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ExtendWinch),
                     release = input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ReleaseWinch),
                     portable = FieldSurvey.Portable(authority),
-                    tow = controls ? TowTrial.Sample(winch, players) : null
+                    tow = controls && (Roster?.Count ?? 2)==2 ? TowTrial.Sample(winch, players) : null
                 };
             }
             s.cars.Add(car);
         }
 
         var mine = s.cars.Find(c => c.local);
-        var other = s.cars.Find(c => !c.local);
+        s.expected=Roster?.Count ?? 2;
+        var other = s.cars.Find(c => !c.local && (host || s.expected==2 || c.owner==Roster.Capacity));
         bool toolUi = trace != null && (s.state is nameof(StateSelectTool) or nameof(StatePortableWinchAnchorPositioning) ||
             controls && s.state is "StateCarRepair" or "StatePortableJack" or "StatePortablePlank" or
                 "StateCampTool" or "StateCloudClearingBellTool" or "StateMeteoriteCompassTool");
@@ -367,7 +382,20 @@ internal sealed class FieldProof : IDisposable
         bool music = controls && s.state == nameof(StateMusicMenu) && RadioTrial.Current?.InMenu == true;
         bool wheelScreen = controls && RadioTrial.Current?.ExpectedScreen(s.state) == true;
         s.inField = mine != null && (s.state == nameof(StateGame) || toolUi || selecting || music || wheelScreen) && s.area.Length > 0 && s.scene.Length > 0;
-        s.both = s.inField && s.cars.Count == 2 && other != null && mine.id != other.id;
+        s.both = s.inField && s.cars.Count == s.expected && other != null && mine.id != other.id;
+        if (s.both && s.expected>2)
+        {
+            var ids=new HashSet<uint>();
+            for (int i=0; i<s.expected; i++)
+            {
+                var car=s.cars.Find(c=>c.owner==Roster.Index(i)+1);
+                if (car==null || !ids.Add(car.id) || car.local!=(i==Roster.Position))
+                {
+                    s.both=false;
+                    break;
+                }
+            }
+        }
         try { ObserveMod(s, runner, mine, other); }
         catch (Exception e) { Report("mod", e); }
     }
@@ -382,6 +410,8 @@ internal sealed class FieldProof : IDisposable
         s.samples = active.Samples;
         if (active.Network is { } link)
         {
+            if (Live.Get(link, "MessagesSent") is long messages) s.messagesSent = messages;
+            if (Live.Get(link, "PayloadBytesSent") is long bytes) s.bytesSent = bytes;
             if (Live.Get(link, "FramesSent") is int sent) s.batchesSent = sent;
             if (Live.Get(link, "GroupedReceived") is int received) s.groupedReceived = received;
         }
@@ -432,6 +462,9 @@ internal sealed class FieldProof : IDisposable
         var network = crew.Module<NetworkModule>();
         // HasHost alone is always true on a server. Check the exact other player's two-way handshake.
         s.crew = s.both && network?.HasHost == true && Paired?.Invoke(network, new object[] { other.owner }) is true;
+        if (s.crew && s.expected>2 && host)
+            foreach (var car in s.cars)
+                if (!car.local && Paired?.Invoke(network, new object[] { car.owner }) is not true) s.crew=false;
         s.hud = Live.Get(Live.Get(mod, "overlay"), "priorFont") is int font && font > 0;
         if (!s.both || crew.Module<WalkerModule>() is not WalkerModule walkers) return;
         if (controls && scripted && s.crew && Loadout!=null)
@@ -445,7 +478,12 @@ internal sealed class FieldProof : IDisposable
                 foreach (var line in active.Lines())
                     if (line == hint) { s.expiredWinchNotice = true; break; }
         }
-        if (s.crew) s.trail = ChallengeTrial.Sample(active);
+        if (s.crew)
+        {
+            s.trail = ChallengeTrial.Sample(active);
+            s.capacity = CabinCapacityTrial.Sample(active);
+            s.brake = PassengerBrakeTrial.Sample(active);
+        }
         if (controls && s.crew)
         {
             var player = players.Find(p => p?.Object != null && p.Object.IsValid && p.Object.HasInputAuthority &&
@@ -459,6 +497,9 @@ internal sealed class FieldProof : IDisposable
             if (PushDirectory!=null) s.pairedShove=PairedShoveTrial.Sample(active);
             s.cabin = active.CabinReadback();
             s.roof = RoofTrial.Sample(active,player);
+            s.bed = BedTrial.Sample(active,player);
+            s.grip = GripTrial.Sample(active,player);
+            s.riderPose = RiderPoseTrial.Sample(active,state.Player);
             s.swim = SwimTrial.Sample(active,player);
             s.swimmer = SwimFrames.Sample(active,state.Player);
             s.partnerSwimmer = SwimFrames.Sample(active,other.owner);
@@ -540,6 +581,7 @@ internal sealed class FieldProof : IDisposable
         {
             observed = crew.Bus;
             if (controls) RoofTrial.Watch(observed,records);
+            if (controls) GripTrial.Watch(observed,records);
             if (controls) pushTrial.Watch(observed,records);
             if (controls && PushDirectory!=null) PairedShoveTrial.Watch(observed,records,PushDirectory);
             rigging.Bind(active, observed, (id, ok, detail) =>

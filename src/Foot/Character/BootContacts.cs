@@ -37,7 +37,7 @@ internal sealed class BootContacts
     internal bool Sample(HumanRig person, Pose pose, float seconds, ISurfaceProbe surface, out Footstep step)
     {
         step = default;
-        if (person.Seated || person.OnLedge || person.Player != pose.Player ||
+        if (person.Seated || person.OnLedge || person.BedWeight > 0 || person.Player != pose.Player ||
             !FootMath.Valid(pose.Position) || !float.IsFinite(seconds) || seconds > .25f)
         {
             Clear();

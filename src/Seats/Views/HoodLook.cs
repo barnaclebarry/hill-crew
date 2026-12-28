@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Numerics;
+using HillCrew.V1;
 
 namespace HillCrew.Seats;
 
@@ -13,6 +14,7 @@ internal sealed partial class HoodLook
     private float sensitivity, inward, up, down, edge, door;
     private Vector3 lift;
     private float lean;
+    private Vector3? rear;
     public bool Moved { get; private set; }
     public float Yaw { get; private set; }
     public float Pitch { get; private set; }
@@ -21,6 +23,7 @@ internal sealed partial class HoodLook
         float yaw, float pitchUp, float pitchDown, float pixels)
     {
         side = passenger ? 1 : -1;
+        rear = null;
         edge = side * (halfWidth + .25f);
         door = doorZ;
         lift = offset;
@@ -29,6 +32,16 @@ internal sealed partial class HoodLook
         up = Math.Clamp(pitchUp, 30, 80);
         down = Math.Clamp(pitchDown, 5, 45);
         Reset();
+    }
+
+    // The native hood remains the optical reference. Reach the measured
+    // rear window by the same collision-checked side, then aft sweep.
+    internal void RearWindow(CabinSeat slot)
+    {
+        side=slot.LocalDoor.X<0 ? -1 : 1;
+        door=slot.LocalDoor.Z;
+        edge=side*MathF.Max(MathF.Abs(edge),MathF.Abs(slot.LocalDoor.X)+.25f);
+        rear=new Vector3(edge,slot.LocalView.Y,slot.LocalView.Z);
     }
 
     internal void Reset()
@@ -65,6 +78,12 @@ internal sealed partial class HoodLook
         lean += (outwards - lean) * (1 - MathF.Exp(-15 * Math.Clamp(dt, 0, .15f)));
         if (MathF.Abs(lean - outwards) < .0005f) lean = outwards;
         var result = hood + lift * MathF.Max(nose, lean);
+        if(rear is Vector3 window)
+        {
+            result.X=window.X;
+            result.Y=MathF.Max(result.Y,window.Y);
+            result.Z=window.Z;
+        }
         result.X += (edge - result.X) * lean;
         // Keep the shift ahead of the windscreen until the eye clears the pillar.
         result.Z += (door - result.Z) * Ease(lean, .86f, 1);

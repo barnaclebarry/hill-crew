@@ -8,13 +8,13 @@ Walk a winch line between trucks, pick your own anchor and ride shotgun in *over
 
 *Original [offline illustrations](art/Character/FieldGuide/README.md) use the mod’s character and equipment meshes with staged poses, trucks and scenery.*
 
-## Install on both PCs
+## Install on every PC
 
 1. Close the game. Back up your saves and plan to use a disposable profile.
 2. Each player downloads a fresh installer and double-clicks it. Choose `over the hill.exe` if asked. The [script](installer/Install-HillCrew.ps1) verifies downloads and keeps compatible settings and mods, including Wheel Tuning. No GitHub login is required. [Using a separate game copy?](QUICKSTART.md#install-or-update-on-windows-x64)
 3. Match the ten-character build IDs printed by the installers. Launch through Steam and invite your friend to a private session. Press **F9** in each truck. Look for **Host**, **Guest** and rising input counts.
 
-This guide covers **0.7.0** (wire protocol **10**). The installer follows the latest published release. If versions differ, use the guide bundled with your build.
+This guide covers **0.8.0** (wire protocol **11**). The installer follows the latest published release. If versions differ, use the guide bundled with your build.
 
 ## Your first rescue in a minute
 
@@ -39,16 +39,20 @@ This guide covers **0.7.0** (wire protocol **10**). The installer follows the la
 |---|---|
 | **WASD**, **Left Shift**, **Space** | Walk, sprint and jump. Press **W + Space** at a low ledge. In deep water, move to swim or pause to tread. |
 | **C** | Crouch, then press again to stand with enough headroom. Stand before sprinting or jumping. |
-| **E** | Aim at your friend’s right door to ride or your own left door to drive. Hold for one second if a blocked exit offers an alternate. |
+| **Z**, **J** | Hold **Z** at a grip prompt to hang on. In a pickup bed, press **J** at the prompt to sit or stand. |
+| **G** | Hold to engage the handbrake as a passenger. Release to remove your input. |
+| **E** | Aim at a free passenger door to ride or your own front left door to drive. Hold for one second if a blocked exit offers an alternate. |
 | **B** | Toggle first person and follow, or hood and exterior in a seat. In follow view, left-drag to orbit and scroll to zoom. |
 | **Q** | Hold to open the wheel. Choose **Winch** for distant points or **Tools** for an equipped anchor. Release **Q** to confirm. |
 | **X** | Cancel selection, drop a loose hook or detach. |
 | **H**, **M** | Hold **H** at a push prompt with hands free. Press **M** to toggle the map when available. |
 | **Ctrl+Home** | Return to your truck. Distance alone won’t recall you. |
 
+**Bringing more friends?** Look at the seat indicator before you pick a truck. Hill Crew only offers a second row when it can locate both rear seats. The starter truck showed two seats across all four game windows. Rear seats and pickup beds are experimental. [See what we tested](sprint/VERIFICATION.md).
+
 ## Compatibility and troubleshooting
 
-Both players need matching builds. The target is Steam build `27598189`, Windows x64, keyboard and mouse. The installer adds MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 Windows build 2 if missing. Wheel Tuning is optional.
+Everyone in your group needs the same build. The target is Steam build `27598189`, Windows x64, keyboard and mouse. The installer adds MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 Windows build 2 if missing. Wheel Tuning is optional.
 
 - **No circles?** Close the truck’s winch menu and face a free socket within arm’s reach.
 - **Waiting for a compatible host?** Check installer IDs and framework notices. Both Windows builds report 1.2.0. [Check for build 2 and reconnect](QUICKSTART.md#if-something-goes-wrong).

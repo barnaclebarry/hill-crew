@@ -120,6 +120,10 @@ internal sealed class FieldCheck : IDisposable
                         "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" or "pay" => 850,
                         "jump" => 1350, "sprint" => 465, "stride" => 395,
                         "vault" => 360, "roof-align" => 45,
+                        "brake" => 800,
+                        "grip" when controls && GripTrial.Parked &&
+                            File.Exists(Path.Combine(Path.GetDirectoryName(command), "grip-move")) => 2900,
+                        "grip" => 1100,
                         "push" => 700,
                         "focus-wheel" => 480,
                         _ when action.StartsWith("walk-") => 700,
@@ -232,6 +236,13 @@ internal sealed class FieldCheck : IDisposable
                 "map" when controls => "mKey",
                 "light" when controls => "lKey",
                 "push" when controls => "hKey",
+                "brake" when controls => "gKey",
+                "unpark" when controls && GameInput.IsReady && StockExercise.Top<StateGame>() != null &&
+                    File.Exists(Path.Combine(Path.GetDirectoryName(command),"brake")) &&
+                    !GameInput.PlayerInputActions.m_Driving_ParkingBrake.IsPressed() =>
+                    StockExercise.Binding(GameInput.PlayerInputActions.m_Driving_ParkingBrake),
+                "grip" when controls => "zKey",
+                "bed" when controls => "jKey",
                 "sprint" or "stride" when controls => "wKey",
                 "jump" or "vault" when controls => "spaceKey",
                 "next" when controls => "tabKey",

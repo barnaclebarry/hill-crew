@@ -159,9 +159,9 @@ internal static class ViewTrial
         bool clear = true, wall = false;
         foreach (var item in Physics.OverlapSphere(from, .075f, mask, ignore))
             if (item != null && !item.transform.IsChildOf(root)) { clear = false; break; }
-        if (anchor != null)
+        if (anchor != null && state.Seat is >= 0 and <= 3)
         {
-            var side = root.right * (state.Seat == 1 ? 1 : -1);
+            var side = root.right * ViewAim.CabinSide(state.Seat);
             int count = Physics.SphereCastNonAlloc(origin, .18f, side, sideHits, 1.8f, mask, ignore);
             if (count >= sideHits.Length) return null;
             for (int i=0;i<count;i++)
@@ -261,7 +261,7 @@ internal static class ViewTrial
             }
             else
             {
-                yaw = (step switch { "Side" => 172, "Ground" => 134, _ => 0 }) * (state.Seat == 0 ? -1 : 1);
+                yaw = (step switch { "Side" => 172, "Ground" => 134, _ => 0 }) * ViewAim.CabinSide(state.Seat);
                 pitch = step switch { "Side" => 5, "Ground" => 83, _ => 0 };
                 var look = Live.Get(Live.Get(Runtime(session), "mount"), "Look");
                 rate = Live.Get(look, "sensitivity") as float? ?? 0;

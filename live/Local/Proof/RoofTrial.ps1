@@ -1,6 +1,7 @@
 #Requires -Version 7.2
 # Dot-source after Controls and CabinWalk. Measure-* never drives a game.
 . "$PSScriptRoot/SwimTrial.ps1"
+. "$PSScriptRoot/BedTrial.ps1"
 
 function Test-TerrainNumber($Value) {
     return (($Value -is [int] -or $Value -is [long] -or $Value -is [float] -or $Value -is [double]) -and
@@ -242,7 +243,7 @@ function Get-TerrainAscent($Roof,[int]$Stuck) {
     @{key=$key;x=$dir.x;z=$dir.z;method=$guide.via}
 }
 
-function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair) {
+function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair,[switch]$Bed) {
     $plot=$Pair[$Walker].roof.survey
     if (!$plot.route -or !(Test-TerrainNumber $plot.top)) { throw 'No verified route onto this truck from the ground.' }
     $route=$plot.route
@@ -289,10 +290,12 @@ function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair) {
         Save-RescueCheckpoint $Dir "terrain-roof-$i" $Pair
         $a=$Pair[$Walker].roof
         $actions+=@{key=$go.key;probe=$go.method;height=$a.root.y;panel=$a.measured}
-        if ((Test-TerrainContact $a) -and $a.root.y -ge $plot.top-.18 -and $a.root.y-$from.root.y -gt .32) {
+        if ((Test-TerrainContact $a) -and $a.root.y -ge $plot.top-.18 -and $a.root.y-$from.root.y -gt .32 -and
+            (!$Bed -or $Pair[$Walker].bed.bed)) {
             $null=Wait-FieldFact $Dir 'peer positioned on the same upper panel' { param($s)
                 (Test-TerrainContact $s[$Driver].roof) -and (Test-TerrainContact $s[$Walker].roof) -and
-                (Get-TerrainGap $s[$Driver].roof.point $s[$Walker].roof.point) -lt .18 -and (Test-FieldParked $s)
+                (Get-TerrainGap $s[$Driver].roof.point $s[$Walker].roof.point) -lt .18 -and (Test-FieldParked $s) -and
+                (!$Bed -or ($s[$Walker].bed.available -and $s[$Walker].bed.bed -and $s[$Driver].bed.bed))
             }
             Send-FieldAction $Dir $Driver view
             $null=Wait-FieldFact $Dir 'exterior observer looking at the supported person' { param($s)
@@ -326,7 +329,7 @@ function Invoke-TerrainRide($Dir,$Walker,$Driver) {
 }
 
 function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driver,
-    [ValidateSet('Survey','Swim','Roof')]$Terrain,[switch]$FarBank) {
+    [ValidateSet('Survey','Swim','Roof','Bed')]$Terrain,[switch]$FarBank) {
     $ErrorActionPreference='Stop'
     if ([IO.File]::Exists("$Dir/far-bank") -ne [bool]$FarBank -or
         ($FarBank -and ($Terrain -cne 'Swim' -or [IO.File]::ReadAllText("$Dir/far-bank") -cne $Driver))) {
@@ -346,24 +349,29 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
         }
         $report.home=$start[$walker].current
         $report.truck=$start[$Driver].current
+        $bed=$Terrain -ceq 'Bed'
+        if ($bed) {
+            $stage='owned pickup and supported bed floor'
+            Assert-BedStart $Dir $Driver $start
+        }
         $stage='exit and survey'
         $null=Invoke-ControlExit $Dir $walker
         $surveySeconds=if ($FarBank) {35} else {14}
         $initial=Wait-FieldFact $Dir 'bounded terrain survey with a replicated actor' { param($s)
             (Test-FieldParked $s) -and (Test-ControlWalker $s $walker) -and
                 ($Terrain -ceq 'Swim' -or ($s[$walker].roof.survey -and $s[$Driver].roof.rider -eq $s[$walker].me)) -and
-                ($Terrain -ceq 'Roof' -or ($s[$walker].swim.survey.done -and $s[$Driver].swim.rider -eq $s[$walker].me))
+                ($Terrain -cin 'Roof','Bed' -or ($s[$walker].swim.survey.done -and $s[$Driver].swim.rider -eq $s[$walker].me))
         } $surveySeconds
         Save-RescueCheckpoint $Dir 'terrain-survey' $initial
         if ($Terrain -ne 'Swim') { $report.deck=$initial[$walker].roof.survey }
-        if ($Terrain -ne 'Roof') {
+        if ($Terrain -notin 'Roof','Bed') {
             $report.water=$initial[$walker].swim.survey
             if (!$initial[$walker].swim.bound -or !$initial[$Driver].swim.bound) { throw 'Water registry unavailable.' }
         }
         if ($Terrain -ne 'Survey') {
-            if ($Terrain -ceq 'Roof') {
+            if ($Terrain -cin 'Roof','Bed') {
                 $stage='approach and mantle'
-                $report.ascent=Enter-TerrainRoof $Dir $walker $Driver $initial
+                $report.ascent=Enter-TerrainRoof $Dir $walker $Driver $initial -Bed:$bed
             }
             if ($FarBank) {
                 $stage='opposite bank survey'
@@ -382,13 +390,14 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
                 }
                 Start-Sleep -Milliseconds 430
                 if ($Terrain -ceq 'Roof') { Invoke-TerrainRide $Dir $walker $Driver }
+                elseif ($bed) { Invoke-TerrainBed $Dir $walker $Driver }
                 else { $report.route=Invoke-TerrainSwim $Dir $walker $Driver $initial -FarBank:$FarBank }
                 Start-Sleep -Milliseconds 440
             } finally {
                 foreach ($path in $opened) { [IO.File]::Delete($path) }
             }
             $stage='paired measurements'
-            $field=$Terrain.ToLowerInvariant()
+            $field=if ($bed) {'roof'} else {$Terrain.ToLowerInvariant()}
             foreach ($role in $walker,$Driver) {
                 $path="$Dir/$role.motion.ndjson"
                 if (![IO.File]::Exists($path) -or [IO.FileInfo]::new($path).Length -gt 64MB) { throw 'Invalid terrain recording.' }
@@ -399,8 +408,9 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
                     $first.$field.home -ne $report.home -or $first.$field.truck -ne $report.truck -or
                     $first.$field.generation -ne $start[$Driver].view.generation) { throw 'Wrong terrain recording.' }
             }
-            if ($Terrain -ceq 'Roof') {
-                $report.movement=Measure-CrewRoofTrial $tracks[$walker] $tracks[$Driver]
+            if ($Terrain -cin 'Roof','Bed') {
+                $report.movement=if ($bed) { Measure-CrewBedTrial $tracks[$walker] $tracks[$Driver] }
+                    else { Measure-CrewRoofTrial $tracks[$walker] $tracks[$Driver] }
                 Send-FieldAction $Dir $Driver view
             } elseif ($FarBank) {
                 $report.movement=Measure-FarBank $tracks[$walker] $tracks[$Driver] $report.water $report.route.pause
@@ -610,4 +620,5 @@ function Test-CrewTerrainFixtures {
     . "$PSScriptRoot/Test-FarBank.ps1"
     foreach ($role in 1,2) {$checks+=Test-FarBankFixtures $role}
     Write-Host "Terrain acceptance PASS ($checks role-swapped synthetic cases)"
+    Test-CrewBedFixtures
 }

@@ -10,7 +10,7 @@ namespace HillCrew.Effects;
 
 public sealed partial class FieldEffects
 {
-    private static bool CameraFrame(out Link frame)
+    internal static bool CameraFrame(out Link frame)
     {
         frame = default;
         var camera = Live.Get(Live.TypeOf("UnityEngine.Camera"), "main");

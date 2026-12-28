@@ -62,7 +62,8 @@ function Assert-LabContainer($Info,[string]$Id,[string]$LoopbackOf,[ValidateRang
         throw 'Unexpected container or writable external mount.'
     }
 }
-function Get-LabResult([string]$Run,[string]$Directory,[string]$Suite) {
+function Get-LabResult([string]$Run,[string]$Directory,[string]$Suite,[switch]$BlockedExit) {
+    if ($BlockedExit -and $Suite -ne 'Duo') { throw 'Wrong suite for the blocked exit.' }
     $relative=switch ($Suite) {
         Engine { 'engine/events.jsonl' }
         Duo { 'duo/events.jsonl' }
@@ -73,6 +74,7 @@ function Get-LabResult([string]$Run,[string]$Directory,[string]$Suite) {
     $trials=1
     if ($Suite -eq 'Duo') {
         $extra.PeerPath=Join-Path $Directory 'guest/duo/events.jsonl'
+        if ($BlockedExit) { $extra.BlockedExit=$true }
         $trials=2
     }
     $report=& (Join-Path $PSScriptRoot '../Evidence/Read.ps1') -Path $path -Run $Run -Suite $Suite -Json @extra
@@ -85,6 +87,11 @@ function Get-LabResult([string]$Run,[string]$Directory,[string]$Suite) {
         $summary.PluginSHA256 -cne (Get-LabSha (Join-Path $Directory 'fixture/HillCrew.dll'))) {
         $summary.Status='FAIL'
         $summary.Problem='staged-plugin-mismatch'
+    }
+    if ($BlockedExit -and $summary.Status -ceq 'PASS' -and
+        ($summary.BlockedExit.Exits -ne 4 -or $summary.Steps -ne 1214)) {
+        $summary.Status='FAIL'
+        $summary.Problem='missing-blocked-exit'
     }
     return $summary
 }

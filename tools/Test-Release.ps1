@@ -39,7 +39,7 @@ try {
     foreach ($key in $defaults.Keys) {
         if ($settings.Controls.$key -cne $defaults[$key]) { throw "Unexpected default binding for $key." }
     }
-    if ($build.version -cne '0.7.0' -or $build.wireVersion -ne 10) { throw 'Unexpected multiplayer protocol version.' }
+    if ($build.version -cne '0.8.0' -or $build.wireVersion -ne 11) { throw 'Unexpected multiplayer protocol version.' }
     $tested=@(Read-CrewCompatibilityFile (Split-Path -Parent $PSScriptRoot) $build.pluginSHA256)
     if ($build.testedGameBuilds -isnot [array] -or
         (ConvertTo-Json -InputObject $tested -Compress -Depth 5) -cne
@@ -49,6 +49,19 @@ try {
     }
     # Validate the guide in this archive. A later section may discuss a different release.
     $guide = [Text.Encoding]::UTF8.GetString($files['QUICKSTART.md']).TrimStart([char]0xFEFF)
+    # Compare the editable example in the shipped guide with the archive's own settings.
+    $example=[regex]::Match($guide,'(?ms)^```json\s*([^\x60]+?)\s*^```\s*')
+    if (!$example.Success) { throw 'Missing control settings in QUICKSTART.md.' }
+    $bindings=($example.Groups[1].Value | ConvertFrom-Json -AsHashtable).Controls
+    $actual=@($settings.Controls.PSObject.Properties)
+    if ($bindings -isnot [Collections.IDictionary] -or $bindings.Count -ne $actual.Count) {
+        throw 'The control guide and shipped control list have different sizes.'
+    }
+    foreach ($binding in $actual) {
+        if ($binding.Name -cnotin $bindings.Keys -or $binding.Value -cne $bindings[$binding.Name]) {
+            throw "Guide does not show the packaged key for $($binding.Name)."
+        }
+    }
     $intro = ($guide -split '(?m)^##[ \t]',2)[0]
     $title = [regex]::Match($intro,'\A# Hill Crew ([0-9]+\.[0-9]+\.[0-9]+)(?=\s|$)')
     $wire = [regex]::Match($intro,'(?i)\bwire[ \t]+protocol[ \t]+(?:\*\*)?([0-9]+)\b(?!\.\d)')

@@ -108,7 +108,7 @@ public sealed partial class FieldEffects
 
     private void MountLamp(SeatPose seat)
     {
-        if (seat.Seat != 1 || Lamps.Count == 0 || !FootMath.Valid(seat.World) ||
+        if (seat.Seat is <1 or >3 || Lamps.Count == 0 || !FootMath.Valid(seat.World) ||
             !FootMath.Valid(seat.EulerDegrees) || bus.FindTruck(seat.Truck) == null) return;
         foreach (var actor in people.Values)
         {
@@ -117,8 +117,12 @@ public sealed partial class FieldEffects
             // Stay clear of the bodywork. Both clients use the same vehicle
             // transform, never the driver's heading or the local camera.
             var layout = SeatLayout.Standard;
+            bool measured=cabin.TryGetValue((seat.Truck,seat.Seat),out var slot);
+            if (!measured && seat.Seat>1) continue;
+            float side=seat.Seat==2 ? -1 : 1;
+            float window=measured ? slot.LocalDoor.X-slot.LocalPosition.X : layout.RightDoor.X-layout.Passenger.X;
             var mount = SeatLayout.World(seat.World, seat.EulerDegrees,
-                new(layout.RightDoor.X - layout.Passenger.X + .105f, .717f, .07f));
+                new(window + side*.105f, .717f, .07f));
             lamp.Mount = Turn(seat.EulerDegrees.X, seat.EulerDegrees.Y, seat.EulerDegrees.Z);
             lamp.World = new(V(mount), HumanRig.AimLamp(V(lamp.Motion.Direction)));
             lamp.Truck = seat.Truck;

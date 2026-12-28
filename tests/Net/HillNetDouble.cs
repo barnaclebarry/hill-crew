@@ -70,6 +70,8 @@ namespace NetworkTests
             var cmd = HillNet.Sent[0];
             var pos = HillNet.Sent[1];
             Check(cmd.peer == 0 && pos.peer == 0 && cmd.channel != pos.channel,"host send and pose split");
+            Check(bridge.MessagesSent==2 && bridge.PayloadBytesSent==5 && bridge.FramesSent==0,
+                "only accepted payloads contribute to post-batch traffic");
             HillNet.Handlers[cmd.channel].DynamicInvoke(new Runner(),new Player(0),cmd.message);
             HillNet.Handlers[cmd.channel].DynamicInvoke(runner,new Player(5),cmd.message);
             HillNet.Handlers[cmd.channel].DynamicInvoke(runner,new Player(0),new HillNetTransport.Envelope {Data="bad"});

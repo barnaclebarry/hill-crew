@@ -292,6 +292,168 @@ public static partial class Program
         Test(coast.Immersion==0 && coast.LampDock==0 && !coast.OnLedge,"normal footing and grip return on shore");
     }
 
+    private static void HoldChecks()
+    {
+        var hold=new GripContact(T1,GripPart.RoofRack,new(0,1.86f,.26f),new(0,0,-1));
+        var pose=new Pose(1,default,0,0,false){Grip=hold,Hanging=true};
+        var marker=new Vec(0,1.77f,.34f);
+        var rig=new HumanRig(1);
+        rig.SetGrip(hold,marker,new(0,0,-1),default);
+        rig.Walk(pose,1/60f,default,true);
+        float miss=Vector3.Distance((V(rig.LeftPalm.World)+V(rig.RightPalm.World))*.5f,V(marker));
+        Test(miss<.001f,$"late observer sees both palms on moving rail, error {miss:F3}");
+        rig.Walk(pose,1/60f,default,true);
+        Test(rig.GripWeight==0,"one verified rail sample cannot carry over to a missing truck");
+        foreach(var part in new[]{GripPart.Door,GripPart.Bumper,GripPart.Ladder,GripPart.RollBar,GripPart.RoofRack})
+        {
+            bool valid=true;
+            float error=0;
+            foreach(bool crouch in new[]{false,true})
+            foreach(float height in crouch?new[]{.46f,.83f,1.2f}:new[]{.84f,1.3f,1.61f})
+            foreach(float reach in new[]{.26f,.45f,.64f})
+            foreach(float yaw in new[]{-37f,0,37f})
+            {
+                var test=new HumanRig(1);
+                var point=new Vec(reach*MathF.Sin(yaw*Rad),height,reach*MathF.Cos(yaw*Rad));
+                var slot=hold with {Part=part};
+                test.SetGrip(slot,point,new(0,0,-1),default);
+                test.Walk(pose with { Grip=slot,Hanging=false,Crouched=crouch },1/60f);
+                foreach(int s in new[]{-1,1})
+                {
+                    var palm=s<0?test.LeftPalm:test.RightPalm;
+                    float span=part==GripPart.Door?.07f:.17f;
+                    error=MathF.Max(error,Vector3.Distance(V(point)+new Vector3(s*span,0,0),V(palm.World)));
+                    var shoulder=test.Joints[(int)Side(s,Joint.ShoulderL,Joint.ShoulderR)];
+                    var elbow=test.Joints[(int)Side(s,Joint.ElbowL,Joint.ElbowR)];
+                    var wrist=test.Joints[(int)Side(s,Joint.WristL,Joint.WristR)];
+                    valid &= Near(Vector3.Distance(shoulder.P,elbow.P),.302f) &&
+                        Near(Vector3.Distance(elbow.P,wrist.P),.288f);
+                }
+            }
+            Test(valid && error<.001f,$"{part} upright and crouched palms reach the rail without stretch, miss {error:F5}");
+        }
+        foreach(int fps in new[]{30,60,120})
+        {
+            var owner=new HumanRig(1);
+            var peer=new HumanRig(1);
+            float dt=1f/fps,worst=0;
+            bool correct=true;
+            owner.Walk(pose with {Grip=default,Hanging=false},dt);
+            for(int i=0;i<fps*2;i++)
+            {
+                float t=i*dt,yaw=t*47;
+                var q=Turn(yaw:yaw);
+                var point=new Vector3(MathF.Min(6*t,7),1.77f,3+t);
+                var normal=Vector3.Transform(-Vector3.UnitZ,q);
+                var feet=point+normal*.34f-Vector3.UnitY*1.77f;
+                var moving=pose with {Position=Game(feet),Yaw=yaw};
+                foreach(var p in new[]{owner,peer})
+                {
+                    p.SetGrip(hold,Game(point),Game(normal),new(t<1.16f?6:0,0,1));
+                    p.SetLamp(new(0,0,1),1,0,p==owner,2,0);
+                    p.Walk(moving,dt,default,true);
+                    if(t<.2f) continue;
+                    var palms=(V(p.LeftPalm.World)+V(p.RightPalm.World))*.5f;
+                    worst=MathF.Max(worst,Vector3.Distance(point,palms));
+                    correct &= p.Hanging && !p.Seated && p.LampDock==1 &&
+                        p.LeftBoot.World.Y>feet.Y+.1f && p.RightBoot.World.Y>feet.Y+.1f;
+                }
+            }
+            Test(correct && worst<.001f,$"two moving observers, brake and turn {fps}Hz rail miss {worst:F5}");
+            float last=owner.GripWeight;
+            for(int i=0;i<fps/4;i++)
+            {
+                owner.Walk(new Pose(1,new(7,-i*dt,5),94,0,false),dt,default,true);
+                correct &= owner.GripWeight<=last;
+                last=owner.GripWeight;
+            }
+            Test(correct && !owner.Hanging && last==0,"animated release frees the hands and boots at "+fps);
+        }
+        rig.SetGrip(hold,marker,new(0,0,-1),default);
+        rig.Walk(pose with {Grip=hold with {Truck=T2}},1/60f,default,true);
+        Test(rig.GripWeight==0,"grip belongs to one exact truck");
+        rig.SetGrip(hold,marker,new(float.NaN,0,0),default);
+        rig.Walk(pose,1/60f,default,true);
+        Test(rig.GripWeight==0,"invalid rail normal cannot create a dangling pose");
+    }
+
+    private static void BedChecks()
+    {
+        var rider=new HumanRig(4);
+        var patch=new RideContact(T1,new(0,1,-1),new(0,1,0));
+        var settled=new Pose(4,default,180,0,false){Support=patch,Crouched=true,BedSeated=true};
+        rider.SetDeck(patch,new(0,1,0),default);
+        rider.Walk(settled,1/60f);
+        Test(!rider.Seated && rider.Crouched && rider.Pelvis.World.Y is >.10f and <.14f &&
+            rider.LeftBoot.World.Z is >-.69f and <-.55f && rider.RightBoot.World.Z is >-.69f and <-.55f,
+            $"bed rider sits on measured floor, hip {rider.Pelvis.World.Y:F3}, boots {rider.LeftBoot.World.Z:F3}");
+        Test(Near(rider.BedWeight,1) && MathF.Abs(rider.Joints[(int)Joint.EyeL].P.Y-.77f)<.02f,
+            "late observer joins with bed posture at the camera eye");
+        foreach(int fps in new[]{30,60,120})
+        {
+            var local=new HumanRig(4);
+            var peer=new HumanRig(4);
+            var silent=new BootContacts();
+            float dt=1f/fps,highest=0,worst=0,drift=0;
+            bool poses=true;
+            var ground=new StepFloor { Supported=true };
+            for(int i=0;i<fps*4;i++)
+            {
+                float t=i*dt;
+                var angles=new Vec(11*MathF.Sin(5*t),84*t,9*MathF.Sin(3*t));
+                var q=Turn(angles.X,angles.Y,angles.Z);
+                var normal=Game(Vector3.Transform(Vector3.UnitY,q));
+                var p=new Vector3(MathF.Min(3*t,7),2,4+t*t);
+                bool sit=t is >=.3f and <.53f or >=1.05f and <2.7f;
+                var pose=settled with { Position=Game(p),Yaw=angles.Y+180,
+                    Crouched=t is >=.3f and <3.34f,BedSeated=sit };
+                local.SetDeck(patch,normal,angles);
+                local.SetLamp(new(0,0,1),1,0,true,10,0);
+                local.Walk(pose,dt);
+                poses &= !local.Seated && !local.Airborne;
+                if(t is >=1.08f and <2.65f) poses &= !silent.Sample(local,pose,dt,ground,out _);
+                if(t is >=1.55f and <2.66f)
+                {
+                    // Camera yaw can differ between views. Only the measured
+                    // rear of this generation of the truck sets the pose.
+                    peer.SetDeck(patch,normal,angles);
+                    peer.Walk(pose with {Yaw=97},dt);
+                    poses &= local.BedWeight==1 && peer.BedWeight==1 &&
+                        Vector3.Distance(V(local.Pelvis.World),V(peer.Pelvis.World))<.001f;
+                    Vector3 InTruck(RigContact c) => Vector3.Transform(V(c.World)-p,Quaternion.Conjugate(q));
+                    var heel=InTruck(local.LeftBoot);
+                    drift=MathF.Max(drift,MathF.Max(MathF.Abs(heel.Y),MathF.Abs(heel.Z+.6f)));
+                    poses &= Vector3.Distance(heel,InTruck(peer.LeftBoot))<.001f &&
+                        Vector3.Distance(InTruck(local.RightBoot),InTruck(peer.RightBoot))<.001f;
+                }
+                if(t>3.92f) poses &= local.BedWeight==0 && !local.Crouched;
+            }
+            Test(poses && drift<.001f,$"bed lean, brake, lamp, foot contact and peer at {fps}Hz: {drift:F5}");
+            foreach(bool reverse in new[]{false,true})
+            {
+                var cycle=new HumanRig(2);
+                float previous=0;
+                for(int i=0;i<fps*2;i++)
+                {
+                    float t=i*dt;
+                    bool sit=t>=.3f && t<(reverse?.50f:1.1f);
+                    var pose=settled with {Player=2,BedSeated=sit,Crouched=t>=.3f};
+                    cycle.SetDeck(patch,new(0,1,0),default);
+                    cycle.Walk(pose,dt);
+                    float next=cycle.Pelvis.World.Y;
+                    if(i>0) worst=MathF.Max(worst,MathF.Abs(previous-next)*fps);
+                    previous=next;
+                    highest=MathF.Max(highest,next);
+                }
+            }
+            // Smoothstep peaks at 1.5 times the mean speed. Leave the
+            // conservative full standing hip-to-floor travel in the bound.
+            Test(worst<=highest*1.5f/.4f,$"no bed transition snap at {fps}Hz, hip change {worst:F3} m/s");
+        }
+        rider.Walk(settled,1/60f);
+        Test(rider.BedWeight==0 && !rider.OnDeck,"a missing support cannot hold the seated posture");
+    }
+
     private static void DeckChecks()
     {
         foreach(int fps in new[]{30,60,120})
@@ -417,6 +579,25 @@ public static partial class Program
             Test(!root.active && !sleeve.Visible,"returning to vehicle orbit hides the cabin glove");
         }
         Test(Object3D.All.All(o=>o.Dead || o.Name!="HillCrew.PassengerLamp"),"passenger prop cleanup");
+        using(var brake=new UnityHumanView.LampSleeve(low.Jacket,true))
+        {
+            var hand=new HumanRig(7);
+            float gap=0;
+            float firstHeight=0;
+            for(int age=0;age<=320;age+=10)
+            {
+                var lever=hand.PassengerBrake(age);
+                if(age==120) firstHeight=lever.P.Y;
+                if(age>=120) gap=Math.Max(gap,Vector3.Distance(lever.P,V(hand.RightPalm.World)));
+            }
+            Test(gap<.001f && hand.RightPalm.World.Y>firstHeight+.06f,"glove closes before pulling the handbrake, gap "+gap);
+            brake.Draw(hand,poseRoot);
+            var root=Object3D.All.Single(o=>!o.Dead && o.Name=="HillCrew.PassengerBrake");
+            var parts=root.transform.Children.SelectMany(t=>t.Components.OfType<SkinRenderer>()).ToList();
+            Test(root.active && parts.Count==2 && parts.All(s=>s.shadowCastingMode==Shadows.Off &&
+                s.sharedMesh.vertices.Length>100 && s.sharedMesh.vertices.All(v=>v.x>0)),
+                "handbrake uses only the right sleeve without duplicating the left glove or a shadow");
+        }
     }
 
     private static void PanelChecks()
@@ -596,6 +777,8 @@ public static partial class Program
         CrouchChecks();
         PanelChecks();
         DeckChecks();
+        HoldChecks();
+        BedChecks();
         SwimChecks();
         LampChecks();
         FootstepChecks();

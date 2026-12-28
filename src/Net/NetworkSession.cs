@@ -14,7 +14,22 @@ public sealed partial class NetworkModule
     {
         internal long Session, NextChallenge, Proof, LastCommand, NextKeepAlive;
         internal uint Out, In, PoseIn;
+        // One host link carries several walkers. Only the latest on-foot
+        // assignment for this player can invalidate a queued stride.
+        private readonly Dictionary<int,uint> walkingSince = new();
         internal bool Ready, VersionReported;
+
+        internal bool CurrentWalk(Wire.Packet packet)
+        {
+            switch (packet.Value)
+            {
+                case CrewState { Mode:Mode.Walking } walk: walkingSince[walk.Player]=packet.Sequence; break;
+                case CrewState seated: walkingSince.Remove(seated.Player); break;
+                case MemberLeft left: walkingSince.Remove(left.Player); break;
+                case Pose p: return walkingSince.TryGetValue(p.Player,out uint start) && packet.Sequence>start;
+            }
+            return true;
+        }
     }
 
     private int hostId;
@@ -124,8 +139,18 @@ public sealed partial class NetworkModule
                 continue;
             }
             if (packet.Value is Wire.Audit audit) Reconcile(from,audit);
+            else if (host && packet.Value is Request request)
+            {
+                // This direction has only one walker per link. A rejected
+                // request must not discard that walker's pending motion.
+                if (authority!.Submit(from,request,now) &&
+                    request.Intent.Kind is ActionKind.Board or ActionKind.Exit or ActionKind.ReturnHome)
+                    link.PoseIn=Math.Max(link.PoseIn,packet.Sequence);
+            }
             else if (host) FromPeer(from,packet.Value,now);
-            else if (packet.Value is not Request) Deliver(packet.Value);
+            // The bridge drains reliable commands before poses. A board and
+            // another exit can both have arrived during one observer hitch.
+            else if (packet.Value is not Request && link.CurrentWalk(packet)) Deliver(packet.Value);
         }
         bridge?.FlushDue(now);
     }
@@ -195,9 +220,8 @@ public sealed partial class NetworkModule
         // Peers submit their own inputs and the cable state of their own truck.
         switch (value)
         {
-            case Request r: authority!.Submit(sender,r,now); break;
             case Pose p: authority!.Walk(sender,p); break;
-            case LampAim or Footstep or Shove or ToolUse or IgnitionRequest or RadioChoice or TrailSignal:
+            case LampAim or Footstep or Shove or ToolUse or IgnitionRequest or RadioChoice or TrailSignal or BrakeHold:
                 authority!.Activity(sender,value,now);
                 break;
             case WinchReadback w when views.TryGetValue(w.Truck,out var v) &&

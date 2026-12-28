@@ -9,7 +9,7 @@ on a reviewed development PC. Existing game sessions are never force closed.
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('RollHand','RollQ','Map','Zoom','TreeReuse','LitWalk','Wheel','Shove','Roof','Swim','Trail','TrailFinish')][string[]]$Case,
+    [Parameter(Mandatory)][ValidateSet('RollHand','RollQ','Map','Zoom','TreeReuse','LitWalk','Wheel','Shove','GripMove','BrakeDrive','Roof','Swim','Trail','TrailFinish')][string[]]$Case,
     [ValidateSet('Host','Guest')][string[]]$Driver=@('Host','Guest'),
     [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$Plugin,
     [ValidatePattern('\A[a-f0-9]{32}\z')][string]$ResumeFrom,

@@ -170,7 +170,7 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
         [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return','focus-wheel',
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
             'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own',
-            'use','menu','winch-menu','tools','view','crouch','map','light','push','sprint','stride','jump','vault','next','drop','pay',
+            'use','menu','winch-menu','tools','view','crouch','map','light','push','brake','unpark','grip','bed','sprint','stride','jump','vault','next','drop','pay',
             'radio-wheel','ignition-wheel','wheel-screens','choose-repair','repair-use','roof-align','roof-vault')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
     if ($Action -cin 'roof-align','roof-vault' -and ($mode -cne 'Controls' -or ![IO.File]::Exists("$Dir/terrain") -or
@@ -189,7 +189,7 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
             throw 'Cabin wheel input requires an armed supervised Controls run.'
         }
     }
-    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','winch-menu','tools','view','crouch','map','light','push','sprint','stride','jump','vault','next','drop','pay') {
+    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','winch-menu','tools','view','crouch','map','light','push','brake','grip','bed','sprint','stride','jump','vault','next','drop','pay') {
         throw 'Contextual controls require the supervised Controls exercise.'
     }
     $repairAction=$Action -cin 'choose-repair','repair-use'
@@ -210,6 +210,14 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
     if ($Action -ceq 'use' -and $snapshot -and $snapshot[$Role].state -cne 'StateGame') {
         if ($snapshot[$Role].state -cne 'StatePortableWinchAnchorPositioning') { throw 'Use requires gameplay or a placement preview.' }
         $tools=$true
+    }
+    if ($Action -ceq 'unpark') {
+        $peer=if ($Role -ceq 'Host') {'Guest'} else {'Host'}
+        if ($mode -cne 'Controls' -or ![IO.File]::Exists("$Dir/brake") -or
+            ![IO.File]::Exists("$Dir/live") -or ![IO.File]::Exists("$Dir/watch") -or
+            !(Test-BrakeClearPair $snapshot $peer $Role -ParkedByDriver)) {
+            throw 'Only an observed parked driver with a passenger can release the stock brake.'
+        }
     }
     if ($tools -and (!$snapshot -or $mode -cnotin 'Rescue','RescueGround','Controls' -or
         $snapshot[$Role].mode -cne 'Walking' -or !$snapshot[$Role].tools.active)) {

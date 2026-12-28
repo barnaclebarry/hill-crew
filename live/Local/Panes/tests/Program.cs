@@ -64,6 +64,48 @@ namespace HillCrew.Local
                     Check((left.Height - fh) * 16 == (left.Width - fw) * 9, "client aspect");
                 }
             }
+            var trip=Guid.NewGuid();
+            foreach (var count in new[]{2,3,4})
+            {
+                string[] names={"Host","Guest","Third","Fourth"};
+                string size=count==2 ? null : count.ToString();
+                var server=new FieldRoster(trip,"Host",size,true);
+                var participants=new HashSet<string>();
+                var occupied=new List<PaneBounds>();
+                for (int i=0; i<count; i++)
+                {
+                    var role=new FieldRoster(trip,names[i],size,true);
+                    Check(role.Position==i && role.Host==(i==0) && role.LocalIndex==server.Capacity-i-1,
+                        "one local slot per input owner");
+                    var cell=new PaneBounds(10,12,1920,1040).Tile(count,i,i==0,16,39);
+                    Check(cell.Width>16 && cell.Height>39,"visible slot");
+                    var large=new PaneBounds(10,12,3840,2080);
+                    var before=large.Tile(count,i,i==0,16,39);
+                    var timed=large.Tile(count,i,i==0,16,39,true);
+                    Check(count==4 ? timed.Width==784 && timed.Height==471 &&
+                        timed.X>=before.X && timed.Y>=before.Y && timed.X+timed.Width<=before.X+before.Width &&
+                        timed.Y+timed.Height<=before.Y+before.Height : timed==before,"timed four-window layout");
+                    var small=new PaneBounds(0,0,1280,680);
+                    Check(small.Tile(count,i,i==0,16,39)==small.Tile(count,i,i==0,16,39,true),"no enlargement");
+                    foreach (var old in occupied)
+                        Check(old.X+old.Width<=cell.X || cell.X+cell.Width<=old.X ||
+                            old.Y+old.Height<=cell.Y || cell.Y+cell.Height<=old.Y,"no overlap");
+                    occupied.Add(cell);
+                    if (i==0) continue;
+                    var key=Convert.ToHexString(role.Participant(i));
+                    Check(key==Convert.ToHexString(server.Participant(i)) && participants.Add(key),
+                        "matching distinct per-trip identities");
+                }
+            }
+            foreach (var item in new[]{ ("Third",(string)null,true),("Fourth","3",true),
+                ("Host","4",false),("Guest","5",true),("Unknown","3",true) })
+            {
+                bool denied=false;
+                try { _=new FieldRoster(trip,item.Item1,item.Item2,item.Item3); }
+                catch (System.IO.InvalidDataException) { denied=true; }
+                catch (ArgumentOutOfRangeException) { denied=true; }
+                Check(denied,"reject a missing slot or unarmed roster");
+            }
             Check(default(PaneBounds).Fit(true, 0, 0) == default, "empty work area");
             var bounds = new PaneBounds(0, 0, 1920, 1040);
             Check(bounds.Fit(true, -1, 39) == default && bounds.Fit(false, 16, 1200) == default, "bad frame");

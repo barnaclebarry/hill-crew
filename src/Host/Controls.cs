@@ -20,7 +20,8 @@ public sealed class CrewSettings
     {
         ["Use"]="E", ["Menu"]="Q", ["View"]="B", ["Sprint"]="LeftShift",
         ["Jump"]="Space", ["Reel"]="R", ["Pay"]="T", ["Cancel"]="X", ["Crouch"]="C",
-        ["Flashlight"]="L", ["Map"]="M", ["Push"]="H"
+        ["Flashlight"]="L", ["Map"]="M", ["Push"]="H",
+        ["PassengerBrake"]="G", ["Grip"]="Z", ["BedSit"]="J"
     };
     internal readonly HashSet<string> Inherited = new(StringComparer.Ordinal);
     public Dictionary<string, string> Keys { get; set; } = new()
@@ -66,7 +67,7 @@ public sealed class CrewSettings
         }
         settings.Keys = defaults;
         if (settings.Controls == null) throw new InvalidDataException("Missing Controls.");
-        foreach(var action in new[]{"Crouch","Flashlight","Map","Push"})
+        foreach(var action in new[]{"Crouch","Flashlight","Map","Push","PassengerBrake","Grip","BedSit"})
             if(!settings.Controls.ContainsKey(action)) settings.Inherited.Add(action);
         var local = DefaultControls();
         foreach (var pair in settings.Controls)

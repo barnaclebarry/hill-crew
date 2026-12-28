@@ -50,6 +50,37 @@ public static class SongWindowTests
             var idle=Fresh();
             Require(!idle.Read(initial,false,600) && idle.Selected==null);
             Reject(()=>new SongWindow(initial with {index=20},100));
+
+            // The second passenger in a convoy had three incomplete
+            // snapshots ~100 ms apart before the 300 ms guard fired.
+            // No subsequent selection was observed in that failed run.
+            SongWindow Convoy() => new(initial,100,true);
+            var four=Convoy();
+            foreach (long time in new long[]{100,200,300,385,424})
+                Require(!four.Read(null,false,time) && four.Selected==null);
+            Require(!four.Read(next,false,470) && four.Incomplete==5);
+            Require(!four.Read(next,false,769));
+            Require(four.Read(next,false,770) && four.Selected==next);
+            Require(!four.Read(null,false,820));
+            Reject(()=>four.Read(next,false,1121));
+            var missing=Convoy();
+            Require(!missing.Read(null,false,100));
+            Reject(()=>missing.Read(null,false,1001));
+            Reject(()=>missing.Read(next,false,1002));
+            var split=initial with {index=6};
+            var other=initial with {index=6,track=6+basis};
+            var numeric=Convoy();
+            Require(!numeric.Read(split,false,100));
+            Require(!numeric.Read(split,false,415) && numeric.Selected==null);
+            Require(!numeric.Read(other,false,480));
+            Require(numeric.Read(other,false,780) && numeric.Selected==other);
+            Reject(()=>numeric.Read(next,false,790));
+            foreach (var bad in new[]{initial,next,split with {album=2},split with {count=8},split with {index=7}})
+            {
+                var conflict=Convoy();
+                Require(!conflict.Read(split,false,150));
+                Reject(()=>conflict.Read(bad,false,455));
+            }
         }
         return count;
     }

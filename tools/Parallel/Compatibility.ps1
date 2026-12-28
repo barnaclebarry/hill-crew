@@ -83,6 +83,14 @@ function Read-CrewCompatibilityFile([string]$Root,[string]$PluginSHA256) {
     Get-CrewCompatibility -PluginSHA256 $PluginSHA256 -Evidence $evidence
 }
 
+function Get-CrewReleaseRoutes {
+    'Field'
+    'Climb-Host'
+    foreach ($kind in 'TowE','TowQ','Traverse','Controls-Full','Controls-Picker','Drive','Anchor','Repair') {
+        foreach ($driver in 'Host','Guest') { "$kind-$driver" }
+    }
+}
+
 function New-CrewTestedBuild {
     # Called after all route-specific assertions and identity checks, including
     # on resumed proofs. Reject mixed game builds across the entire matrix.

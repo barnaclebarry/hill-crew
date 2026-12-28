@@ -248,6 +248,7 @@ namespace HillCrew.Foot.Tests
         {
             GroundTests();
             SwimTests();
+            ExteriorTests();
             ExitTests();
             EscapeTests();
             WalkTests();

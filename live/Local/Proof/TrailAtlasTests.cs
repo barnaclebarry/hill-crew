@@ -14,9 +14,15 @@ internal sealed partial class TrailAtlas
         if(data==null || data.Length>ProbeLimit*16+96) throw new InvalidDataException();
         using var input=new BinaryReader(new MemoryStream(data));
         int version=input.ReadInt32();
-        if(version is not (0x31414348 or 0x32414348 or 0x33414348)) throw new InvalidDataException();
+        if(version is not (0x31414348 or 0x32414348 or 0x33414348 or 0x34414348)) throw new InvalidDataException();
         var atlas=new TrailAtlas(input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),
-            contour:version!=0x31414348,crawl:version==0x33414348);
+            contour:version!=0x31414348,crawl:version is 0x33414348 or 0x34414348);
+        if(version==0x34414348)
+        {
+            var wheels=new Vector2[4];
+            for(int i=0;i<4;i++) wheels[i]=new(input.ReadSingle(),input.ReadSingle());
+            if(!atlas.FitWheels(wheels)) throw new InvalidDataException("Unusable wheel geometry.");
+        }
         string reason=input.ReadString();
         int frames=input.ReadInt32(),expanded=input.ReadInt32(),points=input.ReadInt32();
         float length=input.ReadSingle();
@@ -63,6 +69,22 @@ internal sealed partial class TrailAtlas
             }
         }
         check(MathF.Abs(previous-Length)<.01f && !Guide(path[0].Position,1,out _,out _));
+    }
+
+    internal void CheckTracks(Action<bool> check,bool gap,bool open)
+    {
+        check(tyres!=null && trackChecks>0 && WheelSurvey()!=null);
+        if(gap) { check(!Reached && trackMisses>0); return; }
+        check(Reached);
+        if(open)
+        {
+            // Either side of the uneven patch is open. Prefer a level
+            // support rectangle to driving straight over the high corner.
+            check(Array.Exists(path,p=>MathF.Abs(p.Position.Y)>.4f));
+            check(!Array.Exists(path,p=>p.Diagonal>.15f));
+        }
+        else check(Array.Exists(path,p=>p.MeasuredTracks && p.Diagonal>.15f));
+        CheckPath(check,null);
     }
 }
 
@@ -188,6 +210,34 @@ public static class TrailAtlasTests
                 Check(crawl.Reached==(variant==1));
                 if(crawl.Reached) crawl.CheckPath(Check);
                 RoundTrip(crawl);
+            }
+            // Both directions of twist on a strip that is dry and clear
+            // at the centre and outer flanks. A void exactly under a wheel
+            // must not be certified from its neighbours. A wider strip
+            // offers the same measured ridge with room to go around it.
+            Vector2[] tyres={new(.78f,-1.2f),new(-.78f,1.3f),new(.78f,1.3f),new(-.78f,-1.2f)};
+            foreach(int variant in new[]{0,1,2})
+            {
+                var route=new TrailAtlas(58.6f,0,0,1.15f,true,true,true);
+                Check(!route.FitWheels(tyres.AsSpan(1)));
+                foreach(var invalid in new[]{tyres[1],new Vector2(1.18f,-1.2f),
+                    new Vector2(.78f,-2),new Vector2(float.NaN,-1.2f)})
+                {
+                    var bad=(Vector2[])tyres.Clone();
+                    bad[0]=invalid;
+                    Check(!route.FitWheels(bad));
+                }
+                Check(route.FitWheels(tyres) && !route.FitWheels(tyres));
+                Tile Twist(float x,float y)
+                {
+                    float side=y*sign;
+                    if(variant!=2 && MathF.Abs(y)>1.151f) return default;
+                    if(variant==1 && x is >9 and <21 && side is >.5f and <.95f) return default;
+                    return new(x is >12 and <18 && side is >.5f and <1.3f ? .34f : 0,1);
+                }
+                Run(route,Twist);
+                route.CheckTracks(Check,variant==1,variant==2);
+                RoundTrip(route);
             }
             foreach(var hazard in new[]{default(Tile),new Tile(0,.8049f),new Tile(40,1)})
             {

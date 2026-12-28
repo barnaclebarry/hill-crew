@@ -17,6 +17,13 @@ internal sealed class FieldMap
     private string lastState;
     private float pollAfter, stableAfter, runnerReadyAfter, joinAfter;
     private bool instantiated, pushing, leftMenu, visitedLobby, spawnSent, stopped;
+    private GarageStage garage;
+
+    internal void EnableGarage(string run,string role)
+    {
+        if (!host || single || Started || garage!=null) throw new InvalidOperationException("Expected a fresh host.");
+        garage=new GarageStage(run,role,log);
+    }
 
     public string Status { get; private set; } = "waiting for game";
     public bool Started { get; private set; }
@@ -38,10 +45,16 @@ internal sealed class FieldMap
 
     public void Tick(bool startAllowed)
     {
-        if (stopped) return;
+        if (stopped && garage?.Pending!=true) return;
         float now = Time.realtimeSinceStartup;
         if (now < pollAfter) return;
         pollAfter = now + .25f;
+        if (stopped)
+        {
+            if (spawnSent) garage.Observe(now);
+            pollAfter=now+.75f;
+            return;
+        }
         try
         {
             if (!HybridSingleton<GameStateManager>.Initialised()) return;
@@ -74,6 +87,11 @@ internal sealed class FieldMap
             }
             leftMenu = true;
             var lobby = state.TryCast<StateLobbyMenu>();
+            if (garage!=null && !spawnSent && (lobby!=null || visitedLobby && !garage.Pending))
+            {
+                if (lobby!=null) visitedLobby=true;
+                if (!garage.Ready(lobby,state.TryCast<StateMerchantMenu>(),now)) return;
+            }
             if (lobby != null)
             {
                 visitedLobby = true;
@@ -98,6 +116,8 @@ internal sealed class FieldMap
             {
                 stopped = true;
                 Report("left staging");
+                garage?.Spawned(now);
+                if (garage!=null) pollAfter=now+1.5f;
             }
         }
         catch (Exception error)

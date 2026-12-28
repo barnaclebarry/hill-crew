@@ -97,7 +97,7 @@ internal sealed partial class FootMotor
     {
         if (!OnDeck) return;
         var contact=Pose.Support;
-        Pose=Pose with {Support=default};
+        Pose=Pose with {Support=default,BedSeated=false};
         var speed=pointVelocity;
         pointVelocity=default;
         soleGap=0;

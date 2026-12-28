@@ -12,7 +12,7 @@ public sealed partial class HumanRig
     private Link torch;
     internal RigContact LampDisplay => torch.Contact;
     internal RigContact LeftThumbPad { get; private set; }
-    internal float LampDock => MathF.Max(FloatWeight, MathF.Max(PushWeight, MountWeight));
+    internal float LampDock => MathF.Max(GripWeight, MathF.Max(FloatWeight, MathF.Max(PushWeight, MountWeight)));
     private float LampHand => Seated ? 0 : lampDraw * (1 - LampDock);
     internal const float Travel = .003f;
     internal static Vector3 Switch(float press) => new(.004f, .026f - Travel * press, .054f);
@@ -39,13 +39,15 @@ public sealed partial class HumanRig
     private void RaiseLamp(Link root, ref Vector3 grip, ref Quaternion rotation)
     {
         float sway = .005f * MathF.Sin(clock * 2.4f) + .009f * gait * MathF.Sin(phase * MathF.Tau);
-        var eyes = root.At(0, 1.55f - .49f * Crouch, eyeOffset, lampPitch);
+        float height = 1.55f - .49f * (sitting > 0 ? fromCrouch : Crouch);
+        height += (.77f - height) * BedWeight;
+        var eyes = root.At(0, height, eyeOffset, lampPitch);
         float factor = 1 - .28f * Math.Clamp(-lampPitch / 70, 0, 1);
         var target = eyes.Point(new Vector3(-.173f + sway * .5f, -.128f + sway, .393f) * factor);
         // In follow view the user can look behind. Move the light out
         // past the left shoulder instead of aiming through their face.
         float back = -Vector3.Transform(beam, Quaternion.Conjugate(root.Q)).Z;
-        if (back > 0) target = Vector3.Lerp(target, root.Point(-.45f, 1.46f - .49f * Crouch, -.16f),
+        if (back > 0) target = Vector3.Lerp(target, root.Point(-.45f, height - .09f, -.16f),
             Smooth(back / .75f));
         grip = Vector3.Lerp(grip, target, LampHand);
         rotation = Quaternion.Slerp(rotation, AimLamp(beam), LampHand);

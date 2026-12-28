@@ -22,7 +22,7 @@ public sealed partial class HillNetTransport : INetworkTransport, IDisposable
         public string Data { get; set; } = "";
     }
 
-    private readonly record struct Incoming(object Runner, object Sender, string Body, byte[]? Part = null);
+    private readonly record struct Incoming(object Runner, object Sender, string Body, byte[]? Part = null, bool HostOnly = false);
     private readonly Queue<Incoming> commands = new(), poses = new();
     private readonly Dictionary<int,object> players = new();
     private readonly Func<object> runner;
@@ -37,6 +37,10 @@ public sealed partial class HillNetTransport : INetworkTransport, IDisposable
     internal int Received { get; private set; }
     internal int Accepted { get; private set; }
     internal int FramesSent { get; private set; }
+    // Post-batching payloads accepted by the bridge. Excludes Base64, JSON
+    // and Fusion overhead. A successful invocation does not establish delivery.
+    internal long MessagesSent { get; private set; }
+    internal long PayloadBytesSent { get; private set; }
     internal int GroupedReceived { get; private set; }
     internal int LastSource { get; private set; } = Missing;
     internal bool LastSameRunner { get; private set; }
@@ -221,7 +225,12 @@ public sealed partial class HillNetTransport : INetworkTransport, IDisposable
             ? Live.Invoke(api,"SendToHost",out _,channel,payload)
             : Live.Invoke(api,"SendTo",out _,player,channel,payload);
         if (!sent) Report(new MissingMethodException("Unsupported HillNet send signature"));
-        else if (channel==Presentation) FramesSent++;
+        else
+        {
+            MessagesSent++;
+            PayloadBytesSent+=packet.Length;
+            if (channel==Presentation) FramesSent++;
+        }
     }
 
     public bool TryReceive(out int peer,out byte[] packet,out bool pose)
@@ -255,6 +264,7 @@ public sealed partial class HillNetTransport : INetworkTransport, IDisposable
                     peer = leader;
                 }
                 if (!players.TryGetValue(peer,out var player)) continue;
+                if (message.HostOnly && (peer!=leader || local==leader)) continue;
                 if (message.Part!=null && !CanGroup(peer,player)) continue;
                 if (message.Part!=null) GroupedReceived++;
                 packet = message.Part ?? Convert.FromBase64String(message.Body);

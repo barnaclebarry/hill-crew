@@ -126,8 +126,10 @@ Test-BindingSet Unity.InputSystem @(
     'UnityEngine.InputSystem.LowLevel.InputEventPtr get_valid() get_deviceId()'
     'UnityEngine.InputSystem.InputSystem QueueEvent(InputEventPtr)'
     'UnityEngine.InputSystem.Controls.ButtonControl get_isPressed()'
-    'UnityEngine.InputSystem.Keyboard get_current() get_wKey() get_aKey() get_sKey() get_dKey() get_spaceKey() get_leftShiftKey() get_eKey() get_qKey() get_bKey()'
+    'UnityEngine.InputSystem.Keyboard get_current() get_wKey() get_aKey() get_sKey() get_dKey() get_spaceKey() get_leftShiftKey() get_eKey() get_qKey() get_bKey() get_zKey()'
     'UnityEngine.InputSystem.InputAction get_controls() get_enabled()'
+    'UnityEngine.InputSystem.InputActionMap get_enabled()'
+    'UnityEngine.InputSystem.Controls.KeyControl get_keyCode()'
 )
 Test-BindingSet Il2CppFusion.Runtime @(
     'Il2CppFusion.SimulationBehaviour get_Object()'
@@ -137,6 +139,7 @@ Test-BindingSet Il2CppFusion.Runtime @(
     'Il2CppFusion.PlayerRef get_RawEncoded()'
 )
 Test-BindingSet Assembly-CSharp @(
+    'Il2Cpp.CarThumbnailRenderer Capture(String)'
     'Il2Cpp.CinemachineManualUpdateDriver LateUpdate()'
     'Il2Cpp.CameraFollowUpdater get_ActiveCameraUpdater() get_parent() Debug_OverrideVehicleToTrack(Transform)'
     'Il2Cpp.VehicleCameraController get_localPlayer() get_SelectedView() get_LiveView() HasView(VehicleCameraView) TrySelect(VehicleCameraView) get_anchors() get_mousePixelsForFullLook()'
@@ -149,8 +152,8 @@ Test-BindingSet Assembly-CSharp @(
     'Il2Cpp.NetworkInputData Steering'
     'Il2Cpp.Layers get_TerrainLayerMask()'
     'Il2Cpp.GameInput PushMap(Map,Int32) PopMap(Guid) GetActiveMaps() IsMapActive(Map) get_PlayerInputActions()'
-    'Il2Cpp.GameInput/Map Driving UIWithCameraZoomAndOrbit'
-    'Il2Cpp.PlayerInputActions get_m_UI_Point()'
+    'Il2Cpp.GameInput/Map Driving UIWithCameraZoomAndOrbit FeedbackMenu'
+    'Il2Cpp.PlayerInputActions get_m_UI_Point() get_m_Universal() get_m_Driving() get_m_Universal_OpenFeedbackState()'
     'Il2Cpp.MapManager get_Instance() get_MapTexture() get_MapWidth() get_FogOfWarManager()'
     'Il2Cpp.FogOfWarManager WorldToGridPosition(Vector3) ScaleToGridSize(Single) get_FogOfWarTexture()'
     'Il2Cpp.StateMapScreen get_IsOpen()'

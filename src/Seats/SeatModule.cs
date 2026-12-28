@@ -13,6 +13,13 @@ public sealed partial class SeatModule : IModule
     private const float Parked = .5f;
     private static readonly int[] Ranges = { 50, 250, 1000 };
     private readonly Dictionary<Truck, TruckView> trucks = new();
+    private readonly Dictionary<Truck,CabinLayout> cabins=new();
+    // A join snapshot can arrive before its truck or before the cabin has a transform.
+    // Keep only the newest assignment per player, bound to the exact truck generation.
+    private readonly Dictionary<int,CrewState> awaitingCabin=new();
+    internal CabinLayout? Cabin(Truck truck) => cabins.GetValueOrDefault(truck);
+    public int Capacity(Truck truck) => Cabin(truck)?.Slots.Length ?? 0;
+    public Func<Vec,Vec,Truck,bool>? DoorClearance { get; set; }
     private readonly HashSet<Truck> tracked = new();
     private readonly Dictionary<int, CrewState> actors = new();
     private readonly List<IDisposable> subscriptions = new();
@@ -50,6 +57,8 @@ public sealed partial class SeatModule : IModule
         runtime = port as UnitySeatPort;
         visual = services?.GetService(typeof(ISeatVisual)) as ISeatVisual ?? port as ISeatVisual;
         subscriptions.Add(bus.On<TruckView>(Observe));
+        subscriptions.Add(bus.On<BrakeState>(ReceiveBrake));
+        subscriptions.Add(bus.On<TruckLost>(lost=>ForgetTruck(lost.Truck)));
         subscriptions.Add(bus.On<MemberLeft>(left => ForgetTruck(left.Home)));
         subscriptions.Add(bus.On<CrewState>(Apply));
         subscriptions.Add(bus.On<LocalPose>(p =>
@@ -89,22 +98,43 @@ public sealed partial class SeatModule : IModule
         }
         if (old.Generation != 0) ForgetTruck(old);
         trucks[v.Truck] = v;
-        if (bus.FindTruck(v.Truck) != null) tracked.Add(v.Truck);
+        var vehicle=bus.FindTruck(v.Truck);
+        if (!cabins.ContainsKey(v.Truck) || vehicle!=null && !tracked.Contains(v.Truck))
+        {
+            var cabin=CabinLayout.Read(v.Truck,vehicle,Layout);
+            cabins[v.Truck]=cabin;
+            foreach(var slot in cabin.Slots) bus.Emit(slot);
+        }
+        if (vehicle != null) tracked.Add(v.Truck);
+        if(awaitingCabin.Count!=0)
+            foreach(var pending in new List<CrewState>(awaitingCabin.Values))
+                if(pending.Current==v.Truck && (vehicle!=null || pending.Seat<Capacity(v.Truck)) &&
+                    awaitingCabin.TryGetValue(pending.Player,out var latest) && latest==pending)
+                    Apply(pending);
     }
 
     private void Apply(CrewState state)
     {
         if (state.Home.Generation == 0 || !Valid(state.Position)) return;
+        awaitingCabin.Remove(state.Player);
+        if(state.Mode==Mode.Riding && state.Current!=state.Home && state.Current.Generation!=0 &&
+            state.Seat is >=1 and <=3 && state.Seat>=Capacity(state.Current) && !tracked.Contains(state.Current))
+        {
+            awaitingCabin[state.Player]=state;
+            return;
+        }
         if (state.Mode switch
         {
             Mode.Walking => state.Seat != -1,
             Mode.Driving => state.Current != state.Home || state.Seat != 0,
-            Mode.Riding => state.Current == state.Home || state.Current.Generation == 0 || state.Seat != 1,
+            Mode.Riding => state.Current == state.Home || state.Current.Generation == 0 ||
+                state.Seat<1 || state.Seat>=Capacity(state.Current),
             _ => true
         }) return;
 
-        bool changed = !actors.TryGetValue(state.Player, out var prev) || prev.Mode != state.Mode ||
+        bool changed = !actors.TryGetValue(state.Player, out var prev) || prev.Mode != state.Mode || prev.Seat!=state.Seat ||
             prev.Current != state.Current || prev.Home != state.Home;
+        if(changed) EndPassenger(state.Player);
         actors[state.Player] = state;
         if (state.Player != bus.Current.Me || !changed) return;
 
@@ -132,7 +162,8 @@ public sealed partial class SeatModule : IModule
             Recover("Invalid truck ownership");
             return;
         }
-        if (controls?.Apply(state, confirmedDeparture) == false)
+        if (controls?.Apply(state,state.Mode==Mode.Riding ? cabins[state.Current].Slots[state.Seat] : null,
+            confirmedDeparture) == false)
         {
             Recover("Could not apply local controls");
             return;
@@ -183,7 +214,8 @@ public sealed partial class SeatModule : IModule
             if (s.Mode == Mode.Walking || (s.Player == frame.Me && recovering) ||
                 !trucks.TryGetValue(s.Current, out var v) ||
                 !Transform(v, out var origin, out var angles)) continue;
-            var position = World(origin, angles, Layout.Seat(s.Seat));
+            if(s.Seat<0 || s.Seat>=Capacity(v.Truck)) continue;
+            var position = World(origin, angles, cabins[v.Truck].Slots[s.Seat].LocalPosition);
             if (Valid(position)) bus.Emit(new SeatPose(v.Truck, s.Seat, position, angles));
 
             if (s.Player != frame.Me || s.Mode != Mode.Riding || !trucks.TryGetValue(s.Home, out var home))
@@ -270,29 +302,32 @@ public sealed partial class SeatModule : IModule
     {
         if (recovering || !Local(out var self) || self.Mode != Mode.Walking) return;
         foreach (var truck in trucks.Values)
-            if (Door(self,truck,out var offer)) choices.Add(offer);
+            for(int i=0;i<Capacity(truck.Truck);i++)
+                if (Door(self,truck,i,out var offer)) choices.Add(offer);
     }
 
-    private bool Door(CrewState self, TruckView v, out Intent offer)
+    private bool Door(CrewState self, TruckView v, int seat, out Intent offer)
     {
         offer=default;
         var source = feet ?? self.Position;
         bool own = v.Truck == self.Home;
-        if (!Valid(source) || !float.IsFinite(v.SpeedMps) || MathF.Abs(v.SpeedMps)>Parked ||
-            Distance(source,v.Position)>5 || (own ? v.Driver!=self.Player : !FreeSeat(v)) ||
+        if (seat<0 || seat>=Capacity(v.Truck) || own!=(seat==0) ||
+            !Valid(source) || !float.IsFinite(v.SpeedMps) || MathF.Abs(v.SpeedMps)>Parked ||
+            Distance(source,v.Position)>5 || (own ? v.Driver!=self.Player : !FreeSeat(v,seat)) ||
             !Transform(v,out var world,out var angles)) return false;
-        var door = World(world,angles,own ? Layout.LeftDoor : Layout.RightDoor);
+        var door = World(world,angles,cabins[v.Truck].Slots[seat].LocalDoor);
         if (!Valid(door) || Distance(source,door)>Layout.Reach) return false;
         // Aim at door-handle height. Distance validation uses the door sill.
         var aim=World(door,angles,new Vec(0,.85f,0));
-        offer = new Intent(ActionKind.Board, v.Truck, own ? 0 : 1, new Target(0, TargetKind.None, aim));
+        if (DoorClearance?.Invoke(source,aim,v.Truck)==false) return false;
+        offer = new Intent(ActionKind.Board, v.Truck, seat, new Target(0, TargetKind.None, aim));
         return true;
     }
 
     public bool UseDoor(Intent displayed)
     {
         if (recovering || !Local(out var s) || s.Mode != Mode.Walking ||
-            !trucks.TryGetValue(displayed.Truck,out var truck) || !Door(s,truck,out var current) ||
+            !trucks.TryGetValue(displayed.Truck,out var truck) || !Door(s,truck,displayed.Seat,out var current) ||
             current.Kind != displayed.Kind || current.Seat != displayed.Seat ||
             !Valid(displayed.Target.World) || Distance(displayed.Target.World,current.Target.World)>.2f) return false;
         bus.Emit(new Intent(ActionKind.Board,current.Truck,current.Seat));
@@ -307,18 +342,22 @@ public sealed partial class SeatModule : IModule
         var source = driving ? home.Position : feet ?? self.Position;
         if (!Valid(source)) return;
         Truck best = default;
+        int chosen=-1;
         float closest = float.PositiveInfinity;
         foreach (var v in trucks.Values)
         {
             bool own = v.Truck == self.Home;
             if ((own && driving) || Distance(source, v.Position) > 5 ||
                 !Transform(v, out var world, out var angles)) continue;
-            var door = World(world, angles, own ? Layout.LeftDoor : Layout.RightDoor);
-            // Allow the parked-truck camera probe from the adjacent driver seat as well.
-            float d = Distance(source, door);
-            if (d > Layout.Reach || d > closest || (d == closest && v.Truck.NetworkId >= best.NetworkId)) continue;
-            closest = d;
-            best = v.Truck;
+            foreach(var slot in cabins[v.Truck].Slots)
+            {
+                if(own!=(slot.Seat==0)) continue;
+                float d = Distance(source,World(world,angles,slot.LocalDoor));
+                if (d > Layout.Reach || d > closest || (d == closest && v.Truck.NetworkId >= best.NetworkId)) continue;
+                closest = d;
+                best = v.Truck;
+                chosen=slot.Seat;
+            }
         }
         if (best.Generation == 0) { Log("Move closer to an available door on a parked truck."); return; }
         // Do not put a walker into a different truck when the nearest door
@@ -326,34 +365,46 @@ public sealed partial class SeatModule : IModule
         var target = trucks[best];
         if (!float.IsFinite(target.SpeedMps) || MathF.Abs(target.SpeedMps) > Parked)
         { Log("Wait for the nearest truck to stop."); return; }
-        if (best != self.Home && !FreeSeat(target)) { Log("Passenger seat unavailable."); return; }
-        var request = new Intent(ActionKind.Board, best, best == self.Home ? 0 : 1);
-        if (!driving) { bus.Emit(request); return; }
+        if (best != self.Home && !FreeSeat(target,chosen)) { Log("Passenger seat unavailable."); return; }
+        var request = new Intent(ActionKind.Board, best, chosen);
+        if (!driving)
+        {
+            if(Door(self,target,chosen,out _)) bus.Emit(request);
+            else Log("The selected door is blocked.");
+            return;
+        }
         // The adjacent passenger camera probe can depart a driver seat too.
         // Do not bypass park confirmation or reuse a moving door.
         PrepareExit(self, () =>
         {
             if (!trucks.TryGetValue(best,out var other) || !trucks.TryGetValue(self.Home,out var own) ||
-                !FreeSeat(other) || !(MathF.Abs(other.SpeedMps)<=Parked) ||
+                !FreeSeat(other,chosen) || !(MathF.Abs(other.SpeedMps)<=Parked) ||
                 Distance(own.Position,other.Position)>5 || !Transform(other,out var position,out var rotation) ||
-                Distance(own.Position,World(position,rotation,Layout.RightDoor))>Layout.Reach) return null;
+                Distance(own.Position,World(position,rotation,cabins[best].Slots[chosen].LocalDoor))>Layout.Reach) return null;
             return request;
         });
     }
 
-    private bool FreeSeat(TruckView v)
+    private bool FreeSeat(TruckView v,int seat)
     {
+        if(seat<1 || seat>=Capacity(v.Truck)) return false;
         if (actors.TryGetValue(v.Driver, out var driver) &&
             (driver.Mode == Mode.Riding || driver.Home != v.Truck || driver.Current != v.Truck)) return false;
         foreach (var actor in actors.Values)
-            if (actor.Mode == Mode.Riding && actor.Current == v.Truck) return false;
+            if (actor.Mode == Mode.Riding && actor.Current == v.Truck && actor.Seat==seat) return false;
         return true;
     }
 
     public void ForgetTruck(Truck key)
     {
+        if(awaitingCabin.Count!=0)
+            foreach(var pending in new List<CrewState>(awaitingCabin.Values))
+                if(pending.Home==key || pending.Current==key) awaitingCabin.Remove(pending.Player);
+        cabins.Remove(key);
         tracked.Remove(key);
         if (!trucks.Remove(key, out var truck)) return;
+        levers.Remove(truck.Driver);
+        foreach(var actor in actors.Values) if(actor.Current==key) EndPassenger(actor.Player);
         actors.Remove(truck.Driver);
         if (bus.Current.Me == truck.Driver)
         {
@@ -380,6 +431,9 @@ public sealed partial class SeatModule : IModule
         departure = null;
         controls?.Restore();
         actors.Clear();
+        awaitingCabin.Clear();
+        cabins.Clear();
+        levers.Clear();
         trucks.Clear();
         tracked.Clear();
         feet = null;

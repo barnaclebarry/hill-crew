@@ -38,12 +38,22 @@ function Test-CableHold($Pair,$Plan) {
     return ((Get-RescueDistance $a $b) -le .2 -and [math]::Abs($a.stock.cable.length-$b.stock.cable.length) -le .05)
 }
 
-function Test-ReleasedCar($Car,$Plan) {
+function Test-ReleasedCar($Car,$Plan,[switch]$ReleaseInput) {
     return ($Car.id -eq $Plan.truck -and $Car.owner -eq $Plan.owner -and $Car.operation.id -eq 0 -and
         $Car.cable.generation -eq $Plan.generation -and $Car.cable.id -eq 0 -and $Car.cable.attached -eq $false -and
         $Car.stock.cable.attached -eq $false -and $Car.stock.cable.state -ceq 'Disabled' -and
         $Car.stock.cable.motion -ceq 'Still' -and $Car.stock.pull -eq $false -and
-        $Car.stock.extend -eq $false -and $Car.stock.release -eq $false)
+        $Car.stock.extend -eq $false -and $Car.stock.release -is [bool] -and
+        $Car.stock.release -eq $ReleaseInput.IsPresent)
+}
+
+# During an own-truck portable drop the remote input bit can arrive one
+# frame after the remote cable has already disappeared. This check applies
+# only before the uninterrupted neutral interval, never inside it.
+function Test-PickerDropPulse($Car,$Plan,$Role,$AgeMs,$Seen) {
+    return ($Role -ceq 'Guest' -and $Plan.driver -ceq 'Host' -and $Plan.walker -ceq 'Host' -and
+        $Plan.anchor -gt 0 -and !$Seen -and $AgeMs -gt 0 -and $AgeMs -le 250 -and
+        (Test-ReleasedCar $Car $Plan -ReleaseInput))
 }
 
 function Test-ReleasedPair($Pair,$Plan) {
@@ -79,7 +89,9 @@ function Test-GuestRepeat($Previous,$View,$Plan,$Control) {
         $Control.data.Operator -eq $right.player -and ($left.id -eq 0 -or $right.id -eq 0))
 }
 
-function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[switch]$Detached) {
+function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[switch]$Detached,[switch]$PickerTransition) {
+    $pulseSeen=$false
+    if ($PickerTransition -and !$Detached) { throw 'Only inspect a released picker transition.' }
     $first=$Before[$Role].atMs
     $last=$After[$Role].atMs
     $previous=$null
@@ -137,9 +149,11 @@ function Read-LoadInterval([string]$Dir,$Plan,[string]$Role,$Before,$After,[swit
                 $s.atMs-$fresh.atMs -gt 450)) -or (!$previous -and $s.atMs -ne $first)) {
             throw "Missing or mismatched $Role cable samples."
         }
-        $valid=if ($Detached) { Test-ReleasedCar $car $Plan } else { Test-CableReading $car $Plan }
+        $pulse=$PickerTransition -and (Test-PickerDropPulse $car $Plan $Role ($s.atMs-$first) $pulseSeen)
+        if ($pulse) { $pulseSeen=$true }
+        $valid=if ($Detached) { Test-ReleasedCar $car $Plan -ReleaseInput:$pulse } else { Test-CableReading $car $Plan }
         if (!$valid -or ($Plan.anchor -and !(Test-AnchorRegistry $s $Plan)) -or
-            $car.throttle -ne 0 -or $car.stock.release -ne $false -or $car.stock.cable.slipping -ne $false -or
+            $car.throttle -ne 0 -or $car.stock.release -ne $pulse -or $car.stock.cable.slipping -ne $false -or
             ($car.operation.id -and ($car.operation.cable -ne $Plan.cable -or $car.operation.player -ne $Plan.people[$Plan.walker]))) {
             throw "Cable, operator, or engine changed on $Role."
         }

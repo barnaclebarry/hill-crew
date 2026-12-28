@@ -60,6 +60,8 @@ internal static partial class Program
             var move=Send(pose,75);
             Check(HillNet.Sent.Count==1 && HillNet.Sent[0].channel==Group,"first pose flushes pending observations");
             var blob=Convert.FromBase64String(((Envelope)HillNet.Sent[0].message).Data);
+            Check(bridge.MessagesSent==1 && bridge.PayloadBytesSent==blob.Length && bridge.FramesSent==1,
+                "four parts logged once at the actual packed size");
             Drain(new(){step,reading,bulb,move});
 
             // Truncation, duplicates, injected actions and malformed tails
@@ -123,7 +125,7 @@ internal static partial class Program
             Drain(new(){old,oldLight,solo});
             HillNet.Grouping=true;
             Check(errors.Count==0,"no adapter failures during presentation checks");
-            if (server) RateTest(bridge,runner,remote);
+            if (server) { RateTest(bridge,runner,remote); CabinPressure(bridge,runner); }
         }
     }
 

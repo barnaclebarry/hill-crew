@@ -19,6 +19,12 @@ public sealed class EngineMod : MelonMod
 {
     private Milestones log;
     private IEngineCase people, rigging, winch, keyboard, views;
+#if HILLCREW_CABIN_LAB
+    private IEngineCase cabin;
+    private const string Completed=CabinEngine.Passed;
+#else
+    private const string Completed="cases-finished";
+#endif
     // The software-rendered variant advances the same 157-frame course slowly.
     // Keep the step ceiling and motion clocks identical in both environments.
     private long wallLimitMs;
@@ -67,6 +73,12 @@ public sealed class EngineMod : MelonMod
                 winch = new WinchEngine();
                 keyboard = new KeyboardEngine();
                 views = new ViewEngine();
+#if HILLCREW_CABIN_LAB
+                if (Environment.GetEnvironmentVariable("HILLCREW_LAB_PEER")!="0" ||
+                    Environment.GetEnvironmentVariable("HILLCREW_LAB_PLAY")!="0")
+                { Report("engine-error",false,"unexpected-cabin-mode"); Stop(); return; }
+                cabin=new CabinEngine();
+#endif
                 Report("engine-ready", true, "unity-update");
                 ready = true;
             }
@@ -76,9 +88,13 @@ public sealed class EngineMod : MelonMod
             Tick(ref keyboard);
             Tick(ref views);
             frame++;
+#if HILLCREW_CABIN_LAB
+            Tick(ref cabin);
+            if (cabin!=null) return;
+#endif
             if (people == null && rigging == null && winch == null && keyboard == null && views == null)
             {
-                Report("engine-complete", !failed, "cases-finished");
+                Report("engine-complete", !failed, Completed);
                 Stop();
             }
         }
@@ -91,6 +107,11 @@ public sealed class EngineMod : MelonMod
 
     private void Stop()
     {
+#if HILLCREW_CABIN_LAB
+        try { cabin?.Dispose(); }
+        catch (Exception) { log?.Report("engine-error",false,"cabin-dispose"); }
+        cabin=null;
+#endif
         try { people?.Dispose(); }
         catch (Exception) { log?.Report("engine-error", false, "people-dispose"); }
         try { rigging?.Dispose(); }

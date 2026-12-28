@@ -61,7 +61,8 @@ public sealed partial class NetworkModule : IModule
         host = frame.IsHost;
         hostId = leader;
         if (host) authority = new CrewAuthority(epoch, Publish)
-            { ValidateExit=validateExit, ResolveRide=support, ResolveWater=water };
+            { ValidateExit=validateExit, ResolveRide=support, ResolveWater=water,
+              ResolveGrip=grip, CabinCapacity=capacity, BedSurface=bedSurface };
         started = true;
     }
 
@@ -158,6 +159,7 @@ public sealed partial class NetworkModule : IModule
             case EngineReading e when !host && e.Serial!=0 && views.ContainsKey(e.Truck): crew.Emit(e); break;
             case IgnitionAccepted i when views.TryGetValue(i.Truck,out var owner) && owner.Driver==me: crew.Emit(i); break;
             case RadioState s: crew.Emit(s); break;
+            case BrakeState b: crew.Emit(b); break;
             case TrailState t: crew.Emit(t); break;
         }
     }

@@ -78,6 +78,8 @@ internal sealed partial class CrewAuthority
             !Finite(t.World) || t.Socket is < 1 or > 128 || i.Cable != 0 || i.Seat != 0)
             return "Hook out of reach";
         if (cables.GetValueOrDefault(i.Truck).Attached) return "Cable already attached";
+        if (i.Kind==ActionKind.TakeHook && poses.TryGetValue(r.Sender,out var rider) && rider.Grip!=default)
+            return "Let go of the vehicle first";
         // A manual point selection uses the game's reach from the
         // socket. The driver resolves the current point again using the game.
         // A physical carry still needs a reachable hook close to the walker.

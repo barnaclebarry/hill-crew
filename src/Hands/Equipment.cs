@@ -56,6 +56,7 @@ public sealed partial class Equipment : IDisposable
         observers.Add(bus.On<Decision>(Decide));
         observers.Add(bus.On<Intent>(Local));
         observers.Add(bus.On<Input>(Input));
+        BindBrake();
     }
 
     private Actor Get(int player)
@@ -180,6 +181,14 @@ public sealed partial class Equipment : IDisposable
     {
         if (disposed || seated.Contains(actor.Player)) return default;
         var a = Get(actor.Player);
+        if (actor.Grip != default)
+        {
+            a.Stop();
+            a.Release = 0;
+            a.Carrying = false;
+            a.Motion.Stow();
+            return a.Pose = default;
+        }
         float dt = a.Prepared == Now ? 0 : bus.Current.DeltaSeconds;
         a.Prepared = Now;
         if (paused)
@@ -292,12 +301,15 @@ public sealed partial class Equipment : IDisposable
     partial void Draw(int player, Actor a);
     partial void Hide(int player);
     partial void ReleaseMeshes();
+    partial void BindBrake();
+    partial void ClearBrake();
 
     private void Clear()
     {
         actors.Clear();
         cables.Clear();
         seated.Clear();
+        ClearBrake();
         ReleaseMeshes();
     }
 

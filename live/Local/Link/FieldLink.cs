@@ -18,11 +18,12 @@ namespace HillCrew.Local;
 
 internal sealed class FieldLink
 {
-    private const int ServerIndex = 2, ClientIndex = 1, Capacity = 3;
+    private readonly FieldRoster roster;
+    private int Capacity => roster.Capacity;
     private readonly ushort port;
     private readonly bool host;
     private readonly Action<string> log;
-    private readonly byte[] guestId;
+    // The host admits each declared guest through the ordinary game connection.
     private readonly List<object> keep = new();
     private IntPtr runner, starting;
     private bool choosingSocket, socketInstalled, used;
@@ -49,13 +50,13 @@ internal sealed class FieldLink
     private SlotCall slotOriginal;
     private RouteCall routeOriginal;
 
-    public FieldLink(bool isHost, ushort localPort, Guid trip, Action<string> log)
+    public FieldLink(FieldRoster roster, ushort localPort, Action<string> log)
     {
-        if (localPort < 1024 || trip == Guid.Empty) throw new ArgumentException("Invalid local trip.");
+        if (localPort < 1024 || roster == null) throw new ArgumentException("Invalid local trip.");
         this.log = log;
-        host = isHost;
+        host = roster.Host;
         port = localPort;
-        guestId = trip.ToByteArray()[..8];
+        this.roster = roster;
     }
 
     // Match the exact generated signatures from this build. No executable scanning
@@ -162,17 +163,20 @@ internal sealed class FieldLink
             finally { choosingSocket = false; GC.KeepAlive(options); }
             if (!socketInstalled) throw new InvalidOperationException("Missing native local socket.");
             var game = new NetworkRunner(instance);
-            var participant = new Il2CppStructArray<byte>(guestId);
             if (host)
             {
-                // Register just this run's guest before the second window starts.
-                // Fusion's stock admission path and the game's approval callback still run.
                 var sim = game._simulation ?? throw new InvalidOperationException("No host simulation");
-                sim.RegisterUniqueIdPlayerMapping(ClientIndex + 1, participant, PlayerRef.FromIndex(ClientIndex));
-                log("Reserved the second local input slot.");
+                for (int i=1;i<roster.Count;i++)
+                {
+                    var participant = new Il2CppStructArray<byte>(roster.Participant(i));
+                    int index = roster.Index(i);
+                    sim.RegisterUniqueIdPlayerMapping(index + 1, participant, PlayerRef.FromIndex(index));
+                }
+                log($"Reserved {roster.Count-1} local input slot(s).");
             }
             else
             {
+                var participant = new Il2CppStructArray<byte>(roster.Participant(roster.Position));
                 game.Connect(NetAddress.LocalhostIPv4(port), gameToken, participant);
                 log("Guest connecting on loopback.");
             }
@@ -199,7 +203,7 @@ internal sealed class FieldLink
     }
 
     private int Slot(IntPtr instance, IntPtr method) => runner != IntPtr.Zero && instance == runner
-        ? (host ? ServerIndex : ClientIndex) + 1 : slotOriginal(instance, method);
+        ? roster.LocalIndex + 1 : slotOriginal(instance, method);
 
     private void Route(IntPtr instance, int attempt, int total, out byte change, out NetAddress address, IntPtr method)
     {

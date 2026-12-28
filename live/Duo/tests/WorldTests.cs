@@ -11,6 +11,82 @@ using UnityEngine;
 
 namespace UnityEngine
 {
+    // The managed course contains axis-aligned boxes. Cast against those
+    // actual dimensions, including the finite ends of the door sightline.
+    public static partial class Physics
+    {
+        // Managed preflight of the optional Duo layout. Resolve actual box
+        // tops for floor rays and sphere-to-box overlap for the low curbs.
+        // No corresponding physics override is compiled into the lab DLL.
+        private static IEnumerable<BoxCollider> Solids()=>GameObject.All.Where(o=>o.active && !o.Dead && o.layer==0)
+            .SelectMany(o=>o.Components.OfType<BoxCollider>()).Where(b=>!b.Dead && b.enabled);
+
+        internal static void UseTestCurbs()
+        {
+            Exterior=(from,direction,length)=>
+            {
+                if (direction.y!=-1) return null;
+                float nearest=length;
+                RaycastHit? result=null;
+                foreach(var box in Solids())
+                {
+                    var p=box.owner.transform.position;
+                    float y=p.y+box.size.y*.5f;
+                    if (MathF.Abs(p.x-from.x)>box.size.x*.5f || MathF.Abs(p.z-from.z)>box.size.z*.5f ||
+                        from.y<y || from.y-y>nearest) continue;
+                    nearest=from.y-y;
+                    result=new RaycastHit(new Vector3(from.x,y,from.z),new Vector3(0,1,0),null,box);
+                }
+                return result;
+            };
+            OverlapBank=(from,radius)=>
+            {
+                foreach(var box in Solids())
+                {
+                    var p=box.owner.transform.position;
+                    float dx=MathF.Max(0,MathF.Abs(from.x-p.x)-box.size.x*.5f);
+                    float dz=MathF.Max(0,MathF.Abs(from.z-p.z)-box.size.z*.5f);
+                    float dy=MathF.Max(0,from.y-p.y-box.size.y*.5f);
+                    if(dx*dx+dy*dy+dz*dz<=radius*radius) return true;
+                }
+                return false;
+            };
+        }
+
+        public static bool Linecast(Vector3 from, Vector3 to, out RaycastHit hit,
+            int mask, QueryTriggerInteraction triggers)
+        {
+            hit = default;
+            float nearest = float.PositiveInfinity;
+            foreach (var item in GameObject.All)
+            {
+                if (item.Dead || !item.active || (mask & (1 << item.layer)) == 0) continue;
+                foreach (var box in item.Components.OfType<BoxCollider>())
+                {
+                    if (box.Dead || !box.enabled) continue;
+                    float start = 0, end = 1;
+                    bool Clip(float a, float b, float center, float size)
+                    {
+                        float lo = center - size / 2, hi = center + size / 2;
+                        if (a == b) return a >= lo && a <= hi;
+                        float u = (lo - a) / (b - a), v = (hi - a) / (b - a);
+                        start = MathF.Max(start, MathF.Min(u, v));
+                        end = MathF.Min(end, MathF.Max(u, v));
+                        return start <= end;
+                    }
+                    var p = item.transform.position;
+                    if (!Clip(from.x,to.x,p.x,box.size.x) || !Clip(from.y,to.y,p.y,box.size.y) ||
+                        !Clip(from.z,to.z,p.z,box.size.z) || start >= nearest) continue;
+                    nearest = start;
+                    float At(float a,float b) => a + (b - a) * start;
+                    hit = new RaycastHit(new Vector3(At(from.x,to.x),At(from.y,to.y),At(from.z,to.z)),
+                        default, null, box);
+                }
+            }
+            return float.IsFinite(nearest);
+        }
+    }
+
     public class BoxCollider : Collider
     {
         public Vector3 size { get; set; }
@@ -49,6 +125,28 @@ internal static class WorldTests
 
     private static Truck Id(int user) => new((uint)(100 + user), (uint)(100 + user));
 
+    private static void CheckDoorRay(Vec ground, object cab)
+    {
+        var eye = ground with { X=ground.X+2.1f, Y=ground.Y+1.55f };
+        var door = ground with { X=ground.X+1.1f, Y=ground.Y+1.50f, Z=ground.Z+.25f };
+        bool Clear() => Live.Call(Live.TypeOf("HillCrew.Host.InteractionTarget"),"DoorClear",eye,door,cab) is true;
+        Check(Clear(), "door above floor");
+        var wall = new GameObject("Duo test wall");
+        try
+        {
+            var box = (BoxCollider)wall.AddComponent(typeof(BoxCollider));
+            box.size = new Vector3(.10f,2,1);
+            wall.transform.position = new Vector3(ground.X+1.6f,ground.Y+1,ground.Z);
+            Check(!Clear(), "wall between walker and door");
+            wall.layer = 2;
+            Check(Clear(), "ignore-raycast geometry");
+            wall.layer = 0;
+            wall.transform.position = new Vector3(ground.X+.5f,ground.Y+1,ground.Z);
+            Check(Clear(), "wall beyond door");
+        }
+        finally { UnityEngine.Object.Destroy(wall); }
+    }
+
     private static void Trial(int me, int driver)
     {
         using var course = new DuoWorld(me, driver);
@@ -83,6 +181,7 @@ internal static class WorldTests
         void Tick() => bus.Advance(bus.Current with { NowMs = bus.Current.NowMs + 50, DeltaSeconds = .05f }, game.Publish);
         Tick();
         int rider = 3 - driver;
+        CheckDoorRay(ground,bus.FindTruck(Id(driver)));
         Check(trucks[driver] == new TruckView(Id(driver), driver, ground with { Y = ground.Y + .5f }, 0) &&
             trucks[rider] == new TruckView(Id(rider), rider, ground with { X = ground.X + 3.1f, Y = ground.Y + .5f }, 0),
             "parked truck identities and layout");

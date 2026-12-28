@@ -128,7 +128,89 @@ internal static partial class Program
         panel.Dispose();
         See(2,waypoint);
         Check(panel.Visible==null,"retired UI no longer observes incoming notifications");
-        foreach(int seat in new[]{1,2,3}) PassengerTests(seat);
+        foreach(int seat in new[]{1,2,3})
+        {
+            PassengerTests(seat);
+            ConcurrentTrails(seat);
+        }
+    }
+
+    private static void ConcurrentTrails(int seat)
+    {
+        using var bus=new CrewBus(new Frame(1,2,seat==2,0,0));
+        using var panel=new ChallengeModule(bus);
+        var a=new Truck(50,3);
+        var b=new Truck(51,3);
+        var rider=new CrewState(2,Mode.Riding,new Truck(52,1),a,seat,default);
+        var lead=new CrewState(1,Mode.Driving,a,a,0,default);
+        var other=new CrewState(3,Mode.Driving,b,b,0,default);
+        void Join(CrewState actor)
+        {
+            bus.Emit(new TruckView(actor.Home,actor.Player,default,0));
+            bus.Emit(actor);
+        }
+        Join(lead);
+        Join(other);
+        Join(rider);
+        uint sequence=0;
+        void See(CrewState source,TrailStep step,int index,int elapsed,uint attempt=1,bool snapshot=false) =>
+            bus.Emit(new TrailState(source.Player,++sequence,new(source.Current,47,attempt,step,index,11,elapsed),snapshot));
+        bool Uncounted() => panel.PassengerFinishes==0 && panel.LastPassengerFinish==null &&
+            panel.CurrentPassengerFinish==null && panel.SessionCaption=="";
+
+        // Checkpoint and progress timings from the stopped 3/11 trip. Only
+        // relative milliseconds are needed. No finish occurred on this leg.
+        int[] elapsed={0,1008,2009,3010,4010,5011,6012,7014,8016,9016,10017,11018,12018,13019,
+            14020,15021,16022,17024,18027,19036,20046,21049,22050,23066,24066,25067,26069,
+            27069,28070,29073,30073,31074,32077,33078,34079,35079,36083,37086,38088,39089};
+        bool continuous=true;
+        foreach(int ms in elapsed)
+        {
+            bus.Advance(bus.Current with {NowMs=ms});
+            var step=ms==0 ? TrailStep.Start : ms is 1008 or 17024 ? TrailStep.Waypoint : TrailStep.Progress;
+            See(lead,step,ms==0 ? 1 : ms<17024 ? 2 : 3,ms);
+            continuous&=panel.Participating(a,rider.Player) && panel.Visible?.Value.ElapsedMs==ms && Uncounted();
+        }
+        Check(continuous && panel.Caption.Contains("Waypoint 3 of 11"),
+            "all 40 updates of the stopped ride stay visible without a passenger finish");
+
+        // Both drivers have the same trail, attempt and waypoint numbers.
+        // A terminal packet can neither migrate to another car nor enroll a
+        // rider who changed cars after the start.
+        See(other with {Current=a},TrailStep.Finish,11,39700);
+        Check(panel.Visible is {Driver:1,Value.Index:3} && !panel.Participating(b,2) &&
+            panel.ObservedFinishes==0 && Uncounted(),"another driver cannot finish the displayed ride");
+        See(other,TrailStep.Start,1,0);
+        See(other,TrailStep.Waypoint,2,1000);
+        rider=rider with {Current=b};
+        bus.Emit(rider);
+        See(other,TrailStep.Progress,2,1300,snapshot:true);
+        See(lead,TrailStep.Finish,11,40000);
+        Check(panel.Visible is {Driver:3,Snapshot:true,Value.Index:2} && panel.Caption.StartsWith("Watching") &&
+            !panel.Participating(a,2) && !panel.Participating(b,2) && Uncounted(),
+            "a late finish from the previous cabin cannot light the current passenger panel");
+        See(other,TrailStep.Waypoint,3,1700);
+        See(other,TrailStep.Finish,11,2100);
+        Check(panel.Caption.Contains("Watching") && !panel.Caption.Contains("Session +1") && Uncounted(),
+            "late boarding in another vehicle shows only the second driver's finish");
+
+        See(other,TrailStep.Restart,1,0,2);
+        See(other,TrailStep.Waypoint,2,900,2);
+        bus.Emit(new MemberLeft(2,rider.Home));
+        Check(panel.Visible==null && !panel.Participating(b,2) && Uncounted(),"disconnect retires the rider");
+        rider=rider with {Home=rider.Home with {Generation=2}};
+        Join(rider);
+        See(other,TrailStep.Progress,2,1900,2,true);
+        See(other,TrailStep.Waypoint,3,2500,2);
+        See(other,TrailStep.Finish,11,3000,2);
+        Check(panel.Caption.StartsWith("Watching") && Uncounted(),"reconnect plus a checkpoint cannot recover credit");
+
+        See(other,TrailStep.Restart,1,0,3);
+        See(other,TrailStep.Waypoint,3,1500,3);
+        See(other,TrailStep.Finish,11,2500,3);
+        Check(panel.PassengerFinishes==1 && panel.CurrentPassengerFinish is {Result.Driver:3} receipt &&
+            receipt.Home==rider.Home && receipt.Seat==seat && receipt.Result.Value.Truck==b,
+            "a fresh start in the new cabin counts only its own driver, rider and seat");
     }
 
     private static void PassengerTests(int seat)

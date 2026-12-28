@@ -76,7 +76,7 @@ public sealed class FieldMod : MelonMod
     {
         var id = Environment.GetEnvironmentVariable("HILL_FIELD_RUN");
         name = Environment.GetEnvironmentVariable("HILL_FIELD_ROLE");
-        if (!Guid.TryParseExact(id, "N", out _) || name is not ("Host" or "Guest")) return;
+        if (!Guid.TryParseExact(id, "N", out _) || name is not ("Host" or "Guest" or "Third" or "Fourth")) return;
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HillCrew", "Field", "27598189");
         if (!string.Equals(Environment.ProcessPath, Path.Combine(root, name, "over the hill.exe"), StringComparison.OrdinalIgnoreCase)) return;
         run = Path.Combine(root, "runs", id);
@@ -97,18 +97,32 @@ public sealed class FieldMod : MelonMod
             rollTarget = host && supervised && controls && File.Exists(Path.Combine(run,"roll-target"));
             if (mode == "Verify" && supervised) ViewTrial.WatchCursor(HarmonyInstance);
             if (controls && !supervised) throw new InvalidOperationException("Controls requires a supervised run.");
+            var rosterFile=Path.Combine(run,"fleet");
+            var roster=new FieldRoster(Guid.ParseExact(id,"N"),name,
+                File.Exists(rosterFile) ? File.ReadAllText(rosterFile).Trim() : null,
+                controls && supervised && !File.Exists(Path.Combine(run,"stop")));
+            PaneWindow.Configure(name,roster.Position,roster.Count,supervised && controls &&
+                roster.Count==4 && File.Exists(Path.Combine(run,"fleet-drive")));
             panes = new FieldPanes(host, Note, exercise || single);
             if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance, mode == "RescueGround");
             if (controls) VehicleActionTrial.Watch(HarmonyInstance,trace);
             if (controls) RoofTrial.Configure(run);
+            if (supervised && (controls || single || mode=="Live") && File.Exists(Path.Combine(run,"brake")))
+                PassengerBrakeTrial.Watch(HarmonyInstance,row=>File.AppendAllText(FileFor(".brake.ndjson"),row+"\n"),
+                    roster.Count==4 && controls && supervised && File.Exists(Path.Combine(run,"fleet-drive")));
             if (supervised && (controls || single || mode == "Live") && File.Exists(Path.Combine(run,"trail")))
                 ChallengeTrial.Watch(HarmonyInstance, row => File.AppendAllText(FileFor(".trail.ndjson"),row+"\n"),
                     controls && File.Exists(Path.Combine(run,"trailfinish")),
                     controls ? row => Write(".departures.json",row) : null);
             proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace, controls);
-            if (controls && supervised && File.Exists(Path.Combine(run,"pair-shove"))) proof.PushDirectory=run;
-            if (controls && supervised && File.Exists(Path.Combine(run,"kit"))) proof.Loadout=new FieldLoadout(run,name);
+            proof.Roster=roster;
+            if (roster.Count==2 && controls && supervised &&
+                (File.Exists(Path.Combine(run,"grip")) || File.Exists(Path.Combine(run,"brake"))))
+                proof.GripBindings=new();
+            if (roster.Count==2 && controls && supervised && File.Exists(Path.Combine(run,"kit"))) proof.Loadout=new FieldLoadout(run,name);
+            if (roster.Count==2 && controls && supervised && File.Exists(Path.Combine(run,"pair-shove"))) proof.PushDirectory=run;
             map = new FieldMap(host, "R1A1_Valley", Note, single);
+            if (host && controls && supervised && File.Exists(Path.Combine(run,"garage"))) map.EnableGarage(run,name);
             survey = rescue || mode == "Survey";
             running = survey || mode is "Live" or "Verify" or "Exercise";
             if (exercise || rescue || mode == "Verify")
@@ -132,7 +146,7 @@ public sealed class FieldMod : MelonMod
             if (running)
             {
                 var port = ushort.Parse(File.ReadAllText(Path.Combine(run, "port.txt")).Trim());
-                link = new FieldLink(host, port, Guid.ParseExact(id, "N"), Note);
+                link = new FieldLink(roster, port, Note);
                 link.Install();
             }
             stopAt = mode == "Live" && supervised ? long.MaxValue : Environment.TickCount64 + (check != null ? 900000 : 240000);
@@ -153,6 +167,9 @@ public sealed class FieldMod : MelonMod
         {
             var now = Environment.TickCount64;
             if (link?.Failed == true) { Stop("local transport failed"); return; }
+            if (controls && supervised)
+                proof?.Cost.Frame((long)(System.Diagnostics.Stopwatch.GetTimestamp() *
+                    (1_000_000.0/System.Diagnostics.Stopwatch.Frequency)));
             if (selected && !windowed && map.Status == "screen StateMainMenu")
             {
                 windowed = true;
@@ -172,10 +189,12 @@ public sealed class FieldMod : MelonMod
                 }
                 else panes.Tick();
             }
-            if (now >= next)
+            bool due=now>=next;
+            if (due || selected && PassengerBrakeTrial.ConfirmationChanged(now))
             {
                 bool tracking = controls && File.Exists(FileFor(".track"));
-                next = now + (tracking ? 44 : trace != null && stock == null ? 80 : 250);
+                // An extra confirmed tick never replaces a scheduled observation.
+                if (due) next = now + (PassengerBrakeTrial.Tracking ? 27 : tracking ? 44 : trace != null && stock == null ? 80 : 250);
                 if (!File.Exists(Path.Combine(run, "live")) || File.Exists(Path.Combine(run, "stop")) ||
                     File.Exists(FileFor(".stop")) || now > stopAt) { Stop("end of run"); return; }
                 if (supervised && DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(run, "watch")) > TimeSpan.FromSeconds(60))
@@ -260,6 +279,14 @@ public sealed class FieldMod : MelonMod
     public override void OnApplicationQuit()
     {
         if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
+        if (active && controls && supervised)
+        {
+            try
+            {
+                if (proof?.Cost.Summary(Path.GetFileName(run),name) is string data) Write(".cost.json", data);
+            }
+            catch (Exception e) { Note("Cost summary unavailable: " + e.GetType().Name); }
+        }
         if (controls) TrailPilot.Stop();
         if (controls) TowTrial.Dispose();
         if (controls) TraverseTrial.Stop();

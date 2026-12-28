@@ -12,9 +12,16 @@ internal static class FieldSaves
 {
     public const string Slot = "Player5";
     public static int Skipped { get; private set; }
+    public static int SkippedThumbnails { get; private set; }
     public static bool Selected => OverlandSaver.CurrentProfileSave?.Header?.Name == Slot &&
                                    OverlandSaver.ProfileMetadata?.LastSelectedProfile == Slot;
     private static bool ReadOnlyGame() { Skipped++; return false; }
+
+    private static bool ReadOnlyThumbnail()
+    {
+        SkippedThumbnails++;
+        return ReadOnlyGame();
+    }
 
     private static void ChooseInMemory()
     {
@@ -24,6 +31,18 @@ internal static class FieldSaves
 
     public static void Install(HarmonyLib.Harmony harmony)
     {
+        // Garage selection captures a profile PNG outside SaveGame. Leave
+        // loading and delayed scheduling alone. Refuse any changed or
+        // overloaded writer before selecting the disposable profile.
+        var renderer = typeof(CarThumbnailRenderer);
+        var capture = renderer.GetMethod(nameof(CarThumbnailRenderer.Capture), BindingFlags.DeclaredOnly |
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
+        var args = capture?.GetParameters();
+        if (capture == null || !capture.IsPublic || capture.IsStatic || capture.IsGenericMethod ||
+            capture.ReturnType != typeof(void) || args.Length != 1 || args[0].ParameterType != typeof(string))
+            throw new MissingMethodException(renderer.Name, "void Capture(string)");
+        harmony.Patch(capture, prefix: new HarmonyMethod(typeof(FieldSaves), nameof(ReadOnlyThumbnail)));
+
         var suppress = new HarmonyMethod(typeof(FieldSaves), nameof(ReadOnlyGame));
         void Block(Type type, params string[] names)
         {

@@ -103,10 +103,11 @@ static class Program
         Check(link.Cab(2,me == 2 ? 5.5f : null) == 5.5f && digest == link.SentDigest);
     }
 
-    private static string Route(DuoLink link,int me)
+    private static string Route(DuoLink link,int me,bool blocked)
     {
         Wait(link);
         UnityEngine.Physics.GroundHeight = () => UnityEngine.BoxCollider.Top;
+        if (blocked) UnityEngine.Physics.UseTestCurbs();
         var down = new HashSet<string>();
         var checks = new List<string>();
         var trip = new DuoTrip(me,link,(name,value) => Check(value ? down.Add(name) : down.Remove(name)),
@@ -114,17 +115,22 @@ static class Program
             {
                 if (!ok) throw new Exception($"P{me} failed {id} {detail}");
                 checks.Add(id + "=" + detail);
-            });
+            },blocked);
         foreach (var ignored in trip.Run()) { }
         link.Exchange(trip.Tick+1);
-        Check(down.Count == 0 && checks.Count == 54 && trip.Tick == 980 &&
+        Check(down.Count == 0 && checks.Count == (blocked?78:54) && trip.Tick == (blocked?1214:980) &&
             link.Sent > link.SentPoses && link.SentPoses > 0 && link.Dropped > 0);
+        if (blocked)
+        {
+            UnityEngine.Physics.Exterior=null;
+            UnityEngine.Physics.OverlapBank=null;
+        }
         return string.Join(" ",checks);
     }
 
     private static string Evaluate(DuoLink link, int me, string run, string mode)
     {
-        if (mode == "route") return Route(link, me);
+        if (mode is "route" or "blocked") return Route(link, me, mode=="blocked");
         if (mode == "manual")
         {
             Wait(link);
@@ -154,6 +160,7 @@ static class Program
             Check(output.GetAwaiter().GetResult().Trim() ==
                 $"{link.PeerId} {link.LocalId} {link.ReceivedDigest} {link.SentDigest} {checks}".TrimEnd());
             if (mode == "route") Console.WriteLine("ROUTE " + checks);
+            if (mode == "blocked") Console.WriteLine("BLOCKED " + checks);
         }
         finally
         {
@@ -214,6 +221,7 @@ static class Program
         DriveTests.Run();
         PlayRigTests.Run();
         Pair(1,Guid.NewGuid().ToString("N"),"route");
+        Pair(1,Guid.NewGuid().ToString("N"),"blocked");
         ManualTests.Inputs();
         Pair(1,Guid.NewGuid().ToString("N"),"manual");
         Console.WriteLine("PASS manual pair, control validation, cab travel, seats, clip, motor, detach and round resets");

@@ -4,6 +4,8 @@ Start with a question the game can answer. For example, when a player cancels pl
 
 ## Check the release package
 
+Use `./tools/Test-FieldReceipts.ps1 -Directory artifacts/candidates/<id>` to recheck a finished baseline without relaunching a game. It compares all 18 final route reports with their original local verdicts. It checks distinct trip IDs, builds, exits, the display and the changes recorded for saves, slot 5, installed mods and Steam Cloud. Append `-Run $first,$second` with extra trip IDs for the same plugin and game. That adds aggregate client counts and times. Inspect each route’s feature measurements separately. Keep the original closed trip folders on the test PC until review is complete.
+
 After reviewing the signed-in trips, run `./tools/Record-TestedBuild.ps1 -Directory artifacts/candidates/<id>` and commit the small build record. Use `./tools/Test-Candidate.ps1 -RunLab -RequireTestedPair -Json` on the proposed release commit. This checks that the packaged DLL matches a reviewed local pair on the target Steam build. Plain `-RunLab` also works on a new build before the first signed-in run.
 
 Read `matchesReviewedPair` for that package check. The separate `matchesRecordedPlugin` compares the DLL to the older replay fixtures in `live/Evidence/recorded`. A lab run alone leaves `signedIn` at `UNRUN`. Only a new game run can measure a new route.
@@ -143,6 +145,25 @@ These distances and timings describe the recorded scene. Keep the genuinely vari
 | Lose a control message | For the mod's 400 ms rule, use the last accepted refresh at 1,000 ms. During an active stroke and no intervening event, test samples at 1,399, 1,400 and 1,401 ms. Require neutral from the deadline onward, reject a late command on the retired operation and leave the cable attached. | Check actual release at the driver's sample rate. Keep the [observer tolerance](../live/Rigging/README.md) separate from the logical deadline. |
 | Ride and recover | Generate seat contention, blocked exits, stale focus, lost peers, changed trucks and return-home cases. | Character visibility, camera, ground contact, actual input device behavior and terrain streaming at distance. |
 | Play online | Vary ordering, delay and drop patterns for both driver assignments in the linked harness. | Invitations, real inter-PC latency, independently operated controls and actual reconnects on two PCs. |
+
+## 0.8.0 · Verify the right truck and seat
+
+Run `./tools/Test-FieldCases.ps1 -Case BrakeDrive,GripMove` to inspect the jobs before using `-Run`. Each driver assignment starts a separate trip. Keep the game, plugin hash and reader revision with each result.
+
+| Case | Fast check | What to observe in the game |
+|---|---|---|
+| Passenger brake | `./live/Local/Proof/Test-PassengerBrake.ps1` | With the driver’s parking brake clear, let the truck coast. A passenger holds **G**. Match the raw driver packet before the mod, both players’ accepted holds, the lever and the speed drop. Check key-up and the stop in both copies. |
+| Grip | `./Build.ps1 -Suite Runtime` | Hold **Z** at the door, then release and board with **E**. The moving test checks a grounded rider losing contact. Hanging from a truck needs a separate observation. |
+| Seats | `./live/Local/Proof/Test-FleetDrive.ps1` | Compare every occupant, door, view and release event on one actual truck. Four connected vehicles or a positive cabin scan alone cannot establish a four-person ride. |
+
+The game can apply full service braking at rest when the driver first presses **W**. Check the original driver throttle and zero service-brake command in both recordings. Reject that physical brake after movement starts, during coasting or under passenger braking. Keep the normal feedback key **F** available. On the tested build **Z** is the horn while driving. Recheck enabled actions on foot and in the cab after game updates.
+
+For vehicle-dependent cases, use `./live/Local/Start.ps1` with the flags below in a prepared checkout. Close any other game instance first.
+
+1. Inspect the current model with `-Controls -Garage survey -Fleet 4`. The stopped-run reader in `live/Local/Proof/GarageSurvey.ps1` reports which layouts the game exposed. Keep an incomplete scan distinct from a measured two-seater.
+2. To inspect a spare, pass `-Controls -Driver Host -Garage owned:<item-id>` using its observed game ID. No purchase or profile change is part of this test.
+3. With a confirmed rear row, use `-Controls -Fleet 4 -FleetDrive`. When testing a spare, include the same `-Garage owned:<item-id>` again. For an eligible pickup, use `-Controls -Driver Host -Garage bed -Terrain Bed`. Record unavailable equipment separately.
+4. Compare client frame timing and mod payload traffic with `./tools/Measure-SessionCost.ps1 -Run <closed-run-id>`. The figures cover the connected interval. They do not isolate the cost of the mod from the game.
 
 ## Handoff to the next worker
 

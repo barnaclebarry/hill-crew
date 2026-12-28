@@ -83,12 +83,12 @@ internal sealed class UnityHumanView : IDisposable
         private readonly UnitySkin sleeve;
         private readonly Model model=new();
 
-        internal LampSleeve(uint jacket)
+        internal LampSleeve(uint jacket,bool right=false)
         {
-            sleeve=new UnitySkin(jacket,true);
+            sleeve=new UnitySkin(jacket,right);
             try
             {
-                model.Root=Create("HillCrew.PassengerLamp");
+                model.Root=Create(right?"HillCrew.PassengerBrake":"HillCrew.PassengerLamp");
                 Require(Live.Invoke(model.Root,"SetActive",out _,false),"passenger glove visibility");
                 var parent=Live.Get(model.Root,"transform");
                 for(int j=0;j<model.Bones.Length;j++)

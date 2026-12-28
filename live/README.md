@@ -47,6 +47,14 @@ To finish an interrupted set on the same commit, repeat its command with `-Plugi
 * **Trail** requires a real gate and the first paired checkpoint. **TrailFinish** continues through the native finish. The driver’s progress and the passenger’s notifications must agree. The passenger must keep exactly one session credit after the banner fades. Personal rewards remain a separate check on eligible profiles.
 * **RollHand** and **RollQ** use Guest as the winch truck. A single test impulse tips the host truck before the operator exits. Both game clients must report that truck on its side or roof at the first loaded connection. The rest uses the usual E or Q route, native winch motor and a sustained release.
 
+### Inspect frame time and network traffic
+
+For a closed `-Controls` trip or fleet survey, pass its private ID to `./tools/Measure-SessionCost.ps1 -Run $id`. Compare equivalent trips on the same machine. Only intervals between two consecutive connected, unpaused samples count. Each row covers one window, including local recording and the work of running several games on this PC. Frame time measures the interval between Unity updates. The median and 95th percentile round up to milliseconds, with `-1` for the overflow bin starting above 999 ms. The maximum includes stalls.
+
+Traffic counts Hill Crew messages and payload bytes after batching, before Base64 and transport overhead. These are sends through the framework. They say nothing about receipt or the total bandwidth used by the game. A fleet observation keeps its original status. To check the counters and report reader offline, use `./live/Local/Proof/Test-SessionCost.ps1`.
+
+### Recheck a completed trial
+
 Use `./tools/Parallel/Test-FieldCases.ps1` without a game to check the selector, evidence rejection and role reversal. The moving map, joint push and roof cases use small values from the signed trials.
 
 For a closed **Controls Full** run, use `./tools/Measure-FieldAudio.ps1 -Run $id`. It joins the same foot and door events by player, sequence and contact type. It counts playback only if both games report a matching unpaused FMOD channel with advancing playback, positive audibility and no virtualization. No desktop or microphone audio is recorded. This verifies mixer activity. Speaker output and sound quality still need a listening check.

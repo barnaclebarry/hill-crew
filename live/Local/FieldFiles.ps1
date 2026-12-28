@@ -3,7 +3,7 @@
 
 function Get-FieldGameBuild {
     param([Parameter(Mandatory)][string]$Directory,
-          [Parameter(Mandatory)][ValidateSet('Host','Guest')][string[]]$Roles)
+          [Parameter(Mandatory)][ValidateSet('Host','Guest','Third','Fourth')][string[]]$Roles)
     # Only use the game's own startup line from fresh per-process logs. Do
     # not mistake a Unity engine, MelonLoader or assembly version for it.
     $label=''
@@ -101,10 +101,11 @@ function New-FieldTrip([string]$Base) {
     $saved.run | Set-Content -LiteralPath "$run/live"
     return $run
 }
-function Install-FieldBuild([string]$Base,[switch]$Stock) {
+function Install-FieldBuild([string]$Base,[switch]$Stock,[ValidateRange(2,4)][int]$Windows=2) {
     Assert-LabClosed
     $root=(Resolve-Path "$PSScriptRoot/../..").Path
-    foreach ($name in 'Host','Guest') {
+    $slots=@('Host','Guest','Third','Fourth')
+    foreach ($name in $slots[0..($Windows-1)]) {
         $folder=Join-Path $Base $name
         foreach ($sub in 'Mods','UserData') {
             Assert-LabPath "$folder/$sub"
@@ -132,7 +133,7 @@ function Install-FieldBuild([string]$Base,[switch]$Stock) {
         $settings | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$folder/UserData/HillCrew.json"
     }
 }
-function Start-FieldGame([string]$Base,[string]$Directory,[ValidateSet('Host','Guest')][string]$Role) {
+function Start-FieldGame([string]$Base,[string]$Directory,[ValidateSet('Host','Guest','Third','Fourth')][string]$Role) {
     $game=Join-Path $Base $Role
     $start=[Diagnostics.ProcessStartInfo]::new()
     $start.FileName=Join-Path $game 'over the hill.exe'

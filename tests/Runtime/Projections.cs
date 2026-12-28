@@ -133,7 +133,7 @@ namespace UnityEngine.InputSystem
     {
         public bool added = true, enabled = true;
         public Button anyKey = new(), enterKey = new();
-        public Button leftCtrlKey = new(), eKey = new(), fKey = new(), jKey = new(), gKey = new(), cKey = new(), homeKey = new(),
+        public Button leftCtrlKey = new(), eKey = new(), fKey = new(), zKey = new(), jKey = new(), gKey = new(), cKey = new(), homeKey = new(),
             rKey = new(), leftBracketKey = new(), rightBracketKey = new(), f9Key = new(), xKey = new(),
             yKey = new(), nKey = new(), vKey = new(), bKey = new(), qKey = new(), tKey = new(), tabKey = new();
     }

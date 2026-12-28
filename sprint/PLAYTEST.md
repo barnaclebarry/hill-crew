@@ -31,6 +31,9 @@ Take turns as the driver for these checks. For any blocked step, note the vehicl
 | On a suitable roof | Jump or climb onto the parked truck. Have the driver start slowly. Walk, crouch and look around while the driver steers and brakes. Jump off. The rider should carry momentum once and return to walking. |
 | At a lake | Approach from a low bank. Swim, stop to tread for 30 seconds and switch between first person and follow with **B**. Ask your partner to watch from shore. Record an opposite-shore crossing separately from returning to the entry bank. |
 | At a challenge | Board before the start. Call out the marker numbers to each other and stay seated until the finish. Compare the notification with **F9** after it fades. Record the session tally and any saved reward separately. |
+| With a group | While parked, count the displayed seats. Where a rear row is available, fill all four. Turn toward each door, look down and let one player leave. Verify the other occupants keep their seats and sightlines. Reboard before moving. Record two trucks carrying two people each as a separate result. |
+| At a pickup | Use a bed with a solid floor. Try walking, crouching and **J** to sit or stand. Hold **Z** on a marked grip with free hands. Check release and reboarding as the truck moves slowly and stops. |
+| On a clear, level track | Coast at walking speed with the driver's brake released. A passenger holds **G**. Compare the lever and speed on both PCs. Release **G** before driving again, then test that the driver's brake still works. |
 
 ## Repeat a failing check
 

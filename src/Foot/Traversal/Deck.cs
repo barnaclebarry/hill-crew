@@ -50,6 +50,9 @@ public sealed partial class UnityFootPort
             return new(result.X,result.Y,result.Z);
         }
 
+        internal Vec Direction(Vec local) => Rotate(local,Rotation);
+        internal Vec World(Vec local) => DeckPoint.Add(Origin,Direction(local));
+
         internal RideContact Local(Vec world,Vec normal)
         {
             var inverse=Quaternion.Conjugate(Rotation);
@@ -59,8 +62,8 @@ public sealed partial class UnityFootPort
         internal bool Project(RideContact contact,out DeckPoint point)
         {
             point=default;
-            var world=DeckPoint.Add(Origin,Rotate(contact.LocalPoint,Rotation));
-            var normal=Rotate(contact.LocalNormal,Rotation);
+            var world=World(contact.LocalPoint);
+            var normal=Direction(contact.LocalNormal);
             if (!FootMath.Valid(world) || !ExitSolver.Walkable(new Floor(world.Y,normal.Y)) ||
                 !Live.TryPosition(Live.Call(Body,"GetPointVelocity",Live.Vector(world)),out var velocity))
                 return false;

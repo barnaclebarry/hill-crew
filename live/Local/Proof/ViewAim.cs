@@ -3,6 +3,12 @@ namespace HillCrew.Local;
 // Shared with the synthetic field tests, without loading Unity or reading input.
 public static class ViewAim
 {
+    public static int CabinSide(int seat) => seat switch
+    {
+        0 or 2 => -1, 1 or 3 => 1,
+        _ => throw new System.ArgumentOutOfRangeException(nameof(seat))
+    };
+
     // The hood has mechanical stops. A turn across the wrap boundary would
     // keep pushing into the inward stop instead of crossing the windscreen.
     public static float YawDelta(float current, float target, bool mounted) =>

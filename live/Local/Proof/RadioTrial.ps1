@@ -8,10 +8,14 @@ function Test-CabinCounters($Row,[string[]]$Names) {
     return $true
 }
 function Test-CabinWheel($Now,$Previous,[string]$Choice) {
+    return ((Test-CabinPaint $Now $Previous $Choice) -and
+        $Now.navigation.wheel.closed -eq $Previous.navigation.wheel.closed+1)
+}
+function Test-CabinPaint($Now,$Previous,[string]$Choice) {
     $w=$Now.navigation.wheel
     $before=$Previous.navigation.wheel
     return ((Test-CabinCounters $w @('opened','closed','frames','native')) -and
-        $w.opened -eq $before.opened+1 -and $w.closed -eq $before.closed+1 -and $w.mode -ceq $Now.mode -and
+        $w.opened -eq $before.opened+1 -and $w.mode -ceq $Now.mode -and
         $w.frames -ge 2 -and $w.native -eq $w.frames -and $w.neutral -is [bool] -and !$w.neutral -and
         $w.selected -ceq $Choice -and $w.painted -ceq $Choice -and $Choice -cin $w.enabled -and
         (($w.order|Sort-Object) -join ',') -ceq 'Camera,Compendium,Ignition,Map,Music,Photo,Tools,Winch')
@@ -46,6 +50,11 @@ function Test-CabinViews($Pair,[string]$Walker,[string]$Driver,$Before,[switch]$
 
 function Test-RadioPair($Pair,[string]$Walker,[string]$Driver,$Before) {
     if (!(Test-CabinViews $Pair $Walker $Driver $Before) -or !(Test-CrewStation $Pair $Walker $Driver)) { return $false }
+    Test-StationReceipt $Pair $Walker $Driver $Before
+}
+
+# Validate the two native decks only after the enclosing pair or fleet gate.
+function Test-StationReceipt($Pair,[string]$Walker,[string]$Driver,$Before) {
     $leader=$Pair[$Driver].radio
     foreach ($role in $Walker,$Driver) {
         $v=$Pair[$role]
@@ -89,6 +98,24 @@ function Test-RadioPair($Pair,[string]$Walker,[string]$Driver,$Before) {
     return $true
 }
 
+# Both snapshots have already passed the paired or fleet receipt check.
+# An unchanged sequence alone cannot establish which station was retained.
+function Test-StationRetained($Confirmed,$After,[string]$Walker,[string]$Driver) {
+    if ($Walker -ceq $Driver) { return $false }
+    foreach ($role in $Walker,$Driver) {
+        $first=$Confirmed[$role]
+        $last=$After[$role]
+        if (!$first.radio.deck -or !$last.radio.deck -or $last.run -cne $first.run -or
+            $last.pid -ne $first.pid -or $last.me -ne $first.me -or $last.current -ne $first.current -or
+            $last.view.generation -ne $first.view.generation -or $last.tick -le $first.tick -or
+            $last.atMs -lt $first.atMs+600 -or $last.cabin.sequence -ne $first.cabin.sequence) { return $false }
+        foreach ($name in 'album','track','index','count','playing') {
+            if ($last.radio.deck.$name -ne $first.radio.deck.$name) { return $false }
+        }
+    }
+    return $true
+}
+
 function Invoke-RadioTrial([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[ValidateSet('Host','Guest')]$Driver) {
     if ($Walker -eq $Driver -or ![IO.File]::Exists("$Dir/radio") -or ![IO.File]::Exists("$Dir/live") -or
         ![IO.File]::Exists("$Dir/watch") -or [IO.File]::Exists("$Dir/stop") -or
@@ -103,9 +130,7 @@ function Invoke-RadioTrial([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[Va
     }
     Save-RescueCheckpoint $Dir 'radio-confirmed' $changed
     $after=Wait-FieldFact $Dir 'same selection after the menu closes without echoes' {param($s)
-        (Test-RadioPair $s $Walker $Driver $before) -and
-            $s[$Driver].cabin.sequence -eq $changed[$Driver].cabin.sequence -and
-            $s[$Driver].atMs -ge $changed[$Driver].atMs+600 -and $s[$Walker].atMs -ge $changed[$Walker].atMs+600
+        (Test-RadioPair $s $Walker $Driver $before) -and (Test-StationRetained $changed $s $Walker $Driver)
     }
     Save-RescueCheckpoint $Dir 'radio-after' $after
     return [ordered]@{status='PASS';shared=$true;passengerEdit='PASS';passenger=$Walker;driver=$Driver;truck=$after[$Driver].current

@@ -12,6 +12,7 @@ Prepare the [private Windows lab](../README.md#isolated-real-unity-player) once 
 | --- | --- |
 | Focused two-process test with managed substitutes | `./live/Duo/Test.ps1` |
 | Fresh two-player Unity run | `./live/Lab/Run.ps1 -Suite Duo` |
+| Extra obstructed exits in the isolated Unity lab | `./live/Lab/Run.ps1 -Suite Duo -BlockedExit -Json` |
 | Full local CI plus the live pair, with one compact result | `./tools/Test-Candidate.ps1 -RunLab -Json` |
 | Full local CI plus only the single Unity engine fixture | `./tools/Test-Candidate.ps1 -RunLab -SinglePlayer` |
 | Optional software-rendered displays | `./live/Lab/Run.ps1 -Suite Duo -Mode window -TimeoutSeconds 480` |
@@ -19,6 +20,12 @@ Prepare the [private Windows lab](../README.md#isolated-real-unity-player) once 
 The candidate commands require a clean, reviewed Git checkout. The lab verifies the cached installation before launch, builds the production and test assemblies separately and mounts the cache and fixture read-only. It does not stage files in your normal Steam installation. Each player is capped at six CPUs and 9 GiB of memory. The two containers share only the isolated host player's loopback network. They have separate writable filesystems, Wine prefixes and process namespaces. There are no published ports, host network access, shared saves or forwarded Steam credentials.
 
 The lab runs Boot and Engine in both players before the cooperative route. It requires the plugin to be running with the optional HillNet bridge registered. It stops if a normal game session starts. The test uses separate production `GameSession` objects with a two-truck test roster. Their five modules and wire protocol run from the staged Hill Crew binary. The test plugs a private loopback adapter into `INetworkTransport` for this route. The adapter carries the mod's serialized control and movement packets and enforces an ordered, bounded exchange per simulation step.
+
+## Optional blocked exits
+
+`-BlockedExit` adds temporary test curbs to the private Duo course after the last boarding in each driver assignment. With one side blocked, the production exit solver must find the opposite door. With both sides and the two ends blocked, it must reject every regular exit and find a safe outer landing. A short E press must cancel before a fresh one-second hold on the player's private Unity keyboard. Holding past the threshold must produce exactly one approved exit, one transition to walking and a grounded controller at the landing. Both players must agree on the seat, sequence and ground point. The test checks that all four curbs are inactive or destroyed after each assignment.
+
+This exercises Unity collision against **test geometry on seats 0 and 1**. It does not establish rear-seat or stock terrain coverage. The clock advances in 50 ms simulation steps. The ordinary Duo route stays at 980 steps. The optional route takes 1,214. Use `-BlockedExit` again when reading the two logs with `live/Evidence/Read.ps1 -Suite Duo`. Missing or conflicting evidence returns a nonzero exit code.
 
 ## Camera rehearsal
 

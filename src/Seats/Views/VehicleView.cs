@@ -34,6 +34,7 @@ internal sealed partial class UnitySeatPort
     // controller on Orbit and borrows just the target truck's read-only hood anchor.
     private sealed record Mount(Truck Truck, object Car, bool Passenger, long Entered)
     {
+        internal CabinSeat? Slot;
         internal long NextProbe;
         internal bool Initialized, Hood, RecoveredPointer;
         internal object? Anchor;
@@ -107,6 +108,11 @@ internal sealed partial class UnitySeatPort
         mount = new Mount(occupied, passengerTruck!, true, bus.Current.NowMs);
     }
 
+    internal void PassengerSlot(CabinSeat? slot)
+    {
+        if(mount is { Passenger:true } seat && slot?.Truck==seat.Truck) seat.Slot=slot;
+    }
+
     private void SelectExterior()
     {
         if (controller != null && !controller.Select(controller.Orbit))
@@ -118,6 +124,7 @@ internal sealed partial class UnitySeatPort
         seat.Anchor = HoodAnchor(seat, controller);
         if (!Live.Alive(seat.Anchor)) return false;
         seat.Look.Configure(seat.Car, seat.Anchor!, controller?.Value, seat.Passenger);
+        if(seat.Slot is {Seat:2 or 3} slot) seat.Look.RearWindow(slot);
         return true;
     }
 
