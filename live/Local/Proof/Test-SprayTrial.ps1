@@ -42,9 +42,25 @@ foreach ($change in 'ok','steer','reverse','stale','brake','double','sidestep','
         if (!$result -or $pulse.Allow(1500,$false,$true,0,0,1,1,0,.42,3,3) -or !$pulse.Released -or $pulse.Cut) {
             throw 'The short stroke did not finish at speed.'
         }
+        foreach ($bad in @(@(3100,$true,$true,$true,$false,1,1),@(1700,$true,$true,$true,$true,1,1),
+            @(1700,$true,$false,$true,$false,1,1),@(1700,$true,$true,$false,$false,1,1),
+            @(1700,$true,$true,$true,$false,-.1,.1))) {
+            if ($pulse.Park.Invoke($bad)) {throw 'Unsafe or late parking tap.'}
+            $checks++
+        }
+        if (!$pulse.Park(1820,$false,$true,$true,$false,1,1) -or
+            !$pulse.Park(1840,$true,$true,$true,$false,1,1) -or
+            $pulse.Park(1860,$true,$true,$true,$false,1,1)) {throw 'Parking tap was not exclusive.'}
+        $checks++
     } elseif ($result -or !$pulse.Cut -or $pulse.Allow(1510,$true,$true,0,0,0,1,0,0,0,0)) {
         throw "Unsafe pulse $change."
     }
+    $checks++
+}
+
+if (![HillCrew.Local.SprayPulse]::Beside(.16,.15,.21,.18)) {throw 'Lost the clear side station.'}
+foreach ($unsafe in @(@(.10,.2,.3,0),@(.2,.12,.3,0),@(.2,.3,.12,0),@(.2,.3,.4,.30),@(.2,[float]::NaN,.4,0))) {
+    if ([HillCrew.Local.SprayPulse]::Beside.Invoke($unsafe)) {throw 'Unsafe shoulder position accepted.'}
     $checks++
 }
 
@@ -194,21 +210,23 @@ foreach ($case in 'four','coast','underPower','front','few','raw','gas','turn','
 function SprayRow([bool]$Mine,[int]$N) {
     $active=$N -ge 5
     $age=[int]$active
-    $root=@{x=.87;y=0;z=-2.5}
-    $hip=@{x=.87;y=.9;z=-2.5}
+    $root=@{x=1.45;y=0;z=0}
+    $hip=@{x=1.45;y=.5;z=0}
     $people=@(($hip+@{owner=2;mesh=$true;visible=$true;drawnLayer=$true;supported=$true;seated=$false;outsideFrame=$false}),
         @{owner=3;seated=$true})
-    $rolling=$N -ge 4 -and $N -le 8
+    $rolling=$N -ge 3 -and $N -le 8
     $powered=$N -ge 3 -and $N -le 7
-    $distance=[math]::Clamp(($N-4)*.15,0, .75)
-    $body=@{local=$Mine;frame=$N;driver=3;rider=2;truck=1209;generation=2;home=1216;ground=$Mine;attached=$false
+    $distance=[math]::Clamp(($N-3)*.15,0, .75)
+    $body=@{local=$Mine;frame=$N;driver=3;rider=2;truck=1209;generation=2;home=1216;ground=$Mine;attached=$false;crouched=$true
         root=$root;hip=$hip;roll=0;center=@{x=0;y=.3;z=$distance};speed=[int]$rolling;ahead=[int]$rolling}
     $pilot=@{wheel=3;steering=0;brake=0;heading=@{x=0;y=0;z=1};safe=$true;clear=$true;material='Sand';grounded=4;loadN=3200
-        contact=@{x=.76;y=0;z=-1.25+$distance};station=@{x=1.14;y=0;z=-2.67};strip=100;rim=7*[int]$rolling
-        throttle=[int]$powered;gas=$powered;Started=($N -ge 3);Released=($N -ge 8);Cut=$false}
+        contact=@{x=.76;y=0;z=-1.25+$distance};station=@{x=1.45;y=.3;z=0};strip=100;rim=7*[int]$rolling
+        throttle=[int]$powered;gas=$powered;Started=($N -ge 3);Released=($N -ge 8);Cut=$false
+        key=($N -eq 9);latch=($N -ge 10);ParkRequested=($N -ge 9);handbrake=[int]($N -ge 10)
+        margin=.29;outer=.86;handGap=.20;bootGap=.42;closing=0}
     $ink=@{Mud=0;Snow=0;Wetness=0;Sand=0}
     $levels=@{Boots=$ink.Clone();Hands=$ink;Coat=$ink;Skin=$ink}
-    $levels.Boots.Sand=40*$age
+    $levels.Boots.Sand=52*$age
     $witness=@{sample=$N;accepted=$age;confirmed=$active;framed=$true;visible=15;bound=15;driftMm=.3
         steps=2;step=1;kind='Sand';sequence=$age;driver=3;truck=1209;generation=2;wheel=3;spray='Sand'
         ground=@{detectorBound=$true;left=@{material='Gravel'};right=$null}}
@@ -219,12 +237,12 @@ function SprayRow([bool]$Mine,[int]$N) {
     $row=@{run='b'*32;state='StateGame';me=$id;tick=$N;pid=(400+$id);atMs=4000+150*$N
         both=$true;crew=$true;paused=$false;roof=$body;people=$people}
     if ($N -eq 5) {
-        $read=@{at=4710;truck=1209;generation=2;driver=3;wheel=3;kind='Sand';strength=.5;velocity=@{x=0;y=0;z=-6}
-            origin=@{x=.76;y=.035;z=-1.1};sequence=0;source=$null;target=$null}
+        $read=@{at=4710;truck=1209;generation=2;driver=3;wheel=3;kind='Sand';strength=.5;velocity=@{x=3.30;y=.24;z=4.98}
+            origin=@{x=.76;y=.035;z=-.95};sequence=0;source=$null;target=$null}
         $echo=$read.Clone(); $echo.at=4730; $echo.sequence=1
         $read.source=@{type='Composed';contact=$pilot.contact;rim=7;seed=829;age=.02}
         if ($Mine) {
-            $echo.target=@{area=0;point=@{x=.76;y=.075;z=-2.5};covered=$false;before=$ink;after=$levels.Boots;rigGap=.01}
+            $echo.target=@{area=0;point=@{x=1.31;y=.075;z=-.12};covered=$false;before=$ink;after=$levels.Boots;rigGap=.01}
             $witness.plumes=@{lost=0;events=@($echo)}
         } else { $witness.plumes=@{lost=0;events=@($read,$echo)} }
     }
@@ -242,11 +260,28 @@ function SprayRow([bool]$Mine,[int]$N) {
 $base=@{a=@(foreach ($n in 1..14) {SprayRow $true $n});b=@(foreach ($n in 1..14) {SprayRow $false $n})}|
     ConvertTo-Json -Depth 14 -Compress
 foreach ($case in 'ok','airborne','unloaded','side','driver','otherWheel','roll','fog','blocked','lost','turn',
-    'reverse','wet','step','touch','closer','moved','untracked','wrongType','oldSeed','speed','stale','behind','noAction','notReleased','noGas') {
+    'reverse','wet','step','touch','closer','moved','untracked','wrongType','oldSeed','speed','stale','behind','noAction','notReleased','noGas',
+    'coast','delayed','unloadedRear','bodyGap','palm','boot','approach','jammed','brakeOnly','uncrouch','keyMiss','earlyPark','nolatch') {
     $r=$base|ConvertFrom-Json -AsHashtable
     $driver=$r.b[4].roof.spray
     $plume=$r.b[4].partnerExposure.witness.plumes
     switch ($case) {
+        coast { foreach ($b in $r.b[4..7]) { $b.roof.spray.Released=$true;$b.roof.spray.gas=$false;$b.roof.spray.throttle=0 } }
+        delayed {
+            foreach ($b in $r.b[4..7]) { $b.roof.spray.Released=$true;$b.roof.spray.gas=$false;$b.roof.spray.throttle=0 }
+            $plume.events[0].at-=700
+        }
+        unloadedRear {$driver.grounded=3}
+        bodyGap {$driver.margin=.1}
+        palm {$driver.handGap=.12}
+        boot {$driver.bootGap=.08}
+        approach {$driver.closing=.4}
+        jammed {$r.b[-1].roof.spray.key=$true}
+        brakeOnly {$r.b[-1].roof.spray.handbrake=0}
+        uncrouch {$r.a[2].roof.crouched=$false}
+        keyMiss {$r.b[8].roof.spray.key=$false}
+        earlyPark {$driver.ParkRequested=$true}
+        nolatch {$r.b[11].roof.spray.latch=$false}
         noAction {foreach ($q in $r.b) {$q.roof.spray.gas=$false}}
         notReleased {$r.b[-1].roof.spray.gas=$true}
         noGas {$driver.gas=$false}
@@ -277,10 +312,12 @@ foreach ($case in 'ok','airborne','unloaded','side','driver','otherWheel','roll'
         $exposure=Measure-CrewExposure $r.a $r.b Roof
         $pass=Measure-SprayPilot $r.a $r.b $exposure
     } catch {
-        if ($case -ceq 'ok') {throw}
+        if ($case -cin 'ok','coast') {throw}
         $checks++; continue
     }
-    if ($case -cne 'ok' -or $pass.status -cne 'PASS' -or $pass.contact.delta -ne 40 -or $pass.contact.part -cne 'Boots') {
+    if ($case -cnotin 'ok','coast' -or $pass.status -cne 'PASS' -or $pass.contact.delta -ne 52 -or
+        $pass.contact.phase -cne $(if($case -ceq 'coast'){'Coast'}else{'Powered'}) -or
+        $pass.parkMs -ne 600 -or $pass.contact.part -cne 'Boots') {
         throw "Wrong active spray coverage $case."
     }
     $checks++

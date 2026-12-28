@@ -112,6 +112,7 @@ function Find-SprayUpload($Event,$Layer,$Pairs,$Used) {
 function Measure-CrewSprays($Local,$Peer,$Field,$Pairs) {
     $roll=[ordered]@{native=0;paired=0;lost=0;unseen=0;miss=0;covered=0;unchanged=0;changed=0;uploaded=0
         inFrame=0;sources=@();materials=@();example=$null;driven=$null}
+    $poweredAt=0L
     $sources=@{}; $materials=@{}; $births=@{}; $echoes=@{}; $hits=@{}; $used=@{}; $seeds=@{}
     $start=[math]::Max([long]$Local[0].atMs,[long]$Peer[0].atMs)
     $until=[math]::Min([long]$Local[-1].atMs,[long]$Peer[-1].atMs)
@@ -120,6 +121,11 @@ function Measure-CrewSprays($Local,$Peer,$Field,$Pairs) {
         foreach ($r in $rows) {
             $obs=if ($mine) {$r.exposure} else {$r.partnerExposure}
             $batch=$obs.witness['plumes']
+            if (!$mine -and $Field -ceq 'roof' -and $r.roof -and ($drive=$r.roof['spray']) -and
+                $drive.Started -and !$drive.Released -and !$drive.Cut -and $drive.gas -and
+                $drive.throttle -ge .5 -and $r.roof.ahead -gt .4 -and $drive.rim -ge .65) {
+                $poweredAt=$r.atMs
+            }
             if (!$batch) {continue}
             Assert-RiderInteger $batch.lost 0
             $roll.lost+=$batch.lost
@@ -142,7 +148,7 @@ function Measure-CrewSprays($Local,$Peer,$Field,$Pairs) {
                     $seeds[$tag]=$e.at
                     $roll.native++
                     if (!$births[$key]) {$births[$key]=[Collections.Generic.Queue[object]]::new()}
-                    $births[$key].Enqueue(@{at=$e.at;source=$e.source;pilot=$body['spray']})
+                    $births[$key].Enqueue(@{at=$e.at;source=$e.source;pilot=$body['spray'];poweredAt=$poweredAt;ahead=$body['ahead']})
                     continue
                 }
                 $map=if ($mine) {$hits} else {$echoes}
@@ -177,11 +183,19 @@ function Measure-CrewSprays($Local,$Peer,$Field,$Pairs) {
             distanceM=Get-TerrainGap $e.target.point $origin.source.contact}
         if (!$roll.example -or ($u.framed -and !$roll.example.framed)) { $roll.example=$result }
         $pilot=$origin.pilot
-        if (!$roll.driven -and $pilot -and $u.sight -and $u.framed -and $result.distanceM -gt .50 -and
-            $pilot.Started -and !$pilot.Cut -and $pilot.gas -and $pilot.throttle -ge .5 -and $pilot.wheel -eq $e.wheel -and
+        # A real tyre can still throw gravel in the brief runout after
+        # key-up. Require a measured powered crossing immediately beforehand
+        # and a loaded wheel still rolling forward before the parking brake.
+        if (!$pilot -or !$pilot.Started -or $pilot.Cut -or $pilot.ParkRequested -or $pilot.key -or
+            $pilot.latch -or $pilot.handbrake -ge .05 -or $origin.ahead -le .4) { continue }
+        $phase=if (!$pilot.Released -and $pilot.gas -and $pilot.throttle -ge .5) {'Powered'}
+            elseif ($pilot.Released -and !$pilot.gas -and $pilot.throttle -eq 0 -and
+                $origin.poweredAt -and $origin.at -ge $origin.poweredAt -and $origin.at-$origin.poweredAt -le 500) {'Coast'}
+        if (!$roll.driven -and $phase -and $u.sight -and $u.framed -and $result.distanceM -gt .50 -and
+            $pilot.wheel -eq $e.wheel -and
             ($pilot.material -creplace '^(Deep|Shallow)','') -ceq $e.kind -and $pilot.rim -ge .65 -and
             (Get-TerrainGap $pilot.contact $origin.source.contact) -le .15) {
-            $roll.driven=$result
+            $roll.driven=$result+@{phase=$phase}
         }
     }
     $roll.sources=@($sources.Keys|Sort-Object)

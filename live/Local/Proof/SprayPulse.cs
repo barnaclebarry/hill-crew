@@ -2,14 +2,31 @@ using System;
 
 namespace HillCrew.Local;
 
-// One short W stroke away from the observer. A missed precondition or
+// One short W stroke past the observer. A missed precondition or
 // lapsed frame cancels the pulse and cannot become a second attempt.
 public sealed class SprayPulse
 {
     public bool Started { get; private set; }
     public bool Released { get; private set; }
     public bool Cut { get; private set; }
+    public bool ParkRequested { get; private set; }
     private long since,last;
+
+    // Distances to the outside of the real, tilted truck box. Keep the
+    // whole capsule clear as well as each glove and boot outside its side.
+    public static bool Beside(float bodyGap,float handGap,float bootGap,float closing) =>
+        bodyGap>=.12f && handGap>=.14f && bootGap>=.18f && closing<=.28f &&
+        float.IsFinite(bodyGap+handGap+bootGap+closing);
+
+    // A single bound parking brake press after W is back up. Never tap
+    // an already latched brake, reapply gas or switch into reverse.
+    public bool Park(long now,bool press,bool fresh,bool neutral,bool latched,float forward,float speed)
+    {
+        if (!Started || !Released || Cut || ParkRequested || !fresh || !neutral || latched ||
+            now-last is <0 or >1400 || !(forward>=.12f && speed<=3.6f && forward<=speed+.01f)) return false;
+        if (press) ParkRequested=true;
+        return true;
+    }
 
     public bool Allow(long now,bool press,bool fresh,float steering,float brake,float throttle,
         float heading,float lateral,float distance,float forward,float speed)

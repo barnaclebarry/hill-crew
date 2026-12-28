@@ -43,7 +43,7 @@ internal sealed class SprayLane : IDisposable
         Current=host ? new(dir) : null;
     }
 
-    private static bool Body(VehicleBase car,out Bounds box)
+    internal static bool Body(VehicleBase car,out Bounds box)
     {
         box=default;
         var info=car.GetComponent<VehicleCustomizationController>()?.CurrentCarInfo;

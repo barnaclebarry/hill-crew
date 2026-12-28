@@ -136,6 +136,7 @@ internal sealed class FieldCheck : IDisposable
                         !GripHangSurvey.Permit(command,action=="grip-nudge")) { Finish("changed high grip"); return; }
                     if (action=="roof-align" && !RoofTrial.CanAlign) { Finish("changed stance"); return; }
                     if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
+                    if (action=="spray-park" && !SprayTrial.Parking(now,true)) { Finish("cancelled spray park");return; }
                     if (bank && !BankAllowed(true)) { Finish("bank stop blocked"); return; }
                     if (approach && !ImpactApproach.Allowed(now,true,action=="reverse")) { Finish("brake route blocked"); return; }
                     if (spray && (action!="drive" || !SprayTrial.Allowed(now,true))) { Finish("spray route blocked"); return; }
@@ -175,7 +176,7 @@ internal sealed class FieldCheck : IDisposable
                         until=now+80;
                     }
                     else if (!key.Down) Finish("missed");
-                    else if (modifier == null && !motorKey && !bank && !approach && !spray && !creep && action is not ("grip-space" or "grip-nudge") &&
+                    else if (modifier == null && !motorKey && !bank && !approach && !spray && !creep && action is not ("grip-space" or "grip-nudge" or "spray-park") &&
                         !(action=="grip" && GripHangSurvey.Enabled)) Finish("released");
                     else { key.Release(); releasing = true; until = now + 80; }
                 }
@@ -190,6 +191,19 @@ internal sealed class FieldCheck : IDisposable
             {
                 stamp = File.GetLastWriteTimeUtc(command);
                 request = File.ReadAllText(command).Trim();
+                if (FleetHangTrial.Loaded && request is "grip-nudge" or "grip")
+                {
+                    var gate=GripPulse.Read((DateTime.UtcNow-stamp).TotalMilliseconds,
+                        controls && exercise && allowed && FleetHangTrial.Permit(command),
+                        GripHangSurvey.Permit(command,request=="grip-nudge"));
+                    if (gate==GripPulse.Decision.Wait) { next=now+15; return; }
+                    if (gate==GripPulse.Decision.Reject)
+                    {
+                        File.Delete(command);
+                        log("check rejected: expired loaded grip");
+                        return;
+                    }
+                }
                 File.Delete(command);
             }
             catch (IOException)
@@ -278,6 +292,8 @@ internal sealed class FieldCheck : IDisposable
                 "light" when controls => "lKey",
                 "push" when controls => "hKey",
                 "brake" when controls => "gKey",
+                "spray-park" when controls && exercise && SprayTrial.Parking(now,false) =>
+                    StockExercise.Binding(GameInput.PlayerInputActions.m_Driving_ParkingBrake),
                 "unpark" when controls && GameInput.IsReady && StockExercise.Top<StateGame>() != null &&
                     File.Exists(Path.Combine(Path.GetDirectoryName(command),"brake")) &&
                     !GameInput.PlayerInputActions.m_Driving_ParkingBrake.IsPressed() =>
@@ -329,6 +345,20 @@ internal sealed class FieldCheck : IDisposable
                 key = request == "pay" ? drumOut : drumIn;
             }
             else key = new UnityKey(keyboard, field);
+            if (FleetHangTrial.Loaded && action is "grip-nudge" or "grip")
+            {
+                // Consume the live permit in this update. A separate 100 ms
+                // key delay would outlast many legitimate rest intervals.
+                if (GripPulse.Read((DateTime.UtcNow-stamp).TotalMilliseconds,
+                    allowed && FleetHangTrial.Permit(command),
+                    GripHangSurvey.Permit(command,action=="grip-nudge"))!=GripPulse.Decision.Press)
+                { Finish("cancelled changed high grip"); return; }
+                key.Press();
+                held=true;
+                until=now+(action=="grip-nudge" ? 28 : FleetHangTrial.HoldMs);
+                log("check start "+action);
+                return;
+            }
             if (action=="roof-vault")
             {
                 modifier=new UnityKey(keyboard,"wKey");

@@ -391,7 +391,7 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
         }
         if ($Terrain -ne 'Survey') {
             if ($Spray) {
-                $stage='clear dry stance behind a measured rear wheel'
+                $stage='clear dry stance beside the right wheel path'
                 Enter-SprayStation $Dir $initial
             } elseif ($Terrain -cin 'Roof','Bed') {
                 $stage='approach and mantle'
@@ -433,7 +433,7 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
                 }
                 Start-Sleep -Milliseconds 430
                 if ($Spray) {
-                    $stage='single forward drive away from the stationary walker'
+                    $stage='straight pass beside a stationary walker and verified parking brake'
                     Invoke-SprayPulse $Dir
                 } elseif ($bank) {
                     $stage='single monitored reverse and settled four-wheel stop'

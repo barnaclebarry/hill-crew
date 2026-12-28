@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using HillCrew.Host;
+using HillCrew.Foot;
 using HillCrew.V1;
 using Il2Cpp;
 using Il2CppVehiclePhysics;
@@ -16,6 +17,9 @@ internal static class SprayTrial
     private static string dir;
     private static VehicleBase driver;
     private static Vector3 origin,forward,station;
+    private static Bounds hull;
+    private static float handGap,bootGap;
+    private static Vector3 laneRight;
     private static int rear,strip;
     private static bool safe;
     private static long observed;
@@ -53,6 +57,20 @@ internal static class SprayTrial
             !Physics.Raycast(camera.transform.position,ray.normalized,ray.magnitude-.05f,~(1<<2),QueryTriggerInteraction.Ignore);
     }
 
+    // Project all eight corners onto the fixed outside of the surveyed
+    // lane. Roll, yaw and pitch can all move the widest point.
+    private static float Outer(Rigidbody body)
+    {
+        var t=body.transform;
+        float Project(Vector3 local)=>Vector3.Dot(t.TransformVector(local),laneRight);
+        var h=hull.extents;
+        return Project(hull.center)+MathF.Abs(Project(Vector3.right*h.x))+
+            MathF.Abs(Project(Vector3.up*h.y))+MathF.Abs(Project(Vector3.forward*h.z));
+    }
+
+    private static bool Clearance(Rigidbody body,float margin) => SprayPulse.Beside(margin,
+        handGap,bootGap,Vector3.Dot(body.linearVelocity,laneRight));
+
     internal static object Read(RoofTrial.Rider r,VehicleBase car)
     {
         if (pulse==null || r.Local) return null;
@@ -64,12 +82,14 @@ internal static class SprayTrial
             obj.InputAuthority.RawEncoded!=r.Driver || r.Bus.Current.Me!=r.Driver || body.isKinematic) return null;
         if (driver==null && !pulse.Started && body.linearVelocity.magnitude<.12f)
         {
+            if (!SprayLane.Body(car,out hull)) return null;
             driver=car;
             origin=body.position;
             forward=Vector3.ProjectOnPlane(body.rotation*Vector3.forward,Vector3.up).normalized;
+            laneRight=Vector3.Cross(Vector3.up,forward);
         }
         if (driver==null || !Live.Same(driver,car)) return null;
-        var right=Vector3.Cross(Vector3.up,forward);
+        var right=laneRight;
         string material=null;
         int index=-1,grounded=0;
         Vector3 contact=default;
@@ -95,21 +115,55 @@ internal static class SprayTrial
             loadN=load;
             contact=at;
         }
-        var target=contact+right*.38f-forward*1.42f;
+        if (!r.Walker.TryGetHuman(r.Pose.Player,out var human) || human.Seated ||
+            Live.Get(human,"LeftPalm") is not RigContact lp || Live.Get(human,"RightPalm") is not RigContact rp) return null;
+        var edge=body.transform.TransformPoint(hull.center+Vector3.right*hull.extents.x);
+        float Gap(Vec point)=>Vector3.Dot(RoofTrial.V(point)-edge,body.transform.right);
+        handGap=MathF.Min(Gap(lp.World),Gap(rp.World));
+        bootGap=MathF.Min(Gap(human.LeftBoot.World),Gap(human.RightBoot.World));
+        float outer=Outer(body);
+        float margin=Vector3.Dot(r.Feet-body.position,right)-outer-.30f;
+        // Gravel rises close to the wheel. Watch beside its expected
+        // crossing rather than several metres behind a receding truck.
+        var target=body.position+right*(outer+.59f)+forward*(Vector3.Dot(contact-body.position,forward)+1.25f);
         var delta=target-r.Feet;
         if (!pulse.Started) station=r.Feet;
         bool aligned=Vector3.ProjectOnPlane(delta,Vector3.up).magnitude<.43f && MathF.Abs(delta.y)<.66f;
         var input=player.CurrentFrameInput;
+        bool gas=GameInput.IsReady && GameInput.PlayerInputActions.m_Driving_Throttle.IsPressed();
+        bool key=GameInput.IsReady && GameInput.PlayerInputActions.m_Driving_ParkingBrake.IsPressed();
+        bool latch=input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ParkingBrake);
+        float handbrake=VPVehicleToolkit.GetHandbrake(car);
         safe=grounded==4 && material is ("Dirt" or "Gravel" or "Sand" or "DeepSand" or "Mud" or "DeepMud" or "Snow" or "ShallowSnow") &&
             r.Pose.SpeedMps<.12f && r.Pose.Water==WaterMotion.Dry && !r.Pose.Carrying &&
-            Vector3.Distance(r.Feet,station)<.16f && Vector3.Dot(r.Feet-body.position,forward)<-2.1f &&
+            Vector3.Distance(r.Feet,station)<.16f && r.Pose.Crouched && Clearance(body,margin) &&
             (pulse.Started || aligned);
         observed=Environment.TickCount64;
         return new {safe,grounded,material,wheel=rear,contact=FieldSurvey.At(contact),rim,loadN,
             station=FieldSurvey.At(target),heading=FieldSurvey.At(forward),clear=Seen(r.Hip),
             throttle=input.Throttle,steering=input.Steering,brake=input.Brake,strip,
-            gas=GameInput.IsReady && GameInput.PlayerInputActions.m_Driving_Throttle.IsPressed(),
+            gas,key,latch,handbrake,outer,margin,handGap,bootGap,closing=Vector3.Dot(body.linearVelocity,right),
+            pulse.ParkRequested,
             pulse.Started,pulse.Released,pulse.Cut};
+    }
+
+    internal static bool Parking(long now,bool press)
+    {
+        if (pulse==null || !Armed() || !GameInput.IsReady || !safe || now-observed is <0 or >225 ||
+            StockExercise.Top<StateGame>()==null || !GameInput.IsMapActive(GameInput.Map.Driving)) return false;
+        var player=driver?.CachedFusionPlayer;
+        var body=driver?.cachedRigidbody;
+        var owner=player?.Object;
+        if (owner==null || !owner.IsValid || !owner.HasInputAuthority || !owner.HasStateAuthority ||
+            body==null || body.isKinematic || !Clearance(body,Vector3.Dot(station-body.position,laneRight)-Outer(body)-.30f)) return false;
+        var a=GameInput.PlayerInputActions;
+        var f=player.CurrentFrameInput;
+        bool neutral=f.Throttle==0 && f.Brake==0 && Math.Abs(f.Steering)<.05f &&
+            !a.m_Driving_Throttle.IsPressed() && !a.m_Driving_ParkingBrake.IsPressed();
+        bool latch=f.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ParkingBrake) ||
+            !(VPVehicleToolkit.GetHandbrake(driver)<.05f);
+        return pulse.Park(now,press,strip==100,neutral,latch,Vector3.Dot(body.linearVelocity,forward),
+            body.linearVelocity.magnitude);
     }
 
     internal static bool Allowed(long now,bool press)
@@ -124,7 +178,9 @@ internal static class SprayTrial
             if (press) strip=ImpactApproach.Survey(origin,forward);
             var input=driver.CachedFusionPlayer.CurrentFrameInput;
             var delta=body.position-origin;
-            return pulse.Allow(now,press,safe && now-observed is >=0 and <=225 && strip==100,
+            bool clear=Clearance(body,Vector3.Dot(station-body.position,laneRight)-Outer(body)-.30f);
+            return pulse.Allow(now,press,clear && safe && now-observed is >=0 and <=225 && strip==100 &&
+                !input.Buttons.IsSet((int)NetworkInputData.VehicleButtons.ParkingBrake),
                 input.Steering,input.Brake,input.Throttle,Vector3.Dot(body.rotation*Vector3.forward,forward),
                 Vector3.Dot(delta,Vector3.Cross(Vector3.up,forward)),Vector3.Dot(delta,forward),
                 Vector3.Dot(body.linearVelocity,forward),body.linearVelocity.magnitude);

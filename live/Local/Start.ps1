@@ -8,8 +8,9 @@ skip the tree and exercise the placed anchor from the rear socket.
 -Tow -Driver Host runs the vehicle to vehicle check. Add -Baseline for seated stock selection.
 -Controls -Terrain Roof -Driver Host -Exposure -Spray allows one short right approach
 with both drivers seated if the surveyed dry strip is clear, then a separate
-straight drive away from a stationary Guest. Requires visible native rear-wheel particles
-and a clear contact observed in both clothing palettes. Dry geometry alone cannot pass.
+straight drive past a stationary Guest clear of the right side, then the stock parking brake.
+Requires visible native rear-wheel particles and a clear contact observed in both clothing
+palettes. Dry geometry alone cannot pass.
 -Traverse -DistanceM 50 tests the walking player with the other player seated.
 -Traverse -DistanceM 1000 -ParkFirst parks south of the cabin before the walker exits.
 -Traverse -Driver Guest -DistanceM 1000 -ParkAtBank uses the Host's fifth stop before the bank.

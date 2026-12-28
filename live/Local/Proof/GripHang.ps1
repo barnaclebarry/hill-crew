@@ -141,6 +141,22 @@ function Assert-RoofHold($Contact,$Truck,$Generation,$Local) {
     }
 }
 
+# The previous .37 m ceiling described the shorter lip at the first
+# cabin. Cross-check the offered lip and the actual starting floor against
+# RoofHang.Reachable instead. Every later frame still has to follow the
+# moving world-space roof point, panel normal and hand placement.
+function Assert-RoofTakeoff($Start) {
+    foreach ($p in $Start.point,$Start.feet,$Start.normal) {Assert-TerrainPoint $p}
+    $n=$Start.normal
+    if (!$Start.resolved -or !$Start.overhead.ready -or $Start.offer.part -cne 'RoofEdge' -or
+        [math]::Abs($n.y) -ge .65 -or [math]::Abs($n.x*$n.x+$n.y*$n.y+$n.z*$n.z-1) -gt .02) {
+        throw 'Unresolved or unmeasured takeoff face.'
+    }
+    $drop=(Get-RoofHangSize $n.y).drop
+    $rise=$Start.point.y-$Start.feet.y-$drop
+    if ($rise -lt .09-1e-6 -or $rise -gt .49+1e-6) {throw 'Offered lip is beyond the physical roof hop.'}
+}
+
 # Check the body-relative contact above separately. A rolled truck's world
 # face, measured by this observer, determines the hanging capsule's offset.
 function Assert-RoofHangGeometry($Hold) {
@@ -193,6 +209,7 @@ function Measure-GripHang($Tracks,$Before,$After) {
         Assert-TerrainPoint $end.grip.feet
         if ((Get-TerrainGap $end.grip.feet $g.grip.feet) -gt .18) {throw 'Did not land at the takeoff.'}
     }
+    Assert-RoofTakeoff $g.grip
     $startY=$g.grip.feet.y
     $hop=$false
     foreach ($v in $Tracks.Guest) {
@@ -242,7 +259,7 @@ function Measure-GripHang($Tracks,$Before,$After) {
         if ($empty) { $zero+=$frame; continue }
         $frame.down=$a.result.force; $frame.moment=$a.result.moment
         $frame.lift=$p.grip.feet.y-$startY
-        if ($frame.lift -lt .05 -or $frame.lift -gt .37 -or
+        if ($frame.lift -lt .05 -or $frame.lift -gt .49 -or
             ($loaded.Count -and $frame.ms-$loaded[-1].ms -gt 325)) {throw 'Lost continuous suspended stance.'}
         $loaded+=$frame; $added=$r.added
     }

@@ -9,6 +9,26 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/FleetHang.ps1"
 
 & {
+    if (!('HillCrew.Local.GripPulse' -as [type])) {Add-Type -Path "$PSScriptRoot/GripPulse.cs"}
+    # At 95 mm from the mark, a loaded rig was still for 34–55 ms.
+    # Start on the first renewed rest. Never press on the stale snapshot.
+    $gate='HillCrew.Local.GripPulse' -as [type]
+    foreach ($at in 0,15,31,44) {
+        $decision=$gate::Read($at,$true,$at -eq 44)
+        if ($decision.ToString() -cne $(if ($at -eq 44) {'Press'} else {'Wait'})) {
+            throw 'Missed fresh second-rider permit.'
+        }
+    }
+    foreach ($ready in $true,$false) {
+        foreach ($age in -1,420,421,3000,([double]::NaN),([double]::PositiveInfinity)) {
+            if ($gate::Read($age,$true,$ready).ToString() -cne 'Reject') {throw 'Stale grip pilot.'}
+        }
+        if ($gate::Read(80,$false,$ready).ToString() -cne 'Reject') {throw 'Lost rider.'}
+    }
+    'PASS loaded grip timing and 14 rejected pulses'
+}
+
+& {
     $plan=@{truck=103;generation=5;side=@{Third=1}}
     $point=@{x=1;y=2;z=3}
     $frame=@{mode='Walking';grip=@{down=$false;attempts=0;overhead=@{truck=103;generation=5
@@ -28,6 +48,24 @@ $ErrorActionPreference='Stop'
     'PASS measured final grip trim and 12 rejected permits'
 }
 
+
+& {
+    foreach ($lift in .09,.20,.35145,.3873,.405,.456,.4749,.49) {
+        $g=@{resolved=$true;overhead=@{ready=$true};offer=@{part='RoofEdge'}
+            feet=@{x=1.34;y=0;z=0};point=@{x=1;y=1.77+$lift;z=0};normal=@{x=1;y=0;z=0}}
+        Assert-RoofTakeoff $g
+    }
+    $source=$g|ConvertTo-Json -Depth 5
+    foreach ($bad in @({$s.point.y=2.27},{$s.point.y=1.85},{$s.normal.x=0},{$s.overhead.ready=$false},
+        {$s.resolved=$false},{$s.feet=$null},{$s.offer.part='RoofRack'})) {
+        $s=$source|ConvertFrom-Json -AsHashtable
+        & $bad
+        $failed=$false
+        try {Assert-RoofTakeoff $s} catch {$failed=$true}
+        if (!$failed) {throw "Impossible takeoff $bad"}
+    }
+    'PASS measured takeoff from the higher and lower bays and seven rejected starts'
+}
 
 function New-HangFrame([int]$me,[int]$i,[int]$thirdSide,[switch]$Moving,[switch]$ThirdDriver) {
     $driver=if ($ThirdDriver) {2} else {4}
@@ -71,6 +109,7 @@ function New-HangFrame([int]$me,[int]$i,[int]$thirdSide,[switch]$Moving,[switch]
         $actor=@{player=$id;attached=$held;hanging=$held;grip=$held;feet=$false;hold=$null;result=$null}
         if ($id -eq $me) {
             $row.grip=@{rider=$me;local=$true;keyboard=$true;down=$down;hanging=$held;resolved=$true;feet=$feet
+                point=@{x=$x;y=1.97;z=$z+$travel};normal=@{x=$x;y=0;z=0}
                 travel=@{heldAtRelease=$false};attempts=[int]($i -ge $start);releases=[int]($i -ge $stop)
                 releaseAt=if ($i -ge $stop) {9900L+100*$stop} else {0}
                 releasedBy=$me;released=$edge;last=$edge;offer=$edge;grip=if ($held) {$edge}
@@ -221,6 +260,51 @@ foreach ($role in 'Host','Guest','Third') {
     $me--
 }
 $result=Measure-FleetHang $tracks $before $after $tracks.Host[35] -ThirdDriver
+# A diagnostic replay may improve the scorer, never the original signed result.
+& {
+    $id='1'*32; $rev='f'*40
+    $base=Join-Path ([IO.Path]::GetTempPath()) ('crew-high-'+[guid]::NewGuid().ToString('N'))
+    $dir=Join-Path $base $id
+    $null=[IO.Directory]::CreateDirectory($dir)
+    $read="$PSScriptRoot/../../../tools/Read-FleetHang.ps1"
+    $record=@{armed=$false;screenSettingsVerified=$true;originalProfileFilesChanged=0;newProfileFiles=0
+        metadataChanged=0;disposableChanges=0;configChanges=0;modChanges=0;cloudCacheChanges=0}
+    $files=@{stop='';'revision.txt'=$rev;'mode.txt'='Controls';fleet='3';load='observe';'fleet-hang'='Parked'
+        'fleet-third'='Third';'after.json'=($record|ConvertTo-Json);'exits.json'='{"Host":0,"Guest":0,"Third":0}'
+        'fleet-hang-ready.json'=($before|ConvertTo-Json -Depth 16 -Compress)
+        'fleet-hang-landed.json'=($after|ConvertTo-Json -Depth 16 -Compress)
+        'fleet-hang-second.json'=($tracks.Host[35]|ConvertTo-Json -Depth 16 -Compress)
+        'fleet-hang.json'='{"status":"STOP"}'}
+    try {
+        foreach ($r in 'Host','Guest','Third') {
+            $files["$r.motion.ndjson"]=($tracks[$r]|ForEach-Object {$_ |ConvertTo-Json -Compress -Depth 16}) -join "`n"
+        }
+        foreach ($name in $files.Keys) {[IO.File]::WriteAllText("$dir/$name",$files[$name])}
+        $replay=& $read -Run $id -Revision $rev -Root $base | ConvertFrom-Json -AsHashtable
+        if ($replay.original -cne 'STOP' -or $replay.measurement.status -cne 'PASS' -or
+            $replay.measurement.independentReleases -ne 2) {throw 'Replay lost original status.'}
+        foreach ($name in $files.Keys) {
+            if ([IO.File]::ReadAllText("$dir/$name") -cne $files[$name]) {throw 'Replay changed evidence.'}
+        }
+        foreach ($bad in @(
+            @('revision.txt','a'*40),@('after.json','{"armed":true}'),@('exits.json','{"Host":0,"Guest":0,"Third":1}'),
+            @('fleet-third','Host'),@('fleet-hang','Stack'),@('fleet-hang.json','{"status":"Unexpected"}'),
+            @('Guest.motion.ndjson',$files['Host.motion.ndjson'])
+        )) {
+            $name=$bad[0]
+            [IO.File]::WriteAllText("$dir/$name",$bad[1])
+            $failed=$false
+            try {$null=& $read -Run $id -Revision $rev -Root $base} catch {$failed=$true}
+            finally {[IO.File]::WriteAllText("$dir/$name",$files[$name])}
+            if (!$failed) {throw "Replayed bad $name"}
+        }
+    } finally {
+        foreach ($name in $files.Keys) {[IO.File]::Delete("$dir/$name")}
+        [IO.Directory]::Delete($dir)
+        [IO.Directory]::Delete($base)
+    }
+    'PASS read-only hold replay and seven rejected inputs'
+}
 if ($result.driver -cne 'Third' -or $result.authority -cne 'Host' -or $result.secondRole -cne 'Host' -or
     $result.both.Host -le 0 -or $result.both.Guest -ge 0 -or $result.both.Third -ne 0) {throw 'Lost input or state authority.'}
 $count++

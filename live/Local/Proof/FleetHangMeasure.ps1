@@ -41,7 +41,7 @@ function Get-HangEdges($Role,$Track,$Before,$After,$Truck,$Generation,[switch]$C
         $up-$down -lt 3300 -or $up-$down -gt 35500 -or $down -le $Before.atMs -or
         ($Role -cne 'Guest' -and ($up-$down -gt $(if ($Creep){10300}else{4800}) -or
             ($Creep -and $up-$down -lt 9650)))) { throw "Unobserved $Role high hold or independent Z release." }
-    Assert-TerrainPoint $start.feet
+    Assert-RoofTakeoff $start
     return @{id=$id;side=$side;point=$point;down=$down;hop=$hop;hung=$hung;up=$up;end=$end.releaseAt;ground=$start.feet.y}
 }
 
@@ -115,7 +115,7 @@ function Measure-HangStage($Tracks,$From,$Until,$Edges,$Key,[string[]]$Loaded,[i
                 Assert-RoofHold $hold.grip $Key.current $Key.view.generation $e.point
                 Assert-RoofHangGeometry $hold
                 if (!(Test-TerrainNumber $hold.palmError) -or $hold.palmError -lt 0 -or $hold.palmError -gt .06 -or
-                    $hold.feet.y-$e.ground -lt .05 -or $hold.feet.y-$e.ground -gt .37) {throw 'Suspended hands or feet drifted.'}
+                    $hold.feet.y-$e.ground -lt .05 -or $hold.feet.y-$e.ground -gt .49) {throw 'Suspended hands or feet drifted.'}
                 if ($name -ceq 'Host') {
                     Assert-HangForce $b $a
                     if ($a.result.lateral*$e.side -lt .4 -or (Get-TerrainGap $hold.point $a.result.contact) -gt .09) {
