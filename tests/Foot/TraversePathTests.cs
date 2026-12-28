@@ -34,6 +34,7 @@ public static partial class Program
         Test(WalkCorridor("border",-1.77237f,1000),"a closed northern contour still blocks the kilometre");
         Test(WalkCorridor("elbow",-1.77237f,1000),"take an earlier northwest elbow before the short ridge and return");
         Test(WalkCorridor("ravine",-1.77237f,1000),"a truncated northwest elbow cannot certify the kilometre");
+        TraverseSurveyTests();
         TightCorners();
         var stationary=new TraversePath();
         var plane=new Surface();

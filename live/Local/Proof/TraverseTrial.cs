@@ -126,6 +126,7 @@ internal static class TraverseTrial
             bearing=run.Bearing, openM=run.Open, hookPass=run.Hook, carrying=pose.Carrying,
             plans=run.Guide.Plans, edges=run.Guide.Edges, probes=run.Guide.Samples, arrivals=run.Guide.Arrivals,
             retreats=run.Guide.Retreats,
+            survey=run.Goal==1000 && run.Site==null ? run.Guide.RecentSurvey(Environment.TickCount64) : null,
             course=run.Site?.Read(), braced=run.Braced, elevation=run.ClimbMetres, obstruction=run.Obstruction
         };
     }

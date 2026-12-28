@@ -15,6 +15,7 @@ internal sealed class TraversePath
     private readonly record struct Cell(int X,int Z);
     private sealed class Node
     {
+        public float SurveyLength;
         public readonly Cell Cell;
         public readonly Vec Foot;
         public readonly Node Parent;
@@ -60,6 +61,62 @@ internal sealed class TraversePath
     private static float Range(Vec a,Vec b) =>
         MathF.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z));
 
+    // Eight fixed world directions around this search's start. Coordinates
+    // are X/Z offsets from the parked truck. Record the farthest connected
+    // endpoint and rejected sample separately. Neither counts as walking.
+    internal sealed class Sector
+    {
+        public string direction { get; }
+        public int cells { get; internal set; }
+        public float? x { get; internal set; }
+        public float? z { get; internal set; }
+        public float? pathM { get; internal set; }
+        public string limit { get; internal set; }
+        public float? stoppedX { get; internal set; }
+        public float? stoppedZ { get; internal set; }
+        internal float reach,stop;
+        internal Sector(string name) { direction=name; }
+    }
+    internal sealed record Survey(int id,string end,float fromX,float fromZ,float gridM,float targetM,
+        int edges,int cells,int probes,int clear,int wideChecks,int wideClear,
+        Dictionary<string,int> rejected,Sector[] sectors);
+    private Sector[] sectors;
+    private Dictionary<string,int> rejected;
+    private int baseline,clear,wideChecks,wideClear;
+    private Survey recent;
+    private long completed;
+    // Several field samples can carry the same id. No per-edge disk writes.
+    internal Survey RecentSurvey(long now) => now-completed is >=0 and <1000 ? recent : null;
+
+    private Sector SectorAt(Vec p) =>
+        sectors[(int)(8.5f+MathF.Atan2(p.X-start.X,p.Z-start.Z)*4/MathF.PI)&7];
+
+    private bool Reject(Vec p,string reason)
+    {
+        if (sectors==null) return false;
+        rejected[reason]=rejected.GetValueOrDefault(reason)+1;
+        var s=SectorAt(p);
+        float r=Range(start,p);
+        if (r>s.stop)
+        {
+            s.stop=r;
+            s.limit=reason;
+            s.stoppedX=p.X-origin.X;
+            s.stoppedZ=p.Z-origin.Z;
+        }
+        return false;
+    }
+
+    private void FinishSurvey(string reason,long now)
+    {
+        if (sectors==null) return;
+        recent=new Survey(Plans,reason,start.X-origin.X,start.Z-origin.Z,spacing,target,
+            tested,visited.Count-1,Samples-baseline,clear,wideChecks,wideClear,rejected,sectors);
+        completed=now;
+        sectors=null;
+        rejected=null;
+    }
+
     // The grid rotates with the actual WASD vectors. Adjacent centres differ
     // by one of the eight directions a keyboard can produce.
     private Vec At(Cell c) => new(start.X+spacing*(cos*c.X+sin*c.Z),start.Y,
@@ -72,6 +129,13 @@ internal sealed class TraversePath
         origin=home;
         start=p;
         firstRange=Range(home,p);
+        if (goal==1000)
+        {
+            sectors=new Sector[]{new("N"),new("NE"),new("E"),new("SE"),new("S"),new("SW"),new("W"),new("NW")};
+            rejected=new();
+            baseline=Samples;
+            clear=wideChecks=wideClear=0;
+        }
         // Waiting until 845 m to turn committed the walk to the short
         // ridge at 908 m. Survey the side trails from the earlier bend,
         // before the steep shoulder at 690-710 m.
@@ -167,20 +231,47 @@ internal sealed class TraversePath
             float t=(float)i/count;
             var q=new Vec(a.X+t*(dest.X-a.X),y+.49f,a.Z+t*(dest.Z-a.Z));
             foreach(var wall in blocked)
-                if(Range(wall,q)<2.35f && Range(wall,q)<Range(wall,a)) return false;
+                if(Range(wall,q)<2.35f && Range(wall,q)<Range(wall,a)) return Reject(q,"History");
             Samples++;
-            if (!ground.TryFloor(q,out var f) || !ExitSolver.Walkable(f) ||
-                f.WaterDepth>.04f || MathF.Abs(f.Height-y)>step*grade) return false;
+            if (!ground.TryFloor(q,out var f)) return Reject(q,"TryFloor");
+            if (!ExitSolver.Walkable(f) || f.WaterDepth>.04f)
+            {
+                if (sectors==null) return false;
+                if (!float.IsFinite(f.Height) || !float.IsFinite(f.NormalY) || f.NormalY>1.001f ||
+                    !float.IsFinite(f.WaterDepth) || f.WaterDepth<0) return Reject(q,"Invalid");
+                return Reject(q,f.WaterDepth>.04f ? "Water" : "Slope");
+            }
+            if (MathF.Abs(f.Height-y)>step*grade) return Reject(q,"Rise");
             q=q with { Y=f.Height };
-            if (!ground.CanStand(q,ExitSolver.Radius,ExitSolver.Height)) return false;
+            if (!ground.CanStand(q,ExitSolver.Radius,ExitSolver.Height)) return Reject(q,"Capsule");
+            if (sectors!=null) clear++;
             cost+=MathF.Abs(f.Height-y)*.85f+(1-f.NormalY)*step;
             y=f.Height;
         }
         var foot=dest with { Y=y };
         // Prefer room to retrace the turn. A narrow but supported
         // waypoint remains usable if there is no wider alternative.
-        if (close && !ground.CanStand(foot,2*ExitSolver.Radius,ExitSolver.Height)) cost+=Grid;
+        if (close)
+        {
+            bool room=ground.CanStand(foot,2*ExitSolver.Radius,ExitSolver.Height);
+            if (!room) cost+=Grid;
+            if (sectors!=null) { wideChecks++; if (room) wideClear++; }
+        }
         reached=new Node(edge.Cell,foot,edge.From,edge.Direction,edge.From.Cost+cost);
+        if (sectors!=null)
+        {
+            reached.SurveyLength=edge.From.SurveyLength+edge.Length;
+            var s=SectorAt(foot);
+            s.cells++;
+            float r=Range(start,foot);
+            if (r>s.reach)
+            {
+                s.reach=r;
+                s.x=foot.X-origin.X;
+                s.z=foot.Z-origin.Z;
+                s.pathM=reached.SurveyLength;
+            }
+        }
         return true;
     }
 
@@ -214,11 +305,12 @@ internal sealed class TraversePath
                 if ((!north || Range(next.Foot,spur)>=75) &&
                     range>firstRange && Rank(next.Foot)>Rank(farthest.Foot) &&
                     !arrivals.Contains(CellAt(next.Foot))) farthest=next;
-                if (range>=target) { Publish(next,now); return; }
+                if (range>=target) { FinishSurvey("Target",now); Publish(next,now); return; }
                 Expand(next);
             }
             if (frontier.Count>0 && (--budget==0 || Environment.TickCount64>=until)) return;
         }
+        FinishSurvey(frontier.Count==0 ? "Frontier" : tested>=cap ? "EdgeCap" : "TimeCap",now);
         // A partial path may end at a cliff or at the edge of streamed
         // terrain. Re-expand from an earlier junction while alternate paths
         // are still available, instead of walking to the very tip.

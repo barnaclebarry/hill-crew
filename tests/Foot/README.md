@@ -43,6 +43,10 @@ The southwest test covered about 1.2 km on foot while reaching only 243 m from t
 
 Verify the real route with `./live/Local/Start.ps1 -Traverse -Driver Host -DistanceM 1000`. Check that the walker reaches the requested horizontal separation from their parked truck on solid ground, stays still while the other truck drives away, and walks back to the starting door before deliberate recovery.
 
+For a closed kilometre run, group nonempty `body.survey` records in `traverse.ndjson` by `id`. The last completed search is available for one second. `end` distinguishes reaching a planning target, exhausting the frontier, and hitting an edge or time cap. `rejected` counts the first failed check per attempted edge. `History` means a previous obstruction was avoided. `TryFloor` means the ground query returned no usable result.
+
+Each sector points away from that search's start, with north along +Z. Its farthest connected endpoint and farthest rejected sample are independent observations. Coordinates use X/Z offsets from the parked truck. `pathM` is the surveyed link length to the endpoint. `clear` counts successful standing checks. `wideChecks` and `wideClear` cover only existing larger endpoint probes near the finish. Only the capsule trace and paired observations can prove a walk.
+
 ## Pending isolated live checks
 
 The isolated Unity fixture verified ground, an avatar, walking, a blocking wall, a moving seat and cleanup. The signed-in solo trip verified a dry exit, hand pose, short walk and driver return. Use [the playtest matrix](../../sprint/PLAYTEST.md) for the remaining combinations below.
