@@ -55,6 +55,98 @@ function New-RollbackPair([int]$At,[double]$Speed=0) {
     }
     return $pair
 }
+
+# Reverse is a real, separate driving action. Repeated or unsettled views
+# cannot move the parking baseline or start the walking score.
+function New-ParkingPair([int]$At,[double]$South) {
+    $p=New-RollbackPair $At
+    foreach ($s in $p.Values) {
+        $s.traversal=$null
+        $s.view.truck=$s.current
+        $s.view.generation=1
+        $s.offer=@{kind='Exit';truck=$s.current;generation=1}
+        $s.inputMap='Driving'
+        foreach ($c in $s.cars) {
+            $c.stock=@{brake=0;facing=@{x=0;y=0;z=1}}
+            $c.steering=$c.throttle=0
+            if ($c.id -eq 123) { $c.z=-$South }
+        }
+        foreach ($a in $s.people) {
+            $a.mesh=$a.supported=$a.drawnLayer=$a.visible=$a.seated=$true
+            $a.carrying=$false
+            if ($a.owner -eq 2) { $a.z=-$South }
+        }
+    }
+    return $p
+}
+& {
+    $state=@{reverses=0;time=0;logged=0}
+    function Wait-FieldFact($Dir,$Name,$Accept,$Timeout) {
+        for ($i=0;$i -lt 35;$i++) {
+            $state.time+=200
+            $s=New-ParkingPair $state.time (7.13*$state.reverses)
+            if (& $Accept $s) { return $s }
+        }
+        throw "Synthetic timeout $Name."
+    }
+    function Send-FieldAction($Dir,$Role,$Action) {
+        if ($Role -ne 'Guest' -or $Action -ne 'reverse') { throw 'Unexpected input during parking.' }
+        $state.reverses++
+    }
+    function Save-RescueCheckpoint($Dir,$Name,$Pair) { $state.logged++ }
+    $parking=Invoke-TraverseParking 'fixture' Guest
+    if ($state.reverses -ne 5 -or $state.logged -ne 6 -or $parking.report.southM -ne 35.65 -or
+        $parking.report.settledMs -lt 1200 -or $parking.cabin.z -ne 0) { throw 'Incorrect measured parking.' }
+}
+$initial=New-ParkingPair 0 0
+foreach ($fault in 'push','brake','shift','turn','gap','split','invalid') {
+    $window=@{}
+    foreach ($at in 500,900,1300,1700) {
+        $pair=New-ParkingPair $at 34
+        if ($fault -eq 'split') { $pair.Host.cars[0].z+=.14 }
+        if ($at -eq 1300) {
+            switch ($fault) {
+                push  { $pair.Guest.cars[0].speed=.08 }
+                brake { $pair.Guest.cars[0].stock.brake=1 }
+                shift { $pair.Host.cars[0].z+=.08 }
+                turn  { $pair.Host.cars[0].steering=.09 }
+                invalid { $pair.Guest.cars[0].speed=[double]::NaN }
+            }
+            if ($fault -eq 'gap') { continue }
+        }
+        if (Test-TraverseParked $window $pair $initial Guest 10000) { throw "False parking dwell on $fault." }
+    }
+}
+foreach ($fault in 'wrong','stuck','long','lateral','other','replaced') {
+    $pair=New-ParkingPair 500 35
+    switch ($fault) {
+        wrong { $pair.Host.cars[0].z=35 }
+        stuck { $pair.Guest.cars[0].z=-1 }
+        long { $pair.Host.cars[0].z=-51 }
+        lateral { $pair.Guest.cars[0].x=11 }
+        other { $pair.Host.cars[1].z=-2 }
+        replaced { $pair.Host.cars[0].cable.generation=2 }
+    }
+    try {
+        $null=Test-TraverseParked @{} $pair $initial Guest 10000
+        $null=Measure-TraverseParking $initial $initial $pair Guest
+        throw "False parking arrival on $fault."
+    } catch { if ($_.Exception.Message -notmatch 'southbound parking|spectator moved') { throw } }
+}
+try { Invoke-CrewTraverseTrial 'fixture' Host -DistanceM 250 -ParkFirst; throw 'Accepted a short parking walk.' }
+catch { if ($_.Exception.Message -notmatch 'separate kilometre') { throw } }
+# A point 1,000 m south of the cabin is only 965 m from this parked truck.
+$start=New-TraversalPair Host 0 -34 Out
+$short=New-TraversalPair Host 2000 -1000 Rest
+foreach ($pair in $start,$short) {
+    foreach ($v in $pair.Values) { $v.cars[0].z=-35; $v.traversal.goal=1000 }
+}
+$score=New-TraverseScore $start Host 1000
+if ($score.report.checks -or $score.report.furthestM) { throw 'Credited setup travel.' }
+$score.moving=5
+Add-TraverseSample $score $short
+if ($score.pause -or $score.report.furthestM -ne 965 -or $score.report.reachedM) { throw 'Counted the setup drive.' }
+Write-Output 'PASS bounded pre-exit parking, paired rest and rejection cases.'
 $window=@{}
 foreach ($case in @(@(454,.21),@(638,.11),@(737,.08),@(987,.41),@(1519,1.29),@(4967,0))) {
     if (Test-ClimbSettled $window (New-RollbackPair @case) Host 124 10000) { throw 'Accepted a rolling truck.' }

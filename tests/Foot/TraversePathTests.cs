@@ -38,6 +38,13 @@ public static partial class Program
         Test(WalkCorridor("eastCut",-1.77237f,1000),"a broken shelf cannot lead across the valley");
         Test(WalkCorridor("flank",-1.77237f,1000),"approve a connected flank before the next terrain becomes available");
         Test(WalkCorridor("closedFlank",-1.77237f,1000),"the hidden side of a broken pass still blocks the walk");
+        Test(WalkCorridor("parked",-3,1000),"walk a full kilometre from the new parking place and return to its door");
+        Test(WalkCorridor("parkShort",-3,1000),"a long winding walk still short of a kilometre earns no pass");
+        var parking=new TraversePath();
+        foreach (string hint in new[] { "NaN 35","2 Infinity","17 35","2 18","2 53","2 35 extra","" })
+            Test(!parking.ParkFirst(default,hint),"invalid parking reference "+hint);
+        Test(parking.ParkFirst(default,"-2 35") && !parking.ParkFirst(default,"-2 36") &&
+            !parking.Active && parking.Arrivals==0,"one fixed reference and no pre-walk credit");
         Hairpin();
         TraverseSurveyTests();
         TightCorners();
@@ -113,7 +120,9 @@ public static partial class Program
         if (scene=="lateLip") p=new Vec(0,0,614);
         bool shelf=scene is "eastShelf" or "eastCut";
         bool flank=scene is "flank" or "closedFlank";
-        bool enclosed=scene is "closed" or "sealed" or "noExit" or "border" or "ravine" or "eastCut" or "closedFlank";
+        bool parked=scene is "parked" or "parkShort";
+        if (parked && !path.ParkFirst(default,"-2 35")) return false;
+        bool enclosed=scene is "closed" or "sealed" or "noExit" or "border" or "ravine" or "eastCut" or "closedFlank" or "parkShort";
         var trail=new List<Vec> { p };
         // Start on a tip with no acceptable 5 m or 2.5 m grid link. A
         // previously walked 41-degree ramp leads back to a narrow turn.
@@ -152,6 +161,10 @@ public static partial class Program
             },
             Clear=q=>scene switch
             {
+                // All coordinates are relative to the final parked truck.
+                // The short course ends above 950 m but never at 1000 m.
+                _ when parked => q.Z>0 && q.Z<(scene=="parked" ? 985 : 967) &&
+                    MathF.Abs(q.X+MathF.Min(214,.46f*MathF.Max(0,q.Z-40)))<16,
                 // At a sideways offset of 48 m the guide must follow the
                 // surveyed flank before a new part of the terrain can load.
                 _ when flank =>
@@ -253,7 +266,8 @@ public static partial class Program
             if (gain>best+.4f) { best=gain; progressAt=ms; }
             if (ms-progressAt>19000)
                 return enclosed && outward && path.Samples>0 &&
-                    (!(shelf || flank) || best>=700 && path.Arrivals>0);
+                    (!(shelf || flank) || best>=700 && path.Arrivals>0) &&
+                    (!parked || best>=950 && path.Arrivals>0);
             if (outward)
             {
                 if (Gap(trail[^1],p)>=1.4f) trail.Add(p);

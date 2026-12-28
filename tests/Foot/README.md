@@ -47,6 +47,10 @@ Synthetic courses cover the high spur, a dry shelf and a flooded cut, a flank th
 
 Verify the real route with `./live/Local/Start.ps1 -Traverse -Driver Host -DistanceM 1000`. Check that the walker reaches the requested horizontal separation from their parked truck on solid ground, stays still while the other truck drives away, and walks back to the starting door before deliberate recovery.
 
+The opt-in variant `./live/Local/Start.ps1 -Traverse -Driver Host -DistanceM 1000 -ParkFirst` starts south of the cabin. The future walker uses at most seven stock reverse inputs before the first E. Both clients must measure 32–50 m southward and agree that both trucks have settled. The original row locates previously walked bends for the search. All ground and capsule checks run again. The walk, parked-truck reference and return trail start only after exit. The drive earns no distance credit and the original time budget still applies.
+
+Review `traverse-park-origin.json`, each numbered parking checkpoint and the native input readbacks before `traverse-start.json`. The verdict reports setup under `traverse.parking`. A failed setup or blocked route cannot establish a kilometre walk.
+
 For a closed kilometre run, group nonempty `body.survey` records in `traverse.ndjson` by `id`. The last completed search is available for one second. `end` distinguishes reaching a planning target, exhausting the frontier, and hitting an edge or time cap. `rejected` counts the first failed check per attempted edge. `History` means a previous obstruction was avoided. `TryFloor` means the ground query returned no usable result.
 
 Each sector points away from that search's start, with north along +Z. Its farthest connected endpoint and farthest rejected sample are independent observations. Coordinates use X/Z offsets from the parked truck. `pathM` is the surveyed link length to the endpoint. `clear` counts successful standing checks. `wideChecks` and `wideClear` cover only existing larger endpoint probes near the finish. Only the capsule trace and paired observations can prove a walk.

@@ -84,7 +84,17 @@ internal static class TraverseTrial
                     !int.TryParse(File.ReadAllText(path),out int goal) || goal is not (50 or 65 or 250 or 1000) ||
                     !walker.Grounded || pose.SpeedMps>.1f) return;
                 run=new Route(goal,pose,truck);
-                if (File.Exists(Path.Combine(dir,"traverse-climb"))) run.BeginSurvey(goal,session,walker,truck);
+                bool climb=File.Exists(Path.Combine(dir,"traverse-climb"));
+                var hint=new FileInfo(path+".park");
+                if (hint.Exists)
+                {
+                    var at=truck.transform.position;
+                    if (goal!=1000 || climb || hint.Length>64 ||
+                        (DateTime.UtcNow-hint.LastWriteTimeUtc).TotalSeconds is < -1 or > 4 ||
+                        !run.Guide.ParkFirst(new Vec(at.x,at.y,at.z),File.ReadAllText(hint.FullName)))
+                    { run.Abort("Parking"); return; }
+                }
+                if (climb) run.BeginSurvey(goal,session,walker,truck);
             }
             run.Advance(pose,yaw,ground,walker,truck,File.Exists(path+(run.Hook ? ".ascend" : ".resume")));
         }

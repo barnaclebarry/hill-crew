@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using HillCrew.Foot;
 using HillCrew.V1;
 
@@ -38,6 +39,7 @@ internal sealed class TraversePath
     private readonly HashSet<(int X,int Z)> arrivals=new();
     public int Arrivals => arrivals.Count;
     private Vec start,origin,spur;
+    private Vec? cabin;
     private float spurGap;
     private float sin,cos,firstRange,target,bestGap;
     private Node farthest;
@@ -157,6 +159,39 @@ internal sealed class TraversePath
     private Vec At(Cell c) => new(start.X+spacing*(cos*c.X+sin*c.Z),start.Y,
         start.Z+spacing*(cos*c.Z-sin*c.X));
 
+    // Hint for the supervised kilometre starting south of the cabin.
+    // Never supply a walking position, a floor or a scored distance.
+    internal bool ParkFirst(Vec parked,string hint)
+    {
+        var fields=hint.Split(' ');
+        if (Active || cabin.HasValue || fields.Length!=2 ||
+            !float.TryParse(fields[0],NumberStyles.Float,CultureInfo.InvariantCulture,out float x) ||
+            !float.TryParse(fields[1],NumberStyles.Float,CultureInfo.InvariantCulture,out float z) ||
+            !(MathF.Abs(x-parked.X)<=16 && z-parked.Z is >=31 and <=51)) return false;
+        cabin=new Vec(x,0,z);
+        return true;
+    }
+
+    // Coarse bends from measured walks relative to the original truck
+    // row. The polyline only ranks neighbours. Every link still has to
+    // pass the current floor, water, slope and capsule probes in Cross.
+    private static readonly (float x,float z)[] Valley={
+        (-2,6),(-17,20),(-13,49),(-24,84),(-50,89),(-130,160),(-122,211),
+        (-138,245),(-215,323),(-163,379),(-158,399),(-178,588),(-220,637),
+        (-192,706),(-173,728),(-194,777),(-206,831),(-203,877),(-209,924),(-214,952)
+    };
+    private float ValleyGap(Vec q)
+    {
+        var row=cabin.Value;
+        float z=q.Z-row.Z;
+        int i=1;
+        while (i<Valley.Length-1 && Valley[i].z<z) i++;
+        var a=Valley[i-1];
+        var b=Valley[i];
+        float u=Math.Clamp((z-a.z)/(b.z-a.z),0,1);
+        return MathF.Abs(q.X-row.X-(a.x+u*(b.x-a.x)));
+    }
+
     private void Begin(Vec home,Vec p,float yaw,int goal,long now)
     {
         Active=true;
@@ -185,7 +220,7 @@ internal sealed class TraversePath
         bool wide=rim && broaden && goal-firstRange<24;
         // Resolve narrow openings beside the cabin. Only the survey
         // resolution changes. New waypoint arrivals use the same 5 m cells.
-        bool fine=rim || north && !approach;
+        bool fine=rim || north && !approach || cabin.HasValue && (firstRange<60 || firstRange>800);
         spacing=fine && !wide ? Grid*.5f : longWalk && firstRange<24 ? 3 : Grid;
         broaden=false;
         retreating=false;
@@ -193,6 +228,7 @@ internal sealed class TraversePath
         // A limited terrain horizon still publishes a checked partial leg.
         target=!longWalk ? MathF.Min(goal+2,firstRange+150) :
             approach ? MathF.Min(lower ? 800 : 615,firstRange+225) : goal+2;
+        if (cabin.HasValue) target=MathF.Min(goal+2,firstRange+180);
         float angle=yaw*MathF.PI/180;
         sin=MathF.Sin(angle);
         cos=MathF.Cos(angle);
@@ -210,7 +246,8 @@ internal sealed class TraversePath
     // Bias the second search east. These terms rank paths only.
     // Every progress check uses actual player and truck positions.
     private float East(Vec q) => lower && !approach && !rim ? Math.Clamp(q.X-start.X,0,240) : 0;
-    private float Rank(Vec q) => Range(origin,q)+0.55f*East(q)+
+    private float Rank(Vec q) => cabin.HasValue ?
+        Range(origin,q)+.4f*(q.Z-start.Z)+ValleyGap(start)-ValleyGap(q) : Range(origin,q)+0.55f*East(q)+
         (longWalk && !approach && !rim ? .9f*(Range(q,spur)-spurGap) : 0);
 
     // Keep partial legs off the high spur and out of the northern
@@ -235,7 +272,7 @@ internal sealed class TraversePath
             float away=longWalk ? Range(q,spur) : 0;
             // The first survey avoids the blocked tip entirely. From the
             // northern fork a complete, finely probed contour can cross it.
-            if (longWalk && !north && away<75 && away<Range(parent.Foot,spur)) continue;
+            if (longWalk && !north && !cabin.HasValue && away<75 && away<Range(parent.Foot,spur)) continue;
             float length=(i&1)==0 ? spacing : spacing*1.414214f;
             float gain=Range(origin,q)-firstRange;
             float turn=parent.Direction<0 || parent.Direction==i ? 0 : .65f;
@@ -245,7 +282,8 @@ internal sealed class TraversePath
             float seed=firstRange<24 ? -Grid*(c.X+.45f*c.Z) : 0;
             float merit=longWalk ? 1.6f*gain+.9f*MathF.Min(280,Range(start,q))
                                 : 1.85f*gain+1.35f*seed;
-            if (longWalk && !approach && !rim) merit+=(north ? .7f : 1.65f)*(away-spurGap);
+            if (cabin.HasValue) merit=1.5f*gain+.95f*(q.Z-start.Z)-1.65f*ValleyGap(q);
+            else if (longWalk && !approach && !rim) merit+=(north ? .7f : 1.65f)*(away-spurGap);
             // Search northwest from the first bend and east from the
             // lower fork. Both searches can still use either flank.
             if (north && !approach && !rim)
@@ -384,7 +422,7 @@ internal sealed class TraversePath
         // 1.2 km on foot never cleared 244 m from home. If the full survey
         // cannot even offer a 250 m leg, try the northern opening once.
         // Replanning awards no arrivals and never resets the stall timer.
-        if (longWalk && !north && firstRange<24 && Range(origin,farthest.Foot)<250)
+        if (longWalk && !north && !cabin.HasValue && firstRange<24 && Range(origin,farthest.Foot)<250)
         {
             north=true;
             Begin(origin,start,yaw,1000,now);
