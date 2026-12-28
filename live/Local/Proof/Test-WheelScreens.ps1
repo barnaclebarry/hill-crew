@@ -26,7 +26,8 @@ function New-ScreenReplay([string]$Walker,[int]$Step) {
             order=@('Photo','Compendium','Map','Music','Camera','Ignition','Tools','Winch')}
         $proof=@{role=$role;subject=$Walker;checks=22+$Step;interruptions=0;busy=$false;completed=$d}
         if ($d) {
-            $proof.reading=@{action=$action;step=$d;observed=0;cancels=0;releases=0;shutter=$false}
+            $proof.reading=@{action=$action;step=$d;observed=0;cancels=0;releases=0;shutter=$false
+                neutralMs=220*[int]($d -eq 1);highlightMs=150*[int]($d -eq 1)}
             if ($d -ge 5) {
                 $proof.reading.state=if ($d -eq 5) { 'StateCompendiumMenu' } else { 'StatePhotoModeMenu' }
                 $proof.reading.exitKey='escapeKey'
@@ -69,6 +70,12 @@ foreach ($walker in 'Host','Guest') {
                 {$a.view.lens.x=1+3*[int]($index -ne 1)},{$a.navigation.requests++},{$a.wheelScreens.completed--},
                 {$a.wheelScreens.reading.shutter=$true},{$a.wheelScreens.reading.step='1'},{$b.navigation.wheel.opened++},
                 {$a.view.frame=$last[$walker].view.frame},{$a.wheelScreens.reading.action='Other'})
+        }
+        if ($index -eq 1) {
+            $bad+=@({$r.neutralMs=219},{$r.highlightMs=149},{$r.neutralMs='220'},{$r.Remove('highlightMs')},
+                {$r.neutralMs=4800},{$a.navigation.wheel.native=$a.navigation.wheel.frames=3})
+        } elseif ($index) {
+            $bad+=@({$r.neutralMs=220},{$r.highlightMs=150})
         }
         if ($index -eq 3) { $bad+=@({$a.navigation.inset.fog=$false},{$a.navigation.inset.aligned=.86}) }
         if ($index -ge 5) {

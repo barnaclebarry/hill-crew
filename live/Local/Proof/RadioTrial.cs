@@ -318,7 +318,7 @@ internal sealed partial class RadioTrial
         return key;
     }
 
-    private IEnumerable<string> Wheel(WheelItem item)
+    private IEnumerable<string> Wheel(WheelItem item,bool linger=false)
     {
         var q = new UnityKey(keyboard,"qKey");
         var cancel = new UnityKey(keyboard,"xKey");
@@ -343,6 +343,8 @@ internal sealed partial class RadioTrial
         }
         if (Live.Get(session,"StockWheelVisible") is not true)
             throw new WheelFailure("missing surface "+(Live.Get(Live.Get(session,"installed"),"SurfaceIssue")??"unbound"));
+        if (linger)
+            foreach (var phase in ReadWheel(q,cancel,WheelItem.Neutral)) yield return phase;
         // Installed wheel order is measured clockwise from up. A diagonal
         // requires two arrow downs. Aim stays selected on arrow key-up.
         for (int i=0;i<=octant%2;i++)
@@ -368,6 +370,8 @@ internal sealed partial class RadioTrial
             }
             yield return "highlight";
         }
+        if (linger)
+            foreach (var phase in ReadWheel(q,cancel,item)) yield return phase;
         while (down.Count > 1)
         {
             var arrow = Release();

@@ -47,9 +47,13 @@ function Test-WheelScreenStep($Pair,[string]$Walker,[string]$Driver,[int]$Step,$
             $action -cnotin $w.enabled -or $w.frames -lt 2 -or $w.native -ne $w.frames -or
             (($w.order|Sort-Object) -join ',') -cne 'Camera,Compendium,Ignition,Map,Music,Photo,Tools,Winch' -or
             $r.action -cne $action -or $r.step -ne $Step -or $r.shutter -isnot [bool] -or $r.shutter) { return $false }
-        foreach ($n in $w.native,$w.frames,$r.step,$r.observed,$r.cancels,$r.releases) {
+        foreach ($n in $w.native,$w.frames,$r.step,$r.observed,$r.cancels,$r.releases,$r.neutralMs,$r.highlightMs) {
             if (($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0) { return $false }
         }
+        if ($Step -eq 1) {
+            if ($r.neutralMs -lt 220 -or $r.highlightMs -lt 150 -or
+                $r.neutralMs+$r.highlightMs -gt 4800 -or $w.native -lt 4) { return $false }
+        } elseif ($r.neutralMs -or $r.highlightMs) { return $false }
         if ($Step -ge 5) {
             $states=if ($Step -eq 5) { 'StateCompendiumMenu' } else { 'StatePhotoModeMenu','StatePolaroidModeMenu' }
             if ($r.state -isnot [string] -or $r.state -cnotin $states -or $r.observed -lt 2 -or $r.exitKey -cne 'escapeKey' -or
@@ -100,6 +104,7 @@ function Invoke-WheelScreens([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[
         Save-RescueCheckpoint $Dir "wheel-screens-$index" $observed
         $data=$observed[$Walker]
         $steps+=[ordered]@{action=$data.wheelScreens.reading.action;frames=$data.navigation.wheel.native
+            neutralMs=$data.wheelScreens.reading.neutralMs;highlightMs=$data.wheelScreens.reading.highlightMs
             first=$data.view.first;inset=$data.navigation.open;paints=$data.navigation.inset.paints
             modal=$data.wheelScreens.reading.state;observations=$data.wheelScreens.reading.observed
             exitKey=$data.wheelScreens.reading.exitKey;originM=$data.wheelScreens.reading.originM

@@ -290,6 +290,18 @@ foreach ($at in 900,975,1075) { $wheel.Wheel($request,$at,$false,$true,$record) 
 if (!$wheel.WheelComplete -or $images.Count -ne 3 -or $images[2] -cne "$dir/Guest.picker.Selected.png") {
     throw 'Failed to record exactly one observed selection per game.'
 }
+foreach ($hz in 30,60,120) {
+    $images.Clear()
+    $held=[HillCrew.Local.ViewPickerFrames]::new()
+    for ($tick=0; $tick*1000/$hz -le 370; $tick++) {
+        $time=[long]($tick*1000/$hz)
+        $held.Wheel($request,$time,($time -lt 220),($tick -gt 0),$record)
+    }
+    $expected='Radial','Settled','Selected' | ForEach-Object { "$dir/Guest.picker.$_.png" }
+    if (!$held.WheelComplete -or ($images -join ',') -cne ($expected -join ',')) {
+        throw "Missing observed centre or highlight in the held wheel at $hz Hz."
+    }
+}
 $images.Clear()
 $failed=[HillCrew.Local.ViewPickerFrames]::new()
 $failed.Observe($request,'Points',[Action[string]]{ throw 'Capture unavailable' })
