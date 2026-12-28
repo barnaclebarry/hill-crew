@@ -86,21 +86,42 @@ function Measure-TrailCheckpoint($Events,[ValidateSet('Host','Guest')][string]$D
         throw 'Missing a genuine start followed by a stock checkpoint.'
     }
     $first=$source[0].data
-    $next=$source[1].data
+    $mark=1
+    # The game can activate the next target in the starting tick. The
+    # 1 Hz observer then reports its new index while still parked at the
+    # start. Match that pair too, but require a later driven checkpoint.
+    $gate=@($native | Where-Object { $_.action -ceq 'activate' -and
+        $_.tick -eq $start[0].tick -and $_.data.trail -eq $Trail })
+    if ($gate.Count -and $first.index -eq 1 -and $source[1].data.index -eq 2 -and
+        $source[1].sequence -lt $checks[0].sequence) {
+        $a=$gate[0]
+        if ($gate.Count -ne 1 -or $a.me -ne $first.driver -or $a.data.count -ne $first.count -or
+            $a.data.initialized -isnot [bool] -or !$a.data.initialized -or
+            $a.data.active -isnot [bool] -or !$a.data.active -or !(Test-TrailUInt $a.data.index0) -or
+            $a.data.index0 -ne 1 -or $a.sequence -le $start[0].sequence -or
+            $a.sequence -ge $reached[0].sequence -or $reached[0].tick -ne $a.tick -or
+            $source[1].tick -le $a.tick -or $source[1].atMs -lt $a.atMs -or $source[1].atMs-$a.atMs -gt 2000 -or
+            $source[1].data.elapsedMs -le $first.elapsedMs -or $source.Count -lt 3 -or
+            $checks[0].tick -le $source[1].tick -or $source[2].data.index -ne 3 -or
+            $source[2].data.step -cne 'Waypoint') {throw 'Missing distinct stock activation and driven checkpoint.'}
+        $mark=2
+    }
+    $next=$source[$mark].data
     foreach ($n in $start[0],$checks[0],$reached[0]) {
         if ($n.me -ne $first.driver -or !(Test-TrailUInt $n.data.trail) -or $n.data.trail -ne $Trail -or
             $n.data.initialized -isnot [bool] -or !$n.data.initialized -or $n.data.count -ne $first.count) {
             throw 'Changed driver, trail or waypoint count.'
         }
     }
-    if ($first.trail -ne $Trail -or $next.index -le $first.index -or $next.index -gt $first.count -or
-        $next.elapsedMs -lt $first.elapsedMs -or $source[1].tick -le $source[0].tick -or
-        [math]::Abs($checks[0].atMs-$source[1].atMs) -gt 2000) {throw 'Stale or uncorrelated checkpoint.'}
+    $prior=$source[$mark-1]
+    if ($first.trail -ne $Trail -or $next.index -le $prior.data.index -or $next.index -gt $first.count -or
+        $next.elapsedMs -lt $prior.data.elapsedMs -or $source[$mark].tick -le $prior.tick -or
+        [math]::Abs($checks[0].atMs-$source[$mark].atMs) -gt 2000) {throw 'Stale or uncorrelated checkpoint.'}
     $matching=@($both | Where-Object { $_.action -ceq 'panel' -and $_.data.notice.attempt -eq $first.attempt -and
         $_.data.notice.step -cin 'Start','Waypoint' })
-    if ($matching.Count -lt 2) {throw 'Missing paired notices.'}
+    if ($matching.Count -le $mark) {throw 'Missing paired notices.'}
     $last=0
-    foreach ($i in 0,1) {
+    foreach ($i in 0..$mark) {
         $s=$source[$i]; $m=$matching[$i]; $p=$m.data
         foreach ($k in 'driver','trail','truck','generation','attempt','index','count','elapsedMs') {
             $zero=$k -cin 'index','elapsedMs'

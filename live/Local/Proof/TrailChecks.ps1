@@ -114,6 +114,39 @@ function Test-PassengerSession($Dir,$Events,$Driver,$Rider) {
         }
     } finally { [IO.File]::Delete("$Dir/trailfinish") }
 }
+function Test-GateActivation($Events,$Driver,$Rider) {
+    # Real gate order. The first heartbeat reports activation of the
+    # destination before the driver moves to that checkpoint.
+    $d=$Events[$Driver]
+    $p=$Events[$Rider]
+    $activate=$d[3].Clone();$activate.action='activate'
+    $activate.data=$activate.data.Clone();$activate.data.active=$true;$activate.data.index0=1
+    $d[5].tick=199;$d[5].atMs=1990;$d[5].data.elapsedMs=1012
+    $p[2].tick=205;$p[2].atMs=2050;$p[2].data.notice.elapsedMs=1012
+    $check=$d[4];$check.tick=1300;$check.atMs=13000
+    $next=$d[5].Clone();$next.data=$next.data.Clone()
+    $next.tick=1300;$next.atMs=13000;$next.data.index=3;$next.data.elapsedMs=12000
+    $seen=$p[2].Clone();$seen.tick=1308;$seen.atMs=13080;$seen.sequence=4
+    $seen.data=$seen.data.Clone();$seen.data.sequence=24;$seen.data.notice=$next.data.Clone()
+    $Events[$Driver]=@($d[0],$d[2],$d[3],$activate,$d[1],$d[5],$check,$next)
+    $Events[$Rider]+=$seen
+    $i=0;foreach ($row in $Events[$Driver]) {$row.sequence=++$i}
+    $proof=Measure-TrailCheckpoint $Events $Driver 84
+    Assert-Trail ($proof.index -eq 3 -and $proof.elapsedMs -eq 12000) 'separate activation and physical checkpoint'
+    $saved=$Events|ConvertTo-Json -Depth 12
+    foreach ($edit in @({$d[3].data.active=$false},{$d[3].data.index0=2},{$d[3].data.count=12},
+        {$d[3].tick++},{$d[4].tick++},{$d[5].data.generation++},{$p[2].data.member=$false},
+        {$d[5].atMs=3010},{$d[6].atMs=10000},{$d[6].action='activate'},{$d[7].data.index=2},
+        {$d[6].tick=$d[5].tick},{$d[7].data.index=4;$p[3].data.notice.index=4},
+        {$d[7].action='reset'},{$p[3].data.notice.index=2},{$p[3].action='watch'})) {
+        $q=$saved|ConvertFrom-Json -AsHashtable
+        $d=$q[$Driver];$p=$q[$Rider]
+        & $edit
+        $denied=$false
+        try {$null=Measure-TrailCheckpoint $q $Driver 84} catch {$denied=$true}
+        Assert-Trail $denied $edit
+    }
+}
 function Test-TrailRole($Driver,$Rider) {
     $run=[guid]::NewGuid().ToString('N')
     $dir=Join-Path ([IO.Path]::GetTempPath()) $run
@@ -163,6 +196,7 @@ function Test-TrailRole($Driver,$Rider) {
         }
         $proof=Read-ChallengeTrial -Dir $dir -Driver $Driver -Trail 84 -Checkpoint
         Assert-Trail ($proof.status -ceq 'PASS' -and $proof.index -eq 2 -and $proof.credit -ceq 'UNVERIFIED') 'live checkpoint'
+        Test-GateActivation ($all|ConvertFrom-Json -AsHashtable).events $Driver $Rider
         Test-PassengerSession $dir $events $Driver $Rider
         $course=Get-PairedTrailCourse $pair $Driver
         Assert-Trail ($course.trail -eq 84 -and $course.credit -ceq 'UNVERIFIED') 'matched real gates'

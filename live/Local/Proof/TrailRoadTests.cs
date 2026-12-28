@@ -159,6 +159,30 @@ public static class TrailRoadTests
                 if(!flankBlocked) Check(MathF.Abs(fit.Across(8*fit.Step)+2.5f*side)<.01f);
                 RoundTrip(fit);
             }
+
+            // The first checkpoint sits on a final bank. The measured
+            // centre step is .55 m at 1.15 m spacing. The same probe
+            // from the next lane measures .41 m and .27 m on its flanks.
+            TrailRoad.Tile Shoulder(float along,float across)
+            {
+                float y=across*side;
+                float z=along<49 ? -.074f*along : -3.68f-(y<0 ? .48f*y :
+                    .356f*Math.Min(y,1.15f)+.235f*Math.Max(y-1.15f,0));
+                return new(z,.93f);
+            }
+            var marker=new TrailRoad(49.92f,0,-.27f*side,record:true);
+            while(!marker.Finished) marker.Sample(Shoulder);
+            Check(!marker.Reached && marker.Row==14 && marker.ClearAtEnd>0);
+            foreach(string scenario in new[]{"offset","blocked","wide","center"})
+            {
+                var fit=marker.Fit(scenario=="wide" ? 2.4f : 1.79f,0);
+                while(!fit.Finished) fit.Sample((x,y)=>
+                    scenario=="blocked" && x>49 && y*side>2 ? default :
+                    scenario=="center" ? new(-.074f*x,.99f) : Shoulder(x,y));
+                Check(fit.Reached==(scenario is "offset" or "center"));
+                if(fit.Reached) Check(fit.Across(50)==(scenario=="offset" ? side*1.15f : 0));
+                RoundTrip(fit);
+            }
         }
         // The signed survey found 47.55 degrees at 112.5 m on the direct
         // 422.77 m chord. Only the added side lanes are synthetic here.

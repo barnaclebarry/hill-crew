@@ -115,7 +115,7 @@ internal sealed partial class TrailRoad
         ClearAtEnd=0;
         float best=float.PositiveInfinity;
         int column=0,turn=0;
-        bool goal=Row+1==Rows;
+        bool goal=Row+1==Rows,centered=false;
         for(int c=1;c<Count-1;c++)
         {
             var t=row[c];
@@ -154,7 +154,19 @@ internal sealed partial class TrailRoad
                     via[Row+1,c,h]=(sbyte)k;
                     // Incomplete sectors may only guide a short approach.
                     // They can never be reported as reaching the gate.
-                    if (goal && c!=Width) continue;
+                    // Prefer a complete centre lane unconditionally. A
+                    // bank on one shoulder can make the adjacent measured
+                    // strip the only safe way to enter the marker. Require
+                    // the fitted truck survey and at least .45 m of room
+                    // inside the 1.75 m approach threshold. The original
+                    // marker, physical gap and stock events still govern.
+                    if(goal && c!=Width &&
+                        (centered || !Fitted || Grid>1.30f || Math.Abs(c-Width)!=1)) continue;
+                    if(goal && c==Width && !centered)
+                    {
+                        centered=true;
+                        best=float.PositiveInfinity;
+                    }
                     float score=value+MathF.Abs(c-Width)*Grid;
                     // A bend is easier to negotiate when the last clear
                     // segment approaches the new heading. Never add a lane.
