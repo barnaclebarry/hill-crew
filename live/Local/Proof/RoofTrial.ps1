@@ -175,7 +175,20 @@ function Set-TerrainHeading($Dir,$Walker,$At,[double]$X,[double]$Z) {
     Assert-TerrainPoint $At
     $null=Invoke-ViewAim -Run $Dir -Role $Walker -World @(($At.x+4*$X),($At.y+1.55),($At.z+4*$Z))
 }
-function Wait-TerrainStep($Dir,$Walker,$Driver,$Prior,$ObserverKey) {
+# A vault from the road can slide along a bumper without gaining a panel.
+# Only a verified ground return or a genuine held edge can request an S tap.
+function Test-TerrainWall($Before,$Current) {
+    if (!$Before.ground -or $Before.measured -or $Before.attached -or $Current.measured -or $Current.attached -or
+        $Current.truck -ne $Before.truck -or $Current.generation -ne $Before.generation -or
+        $Current.rider -ne $Before.rider -or !$Current.local) { return $false }
+    Assert-TerrainPoint $Before.root
+    Assert-TerrainPoint $Current.root
+    $rise=$Current.root.y-$Before.root.y
+    if ((Get-TerrainGap $Before.root $Current.root) -gt 1.5) { return $false }
+    if ($Current.ground) { return [math]::Abs($rise) -lt .18 }
+    $Current.caught -is [bool] -and $Current.caught -and $rise -gt 0 -and $rise -lt 1.34
+}
+function Wait-TerrainStep($Dir,$Walker,$Driver,$Prior,$ObserverKey,[bool]$GroundVault=$false) {
     $after=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+100
     Wait-FieldFact $Dir 'fresh paired terrain readback' { param($s)
         $w=$s[$Walker]; $d=$s[$Driver]
@@ -184,7 +197,8 @@ function Wait-TerrainStep($Dir,$Walker,$Driver,$Prior,$ObserverKey) {
             $w.$ObserverKey.rider -eq $w.me -and $d.$ObserverKey.rider -eq $w.me -and $w.$ObserverKey.driver -eq $d.me -and
             $w.$ObserverKey.truck -eq $d.current -and $d.$ObserverKey.truck -eq $d.current -and $w.motion.firstPerson -and
             $w.motion.speed -lt .1 -and !$w.motion.input.jump -and !$w.motion.input.x -and !$w.motion.input.z -and
-            ($ObserverKey -ne 'roof' -or $w.$ObserverKey.ground) -and (Test-FieldParked $s)
+            ($ObserverKey -ne 'roof' -or $w.$ObserverKey.ground -or
+             ($GroundVault -and (Test-TerrainWall $Prior[$Walker].roof $w.roof))) -and (Test-FieldParked $s)
     }
 }
 
@@ -223,6 +237,7 @@ function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair) {
     if (!$from.ground -or $from.attached -or $from.measured) { throw 'Require a genuine ground approach.' }
     $stuck=0
     $actions=@()
+    $resets=0
     for ($i=0;$i -lt 10;$i++) {
         $before=$Pair[$Walker].roof
         $go=Get-TerrainAscent $before $stuck
@@ -231,7 +246,16 @@ function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair) {
             Set-TerrainHeading $Dir $Walker $before.root $go.x $go.z
         }
         Send-FieldAction $Dir $Walker $go.key
-        $Pair=Wait-TerrainStep $Dir $Walker $Driver $Pair roof
+        $vault=$go.key -ceq 'vault' -and !$before.measured -and !$before.attached
+        $Pair=Wait-TerrainStep $Dir $Walker $Driver $Pair roof $vault
+        if ($vault -and (Test-TerrainWall $before $Pair[$Walker].roof)) {
+            Save-RescueCheckpoint $Dir "terrain-wall-$i" $Pair
+            if (++$resets -gt 2) { throw 'No supported rise after two measured road resets.' }
+            $actions+=@{key=$go.key;probe=$go.method;height=$Pair[$Walker].roof.root.y;panel=$false}
+            Send-FieldAction $Dir $Walker step-back
+            $Pair=Wait-TerrainStep $Dir $Walker $Driver $Pair roof
+            $go=@{key='step-back';method='road reset'}
+        }
         Save-RescueCheckpoint $Dir "terrain-roof-$i" $Pair
         $a=$Pair[$Walker].roof
         $actions+=@{key=$go.key;probe=$go.method;height=$a.root.y;panel=$a.measured}
@@ -367,6 +391,22 @@ function Test-CrewTerrainFixtures {
     Set-StrictMode -Version Latest
     $ErrorActionPreference='Stop'
     $checks=0
+    # Regress a missed vault and a stationary catch at the same bumper.
+    $road=@{local=$true;ground=$true;measured=$false;attached=$false;caught=$false;truck=5;generation=6;rider=7;root=@{x=0;y=0;z=0}}
+    $slide=$road.Clone()
+    $slide.root=@{x=.284;y=-.040;z=-.384}
+    $catch=$road.Clone()
+    $catch.root=@{x=0;y=.847;z=.252}
+    $catch.ground=$false
+    $catch.caught=$true
+    if (!(Test-TerrainWall $road $slide) -or !(Test-TerrainWall $road $catch)) { throw 'Unrecognized missed roof approach.' }
+    $checks+=2
+    foreach ($field in 'caught','attached','measured','generation','local') {
+        $bad=$catch.Clone()
+        $bad[$field]=if ($field -eq 'generation') {7} else {!$bad[$field]}
+        if (Test-TerrainWall $road $bad) { throw "Unsafe roof recovery on $field." }
+        $checks++
+    }
     $probe=@{ground=$true;measured=$false;guide=@{distance=.87;via='mantle';action='vault';direction=@{x=1;y=0;z=0}}}
     if ((Get-TerrainAscent $probe 0).key -cne 'vault' -or (Get-TerrainAscent $probe 2).key -cne 'step-back') {
         throw 'A measured hood approach must use normal keys.'

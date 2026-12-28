@@ -99,7 +99,11 @@ internal sealed class FieldCheck : IDisposable
                     return;
                 }
                 bool motorKey = motorRange && (key == drumIn || key == drumOut);
-                if (!held && now >= until)
+                // The roof guide certifies the current stance. Waiting 100 ms after
+                // W can spend another 22 cm of that stance before Space. Press on
+                // the first observed W-down, retaining the original failure deadline.
+                if (!held && (now >= until ||
+                    action == "vault" && RoofTrial.ModeName == "Roof" && modifier?.Down == true))
                 {
                     if (confirmingRear && rear?.Valid != true)
                     { Finish("cancelled changed anchor"); return; }

@@ -273,6 +273,7 @@ internal static class RoofTrial
                 resolved, attached=contact.Truck==r.Carrier, point=P(contact.LocalPoint),
                 world=P(anchor), up=normal.Y, velocity=P(velocity), stride=r.Pose.SpeedMps,
                 crouched=r.Pose.Crouched, ground=r.Local && r.Walker.Grounded,
+                caught=r.Local && r.Walker.Traversal.Phase==TraversalPhase.Hanging,
                 roll=camera==null ? (float?)null : Mathf.DeltaAngle(0,camera.transform.eulerAngles.z),
                 motions, releases, delta=P(movement.Delta), jump=release.Jumped,
                 releasedTruck=release.Contact.Truck.NetworkId, releasedGeneration=release.Contact.Truck.Generation,
