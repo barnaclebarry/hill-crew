@@ -486,6 +486,7 @@ function Get-PickerChoice($View,$Plan) {
     $matching=@($p.targets | Where-Object {
         $_.kind -ceq $chosen.kind -and $_.objectId -eq $chosen.objectId -and $_.objectId -eq $Plan.anchor -and
         (!$Plan.standing -or ($_.kind -ceq 'Tree' -and $_.stump -is [bool] -and !$_.stump)) -and
+        (!$Plan.Contains('repeatAt') -or (Test-PickerTarget $_ $Plan.repeatAt)) -and
         (Get-RescueDistance $_.end $chosen.end) -le .002 -and (Test-PickerCandidate $View $_)
     })
     if ($matching.Count -eq 1) { return $matching[0] }
@@ -515,7 +516,8 @@ function Select-PickerPoint([string]$Dir,$Plan) {
         $target=Get-PickerChoice $view $Plan
         if ($target) { return $page }
         if ($i -eq $limit -or !@($view.picker.targets | Where-Object {
-            $_.objectId -eq $Plan.anchor -and (!$Plan.standing -or
+            $_.objectId -eq $Plan.anchor -and (!$Plan.Contains('repeatAt') -or (Test-PickerTarget $_ $Plan.repeatAt)) -and
+                (!$Plan.standing -or
                 ($_.kind -ceq 'Tree' -and $_.stump -is [bool] -and !$_.stump)) -and (Test-PickerCandidate $view $_)
         }).Count) { throw 'No unambiguous eligible point beyond hand reach for this socket.' }
         Send-FieldAction $Dir $walker next
@@ -705,7 +707,7 @@ function Test-PickerStart($Pair,[string]$Walker,[string]$Peer) {
 # Begin after exit near two stationary starter trucks. Driver always denotes
 # the selected truck's input owner, including the operator's own parked truck.
 function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$Walker,
-        [ValidateSet('Host','Guest')][string]$Driver,[switch]$Portable,[switch]$HoldOnly,[switch]$Standing) {
+        [ValidateSet('Host','Guest')][string]$Driver,[switch]$Portable,[switch]$HoldOnly,[switch]$Standing,$RepeatAt) {
     if ($Standing -and ($Portable -or $HoldOnly)) { throw 'Choose exactly one field target.' }
     if ($HoldOnly -and ($Portable -or $Driver -cne $Walker -or ![IO.File]::Exists("$Dir/traverse"))) {
         throw 'A held test cable requires a traversal run and the walking player''s own truck.'
@@ -726,6 +728,13 @@ function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$W
             requests=$start[$Walker].picker.requests;people=@{Host=$start.Host.me;Guest=$start.Guest.me}
             pids=@{Host=$start.Host.pid;Guest=$start.Guest.pid};focusedWalker=$false
             peerCharges=$start[$peer].tools.charges;peerPlacements=$start[$peer].tools.placements}
+        if ($RepeatAt) {
+            if ($Portable -or $HoldOnly -or $RepeatAt.kind -cne 'Tree' -or $RepeatAt.truck -ne $plan.truck -or
+                $RepeatAt.generation -ne $plan.generation -or !(Test-RescuePoint $RepeatAt.end)) {
+                throw 'The original vehicle and winch point must still be present.'
+            }
+            $plan.repeatAt=$RepeatAt
+        }
         Save-RescueCheckpoint $Dir "$tag-start" $start
         $open=$start
         if ($Portable) {
@@ -781,6 +790,7 @@ function Invoke-PickerRoute([string]$Dir,[ValidateSet('Host','Guest')][string]$W
         $stroke=Invoke-PickerStroke $Dir $plan $before $target
         return [ordered]@{status='PASS';operator=$Walker;driver=$Driver;truck=$plan.truck;cable=$plan.cable
             socket=$plan.socket;kind=$kind;objectId=$plan.anchor;distanceM=$target.distance;handM=$target.handDistance
+            generation=$plan.generation;end=$target.end;startedMs=$start.Host.atMs;finishedMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             point=if ($Portable) { 'Portable' } elseif ($target.stump -isnot [bool]) { 'Unknown' }
                 elseif ($target.stump) { 'Stump' } else { 'Standing' }
             cancel='PASS';placement=if ($Portable) { 'PASS' } else { 'UNRUN' }

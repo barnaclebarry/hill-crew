@@ -55,6 +55,14 @@ The signed-in stock survey captured the starter truck's actual keyboard map and 
 
 ## Working together in 0.6.0
 
+To test a tree after somebody else used it, run the following in a clean development checkout.
+
+```powershell
+./live/Local/Start.ps1 -Controls -Trial Picker -Driver Host -Standing -RepeatTree
+```
+
+Guest uses the host truck first, then Host gets out and uses that same truck. The test opens Q twice per person to check cancellation before confirmation. Both have to reel under load, pay out and detach for a full second in both games. The second choice must match the original truck generation, socket, point type and unique endpoint within 2 mm. A different tree or a stale handoff fails the run. Swap the driver to repeat on the other truck. The fast checks are `./tests/Hooks/PickerTrial.Tests.ps1` and `./live/Local/Proof/Test-RepeatTree.ps1`.
+
 Use the following short sessions to diagnose a changed feature before running an entire candidate. Run each command with both driver assignments and finish every session before starting another. Each starts from `./live/Local/Start.ps1`.
 
 | Add these switches | What the check must show |

@@ -34,6 +34,7 @@ $fixtures = [ordered]@{
     WorkProof = 'tools/Parallel/Test-Together.ps1'
     Push     = 'live/Local/Proof/Test-Panel.ps1'
     TwoHands = 'live/Local/Proof/Test-PairedShove.ps1'
+    TreeReuse = 'live/Local/Proof/Test-RepeatTree.ps1'
     MovingMap = 'tests/Hooks/MapDrive.Tests.ps1'
     Motion   = 'tests/Foot/Test-MotionTrial.ps1'
     Cabin    = 'tests/Foot/Test-CabinWalk.ps1'

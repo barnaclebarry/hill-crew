@@ -13,6 +13,7 @@ Add -Climb to survey real ledges, or -MotorRange with 65 m to drive the remote t
 -Controls -Driver Host runs the paired 0.4 checks with Guest on foot.
 Use -Trial Walk|Cabin|Picker to rerun a single stage. Picker can exercise
 the walker's -Own truck and -Portable inventory.
+-Controls -Trial Picker -Standing -RepeatTree uses one tree twice with different walkers.
 With -Controls -Trial Cabin -Ignition, add -StockIgnition for a distinct
 driver-key control. It cannot establish the walker's Q ignition result.
 -Exercise drives the fixed local route. -FocusCheck waits for a tester to select each window.
@@ -72,6 +73,7 @@ param(
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
     [Parameter(ParameterSetName='Controls')][switch]$Own,
+    [Parameter(ParameterSetName='Controls')][switch]$RepeatTree,
     [Parameter(ParameterSetName='Controls')][Parameter(ParameterSetName='Rescue')][switch]$Standing,
     [Parameter(ParameterSetName='Rescue',Mandatory)][switch]$Rescue,
     [Parameter(ParameterSetName='Rescue')][switch]$DirectUse,
@@ -108,6 +110,13 @@ if (($KickMethod -or $Push) -and ($ToolsOnly -or $InvalidGround -or ($Push -and 
 }
 if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
     throw 'Use -InvalidGround with -Stock or -Rescue -Until Portable.'
+}
+if ($RepeatTree) {
+    $extra=@($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Trial','Driver','RepeatTree','Standing','Verbose','ErrorAction' })
+    if ($Trial -cne 'Picker' -or $extra.Count -or (Test-Path -LiteralPath "$PSScriptRoot/inventory.json")) {
+        throw 'Use -Controls -Trial Picker -RepeatTree with an optional -Driver and -Standing in a development checkout.'
+    }
+    . "$PSScriptRoot/Proof/RepeatTree.ps1"
 }
 if ($Standing -and $Rescue -and !$DirectUse) { throw 'Use -Standing with -DirectUse for a physical tree recovery.' }
 if ($Standing -and $Controls -and ($Portable -or $Trial -notin 'Full','Picker')) { throw 'Use -Standing with Full or Picker on terrain.' }
@@ -360,6 +369,9 @@ try {
                 }
                 Write-FieldProgress "Checking the $Trial controls route with $Driver driving" 100
                 $result.controls=Invoke-FieldControls $run $Driver $Trial -Portable:$Portable -Own:$Own -Standing:$Standing -Navigation:$Navigation -CabinGear:$CabinGear
+                if ($RepeatTree) {
+                    $result.reuse=Invoke-RepeatTree $run $result.controls $Driver
+                }
                 if ($Repair -and ($result.controls.ride.panel.repair.status -cne 'PASS' -or
                     $result.controls.ride.panel.repair.truck -ne $result.fixture.target.truck -or
                     $result.controls.ride.panel.repair.item -ne $result.fixture.after.item)) {
@@ -421,6 +433,10 @@ try {
                     $expectHook=$DirectUse -or $Hand -or ($Controls -and $Trial -ceq 'Full')
                     $result.hands=Measure-HandsTrial -Rows $handRows -RequireHook:$expectHook -RequireNeutral `
                         -RequireIn -RequireOut -RequireRelease -RequireMotor
+                    if ($RepeatTree) {
+                        $secondRows=@(Read-HandsTrial -Dir $run -Role $Driver)
+                        $result.reuse.hands=Measure-HandsTrial -Rows $secondRows -RequireNeutral -RequireIn -RequireOut -RequireRelease -RequireMotor
+                    }
                 }
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
                     elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
