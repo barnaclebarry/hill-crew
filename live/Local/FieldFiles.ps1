@@ -88,7 +88,7 @@ function New-FieldTrip([string]$Base) {
     try { $header=(Get-Content -LiteralPath $slot[0].FullName -Raw|ConvertFrom-Json -AsHashtable).Header }
     catch { throw 'Unable to verify your disposable profile.' }
     if ($header.Name -cne 'Player5') { throw 'Slot check failed.' }
-    $saved=& "$PSScriptRoot/../Native/Run.ps1" -Action Backup | ConvertFrom-Json
+    $saved=& "$PSScriptRoot/../Native/Run.ps1" -Action Backup -PackUnity | ConvertFrom-Json
     if ($saved.run -cnotmatch '^[0-9a-f]{32}$' -or $saved.verified -lt 1) { throw 'Backup failed.' }
     $run=Join-Path $Base ('runs/'+$saved.run)
     Assert-LabPath $run

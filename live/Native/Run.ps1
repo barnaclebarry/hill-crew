@@ -11,6 +11,7 @@ param(
     [string]$Run,
     [switch]$Scripted,
     [switch]$Paired,
+    [switch]$PackUnity,
     [ValidateRange(1,5)][int]$Profile,
     [string]$SteamDir=(Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Steam'),
     [string]$GameDir=(Join-Path $SteamDir 'steamapps/common/over the hill')
@@ -45,7 +46,7 @@ switch ($Action) {
         if ($acf -notmatch '"appid"\s+"2929250"' -or $acf -notmatch '"buildid"\s+"27598189"' -or $acf -notmatch '"StateFlags"\s+"4"') {
             throw 'Expected a fully installed Steam build 27598189.'
         }
-        $count=Save-LabSnapshot $areas $base $Run -AllowMissingMods
+        $count=Save-LabSnapshot $areas $base $Run -AllowMissingMods -PackUnity:$PackUnity
         [pscustomobject]@{run=$Run;verified=$count;cloudAreas=@($areas.Keys -like 'cloud-*').Count} | ConvertTo-Json -Compress
     }
     'Stage' {

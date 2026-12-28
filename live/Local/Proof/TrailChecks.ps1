@@ -94,6 +94,25 @@ function Test-PassengerSession($Dir,$Events,$Driver,$Rider) {
         Assert-Trail (!(Test-TrailRetention $end.data $p)) $edit
     }
     $riderRows+=$expired
+    # Eight markers with an initial activation and six driven crossings.
+    # The first real crossing is less than 2 s after that activation.
+    # A timestamp match alone can credit the wrong marker.
+    $copy=@{driver=$driverRows;rider=$riderRows}|ConvertTo-Json -Depth 12|ConvertFrom-Json -AsHashtable
+    $signals=@($copy.driver|Where-Object action -ceq 'source')
+    $callbacks=@($copy.driver|Where-Object action -ceq 'checkpoint')
+    $notices=@($copy.rider|Where-Object { $_.action -ceq 'panel' -and $_.data.notice })
+    foreach ($item in $signals+$callbacks) { $item.data.count=8 }
+    foreach ($item in $notices) { $item.data.notice.count=8 }
+    $copy.driver[-1].data.count=8
+    $proof=Measure-PassengerFinish $signals $notices $callbacks[1..6] $copy.driver[-1] $copy.rider -FullCourse
+    Assert-Trail ($proof.matchedCheckpoints -eq 6) 'first activation precedes six separately driven markers'
+    foreach ($falseMatch in 0,1) {
+        $callbacks[0].tick+=$falseMatch
+        $denied=$false
+        try { $null=Measure-PassengerFinish $signals $notices $callbacks[0,2,3,4,5,6] $copy.driver[-1] $copy.rider -FullCourse }
+        catch { $denied=$_.Exception.Message -like '*independent stock checkpoint*' }
+        Assert-Trail $denied 'an early callback must not replace a missed driven marker'
+    }
     [IO.File]::WriteAllText("$Dir/trailfinish",$Driver)
     try {
         foreach ($remove in $false,$true) {

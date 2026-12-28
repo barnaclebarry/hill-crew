@@ -29,7 +29,7 @@ function Assert-LabMelon([string]$Path) {
         throw 'Expected MelonLoader 0.7.3 for native staging.'
     }
 }
-function Get-LabInventory($Sources,[string]$Backup,[switch]$AllowMissingMods) {
+function Get-LabInventory($Sources,[string]$Backup,[switch]$AllowMissingMods,[IO.Compression.ZipArchive]$UnityArchive) {
     $hashes=[ordered]@{}
     foreach ($area in $Sources.Keys) {
         $root=$Sources[$area]
@@ -48,7 +48,27 @@ function Get-LabInventory($Sources,[string]$Backup,[switch]$AllowMissingMods) {
         foreach ($file in $inputs) {
             $relative=if ($single) {$file.Name} else {[IO.Path]::GetRelativePath($root,$file.FullName)}
             $key=$area+'/'+$relative.Replace('\','/')
-            $hash=Get-LabSha $file.FullName
+            # The Unity runtime can accumulate thousands of tiny files. Use
+            # direct file streams for these on both the pre- and post-game passes.
+            if ($key.StartsWith('saves/Unity/',[StringComparison]::Ordinal)) {
+                $source=[IO.File]::OpenRead($file.FullName)
+                try {
+                    $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($source))
+                    if ($UnityArchive) {
+                        $source.Position=0
+                        $item=$UnityArchive.CreateEntry($key,[IO.Compression.CompressionLevel]::NoCompression)
+                        $out=$item.Open()
+                        try { $source.CopyTo($out) } finally { $out.Dispose() }
+                    }
+                } finally { $source.Dispose() }
+                if ($UnityArchive) {
+                    if ($hashes.Contains($key)) {throw 'Duplicate Unity inventory key.'}
+                    $hashes[$key]=$hash
+                    continue
+                }
+            } else {
+                $hash=Get-LabSha $file.FullName
+            }
             if ($Backup) {
                 $dst=Join-Path $Backup $key
                 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dst))
@@ -162,12 +182,41 @@ function Get-LabTargets([string]$Game,[bool]$Scripted=$false) {
     }
     return $list
 }
-function Save-LabSnapshot($Sources,[string]$Base,[string]$Run,[switch]$AllowMissingMods) {
+function Assert-LabUnityArchive([string]$Path,$Inventory) {
+    Assert-LabPath $Path
+    $pending=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($key in $Inventory.Keys) {
+        if ($key.StartsWith('saves/Unity/',[StringComparison]::Ordinal)) {[void]$pending.Add($key)}
+    }
+    $zip=[IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        foreach ($item in $zip.Entries) {
+            if (!$pending.Remove($item.FullName)) {throw 'Duplicate or unexpected Unity backup entry.'}
+            $inputFile=$item.Open()
+            try { $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputFile)) }
+            finally { $inputFile.Dispose() }
+            if ($hash -cne $Inventory[$item.FullName]) {throw 'Unity backup verification failed.'}
+        }
+        if ($pending.Count) {throw 'Incomplete Unity backup.'}
+    } finally { $zip.Dispose() }
+}
+
+function Save-LabSnapshot($Sources,[string]$Base,[string]$Run,[switch]$AllowMissingMods,[switch]$PackUnity) {
     Assert-LabClosed
     $dir=Get-LabRun $Base $Run
     if (Test-Path -LiteralPath $dir) { throw 'Run already exists.' }
     [void][IO.Directory]::CreateDirectory($dir)
-    $original=Get-LabInventory $Sources (Join-Path $dir 'backup') -AllowMissingMods:$AllowMissingMods
+    $backup=Join-Path $dir 'backup'
+    $zip=$null
+    try {
+        if ($PackUnity) {
+            $target=Join-Path $dir 'Unity-files.zip'
+            Assert-LabPath $target
+            $zip=[IO.Compression.ZipFile]::Open($target,[IO.Compression.ZipArchiveMode]::Create)
+        }
+        $original=Get-LabInventory $Sources $backup -AllowMissingMods:$AllowMissingMods -UnityArchive $zip
+    } finally { if ($zip) { $zip.Dispose() } }
+    if ($PackUnity) { Assert-LabUnityArchive $target $original }
     Assert-LabClosed
     $verified=Get-LabInventory $Sources -AllowMissingMods:$AllowMissingMods
     if (@(Compare-LabInventory $original $verified).Count) { throw 'Game files changed during backup.' }

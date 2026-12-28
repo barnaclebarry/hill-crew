@@ -251,6 +251,50 @@ function Test-FixtureLink {
     Assert-Case (Test-Contents $save 'original profile') 'Link target unchanged'
 }
 
+function Test-PackedUnity {
+    $inputRoot = Join-Path $root 'runtime inventories'
+    $store = Join-Path $root 'packed runs'
+    $sources = [ordered]@{ saves=$inputRoot }
+    $tag = 'saves/Unity/Session/a'
+    Set-Fixture "$inputRoot/Unity/Session/a" 'tiny'
+    Set-Fixture "$inputRoot/Unity/Session/blank" ''
+    Set-Fixture "$inputRoot/Unity/level two/ñ" 'b'
+    Set-Fixture "$inputRoot/Unity-other/config" 'plain'
+    Set-Fixture "$inputRoot/Mock/Saves/Player1.save" 'always loose'
+    $plain = [guid]::NewGuid().ToString('N')
+    $packed = [guid]::NewGuid().ToString('N')
+    $n = Save-LabSnapshot $sources $store $plain
+    $p = Save-LabSnapshot $sources $store $packed -PackUnity
+    $before = Get-Content -LiteralPath "$store/$plain/before.json" -Raw | ConvertFrom-Json -AsHashtable
+    $after = Get-Content -LiteralPath "$store/$packed/before.json" -Raw | ConvertFrom-Json -AsHashtable
+    $archive = "$store/$packed/Unity-files.zip"
+    Assert-Case ($n -eq 5 -and $p -eq $n -and @(Compare-LabInventory $before $after).Count -eq 0) 'Packed inventory matches the loose backup'
+    Assert-Case ((Test-Contents "$store/$plain/backup/$tag" 'tiny') -and !(Test-Path -LiteralPath "$store/$packed/backup/$tag") -and
+        (Test-Contents "$store/$packed/backup/saves/Unity-other/config" 'plain') -and
+        (Test-Contents "$store/$packed/backup/saves/Mock/Saves/Player1.save" 'always loose')) 'Pack only the exact Unity directory under saves'
+    Assert-Case ($after[$tag] -ceq (Get-LabSha "$inputRoot/Unity/Session/a")) 'Packed entries retain their ordinary SHA256 inventory keys'
+    Assert-LabUnityArchive $archive $before
+    $missing = $before.Clone()
+    $missing.Remove($tag)
+    Assert-Refusal { Assert-LabUnityArchive $archive $missing } 'Unexpected packed file rejected'
+    $missing[$tag] = $before[$tag]
+    $missing['saves/Unity/extra'] = $before[$tag]
+    Assert-Refusal { Assert-LabUnityArchive $archive $missing } 'Incomplete archive rejected'
+    $after[$tag] = $before['saves/Unity/Session/blank']
+    Assert-Refusal { Assert-LabUnityArchive $archive $after } 'Packed file checksum mismatch rejected'
+    $update = [IO.Compression.ZipFile]::Open($archive,[IO.Compression.ZipArchiveMode]::Update)
+    try { [void]$update.CreateEntry($tag) } finally { $update.Dispose() }
+    Assert-Refusal { Assert-LabUnityArchive $archive $before } 'Duplicate entries rejected'
+    Set-Fixture $archive 'damaged'
+    Assert-Refusal { Assert-LabUnityArchive $archive $before } 'Unreadable archive rejected'
+    Assert-Refusal { Assert-LabUnityArchive "$store/$plain/Unity-files.zip" $before } 'Missing archive rejected'
+    $late = [guid]::NewGuid().ToString('N')
+    $script:changeAt = $script:guardCalls + 2
+    $script:change = { Set-Fixture "$inputRoot/Unity/Session/a" 'changed' }
+    Assert-Refusal { Save-LabSnapshot $sources $store $late -PackUnity } 'Runtime change during capture cancels the snapshot'
+    Assert-Case ((Test-Contents "$inputRoot/Unity/Session/a" 'changed') -and ![IO.File]::Exists("$store/$late/before.json")) 'Unsealed backup preserves the new bytes'
+}
+
 function Test-OptionalMods {
     $install = Join-Path $root 'unmodded game'
     $store = Join-Path $root 'backup only'
@@ -377,6 +421,7 @@ try {
     Assert-Unstaged
     Test-FixtureLink
     Test-OptionalMods
+    Test-PackedUnity
 
     # Simulate a writer between the first copy and the second inventory.
     $changing = [guid]::NewGuid().ToString('N')

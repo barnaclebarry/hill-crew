@@ -170,6 +170,13 @@ function Measure-PassengerFinish($Source,$Panels,$Checks,$Finish,$RiderEvents,[s
         throw 'Unmatched session-only terminal identity.'
     }
     $matched=$lastCheck=0
+    # Each interior leg needs its own checkpoint. If activating the
+    # first target at the start also generated a notice, that earlier
+    # update must never compensate for a missing crossing on the drive.
+    $firstDriven=1
+    if ($FullCourse -and $Source.Count -gt $driver.count) {
+        $firstDriven+=$Source.Count-$driver.count
+    }
     $updates=$gap=0
     foreach ($i in 0..($Panels.Count-1)) {
         $p=$Panels[$i].data
@@ -184,12 +191,13 @@ function Measure-PassengerFinish($Source,$Panels,$Checks,$Finish,$RiderEvents,[s
             throw 'Interrupted passenger session or duplicate finish.'
         }
         $updates=$s.updates;$gap=$s.peakGapMs
-        if ($i -gt 0 -and !$done -and $n.data.step -ceq 'Waypoint' -and $n.data.index -gt $Source[$i-1].data.index) {
+        if ($i -ge $firstDriven -and !$done -and $n.data.step -ceq 'Waypoint' -and $n.data.index -gt $Source[$i-1].data.index) {
             # The native callback can precede the active-index update. A
             # given checkpoint can substantiate only one later activation.
             $check=$Checks | Where-Object { $_.sequence -gt $lastCheck -and
+                (!$FullCourse -or ($_.tick -gt $Source[$i-1].tick -and $_.atMs -gt $Source[$i-1].atMs)) -and
                 $_.me -eq $driver.driver -and $_.data.trail -eq $driver.trail -and
-                $_.data.initialized -eq $true -and $_.data.count -eq $driver.count -and
+                $_.data.initialized -is [bool] -and $_.data.initialized -and $_.data.count -eq $driver.count -and
                 [math]::Abs($_.atMs-$n.atMs) -le 2000 } | Select-Object -First 1
             if ($check) { $matched++; $lastCheck=$check.sequence }
         }
