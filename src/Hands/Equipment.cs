@@ -13,7 +13,7 @@ public sealed partial class Equipment : IDisposable
     {
         internal readonly HandMotion Motion = new();
         internal HandPose Pose;
-        internal bool Carrying;
+        internal bool Carrying, NearAnchor;
         internal bool? Loose;
         internal Vec? Grip;
         internal Quaternion Rotation;
@@ -176,7 +176,7 @@ public sealed partial class Equipment : IDisposable
     }
 
     /// <summary>Call once before walking the local or replicated character.</summary>
-    public HandPose Prepare(Pose actor, bool eye, float pitch, bool paused)
+    public HandPose Prepare(Pose actor, bool eye, float pitch, bool paused, float? eyeAdvance = null)
     {
         if (disposed || seated.Contains(actor.Player)) return default;
         var a = Get(actor.Player);
@@ -203,7 +203,7 @@ public sealed partial class Equipment : IDisposable
             r.Value.Stalled ? Panel.Stalled : r.Value.Slipping ? Panel.Slipping :
             motor == Direction.In ? Panel.In : motor == Direction.Out ? Panel.Out : Panel.Ready;
         a.Pose = a.Motion.Sample(actor with { Carrying = a.Carrying }, pitch, eye, dt,
-            !paused && (ready || releasing), panel, a.Button, motor, releasing, Now);
+            !paused && (ready || releasing), panel, a.Button, motor, releasing, Now, eyeAdvance, a.NearAnchor);
         return a.Pose;
     }
 
@@ -223,7 +223,7 @@ public sealed partial class Equipment : IDisposable
         if (actors.TryGetValue(player, out var a) && a.Carrying && a.Grip is Vec point)
         {
             grip = point;
-            rotation = a.Rotation;
+            rotation = HandSpace.HookRotation(a.Rotation, a.Pose);
             return true;
         }
         grip = default;
@@ -231,10 +231,11 @@ public sealed partial class Equipment : IDisposable
         return false;
     }
 
-    internal void ShowHook(int player)
+    internal void ShowHook(int player, bool nearAnchor = false)
     {
         if (disposed || seated.Contains(player)) return;
         var a = Get(player);
+        a.NearAnchor = nearAnchor;
         if (a.Loose == true) return;
         a.Loose = true;
         // Pickup can also arrive between Walk and rendering. Pin to the solved
@@ -249,6 +250,8 @@ public sealed partial class Equipment : IDisposable
     {
         if (!actors.TryGetValue(player, out var a)) return;
         a.Loose = false;
+        a.NearAnchor = false;
+        a.Motion.ReleaseHook();
         if (!a.Carrying) return;
         a.Carrying = false;
         a.Pose = default;

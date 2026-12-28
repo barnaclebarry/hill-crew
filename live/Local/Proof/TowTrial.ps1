@@ -144,7 +144,7 @@ function Test-TowRing($View,$Plan,[bool]$Clip,[string]$Style) {
 
 function Select-TowMenu([string]$Dir,$Plan) {
     $walker=$Plan.walker
-    Send-FieldAction $Dir $walker menu
+    Send-FieldAction $Dir $walker winch-menu
     foreach ($stage in 'Sockets','Points') {
         $page=Wait-PickerPage $Dir $Plan $stage
         $count=if ($stage -ceq 'Sockets') {$page[$walker].picker.sockets.Count} else {$page[$walker].picker.targets.Count}

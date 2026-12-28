@@ -12,7 +12,8 @@ internal static partial class Program
     private static void ContextChecks()
     {
         var stock = CrewSettings.Read(AppContext.BaseDirectory);
-        Check(stock.Controls.Count == 8 && stock.Controls["Use"] == "E" && stock.Controls["Menu"] == "Q" &&
+        Check(stock.Controls.Count == 9 && stock.Controls["Use"] == "E" && stock.Controls["Menu"] == "Q" &&
+            stock.Controls["Crouch"] == "C" && stock.Keys["Clip"] == "Ctrl+C" &&
             stock.Controls["View"] == "B" && stock.Controls["Sprint"] == "LeftShift" &&
             stock.Controls["Jump"] == "Space" && stock.Controls["Reel"] == "R" &&
             stock.Controls["Pay"] == "T" && stock.Controls["Cancel"] == "X",
@@ -32,7 +33,7 @@ internal static partial class Program
         {
             (LocalButton.Use,"eKey"), (LocalButton.Menu,"qKey"), (LocalButton.View,"bKey"),
             (LocalButton.Sprint,"leftShiftKey"), (LocalButton.Jump,"spaceKey"), (LocalButton.Reel,"rKey"),
-            (LocalButton.Pay,"tKey"), (LocalButton.Cancel,"xKey")
+            (LocalButton.Pay,"tKey"), (LocalButton.Cancel,"xKey"), (LocalButton.Crouch,"cKey")
         })
         {
             buttons.Reset();
@@ -67,6 +68,19 @@ internal static partial class Program
         Check(!buttons.Bound(LocalButton.Use) && buttons.Conflicts == "Use" &&
             !buttons.Press(LocalButton.Use) && buttons.Press(LocalButton.Menu) &&
             custom.Keys["Board"]=="e","a plain custom legacy key wins once without breaking other controls");
+        buttons = new ContextInput(CrewSettings.Parse("{\"Controls\":{\"Menu\":\"C\"}}"));
+        Frame();
+        Frame("cKey");
+        Check(buttons.Press(LocalButton.Menu) && !buttons.Bound(LocalButton.Crouch) &&
+            buttons.Conflicts=="Crouch","an older remap keeps plain C and hints that crouch needs a new key");
+        buttons = new ContextInput(CrewSettings.Parse("{\"Controls\":{\"Crouch\":\"Z\"}}"));
+        Frame();
+        Frame("cKey");
+        Check(!buttons.Down(LocalButton.Crouch),"remapping crouch frees C");
+        Frame("zKey");
+        Check(buttons.Press(LocalButton.Crouch),"remapped crouch toggles on a single fresh press");
+        Expect<InvalidDataException>(()=>new ContextInput(CrewSettings.Parse(
+            "{\"Controls\":{\"Menu\":\"C\",\"Crouch\":\"C\"}}")));
         foreach (var bad in new[]{"null","{\"View\":\"Shift\"}","{\"Use\":\"Ctrl+E\"}",
             "{\"Jump\":\"T\"}","{\"Use\":\"unknown\"}","{\"Strafe\":\"Z\"}","{\"Use\":null}"})
             Expect<InvalidDataException>(()=>new ContextInput(CrewSettings.Parse("{\"Controls\":"+bad+"}")));
@@ -92,9 +106,18 @@ internal static partial class Program
             Check(!InteractionTarget.Same(b,changed),"never redirect the displayed action on a changed identity");
         var menu=new PickerMenu();
         menu.Begin();
-        Check(menu.Open && menu.Sector==WheelItem.Winch && menu.Index<0,"tap Q defaults to Winch");
+        Check(menu.Open && menu.Sector==WheelItem.Neutral && menu.Index<0,"tap Q has no default action");
         menu.Aim(3,2,null);
-        Check(menu.Sector==WheelItem.Winch,"small mouse shake has a dead zone");
+        Check(menu.Sector==WheelItem.Neutral,"small mouse shake has a dead zone");
+        menu.Aim(0,8,null);
+        Check(menu.Sector==WheelItem.Winch,"up deliberately selects Winch");
+        menu.Aim(-3,-10,null);
+        Check(menu.Sector==WheelItem.Neutral,"returning to center cancels the mouse selection");
+        menu.Aim(0,0,WheelItem.Winch);
+        menu.Aim(1,-1,null);
+        Check(menu.Sector==WheelItem.Winch,"small mouse shake cannot undo an explicit key direction");
+        menu.Aim(float.NaN,17,null);
+        Check(menu.Sector==WheelItem.Neutral,"a bad delta cannot carry an old selection into release");
         menu.Aim(22,0,null);
         Check(menu.Sector==WheelItem.Tools,"right opens Tools");
         menu.Aim(0,-46,null);
@@ -105,5 +128,113 @@ internal static partial class Program
         menu.Cycle(-1);
         Check(!menu.Open && menu.Index<0 && menu.Point==null && menu.Socket==null,"empty picker stays closed");
         PickerChecks();
+        EmergencyChecks();
+    }
+
+    private static void EmergencyChecks()
+    {
+        var settings=CrewSettings.Parse("{\"Controls\":{\"Use\":\"Z\"}}");
+        bool held=false;
+        using var session=new GameSession(settings,new GameWorld(),_=>true,key=>held && key=="zKey",_=>{});
+        Live.Set(session,"world",new World(null,1,true,true));
+        Live.Call(session,"Begin",0L,1);
+        var bus=session.Host.Bus;
+        var cab=new Truck(1,1);
+        var driver=new CrewState(1,Mode.Driving,cab,cab,0,default);
+        bus.Emit(new TruckView(cab,1,default,0));
+        bus.Emit(driver);
+        bus.Emit(new ExitCheck(cab,0,false,default));
+        var original=new Vec(0,.1f,-2);
+        Vec? preview=original;
+        int attempts=0;
+        session.PreviewEmergencyExit=()=>preview;
+        session.TryEmergencyExit=()=>++attempts==1;
+        Live.Call(session,"Resume");
+        long now=0;
+        void Step(int ms,bool pressed)
+        {
+            held=pressed;
+            now+=ms;
+            Live.Set(session,"last",now);
+            Live.Call(session,"BeforeFrame",true);
+            Live.Call(session,"AfterFrame",true);
+        }
+        Step(20,false);
+        Check(session.EmergencySpot==original && session.UsePrompt=="Hold Z for safe exit",
+            "blocked driver sees the actual alternate point and remapped Use");
+        Step(20,true);
+        Step(500,true);
+        Check(session.ExitPrompt.EndsWith("50%") && attempts==0,"half a hold previews progress only");
+        Step(499,true);
+        Step(20,false);
+        Check(attempts==0,"release just short of one second cancels the fallback");
+        Step(20,true);
+        Step(500,true);
+        preview=original with { X=.21f };
+        Step(500,true);
+        preview=original;
+        Step(1500,true);
+        Check(attempts==0,"a changed point cannot inherit an old press, even if it comes back");
+        Step(20,false);
+        Step(20,true);
+        Step(550,true);
+        Live.Call(session,"Pause",false);
+        Step(20,true);
+        Live.Call(session,"Resume");
+        Step(1500,true);
+        Check(attempts==0,"holding through loss and return of gameplay focus stays cancelled");
+        Step(20,false);
+        Step(20,true);
+        Step(999,true);
+        Check(attempts==0,"no early exit");
+        Step(1,true);
+        Step(1500,true);
+        Check(attempts==1,"a full hold requests one fresh physical exit check");
+        Step(250,false);
+        Step(20,true);
+        Step(1000,true);
+        Step(1000,true);
+        Check(attempts==2,"a failed final recheck waits for a new press");
+        Step(20,false);
+        Step(20,true);
+        preview=null;
+        Step(1000,true);
+        Check(attempts==2 && session.ExitPrompt.Contains("recover"),"no fallback at a wholly blocked truck");
+        preview=new Vec(float.NaN,0,0);
+        Check(!session.EmergencySpot.HasValue,"reject nonfinite exit previews");
+        preview=original;
+        Step(20,false);
+        Step(20,true);
+        Step(490,true);
+        bus.Emit(new CrewState(1,Mode.Walking,cab,cab,-1,original));
+        bus.Emit(driver);
+        bus.Emit(new ExitCheck(cab,0,false,default));
+        Step(1100,true);
+        Check(attempts==2,"a state change cancels an unfinished hold even on the same truck");
+        bus.Emit(new ExitCheck(cab,0,true,original));
+        Step(20,false);
+        Check(!session.EmergencySpot.HasValue && session.UsePrompt=="Z   get out",
+            "a normal exit takes precedence over an old emergency preview");
+        var other=new Truck(2,1);
+        bus.Emit(new TruckView(other,2,default,0));
+        bus.Emit(driver with {Player=2,Current=other,Home=other});
+        bus.Emit(driver with {Mode=Mode.Riding,Current=other,Seat=1});
+        bus.Emit(new ExitCheck(other,1,false,default));
+        Step(20,false);
+        Step(20,true);
+        Step(500,true);
+        session.Picker.Begin();
+        Step(600,true);
+        Check(!session.Picker.Open && attempts==2,"a submenu cancels the passenger hold");
+        Step(20,false);
+        Step(20,true);
+        Step(1000,true);
+        Check(attempts==3,"the occupied passenger seat uses the same deliberate hold");
+        Step(20,false);
+        Step(20,true);
+        Step(500,true);
+        bus.Emit(new TruckLost(other));
+        Step(600,true);
+        Check(!session.EmergencySpot.HasValue && attempts==3,"a disappearing occupied truck cannot use its old preview");
     }
 }

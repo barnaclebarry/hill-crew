@@ -32,10 +32,113 @@ foreach ($side in -1,1) {
     if ([HillCrew.Local.ViewAim]::YawDelta(179*$side,-179*$side,$false) -ne 2*$side) {
         throw 'First-person aim took the long way around.'
     }
+    # Reproduce the close door oscillator seen on Emerald Lake at 77 degrees
+    # down. Turning about an advancing eye moves the target in the next frame.
+    foreach ($arm in 0.0,.08,.255) {
+        foreach ($gap in .055,.10,.24,1.1,4.0) {
+            $yaw=$side*6.65
+            for ($i=0;$i -lt 16;$i++) {
+                $r=$yaw*[math]::PI/180
+                $x=-($gap+$arm)*[math]::Sin($r)
+                $z=($gap+$arm)*[math]::Cos($r)-$arm
+                $errorDeg=[math]::Atan2($x,$z)*180/[math]::PI
+                $turn=[HillCrew.Local.ViewAim]::WalkingTurn($errorDeg,[math]::Sqrt($x*$x+$z*$z),$arm)
+                $yaw+=[math]::Clamp([double]$turn,-13.3,13.3)
+            }
+            if ([math]::Abs($errorDeg) -gt .25) { throw "Door aim did not settle on $side at $gap m." }
+        }
+    }
 }
 $dir=Join-Path $PSScriptRoot "../../../artifacts/view-fixtures/$([guid]::NewGuid().ToString('N'))"
 [void][IO.Directory]::CreateDirectory($dir)
 $trace=Join-Path $dir 'synthetic.ndjson'
+function Write-CursorCase([string]$Role,[scriptblock]$Inject={}) {
+    $rows=@(foreach ($frame in 1..7) {
+        $idle=$frame -le 2
+        $sample=@{mode=$(if ($idle){'None'}else{'Locked'});visible=$idle;locks=[int]!$idle;shows=[int]!$idle;warps=0;repairs=0}
+        [pscustomobject]@{
+            frame=$frame; host=$Role -ceq 'Host'; pid=$(if ($Role -ceq 'Host'){12}else{13})
+            scripted=$false; focus=!$idle;paused=$idle;mouse=!$idle;eye=!$idle;reticle=!$idle
+            owned=!$idle;page='Closed';mode=$(if ($idle){'Driving'}else{'Walking'})
+            moved=$frame -eq 5;before=$sample.Clone();after=$sample.Clone()
+        }
+    })
+    & $Inject $rows
+    [IO.File]::WriteAllLines("$dir/$Role.cursor.ndjson",[string[]]@(
+        $rows | ForEach-Object { ConvertTo-Json $_ -Compress -Depth 5 }
+    ))
+}
+Write-CursorCase Guest
+Write-CursorCase Host
+$set=Test-CursorTrace -Dir $dir
+foreach ($role in 'Host','Guest') {
+    if ($set[$role].walkingFrames -ne 4 -or $set[$role].pausedFrames -ne 1 -or $set[$role].mouseDeltaFrames -ne 1) {
+        throw "Wrong $role focus observations."
+    }
+    foreach ($change in @(
+        {param($r) $r[4].scripted=$true},
+        {param($r) $r[2].owned=$false; $r[2].before.mode='Confined'; $r[2].after.mode='Confined'},
+        {param($r) $r[2].before.visible=$true; $r[2].after.visible=$true},
+        {param($r) $r[4].mouse=$false},
+        {param($r) $r[4].before.visible=$true},
+        {param($r) $r[4].after.mode='None'},
+        {param($r) $r[4].after.warps++},
+        {param($r) $r[4].after.shows+=2},
+        {param($r) $r[4].before.locks++},
+        {param($r) $r[6].before.locks++;$r[6].after.locks++},
+        {param($r) $r[6].before.repairs++;$r[6].after.repairs++},
+        {param($r) $r[6].before.mode='Confined'},
+        {param($r) $r[6].before.mode='Confined';$r[6].after.mode='Confined';$r[6].after.locks++;$r[6].after.repairs++},
+        {param($r) $r[6].before.mode='None';$r[6].after.locks++;$r[6].after.repairs++},
+        {param($r) foreach($a in $r[6].before,$r[6].after){$a.locks+=2;$a.repairs+=2}},
+        {param($r) $r[4].reticle=$false},
+        {param($r) $r[1].owned=$true},
+        {param($r) $r[4].before.shows='1'},
+        {param($r) foreach($s in $r){$s.focus=$false}},
+        {param($r) foreach($s in $r){$s.frame=1}},
+        {param($r) foreach($s in $r){$s.pid=25-$s.pid}}
+    )) {
+        Write-CursorCase $role $change
+        $rejected=$false
+        try {$null=Test-CursorTrace -Dir $dir} catch {$rejected=$true}
+        if (!$rejected) { throw "Accepted invalid $role cursor signal $change" }
+    }
+    Write-CursorCase $role
+}
+Write-Output 'PASS paired foreground eye capture, paused release and invalid cursor traces.'
+$open={param($r) foreach($i in 3,4){$r[$i].page='Radial';$r[$i].reticle=$false}}
+Write-CursorCase Guest $open
+Write-CursorCase Host $open
+$wheel=Test-CursorTrace -Dir $dir -RequireWheel
+if ($wheel.Guest.radialFrames -ne 2 -or $wheel.Host.afterWheel -ne 2) { throw 'Missing wheel transition.' }
+Write-CursorCase Host {
+    param($r)
+    & $open $r
+    foreach($a in $r[5].before,$r[5].after,$r[6].before,$r[6].after){$a.locks++;$a.repairs++}
+}
+if ((Test-CursorTrace -Dir $dir -RequireWheel).Host.repairs -ne 1) { throw 'Missed a native confined reset.' }
+Write-CursorCase Host {
+    param($r)
+    & $open $r
+    $r[6].before.mode='Confined'
+    $r[6].after.locks++
+    $r[6].after.repairs++
+}
+if ((Test-CursorTrace -Dir $dir -RequireWheel).Host.repairs -ne 1) { throw 'Missed a late confined reset.' }
+foreach($mutation in @(
+    {param($r) $r[3].reticle=$true},
+    {param($r) $r[4].owned=$false},
+    {param($r) $r[4].page='Sockets'},
+    {param($r) $r[5].after.visible=$true},
+    {param($r) $r[5].after.locks++},
+    {param($r) $r[5].reticle=$false;$r[5].page='Radial'}
+)) {
+    Write-CursorCase Host {param($r) & $open $r; & $mutation $r}
+    $bad=$false
+    try { $null=Test-CursorTrace -Dir $dir -RequireWheel } catch { $bad=$true }
+    if (!$bad) { throw "Invalid wheel transition was accepted $mutation" }
+}
+Write-Output 'PASS one contiguous Q gesture, release and post-wheel eye capture.'
 function New-ViewRows([string]$Step,[int]$Seat) {
     $walk=$Seat -eq -1
     $sign=if ($Seat -eq 1) { 1 } else { -1 }

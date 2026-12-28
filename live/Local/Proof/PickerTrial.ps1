@@ -207,7 +207,7 @@ function Get-PickerChoice($View,$Plan) {
 # SelectTarget from the exercise. Cycle at most once over the displayed choices.
 function Select-PickerPoint([string]$Dir,$Plan) {
     $walker=$Plan.walker
-    Send-FieldAction $Dir $walker menu
+    Send-FieldAction $Dir $walker winch-menu
     $page=Wait-PickerPage $Dir $Plan Sockets
     $limit=$page[$walker].picker.sockets.Count
     for ($i=0;$i -le $limit;$i++) {

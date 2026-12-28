@@ -23,6 +23,9 @@ internal sealed class FieldProof : IDisposable
     private readonly bool host, controls;
     private bool scripted;
     internal string Motion { get; private set; }
+    internal bool CharacterShot(string request,string stage) => controls &&
+        Session?.GetValue(Melon<CrewMod>.Instance) is GameSession session &&
+        CharacterTrial.Shot(request,session,stage);
     private readonly string run;
     private readonly StockTrace trace;
     private readonly Rigging rigging = new();
@@ -80,12 +83,15 @@ internal sealed class FieldProof : IDisposable
     {
         public int owner { get; init; }
         public bool seated { get; init; }
+        public bool crouched { get; init; }
+        public float stance { get; init; }
         public bool carrying { get; init; }
         public object gear { get; set; }
         public float x { get; init; }
         public float y { get; init; }
         public float z { get; init; }
         public bool mesh { get; set; }
+        public bool hiddenInSeat { get; set; }
         public bool visible { get; set; }
         public bool outsideFrame { get; set; }
         public bool drawnLayer { get; set; }
@@ -140,6 +146,7 @@ internal sealed class FieldProof : IDisposable
         public object traversal { get; set; }
         public object picker { get; set; }
         public object rings { get; set; }
+        public object exitProbe { get; set; }
         public object view { get; set; }
         public object rig { get; set; }
         public object tools { get; set; }
@@ -344,7 +351,7 @@ internal sealed class FieldProof : IDisposable
         if (mod == null || !mod.Registered || Session?.GetValue(mod) is not GameSession active
             || active.Solo || !Live.Same(active.Runner, runner)) return;
         active.SetLocalWindows(foreground, companion);
-        active.Scripted = scripted;
+        active.Scripted = scripted && !ViewTrial.WatchingCursor;
         s.samples = active.Samples;
         s.motor = active.MotorBound;
         s.inputMap = Asset(active.InputMap?.Invoke());
@@ -409,6 +416,7 @@ internal sealed class FieldProof : IDisposable
             var player = players.Find(p => p?.Object != null && p.Object.IsValid && p.Object.HasInputAuthority &&
                 p.Object.Id.Raw == state.Home.NetworkId);
             s.view = ViewTrial.Sample(player);
+            s.exitProbe = ExitTrial.Sample(active, player);
             s.picker = PickerTrial.Sample(player, active);
             s.character = CharacterTrial.Sample(active, state.Player);
             s.rings = ViewTrial.Rings(active);
@@ -439,6 +447,7 @@ internal sealed class FieldProof : IDisposable
             if (!walkers.TryGetHuman(car.owner, out var human) || human.Pieces.Length == 0) continue;
             var hip = human.Pelvis.World;
             var person = new Person { owner = car.owner, seated = human.Seated, carrying = human.Carrying,
+                crouched = human.Crouched, stance = human.Crouch,
                 x = hip.X, y = hip.Y, z = hip.Z };
             s.people.Add(person);
             if (Live.Get(Live.Get(Live.Get(walkers, "port"), "view"), "models") is not System.Collections.IDictionary models ||
@@ -446,9 +455,15 @@ internal sealed class FieldProof : IDisposable
                 Live.Get(models[car.owner], "Skins") is not object[] skins || skins.Length != 4 ||
                 pieces[0] is not Transform piece || piece == null || !piece.gameObject.activeInHierarchy) continue;
             var render = skins[1] as Renderer;
-            if (render == null || !render.enabled) continue;
+            if (render == null) continue;
+            bool seatedHidden = human.Seated;
+            foreach (var item in skins)
+                if (item is not Renderer layer || layer == null || layer.enabled || !layer.gameObject.activeInHierarchy)
+                    seatedHidden = false;
+            if (human.Seated ? !seatedHidden : !render.enabled) continue;
             person.mesh = true;
-            person.visible = render.isVisible;
+            person.hiddenInSeat = seatedHidden;
+            person.visible = !seatedHidden && render.isVisible;
             if (camera != null)
             {
                 // Hood and eye views can legitimately put our own hips and

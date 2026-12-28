@@ -18,9 +18,13 @@ internal sealed partial class Preview
     private void DrawPart(GearPart part,HandPose hand,Link frame)
     {
         if(!Parts.TryGetValue(part,out var geometry)) Parts[part]=geometry=RecoveryKit.Create(part);
+        DrawGearMesh(geometry,frame,RecoveryKit.Stroke(part,hand));
+    }
+
+    private void DrawGearMesh(GearMesh geometry,Link frame,Vector3 delta)
+    {
         var positions=geometry.Vertices;
         var indices=geometry.Triangles;
-        var delta=RecoveryKit.Stroke(part,hand);
         Vector3 Pos(int k)=>frame.Point(positions[k]+delta);
         for(int i=0;i<indices.Count;i+=3)
         {
@@ -35,7 +39,12 @@ internal sealed partial class Preview
 
     private void DrawTool(Link grip,bool hook,HandPose hand)
     {
-        if(hook) DrawPart(GearPart.Hook,hand,grip);
+        if(hook)
+        {
+            var hookFrame=new Link(grip.P,HandSpace.HookRotation(grip.Q,hand));
+            DrawPart(GearPart.Hook,hand,hookFrame);
+            DrawPart(GearPart.Gate,hand,new(hookFrame.Point(HandSpace.Hinge),hookFrame.Q*HandSpace.GateRotation(hand)));
+        }
         else
         {
             var body=new Link(grip.Point(-HandSpace.Grip),grip.Q);
@@ -59,7 +68,10 @@ internal sealed partial class Preview
             if(hook)
             {
                 if(MathF.Abs(p.Z)>.053f) continue;
-                overlap=.0145f-new Vector2(p.X,p.Y).Length();
+                // Retain the conservative grip envelope and also check
+                // the compressed 26 x 18 mm strap through the knuckles.
+                var tape=new Vector2(.009f,.013f)-Vector2.Abs(new(p.X,p.Y));
+                overlap=MathF.Max(.0145f-new Vector2(p.X,p.Y).Length(),MathF.Min(tape.X,tape.Y));
             }
             else
             {
@@ -80,11 +92,12 @@ internal sealed partial class Preview
         foreach(float yaw in new[]{-135f,0,90})
         foreach(float pitch in new[]{-82f,-45,0,45,82})
         foreach(bool hook in new[]{true,false})
+        foreach(bool crouched in new[]{false,true})
         {
             var rig=new HumanRig(1);
             var reference=new HumanRig(1);
             var hand=new HandMotion();
-            var actor=new Pose(1,new(21,4,-36),yaw,0,hook);
+            var actor=new Pose(1,new(21,4,-36),yaw,0,hook){ Crouched=crouched };
             float dt=1f/fps;
             for(int k=0;k<fps*2;k++)
             {
@@ -142,7 +155,7 @@ internal sealed partial class Preview
                 rig.Walk(actor,1/60f);
             }
             var grip=new Link(V(rig.CarryDisplay.World),rig.CarryDisplay.Rotation);
-            var camera=new Preview(1440,810,new(0,1.55f,0),1.75f,
+            var camera=new Preview(1440,810,new(0,1.55f,FirstPersonEye.Forward(pitch)),1.75f,
                 Vector3.Transform(-Vector3.UnitZ,Turn(pitch)),true);
             camera.Draw(mesh,rig,Study.Trail,true);
             camera.DrawTool(grip,actor.Carrying,pose);
@@ -176,14 +189,14 @@ internal sealed partial class Preview
             }
             var contact=rig.CarryDisplay;
             var grip=new Link(V(contact.World),contact.Rotation);
-            var center=grip.Point(actor.Carrying?Vector3.Zero:-HandSpace.Grip);
+            var center=grip.Point(actor.Carrying?new(-.074f,-.046f,0):-HandSpace.Grip);
             if(!actor.Carrying)
                 Console.WriteLine($"Panel {lamp}: thumb {Vector3.Distance(V(pose.ThumbPad),V(rig.RightThumbPad.World))*1000:0.00} mm, index {Vector3.Distance(V(pose.IndexPad),V(rig.RightIndexPad.World))*1000:0.00} mm");
             for(int j=0;j<3;j++)
             {
                 Vector3 offset=Vector3.Transform(j==0?new(0,.10f,-1):j==1?new(-1,.08f,-.22f):
                     new(.36f,.17f,1),grip.Q);
-                var camera=new Preview(620,660,center,.30f,offset);
+                var camera=new Preview(620,660,center,actor.Carrying?.35f:.30f,offset);
                 camera.Draw(mesh,rig,Study.Trail,true);
                 camera.DrawTool(grip,actor.Carrying,pose);
                 sheet.Paste(camera.Finish(),i*310,j*330,2);

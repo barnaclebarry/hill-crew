@@ -98,6 +98,15 @@ internal static class HandsTrial
             var pay = Key(keys, "Out");
             var release = Key(keys, "Trigger");
             var latch = Key(keys, "Latch");
+            var gate = Key(keys, "Gate");
+            bool gateDrawn = hook && gate != null &&
+                Drawn(Live.Component(gate.gameObject, typeof(MeshRenderer)) as MeshRenderer, camera);
+            float hingeMm = gateDrawn ? Mm(root.TransformPoint(-.086f, -.058f, 0), gate.position) : -1;
+            float gateDegrees = gateDrawn ? 2 * MathF.Atan2(MathF.Abs(gate.localRotation.z), MathF.Abs(gate.localRotation.w))
+                * (180 / MathF.PI) : -1;
+            // Verify the terminal splice against the pin measured on the
+            // rendered hook independently of the cable's placement helper.
+            var splice = hook ? root.TransformPoint(-.168f, -.019f, 0) : default;
             bool buttons = remote && pull != null && pay != null && release != null && latch != null;
             float inMm = buttons ? pull.localPosition.z * 1000 : 0;
             float outMm = buttons ? pay.localPosition.z * 1000 : 0;
@@ -130,8 +139,8 @@ internal static class HandsTrial
                 {
                     frame = Time.frameCount, owner = player, shown, tool = hook ? "Hook" : remote ? "Remote" : "None",
                     gripMm = Mm(grip.position, anchor), knots, riseMm, lineDrawn = Drawn(line, camera),
-                    swivelMm = knots > 0 && hook ?
-                        Mm(line.GetPosition(knots - 1), root.TransformPoint(0, -.013f, -.102f)) : -1,
+                    swivelMm = knots > 0 && hook ? Mm(line.GetPosition(knots - 1), splice) : -1,
+                    gateDrawn, hingeMm, gateDegrees, gateTravel = pose.GateTravel,
                     truck = origin.NetworkId, generation = origin.Generation,
                     grip = new { x = handle.x, y = handle.y, z = handle.z },
                     inMm, outMm, releaseMm, latchMm = safetyMm
@@ -169,8 +178,8 @@ internal static class HandsTrial
                 loose = knots > 0, knots, riseMm, lineDrawn = Drawn(line, camera),
                 socketMm = knots > 0 && hint.HasValue && hint.Value.Hand.Player == player ?
                     Mm(line.GetPosition(0), Unity(hint.Value.Socket.World)) : -1,
-                swivelMm = knots > 0 && hook ?
-                    Mm(line.GetPosition(knots - 1), root.TransformPoint(0, -.013f, -.102f)) : -1,
+                swivelMm = knots > 0 && hook ? Mm(line.GetPosition(knots - 1), splice) : -1,
+                gateDrawn, hingeMm, gateDegrees, gateTravel = pose.GateTravel,
                 sag = Live.Get(drape, "Sag"), supports = Live.Get(drape, "Supported"),
                 truck = source.NetworkId, generation = source.Generation, cable = read.Cable,
                 attached = read.Attached, length = read.LengthM, stalled = read.Stalled, slipping = read.Slipping,

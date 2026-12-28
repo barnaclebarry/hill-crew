@@ -23,6 +23,16 @@ internal static partial class Program
         Frame(); Frame();
     }
 
+    private static void ChooseWinch()
+    {
+        K.qKey.isPressed=true;
+        Frame();
+        K.wKey.isPressed=true;
+        Frame();
+        K.wKey.isPressed=K.qKey.isPressed=false;
+        Frame(); Frame();
+    }
+
     private static void SeatedWheel(SeatModule seat)
     {
         // Both stock Q routes keep Driving current and active underneath the
@@ -72,7 +82,7 @@ internal static partial class Program
         {
             anchor.Position=new Vector3(-8,1,.5f);
             Settle();
-            Plain(K.qKey);
+            ChooseWinch();
             Plain(K.eKey);
             Assert(Session.Picker.Point is { Ref:1 } selected && selected.Target.World.X==-8,
                 "Q can display a stock anchor well beyond hand reach");
@@ -91,10 +101,22 @@ internal static partial class Program
 
     private static void CrewControls()
     {
+        var forest=Enumerable.Range(0,90).Select(n=>new Intent(ActionKind.Clip,new Truck(1,1),
+            Target:new Target(2,TargetKind.Tree,new Vec(n,0,0)))).ToList();
+        var truck=forest[0] with {Target=new Target(2,TargetKind.Vehicle,new Vec(4,0,0))
+            { Destination=new Truck(2,1), DestinationSocket=3 }};
+        forest.Add(truck);
+        var sorted=new System.Collections.Generic.List<Intent>();
+        GameSession.PrioritizeRings(forest,new[]{forest[70]},new(),sorted);
+        Assert(sorted[0]==forest[70] && sorted[1]==truck && sorted.Distinct().Count()==forest.Count &&
+            forest[^1]==truck, "usable offers and truck sockets precede background trees without changing stock order");
         var seat = Session.Host.Module<SeatModule>();
         var hooks = Session.Host.Module<HookModule>();
         var winch = Local.vehicleBase.winch;
         var picker = Session.Picker;
+        int toggles=0, legacyClips=0;
+        using var stanceWatch=Session.Host.Bus.On<CrouchToggle>(_=>++toggles);
+        using var clipWatch=Session.Host.Bus.On<Input>(i=>{if(i.Kind==ActionKind.Clip && i.Held) ++legacyClips;});
         void Settle(int n=12) { for(int i=0; i<n; i++) {Frame();Sample(Local);} }
         Settle();
         Assert(Session.Offered?.Kind==ActionKind.Exit && Session.UsePrompt=="E   get out",
@@ -115,6 +137,8 @@ internal static partial class Program
         Frame();
         Plain(K.qKey);
         Assert(!picker.Open && !seat.SuppressDriving,"driver Q stays with the game");
+        Plain(K.cKey);
+        Assert(toggles==0 && !Session.Crouched,"seated C cannot request a crouch");
         SeatedWheel(seat);
         K.eKey.isPressed=true;
         Settle(15);
@@ -146,15 +170,58 @@ internal static partial class Program
         Assert(!walker.Grounded,"a fresh Space tap between updates starts a jump after reconnect");
         Settle(36);
         Assert(walker.Grounded,"one tap lands without another jump");
+        K.leftCtrlKey.isPressed=K.cKey.isPressed=true;
+        Frame();
+        K.leftCtrlKey.isPressed=false;
+        Frame();
+        K.cKey.isPressed=false;
+        Frame();
+        Assert(legacyClips==1 && toggles==0,"Ctrl+C remains Clip even if Ctrl comes up first");
+        K.cKey.isPressed=true;
+        Settle(4);
+        K.cKey.isPressed=false;
+        Frame();
+        Assert(toggles==1,"a long C press emits one crouch request");
+        Plain(K.cKey);
+        Assert(toggles==2,"a new C press can ask to stand");
+        Application.isFocused=false;
+        Frame();
+        K.cKey.isPressed=Application.isFocused=true;
+        Settle(4);
+        K.cKey.isPressed=false;
+        Frame();
+        Assert(toggles==2,"a held C cannot rearm across focus loss");
+        var crew=Session.Host.Bus;
+        var mine=crew.Current.Me;
+        var low=new Intent(ActionKind.TakeHook,default,Target:new Target(1,TargetKind.None,new Vec(0,1.06f,1)));
+        var high=low with {Target=new Target(2,TargetKind.None,new Vec(0,1.55f,1))};
+        Intent? Aim() => InteractionTarget.Pick(new[]{high,low},Session.InteractionEye(default),new Vec(0,0,1),default,true);
+        crew.Emit(new StanceChanged(mine,true));
+        crew.Emit(new StanceChanged(mine+1,false));
+        Assert(Session.Crouched && Aim()==low,"only the local accepted crouch lowers physical hook aim");
+        crew.Emit(new StanceChanged(mine,false));
+        Assert(!Session.Crouched && Aim()==high,"accepted standing restores the higher interaction ray");
         Plain(K.bKey);
         Assert(!Session.FirstPerson && seat.SuppressDriving,"B toggles the local follow camera on foot");
         Plain(K.bKey);
         Assert(Session.FirstPerson,"second B restores the eye view");
+        Plain(K.qKey);
+        Assert(!picker.Open && !hooks.SelectedSocket.HasValue && Session.FirstPerson,
+            "tap Q at rest cancels without opening a hidden list");
+        K.wKey.isPressed=true;
+        K.qKey.isPressed=true;
+        Settle(4);
+        K.qKey.isPressed=false;
+        Frame();
+        Assert(!picker.Open && !hooks.PortableUiActive,"holding W before Q is movement, not a Winch choice");
+        K.wKey.isPressed=false;
         K.qKey.isPressed=true;
         Frame();
-        Assert(picker.Page==PickerPage.Radial && picker.Sector==WheelItem.Winch &&
+        Assert(picker.Page==PickerPage.Radial && picker.Sector==WheelItem.Neutral &&
             GUI.Text.Any(x=>x.Contains("WINCH")) && GUI.Text.Any(x=>x.Contains("TOOLS")),
             "the held Q wheel renders both winch and tools");
+        Plain(K.cKey);
+        Assert(toggles==2 && picker.Page==PickerPage.Radial,"Q owns the visible wheel through a C press");
         K.dKey.isPressed=true;
         Frame();
         Assert(picker.Sector==WheelItem.Tools,"a direction after Q selects Tools");
@@ -165,13 +232,15 @@ internal static partial class Program
         Settle();
         Assert(!picker.Open && !hooks.PortableUiActive && winch.Clips==0,
             "cancel before releasing Q opens no native screen and sends no clip");
-        Plain(K.qKey);
+        ChooseWinch();
         Assert(picker.Page==PickerPage.Sockets && picker.Socket?.Index==1 &&
             !Session.Offered.HasValue,
-            "tapping Q offers the actual mounted socket and hides the physical prompt");
+            "choosing Winch offers the actual mounted socket and hides the physical prompt");
         Plain(K.eKey);
         Assert(picker.Page==PickerPage.Points && picker.Point?.Target.Kind==TargetKind.World &&
             hooks.SelectedSocket?.Index==1,"E selects the displayed truck and lists the stock collider endpoint");
+        Plain(K.cKey);
+        Assert(toggles==2 && picker.Page==PickerPage.Points,"a list never toggles crouch");
         Plain(K.tabKey);
         Assert(picker.Point.HasValue && winch.Clips==0,"cycling the endpoint cannot activate it");
         Application.isFocused=false;
@@ -183,7 +252,7 @@ internal static partial class Program
             seat.SuppressDriving,"focus loss cancels the selected truck and inhibits held E on return");
         K.eKey.isPressed=false;
         Frame();
-        Plain(K.qKey);
+        ChooseWinch();
         Plain(K.eKey);
         Plain(K.qKey);
         Assert(!picker.Open && !hooks.SelectedSocket.HasValue && winch.Clips==0,
@@ -195,9 +264,14 @@ internal static partial class Program
         Settle();
         Assert(Session.Offered?.Kind==ActionKind.Board && Session.UsePrompt.Contains("drive"),
             "a nearby free driver door offers E to board");
+        var cab=Session.Offered.Value.Truck;
+        Assert(Session.SeatStatus(cab)=="Driver P1 away   /   Passenger empty" &&
+            GUI.Text.Any(t=>t=="Driver P1 away"),"driver door distinguishes its away owner from a vacant passenger seat");
         Plain(K.eKey);
         Settle();
         Assert(!seat.SuppressDriving && !Session.FirstPerson && !hooks.Carrying,"plain E boards the offered seat");
+        Assert(Session.SeatStatus(cab)=="Driver P1   /   Passenger empty" &&
+            !GUI.Text.Any(t=>t=="Driver P1 away"),"boarding removes the away marker without losing the seat labels");
         socket.position=position;
         Plain(K.eKey);
         Settle();
@@ -248,7 +322,7 @@ internal static partial class Program
 
             // Q keeps its directional cue and keyboard selection behind the
             // camera. E confirms the menu item rather than the physical offer.
-            Plain(K.qKey);
+            ChooseWinch();
             Assert(picker.Page==PickerPage.Sockets && picker.Socket?.Index==1 && !Session.Offered.HasValue &&
                 GUI.Text.Any(t=>t.Contains("behind")),"Q still labels a socket behind the player");
             Plain(K.eKey);
@@ -264,6 +338,9 @@ internal static partial class Program
             Plain(K.eKey);
             Settle();
             Assert(hooks.Carrying && hooks.Preview.HasValue,"follow-view E picks up the visible hook");
+            Plain(K.qKey);
+            Assert(!picker.Open && hooks.Carrying && hooks.Preview.HasValue && !hooks.SelectedSocket.HasValue,
+                "neutral Q releases the wheel without losing the carried hook or opening its points");
             Plain(K.xKey);
             Settle();
             Plain(K.bKey);
@@ -286,7 +363,7 @@ internal static partial class Program
             bus.Emit(new WinchReadback(other,7,true,5,0,false,false));
             Tap(K.f9Key);
             Assert(Session.Detailed && GUI.Text.Any(s => s.Contains("P2 cable")) &&
-                GUI.Text.Any(s => s.Contains("Tap Q")) && GUI.Text.Any(s => s.Contains("R reel") && s.Contains("T pay out")) &&
+                GUI.Text.Any(s => s.Contains("Hold Q + W")) && GUI.Text.Any(s => s.Contains("R reel") && s.Contains("T pay out")) &&
                 GUI.Text.Any(s => s.Contains("X drop hook")) && !GUI.Text.Any(s => s.Contains("detach")),
                 "F9 offers X only to drop the carried hook when another cable is attached");
             Plain(K.xKey);
@@ -325,7 +402,7 @@ internal static partial class Program
 
     private static void ObstructedReturn(bool menu)
     {
-        const string warning = "Walking surface lost. Returning home.";
+        const string warning = "Footing blocked. Move to clear ground or use Ctrl+Home.";
         bool Held() => Sample(Local) is { Steering: 0, Throttle: 0, Buttons.Mask: 2 };
         bool Guidance() => GUI.Text.Contains("Release WASD to resume driving");
         var pause = menu ? "menu" : "focus loss";
@@ -333,17 +410,20 @@ internal static partial class Program
         Plain(K.eKey);
         K.wKey.isPressed = K.dKey.isPressed = true;
         Frame();
-        // A blocked capsule must stay on foot until the 500 ms recovery threshold.
+        // Passing the old 500 ms threshold can never trigger a seat change.
         Physics.Obstacle = true;
         for (int i = 0; i < 24; i++) Frame();
         Assert(GameInput.CurrentMap == GameInput.Map.UIWithCameraZoomAndOrbit && Held(),
             $"blocked walker remains parked at 480 ms before {pause}");
-        Frame();
-        Physics.Obstacle = false;
-        Assert(GameInput.CurrentMap == GameInput.Map.Driving && Held() && Guidance() &&
-            Local.vehicleBase.vehicleInput.handbrakeState == VehicleInput.Brake.AutoHandbrake &&
+        for (int i = 0; i < 32; i++) Frame();
+        Assert(GameInput.CurrentMap == GameInput.Map.UIWithCameraZoomAndOrbit && Held() &&
             GUI.Text.Contains(warning) && Mod.LoggerInstance.Lines.Skip(logs).Count(s => s.Contains(warning)) == 1,
-            $"automatic return warns once and keeps held W+D neutral before {pause}");
+            $"blocked walker receives one warning and stays in control before {pause}");
+        Physics.Obstacle = false;
+        Tap(K.homeKey);
+        Assert(GameInput.CurrentMap == GameInput.Map.Driving && Held() && Guidance() &&
+            Local.vehicleBase.vehicleInput.handbrakeState == VehicleInput.Brake.AutoHandbrake,
+            $"deliberate return keeps held W+D neutral before {pause}");
 
         // Unreadable keys during a pause cannot count as a deliberate release.
         if (menu) GameInput.Covered = true;

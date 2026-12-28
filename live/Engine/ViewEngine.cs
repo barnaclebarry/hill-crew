@@ -134,7 +134,8 @@ internal sealed class ViewEngine : IEngineCase
         // Call the production solver, collision adapter and pose writer separately
         // so the engine case never follows the normal Camera.main lookup.
         Check(Live.Invoke(walk, "Read", out _, Play with { Toggle = toggle }, Motion()));
-        var pose = Live.Call(walk, "Place", eye, Dt, (Func<Vector3, Vector3, float, float>)Clearance);
+        var pose = Live.Call(walk, "Place", eye, Dt, (Func<Vector3, Vector3, float, float>)Clearance,
+            false, (Func<Vector3, Vector3, float, float>)Clearance);
         var p = (Vector3)Live.Get(pose, "Position");
         var angles = new Vec((float)Live.Get(pose, "Pitch"), (float)Live.Get(pose, "Yaw"), 0);
         Check(Live.Invoke(port.GetType(), "SetPose", out _, Live.Get(lens, "transform"), new Vec(p.X, p.Y, p.Z), angles));

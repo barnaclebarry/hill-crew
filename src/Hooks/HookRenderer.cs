@@ -145,7 +145,7 @@ internal sealed class HookRenderer
         if (equipment != null)
         {
             var eye = hint.Hand.World;
-            equipment.ShowHook(hint.Hand.Player);
+            equipment.ShowHook(hint.Hand.Player, hint.CanClip);
             if (equipment.CarryGrip(hint.Hand.Player, out var grip, out var rotation))
                 eye = HandSpace.Game(HandSpace.Point(grip) + Vector3.Transform(HandSpace.Swivel, rotation));
             rope.Drape.Update(hint, eye, bus!.Current.NowMs, path, floor ??= Floor);

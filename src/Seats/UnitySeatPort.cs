@@ -136,26 +136,51 @@ internal sealed partial class UnitySeatPort : ISeatPort, ISeatVisual
     {
         if (map == null || Live.Call(map.Pop.DeclaringType, "IsMapActive", map.Mode) is false)
             throw new InvalidOperationException("Orbit input map did not activate");
-        KeepParked(home);
+        var owner = HomeInput(home);
+        var before = BrakeMode(owner);
+        if (!Secure(before)) Engage(owner);
+        nextEngage = bus.Current.NowMs + 1000;
+        bus.Report("Seats", $"Park home={home.NetworkId}/{home.Generation} map={Orbit} brake={before} requested={!Secure(before)}");
     }
 
-    internal void CheckTrip(CrewState state)
+    private long nextEngage;
+
+    // Engaged is the stock manual latch. AutoHandbrake by itself is a
+    // policy, not a positive engagement, so ask the stock input to latch it.
+    private static bool Secure(ParkingBrake mode) =>
+        mode is ParkingBrake.Engaged or ParkingBrake.ExternallyEngaged;
+
+    private static void Engage(object owner)
+    {
+        if ((!Live.Invoke(owner, "EngageExternalHandbrake", out var answer) &&
+             !Live.Invoke(owner, "EngageExternalHandbrake", out answer, true)) || answer is false)
+            throw new InvalidOperationException("Home truck rejected parking request");
+    }
+
+    internal bool Confirmed(Truck home)
+    {
+        if (map == null || Live.Call(map.Pop.DeclaringType,"IsMapActive",map.Mode) is false)
+            throw new InvalidOperationException("Orbit input map no longer active");
+        Require(updater, "local chase camera");
+        bool secured = Secure(BrakeMode(HomeInput(home)));
+        if (secured) nextEngage = 0;
+        return secured;
+    }
+
+    internal bool CheckTrip(CrewState state)
     {
         Require(updater, "local chase camera");
         if (state.Mode == Mode.Riding && !SameObject(passengerTruck, bus.FindTruck(state.Current)))
             throw new InvalidOperationException("Passenger truck lost or replaced");
-        // Menus may temporarily cover the map. Keep the existing token and maintain only the brake.
-        KeepParked(state.Home);
-    }
-
-    private void KeepParked(Truck home)
-    {
-        var owner = HomeInput(home);
-        if (BrakeMode(owner) == ParkingBrake.ExternallyEngaged) return;
-        if ((!Live.Invoke(owner, "EngageExternalHandbrake", out _) &&
-             !Live.Invoke(owner, "EngageExternalHandbrake", out _, true)) ||
-            BrakeMode(owner) != ParkingBrake.ExternallyEngaged)
-            throw new InvalidOperationException("Home parking brake not confirmed");
+        // A covered map, a real tow, or a delayed brake must not dismount a
+        // passenger or teleport a walker. Maintain only our own input lease.
+        var owner = HomeInput(state.Home);
+        if (Secure(BrakeMode(owner))) { nextEngage = 0; return true; }
+        if (bus.Current.NowMs < nextEngage) return false;
+        nextEngage = bus.Current.NowMs + 1000;
+        try { Engage(owner); }
+        catch (Exception) { return false; }
+        return Secure(BrakeMode(owner));
     }
 
     public void RestoreBrake(Truck home, ParkingBrake original)
@@ -196,8 +221,13 @@ internal sealed partial class UnitySeatPort : ISeatPort, ISeatVisual
         }
         if (!followingWalker)
         {
-            ReleaseView();
+            // The seat change can arrive after this frame's input. Transfer
+            // the hood lease directly, including a native reset to Confined.
+            // Restoring it first would show a pointer for one walking frame.
+            mount = null;
+            RestoreLens();
             SelectExterior();
+            Grab(mayEnterEye && Live.Get(application,"isFocused") is true, enteringEye:true);
             var source = ReadTransform(passengerTruck ?? vehicle);
             walk.Exit(Live.Position(Live.Get(source, "eulerAngles")).Y);
             bus.Emit(walk.Heading);

@@ -29,9 +29,11 @@ namespace HillCrew.Foot
             public readonly RemoteMotion Remote = new();
             public bool Visible;
             public Truck? Hook;
-            public bool Recovering;
+            public long RetryBody;
+            public bool Started,Warned,Crouched;
             public long LastCheck = -1000;
             public long LastPose;
+            public Vec WalkFeet;
             public long RetryVisual;
 
             public Actor(int player) => Rig = new HumanRig(player);
@@ -100,11 +102,43 @@ namespace HillCrew.Foot
             subscriptions.Add(bus.On<Decision>(Decide));
             subscriptions.Add(bus.On<WinchReadback>(Cable));
             subscriptions.Add(bus.On<Input>(Handle));
+            subscriptions.Add(bus.On<CrouchToggle>(_ => Toggle()));
             subscriptions.Add(bus.On<Frame>(Tick));
+        }
+
+        private void Toggle()
+        {
+            if (suspended || bodyOwner!=crew.Current.Me || !actors.TryGetValue(crew.Current.Me,out var actor) ||
+                actor.State.Mode!=Mode.Walking || crew.Current.NowMs<pendingUntil) return;
+            try
+            {
+                if (!motor.Toggle(ground,port))
+                {
+                    Notify(motor.Pose.Crouched ? "Not enough headroom to stand." : "Wait for stable footing.");
+                    return;
+                }
+                AcceptStance(actor,motor.Pose.Crouched);
+            }
+            catch (Exception error)
+            {
+                ReleaseBody();
+                actor.RetryBody=crew.Current.NowMs+250;
+                Report(error);
+            }
+        }
+
+        private void AcceptStance(Actor actor,bool crouched)
+        {
+            if (actor.Crouched==crouched) return;
+            actor.Crouched=crouched;
+            crew.Emit(new StanceChanged(actor.State.Player,crouched));
         }
 
         public bool Grounded => bodyOwner.HasValue && motor.Grounded;
         public TraversalSample Traversal => bodyOwner.HasValue ? motor.Traversal : default;
+        public Func<CrewState,Func<Intent?>,bool> PrepareExit { get; set; }
+        public Action<string> Notice { get; set; }
+        public Vec? EmergencyGround { get; private set; }
         public Action<HumanRig,float,float,float> SetFooting { get; set; }
         public Action<HumanRig,FootingSample> SetContacts { get; set; }
         public Action<HumanRig,Pose> PrepareEquipment { get; set; }
@@ -169,6 +203,8 @@ namespace HillCrew.Foot
             if (state.Player == crew.Current.Me)
             {
                 pendingUntil=0;
+                AcceptStance(actor,false);
+                EmergencyGround=null;
                 if (state.Mode!=Mode.Walking) view=null;
                 // The same recovery must warn again on a new local trip.
                 else lastError=null;
@@ -176,9 +212,11 @@ namespace HillCrew.Foot
             }
             if (state.Player == bodyOwner) ReleaseBody();
             Hide(actor);
-            actor.Recovering=false;
+            actor.Started=actor.Warned=actor.Crouched=false;
+            actor.RetryBody=0;
             actor.LastCheck=-1000;
             actor.LastPose=crew.Current.NowMs;
+            actor.WalkFeet=state.Position;
             actor.Hook=null;
             if (state.Mode == Mode.Walking)
                 actor.Remote.Start(new Pose(state.Player,state.Position,0,0,false));
@@ -191,7 +229,12 @@ namespace HillCrew.Foot
                 actor.State.Mode != Mode.Walking) return;
             try
             {
-                if (actor.Remote.Accept(pose,crew.Current.NowMs,ground)) actor.LastPose=crew.Current.NowMs;
+                if (actor.Remote.Accept(pose,crew.Current.NowMs,ground))
+                {
+                    actor.LastPose=crew.Current.NowMs;
+                    actor.WalkFeet=pose.Position;
+                    actor.Crouched=pose.Crouched;
+                }
             }
             catch (Exception error) { Report(error); }
         }
@@ -241,24 +284,109 @@ namespace HillCrew.Foot
                 if (actor.Hook == cable.Truck) actor.Hook=null;
         }
 
+        private bool Layout(CrewState state,out TruckView truck,out ExitLayout layout)
+        {
+            layout=default;
+            if (!trucks.TryGetValue(state.Current,out truck) || !(MathF.Abs(truck.SpeedMps)<=ExitSolver.SpeedLimit))
+                return false;
+            if (port!=null) return port.TryLayout(truck,out layout);
+            seats.TryGetValue((state.Current,state.Seat),out var seat);
+            var angles=seat.EulerDegrees;
+            layout=new ExitLayout(truck.Position,angles.Y) { Pitch=angles.X,Roll=angles.Z };
+            return true;
+        }
+
+        private bool Unoccupied(Vec feet)
+        {
+            // Unity's local controller is on Ignore Raycast. Other players
+            // use rendered rigs without colliders. Check both explicitly.
+            foreach (var actor in actors.Values)
+            {
+                if (actor.State.Mode!=Mode.Walking) continue;
+                var p=actor.WalkFeet;
+                if (feet.Y>=p.Y+ExitSolver.BodyHeight(actor.Crouched) || p.Y>=feet.Y+ExitSolver.Height) continue;
+                float x=feet.X-p.X,z=feet.Z-p.Z;
+                if (x*x+z*z<4*ExitSolver.Radius*ExitSolver.Radius) return false;
+            }
+            return true;
+        }
+
+        public bool ValidateExit(int player,Truck truck,int seat,Vec feet,bool emergency)
+        {
+            if (crew==null || !crew.Current.IsHost || !actors.TryGetValue(player,out var actor) ||
+                actor.State.Mode==Mode.Walking || actor.State.Current!=truck || actor.State.Seat!=seat) return false;
+            try
+            {
+                if (!Layout(actor.State,out var view,out var layout)) return false;
+                if (emergency && ExitSolver.Find(view,seat,layout,ground,out _,false,Unoccupied).Safe) return false;
+                return ExitSolver.Validate(view,seat,layout,ground,feet,emergency,Unoccupied);
+            }
+            catch (Exception error) { Report(error); return false; }
+        }
+
         private ExitCheck Check(Actor actor)
         {
             var state=actor.State;
             var result = new ExitCheck(state.Current, state.Seat, false, default);
             actor.LastCheck=crew.Current.NowMs;
+            bool local=state.Player==crew.Current.Me;
+            if (local) EmergencyGround=null;
             try
             {
-                if (trucks.TryGetValue(state.Current, out var truck))
+                if (Layout(state,out var truck,out var layout))
                 {
-                    var yaw = seats.TryGetValue((state.Current, state.Seat), out var seat) ? seat.EulerDegrees.Y : 0;
-                    var layout=new ExitLayout(truck.Position,yaw);
-                    if (port == null || port.TryLayout(truck,out layout))
-                        result = ExitSolver.Find(truck, state.Seat, layout, ground, out _);
+                    result=ExitSolver.Find(truck,state.Seat,layout,ground,out _,false,Unoccupied);
+                    if (local && !result.Safe)
+                    {
+                        var alternate=ExitSolver.Find(truck,state.Seat,layout,ground,out _,true,Unoccupied);
+                        if (alternate.Safe) EmergencyGround=alternate.Ground;
+                    }
                 }
             }
             catch (Exception error) { Report(error); }
             crew.Emit(result);
             return result;
+        }
+
+        private void Notify(string reason)
+        {
+            crew.Report("Foot",reason);
+            Notice?.Invoke(reason);
+        }
+
+        public bool EmergencyExit() => crew!=null && EmergencyGround is Vec preview &&
+            !suspended && crew.Current.NowMs>=pendingUntil && actors.TryGetValue(crew.Current.Me,out var actor) &&
+            actor.State.Mode!=Mode.Walking && RequestExit(actor,preview);
+
+        private bool RequestExit(Actor actor,Vec? preview)
+        {
+            var self=actor.State;
+            bool emergency=preview.HasValue;
+            if (!emergency && !Check(actor).Safe)
+            {
+                Notify(EmergencyGround.HasValue ? "Door blocked. Hold Use for the marked safe exit." :
+                    "No safe exit. Stop and reposition the truck or use vehicle recovery.");
+                return false;
+            }
+
+            // The brake can take several simulation ticks. A menu, a
+            // different vehicle or a blocked door invalidates this press.
+            Intent? Fresh()
+            {
+                if (suspended || !actors.TryGetValue(crew.Current.Me,out var current) || current!=actor ||
+                    current.State.Mode!=self.Mode || current.State.Home!=self.Home ||
+                    current.State.Current!=self.Current || current.State.Seat!=self.Seat) return null;
+                var check=Check(actor);
+                Vec? point=emergency ? EmergencyGround : check.Safe ? check.Ground : null;
+                if (point is not Vec feet || preview is Vec old && FootMath.DistanceSquared(old,feet)>.04f) return null;
+                pendingUntil=crew.Current.NowMs+1200;
+                return new Intent(ActionKind.Exit,self.Current,self.Seat,new Target(0,TargetKind.None,feet),
+                    Ref:emergency ? 1u : 0u);
+            }
+            if (PrepareExit!=null) return PrepareExit(self,Fresh);
+            if (Fresh() is not Intent request) return false;
+            crew.Emit(request);
+            return true;
         }
 
         private void Handle(Input action)
@@ -267,15 +395,7 @@ namespace HillCrew.Foot
                 !actors.TryGetValue(crew.Current.Me, out var actor)) return;
             var self=actor.State;
             if (action.Kind == ActionKind.Exit && self.Mode != Mode.Walking)
-            {
-                var check = Check(actor);
-                if (check.Safe)
-                {
-                    pendingUntil=crew.Current.NowMs+1200;
-                    crew.Emit(new Intent(ActionKind.Exit, self.Current, self.Seat, new Target(0, TargetKind.None, check.Ground)));
-                }
-                else crew.Report("Foot", "Stop the truck and leave a clear door or rear exit.");
-            }
+                RequestExit(actor,null);
             else if (action.Kind == ActionKind.ReturnHome && self.Mode != Mode.Driving && trucks.ContainsKey(self.Home))
             {
                 pendingUntil=crew.Current.NowMs+1200;
@@ -307,23 +427,32 @@ namespace HillCrew.Foot
                 }
                 else if (state.Player == frame.Me)
                 {
-                    if (actor.Recovering) continue;
+                    if (frame.NowMs<actor.RetryBody) continue;
                     try
                     {
                         var pose=Advance(actor,frame);
+                        actor.WalkFeet=pose.Position;
+                        AcceptStance(actor,pose.Crouched);
+                        if (motor.HeadroomBlocked) Notify("Not enough headroom to stand.");
+                        if (motor.Grounded) actor.Warned=false;
+                        if (!actor.Warned && motor.Traversal.Reason=="Blocked")
+                        {
+                            actor.Warned=true;
+                            Notify("Footing blocked. Move to clear ground or use Ctrl+Home.");
+                        }
                         Prepare(actor.Rig,pose,motor.Grounded,motor.Traversal.Climb,motor.Brace);
                         actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,
                             !motor.Grounded && motor.Traversal.Phase!=TraversalPhase.Mantle);
                         crew.Emit(new LocalPose(pose));
-                        crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + 1.55f }, pose.Yaw));
+                        crew.Emit(new CameraTarget(pose.Position with { Y = pose.Position.Y + (pose.Crouched ? 1.06f : 1.55f) }, pose.Yaw));
                     }
                     catch (Exception error)
                     {
                         ReleaseBody();
-                        Hide(actor);
+                        // Do not move the player, issue a seat request or drop
+                        // the cable when a local controller is unavailable.
+                        actor.RetryBody=frame.NowMs+250;
                         Report(error);
-                        actor.Recovering=true;
-                        crew.Emit(new Intent(ActionKind.ReturnHome,state.Home));
                         continue;
                     }
                 }
@@ -384,19 +513,29 @@ namespace HillCrew.Foot
             var state=actor.State;
             if (bodyOwner != frame.Me)
             {
-                var feet=state.Position;
-                if (!FootMath.Valid(feet) || !ground.TryFloor(feet,out var floor) ||
-                    !ExitSolver.Walkable(floor) || MathF.Abs(feet.Y-floor.Height)>ExitSolver.MaxStep ||
-                    !ExitSolver.Supported(ground,feet with {Y=floor.Height}) ||
-                    !ground.CanStand(feet,ExitSolver.Radius,ExitSolver.Height))
-                    throw new InvalidOperationException("No safe ground at this exit. Returning home.");
-                float yaw=0;
-                if (trucks.TryGetValue(state.Current,out var truck))
-                    yaw=MathF.Atan2(feet.X-truck.Position.X,feet.Z-truck.Position.Z)*180/MathF.PI;
-                feet=feet with { Y=floor.Height };
-                motor.Start(frame.Me,feet,yaw);
+                var feet=actor.WalkFeet;
+                float yaw;
+                if (actor.Started)
+                {
+                    if (!FootMotor.TrySupport(ground,feet,motor.Traversal.LastSafeFeet,out feet,ExitSolver.BodyHeight(actor.Crouched)))
+                        throw new InvalidOperationException("Waiting for clear footing. Ctrl+Home returns to your truck.");
+                    yaw=motor.Pose.Yaw;
+                }
+                else
+                {
+                    if (!FootMath.Valid(feet) || !ground.TryFloor(feet,out var floor) ||
+                        !ExitSolver.Walkable(floor) || MathF.Abs(feet.Y-floor.Height)>ExitSolver.MaxStep ||
+                        !ExitSolver.Supported(ground,feet with {Y=floor.Height}) ||
+                        !ground.CanStand(feet,ExitSolver.Radius,ExitSolver.Height))
+                        throw new InvalidOperationException("Waiting for the approved exit to clear. Ctrl+Home returns to your truck.");
+                    yaw=trucks.TryGetValue(state.Current,out var truck) ?
+                        MathF.Atan2(feet.X-truck.Position.X,feet.Z-truck.Position.Z)*180/MathF.PI : 0;
+                    feet=feet with { Y=floor.Height };
+                }
+                motor.Start(frame.Me,feet,yaw,actor.Crouched);
                 bodyOwner=frame.Me;
-                port?.SetBody(true,feet);
+                FootMotor.BindBody(port,feet,ExitSolver.BodyHeight(actor.Crouched));
+                actor.Started=true;
             }
             var axes=suspended ? default : input?.ReadAxes() ?? default;
             // Injected IWalkingInput providers own their heading and buttons.
@@ -447,6 +586,7 @@ namespace HillCrew.Foot
             seats.Clear();
             view=null;
             modifiers=null;
+            EmergencyGround=null;
             pendingUntil=0;
             lastError=null;
         }

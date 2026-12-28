@@ -74,7 +74,8 @@ function New-ParkingPair([int]$At,[double]$South,[switch]$AtBank) {
             } elseif ($c.id -eq 123) { $c.z=-$South }
         }
         foreach ($a in $s.people) {
-            $a.mesh=$a.supported=$a.drawnLayer=$a.visible=$a.seated=$true
+            $a.mesh=$a.supported=$a.drawnLayer=$a.hiddenInSeat=$a.seated=$true
+            $a.visible=$false
             $a.carrying=$false
             if ($AtBank) {
                 if ($a.owner -eq 1) { $a.x=-4.47; $a.z=-.142-$South }

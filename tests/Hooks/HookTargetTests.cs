@@ -72,6 +72,35 @@ internal static partial class Program
                     "empty stock cache still shows the surveyed colliderless tree");
                 Check(hooks.IsStump(target with { World = Live.Position(other.Position) }) && !hooks.IsStump(target),
                     "a stump is labelled only after a matching stock Stump query");
+                // Another truck claims and releases the target between frames.
+                // Same timestamp and socket, so waiting on the cache cannot pass.
+                view.Track(T2,new VehicleWinchSystem());
+                view.Emit(new TruckView(T2,walker,new Vec(3,0,0),0));
+                var again = new List<Intent>();
+                int updates=system.Updates;
+                forest.Trees.Remove(tree);
+                view.Emit(new WinchReadback(T2,73,true,2,0,false,false));
+                hooks.CollectMarkers(again);
+                Check(!again.Contains(clip) && system.Updates>updates,"another cable invalidates occupied terrain immediately");
+                foreach (var cut in new[]{true,false,true})
+                {
+                    if (cut) forest.Stumps.Add(tree); else forest.Stumps.Remove(tree);
+                    forest.Trees.Add(tree);
+                    view.Emit(new WinchReadback(T2,73,false,0,0,false,false));
+                    again.Clear();
+                    hooks.CollectMarkers(again);
+                    Check(again.Contains(clip) && hooks.IsStump(target)==cut,
+                        "released native tree or stump is reusable without waiting for refresh");
+                    forest.Trees.Remove(tree);
+                    view.Emit(new WinchReadback(T2,73,true,2,0,false,false));
+                    again.Clear();
+                    hooks.CollectUses(again);
+                    Check(!again.Contains(clip),"loss of the Winchable flag suppresses hand offers on reuse");
+                }
+                forest.Stumps.Remove(tree);
+                forest.Trees.Add(tree);
+                view.Emit(new WinchReadback(T2,73,false,0,0,false,false));
+                view.Emit(new TruckLost(T2));
                 view.Emit(new Input(ActionKind.Clip,true));
                 Check(requests.Count == 2 && requests[1] == clip && system.Committed == 0,
                     "walker requests the stock tree without attaching on a proxy");

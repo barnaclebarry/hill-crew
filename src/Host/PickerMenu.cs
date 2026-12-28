@@ -6,14 +6,14 @@ using HillCrew.V1;
 namespace HillCrew.Host;
 
 public enum PickerPage { Closed, Radial, Sockets, Points }
-public enum WheelItem { Winch, Tools, Release, Back }
+public enum WheelItem { Winch, Tools, Release, Back, Neutral }
 
 // On foot the game's radial remains bound to the parked home car. The local
 // menu keeps the chosen truck identity through every native endpoint query.
 public sealed class PickerMenu
 {
     public PickerPage Page { get; private set; }
-    public WheelItem Sector { get; private set; }
+    public WheelItem Sector { get; private set; }=WheelItem.Neutral;
     public int Index { get; private set; }
     public int Count => Page==PickerPage.Sockets ? sockets.Count : points.Count;
     public bool Open => Page!=PickerPage.Closed;
@@ -25,13 +25,13 @@ public sealed class PickerMenu
     private readonly List<Intent> points=new();
     private readonly List<HookSocket> freshSockets=new();
     private readonly List<Intent> freshPoints=new();
-    private bool chosen;
+    private bool chosen, keyboard;
     private float pointerX,pointerY;
     private long refresh;
 
     public static WheelItem Direction(float x,float y)
     {
-        if(!float.IsFinite(x) || !float.IsFinite(y) || x*x+y*y<36) return WheelItem.Winch;
+        if(!float.IsFinite(x) || !float.IsFinite(y) || x*x+y*y<36) return WheelItem.Neutral;
         return MathF.Abs(x)>MathF.Abs(y) ? x>0 ? WheelItem.Tools : WheelItem.Back :
             y>0 ? WheelItem.Winch : WheelItem.Release;
     }
@@ -39,7 +39,8 @@ public sealed class PickerMenu
     public void Begin()
     {
         Page=PickerPage.Radial;
-        Sector=WheelItem.Winch;
+        Sector=WheelItem.Neutral;
+        keyboard=false;
         pointerX=pointerY=0;
         ClearChoices();
     }
@@ -47,10 +48,19 @@ public sealed class PickerMenu
     public void Aim(float dx,float dy,WheelItem? key)
     {
         if(Page!=PickerPage.Radial) return;
+        if(key.HasValue || !float.IsFinite(dx) || !float.IsFinite(dy))
+        {
+            pointerX=pointerY=0;
+            keyboard=key.HasValue;
+            Sector=key??WheelItem.Neutral;
+            return;
+        }
         pointerX=Math.Clamp(pointerX+dx,-96,96);
         pointerY=Math.Clamp(pointerY+dy,-96,96);
-        if(key.HasValue) Sector=key.Value;
-        else if(dx!=0 || dy!=0) Sector=Direction(pointerX,pointerY);
+        var direction=Direction(pointerX,pointerY);
+        if(keyboard && direction==WheelItem.Neutral) return;
+        keyboard=false;
+        Sector=direction;
     }
 
     private void ClearChoices()
@@ -65,6 +75,7 @@ public sealed class PickerMenu
     {
         if(Open) hooks?.CancelSelection();
         Page=PickerPage.Closed;
+        Sector=WheelItem.Neutral;
         ClearChoices();
     }
 
@@ -138,10 +149,11 @@ public sealed class PickerMenu
                     if(chosen && next>=0 && point.Target.Kind!=TargetKind.Vehicle) points[next]=point;
                 }
             }
-            if((oldSocket.HasValue || oldPoint.HasValue) && next<0) { Close(hooks); return false; }
+            if(Count==0 || (oldSocket.HasValue || oldPoint.HasValue) && next<0)
+            { Close(hooks); return false; }
             Index=next;
         }
-        if(chosen || Count==0) return true;
+        if(chosen) return true;
         float top=float.NegativeInfinity;
         for(int i=0;i<Count;++i)
         {

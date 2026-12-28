@@ -160,13 +160,19 @@ public sealed partial class GameSession : IDisposable
         {
             bool eye = pose.Player == world.Me && FirstPerson;
             float pitch = eye ? view?.Pitch ?? 0 : 0;
-            var glove = equipment.Prepare(pose, eye, pitch, paused && pose.Player == world.Me);
+            var glove = equipment.Prepare(pose, eye, pitch, paused && pose.Player == world.Me,
+                eye ? view?.EyeAdvance : null);
             rig.SetCarryDisplay(glove.CarryDisplay,pitch);
             rig.SetEquipment(glove.Raised, new RigContact(glove.Center,glove.Rotation), glove.ThumbPad,glove.IndexPad);
         };
         walker.SetContacts = static (rig,f) =>
             rig.SetFooting(f.LeftRise,f.RightRise,f.Climb,f.Mantle,f.Height,f.Heading,f.Lip);
         seats = host.Module<SeatModule>();
+        walker.PrepareExit = seats.PrepareExit;
+        host.Module<NetworkModule>().ValidateExit = walker.ValidateExit;
+        walker.Notice = Inform;
+        PreviewEmergencyExit = () => walker.EmergencyGround;
+        TryEmergencyExit = walker.EmergencyExit;
         winch = host.Module<WinchModule>();
         hooks = host.Module<HookModule>();
         hooks.SetUseKey(buttons.Bound(LocalButton.Use) ? ControlRouter.KeyName(settings.Controls["Use"]) : null,
@@ -383,13 +389,15 @@ public sealed partial class GameSession : IDisposable
                 if (hint.Length != 0) lines.Add(hint);
                 lines.Add($"{line.RemainingMetres:0.0} m left     {cancel} drop hook");
             }
-            lines.Add($"WASD walk     {sprint} sprint     {jump} jump");
+            lines.Add($"WASD walk     {sprint} sprint     {jump} jump     {Control(LocalButton.Crouch)} {(Crouched ? "stand" : "crouch")}");
             lines.Add($"{menu} winch & tools     {viewKey} {(FirstPerson ? "third person" : "first person")}");
         }
         else
         {
             if (releaseWalkKeys) lines.Add("Release WASD to resume driving");
-            string door = seats.CanExit is false ? "Stop and check door clearance" : $"{use} get out";
+            var seatsLabel = SeatStatus(actor.Current);
+            if (seatsLabel.Length > 0) lines.Add(seatsLabel);
+            string door = ExitPrompt;
             lines.Add($"{door}     {viewKey} hood / exterior");
         }
         if (attached)
@@ -416,7 +424,7 @@ public sealed partial class GameSession : IDisposable
             lines.Add($"Build {CrewMod.ReleaseVersion}    Use the same Hill Crew version on both PCs");
 #endif
             lines.Add($"{use} {(walking ? "board or handle a hook" : "get out")}     {Key(ActionKind.ReturnHome)} recover");
-            lines.Add(walking ? $"Tap {menu} for winch     Hold {menu} + D for tools on foot" :
+            lines.Add(walking ? $"Hold {menu} + W for winch     {menu} + D for tools     Center to cancel" :
                 "Driver's winch & tools     Stock radial menu (default Q)");
             lines.Add("Third person     Left drag orbit     Right drag steer     Scroll zoom");
             lines.Add("Hood     Turn toward either side and look down");

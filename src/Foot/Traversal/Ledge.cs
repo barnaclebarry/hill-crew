@@ -15,16 +15,18 @@ public static class Ledge
     public static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing) =>
         TryLanding(world,from,direction,carrying,out landing,out _);
 
-    internal static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge)
-        => TryPad(world,from,direction,carrying,out landing,out edge) && ClearPath(world,from,landing);
+    internal static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge,
+        bool hanging=false,float height=ExitSolver.Height)
+        => TryPad(world,from,direction,carrying,out landing,out edge,hanging,height) && ClearPath(world,from,landing,height);
 
-    internal static bool TryPad(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge)
+    internal static bool TryPad(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge,
+        bool hanging=false,float height=ExitSolver.Height)
     {
         landing=edge=default;
         float length=MathF.Sqrt(direction.X*direction.X+direction.Z*direction.Z);
         if (!(length>.01f && float.IsFinite(length)) || !FootMath.Valid(from) ||
             !world.TryFloor(from,out var baseFloor) || !ExitSolver.Walkable(baseFloor) ||
-            MathF.Abs(from.Y-baseFloor.Height)>.16f) return false;
+            MathF.Abs(from.Y-baseFloor.Height)>(hanging ? .55f : .16f)) return false;
         float dx=direction.X/length,dz=direction.Z/length;
         Vec At(float distance) => new(from.X+dx*distance,from.Y+.74f,from.Z+dz*distance);
         float limit=carrying ? OneHandRise : MaxRise;
@@ -37,13 +39,13 @@ public static class Ledge
             if (lip.Height-from.Y<=ExitSolver.MaxStep) continue;
             if (!ExitSolver.Walkable(lip) || lip.Height-from.Y>limit ||
                 !world.TryFloor(At(reach-.16f),out var below) || !ExitSolver.Walkable(below) ||
-                MathF.Abs(below.Height-from.Y)>.18f || lip.Height-below.Height<.26f) return false;
+                MathF.Abs(below.Height-(hanging ? baseFloor.Height : from.Y))>.18f || lip.Height-below.Height<.26f) return false;
             var pad=At(reach+.32f);
             if (!world.TryFloor(pad,out var top) || !ExitSolver.Walkable(top) ||
                 top.Height-from.Y<=ExitSolver.MaxStep || top.Height-from.Y>limit ||
                 MathF.Abs(top.Height-lip.Height)>.13f) return false;
             pad=pad with { Y=top.Height };
-            if (!Supported(world,pad)) return false;
+            if (!Supported(world,pad,height)) return false;
             landing=pad;
             edge=At(reach) with { Y=lip.Height };
             return true;
@@ -51,10 +53,10 @@ public static class Ledge
         return false;
     }
 
-    internal static bool Supported(IFootGround world,Vec end) =>
+    internal static bool Supported(IFootGround world,Vec end,float height) =>
         world.TryFloor(end,out var top) && ExitSolver.Walkable(top) &&
         MathF.Abs(top.Height-end.Y)<=.06f && ExitSolver.Supported(world,end) &&
-        world.CanStand(end,ExitSolver.Radius,ExitSolver.Height);
+        world.CanStand(end,ExitSolver.Radius,height);
 
     // Smoothly lift, clear the lip and settle onto the verified surface. Limit
     // sample separation on the preflight to less than controller skin width
@@ -71,11 +73,11 @@ public static class Ledge
             from.Y+(end.Y+Padding-from.Y)*lift-Padding*down,from.Z+(end.Z-from.Z)*over);
     }
 
-    private static bool ClearPath(IFootGround world,Vec from,Vec end)
+    private static bool ClearPath(IFootGround world,Vec from,Vec end,float height)
     {
         const int steps=128;
         for (int i=0;i<=steps;i++)
-            if (!world.CanStand(Along(from,end,i/(float)steps),ExitSolver.Radius,ExitSolver.Height)) return false;
+            if (!world.CanStand(Along(from,end,i/(float)steps),ExitSolver.Radius,height)) return false;
         return true;
     }
 }
@@ -92,6 +94,7 @@ internal struct ObservedLedge
 
     public void Record(Pose old,Pose next,long now,long elapsed,IFootGround world,float? ground)
     {
+        if (old.Crouched || next.Crouched) { this=default; return; }
         if (elapsed>600) this=default;
         if (now<braceUntil)
         {
@@ -139,20 +142,21 @@ internal sealed partial class FootMotor
     {
         if (climbing is not Climb path)
         {
-            if (!Grounded || buffered<=0 || axes.Forward<.45f ||
-                !Ledge.TryLanding(world,feet,desired,carrying,out var end,out var lip)) return false;
+            bool hanging=Traversal.Phase==TraversalPhase.Hanging;
+            if ((!Grounded && !hanging) || buffered<=0 || axes.Forward<.45f ||
+                !Ledge.TryLanding(world,feet,desired,carrying,out var end,out var lip,hanging,BodyHeight)) return false;
             path=new(feet,end,lip,carrying ? .94f : .82f,0,false);
             if (port is UnityFootPort unity) unity.SetBank(false);
             Grounded=jumping=false;
-            flightTime=unsupportedFor=grace=vertical=0;
+            unsupportedFor=grace=vertical=0;
             velocity=default;
         }
         buffered=0;
         bool retreat=path.Retreat || axes.Forward<-.5f ||
-            (carrying && path.To.Y-path.From.Y>Ledge.OneHandRise) || !Ledge.Supported(world,path.To);
+            (carrying && path.To.Y-path.From.Y>Ledge.OneHandRise) || !Ledge.Supported(world,path.To,BodyHeight);
         float t=Math.Clamp(path.Progress+(retreat ? -dt : dt)/path.Duration,0,1);
         var next=Ledge.Along(path.From,path.To,t);
-        bool clear=world.CanStand(next,ExitSolver.Radius,ExitSolver.Height);
+        bool clear=world.CanStand(next,ExitSolver.Radius,BodyHeight);
         if (clear && port!=null)
         {
             var result=port.MoveBody(new Vec(next.X-feet.X,next.Y-feet.Y,next.Z-feet.Z));
@@ -174,7 +178,7 @@ internal sealed partial class FootMotor
             climbing=null;
             if (clear && world.TryFloor(feet,out var support) && ExitSolver.Walkable(support) &&
                 MathF.Abs(support.Height-feet.Y)<=SupportSlack(support) &&
-                world.CanStand(feet,ExitSolver.Radius,ExitSolver.Height))
+                world.CanStand(feet,ExitSolver.Radius,BodyHeight))
             {
                 Grounded=true;
                 grace=Grace;

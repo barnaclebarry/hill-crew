@@ -159,6 +159,63 @@ function Measure-PeerMotion($Start,[ValidateSet('Host','Guest')][string]$Walker,
     return [ordered]@{samples=$Remote.Count; travelM=[math]::Round($advance,3); riseM=[math]::Round($height,3)}
 }
 
+function Request-FieldPortrait([string]$Dir,[ValidateSet('Host','Guest')]$Role,
+    [ValidateSet('Crouch','PartnerCrouch','BFirst','BThird','BeforeQ','QClosed','QSockets','QPoints','Gate','Low','LowHook','LowRemote')]$Stage) {
+    if (![IO.File]::Exists("$Dir/portraits")) { return }
+    if (![IO.File]::Exists("$Dir/watch") -or [IO.File]::Exists("$Dir/stop") -or
+        [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls') { throw 'No active supervised portrait run.' }
+    $path="$Dir/$Role.character.$Stage.png"
+    if ([IO.File]::Exists($path)) { throw 'Stale character capture.' }
+    [IO.File]::WriteAllText("$Dir/$Role.shot.pending",$Stage)
+    [IO.File]::Move("$Dir/$Role.shot.pending","$Dir/$Role.shot")
+    $null=Wait-FieldFact $Dir "$Role $Stage character capture" {
+        param($pair)
+        ![IO.File]::Exists("$Dir/$Role.shot") -and [IO.File]::Exists($path) -and
+            [IO.FileInfo]::new($path).Length -gt 1024
+    }
+}
+
+function Test-ControlStance($Pair,[string]$Walker,[string]$Driver,[bool]$Down) {
+    if (!(Test-ControlWalker $Pair $Walker)) { return $false }
+    $local=$Pair[$Walker]
+    $ground=$local.exitProbe.ground
+    $height=if ($Down) { 1.27 } else { 1.82 }
+    if (!$ground -or !$ground.grounded -or !$local.exitProbe.locked -or
+        $local.exitProbe.player -ne $local.me -or $ground.crouched -isnot [bool] -or $ground.crouched -ne $Down -or
+        !([math]::Abs($ground.height-$height) -lt .005) -or !([math]::Abs($ground.radius-.30) -lt .005) -or
+        !([math]::Abs($ground.center.y-$height/2) -lt .005)) { return $false }
+    foreach ($role in $Walker,$Driver) {
+        $rig=Get-FieldPerson $Pair[$role] $local.me
+        if ($rig.crouched -isnot [bool] -or $rig.crouched -ne $Down -or $null -eq $rig.stance -or
+            !([math]::Abs($rig.stance-[int]$Down) -lt .01)) { return $false }
+    }
+    return $true
+}
+
+function Invoke-ControlStance([string]$Dir,[string]$Walker,[string]$Driver) {
+    $before=Wait-FieldFact $Dir 'standing controller and two rigs' {
+        param($s) Test-ControlStance $s $Walker $Driver $false
+    }
+    Send-FieldAction $Dir $Walker crouch
+    $low=Wait-FieldFact $Dir 'lowered capsule and replicated crouch' {
+        param($s) Test-ControlStance $s $Walker $Driver $true
+    }
+    Request-FieldPortrait $Dir $Walker Crouch
+    Request-FieldPortrait $Dir $Driver PartnerCrouch
+    Send-FieldAction $Dir $Walker crouch
+    $up=Wait-FieldFact $Dir 'standing controller restored on both clients' {
+        param($s) Test-ControlStance $s $Walker $Driver $false
+    }
+    $feet=$before[$Walker].exitProbe.ground.position
+    foreach ($pair in $low,$up) {
+        if ($pair[$Walker].me -ne $before[$Walker].me -or
+            (Get-RescueDistance $feet $pair[$Walker].exitProbe.ground.position) -gt .05) {
+            throw 'Stance changed player or shifted the controller.'
+        }
+    }
+    return @{status='PASS';peer=$Driver;lowM=$low[$Walker].exitProbe.ground.height;upM=$up[$Walker].exitProbe.ground.height}
+}
+
 function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[ValidateSet('Host','Guest')]$Driver) {
     if ($Walker -eq $Driver) { throw 'Motion requires two distinct actors.' }
     foreach ($side in $Walker,$Driver) {
@@ -167,6 +224,7 @@ function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,
         }
     }
     $eye=Invoke-ViewCheck $Dir $Walker Eye
+    $stance=Invoke-ControlStance $Dir $Walker $Driver
     $before=Wait-FieldFact $Dir 'ready for the movement sample' { param($s)
         (Test-FieldParked $s) -and (Test-ControlWalker $s $Walker) -and (Test-ControlMount $s[$Driver] Driving $true)
     }
@@ -204,15 +262,17 @@ function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,
     Send-FieldAction $Dir $Walker view
     $null=Wait-FieldFact $Dir 'follow mode with complete local human' { param($s) Test-ControlWalker $s $Walker $false }
     $follow=Invoke-ViewCheck $Dir $Walker Follow
+    Request-FieldPortrait $Dir $Walker BThird
     $view=Start-ViewCheck -Run $Dir -Role $Walker -Step Walking
     foreach ($step in 'step-forward','step-back','step-left','step-right') { Send-FieldAction $Dir $Walker $step }
     $turns=Finish-ViewCheck -Request $view
     Send-FieldAction $Dir $Walker view
     $restored=Wait-FieldFact $Dir 'eye toggle' { param($s) (Test-FieldParked $s) -and (Test-ControlWalker $s $Walker) }
+    Request-FieldPortrait $Dir $Walker BFirst
     foreach ($who in $before.Host.me,$before.Guest.me) {
         if (!(Test-FieldStill $before $restored $who)) { throw 'Walking view controls moved a parked truck.' }
     }
-    return [ordered]@{status='PASS';observer=$Driver;actor=$Walker;motion=$motion;eye=$eye;follow=$follow;turns=$turns}
+    return [ordered]@{status='PASS';observer=$Driver;actor=$Walker;stance=$stance;motion=$motion;eye=$eye;follow=$follow;turns=$turns}
 }
 
 function Invoke-FieldControls([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,

@@ -1,3 +1,24 @@
+# Hill Crew 0.5.1 alpha verification
+
+Tested with *over the hill* `26.12.22_4754739` for Windows x64, Steam build `27598189`, MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). Both clients used wire protocol **8**. Match the `pluginSHA256` in the release's `BUILD.json` to `b24f90209d1f4e64f20a5e42a1641ed0f852553f7108073a3f03f1b5243a7cac`.
+
+## What we observed on December 28
+
+Two real game windows ran on one signed-in Windows PC on Emerald Lake over local loopback. All 16 required sessions passed on the same DLL. Each session checked disposable slot 5, the normal saves and mods, Steam Cloud cache and display settings on exit. We found no changes.
+
+| Check | Observation |
+|---|---|
+| Seats, cameras and controls | The cabin trip and both full control and picker routes passed with either driver. Each walking capsule measured 1.82 m standing and 1.27 m crouched. The other client observed each stance. |
+| Walking and climbing | Both walkers reached 65.4 m, then returned on foot. A walker gained 4.32 m on a bank measured at 46.4° where the test truck stalled. We repeated the climb carrying a hook. |
+| Extra distance check | The host walked 1,000.38 m away, waited there, then walked back. The other client still saw the walker at the far stop, with a position difference of 0.011 m. We used Ctrl+Home only after reaching the truck. |
+| Loaded cable | Both E and Q connected to the other vehicle in both directions. The four pulls closed the gap by 0.40–0.43 m. Both clients observed payout and release. The tree and portable anchor routes passed with both drivers. |
+| Cursor | A separate foreground test covered E, holding and releasing Q and a manual return in both windows. A native confinement change on the host was corrected before rendering. Both windows retained a hidden pointer through the walking samples. |
+| Foreground remote | With the walking window focused, the guest reeled in 0.59 m and paid out 0.59 m. After exchanging roles the host reeled in 0.70 m and paid out 0.56 m. Both pulled under load and detached. |
+
+The matching offline run passed 8,520 assertions. The isolated Unity runs passed 6 boot checks and 68 engine checks. The two-client simulation passed 120 checks across 980 steps including 67 dropped packets. The [test procedure](../docs/LIVE-REGRESSION.md) distinguishes these checks from field evidence.
+
+Separate computers, a Steam invitation between accounts, online latency and late join remain unverified. Automated obstruction and rollover cases do not establish that every door or rolled truck in the world is reachable.
+
 # Hill Crew 0.5.0 alpha verification
 
 We ran two copies of *over the hill* on Steam build `27598189` for Windows x64. We tested MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). Both players need the same Hill Crew build and protocol **7**. See the [controls](../QUICKSTART.md), [installation](../README.md) and [local pair](../live/Local/README.md).

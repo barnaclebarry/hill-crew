@@ -8,7 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Run on 64-bit Windows.' }
-$repo = 'barnaclebarry/rv-over-the-hill-yet'
+. "$PSScriptRoot/../installer/Install-HillCrew.ps1"
+$repo = Resolve-HillRepository (Read-HillRepository)
 $api = "https://api.github.com/repos/$repo"
 $headers = @{'Cache-Control'='no-cache';Accept='application/vnd.github+json'}
 $assets = (Resolve-Path -LiteralPath $VerifiedAssets).Path
@@ -39,7 +40,8 @@ for ($attempt=0; $latest.tag_name -cne $Tag -and $attempt -lt 5; $attempt++) {
     $latest = Get-PublicHillRelease
 }
 if (!$latest.immutable -or $latest.draft -or $latest.prerelease -or $latest.tag_name -cne $Tag -or
-    $latest.target_commitish -cne $rev -or (Compare-Object $latest.assets.name $files -CaseSensitive)) {
+    $latest.target_commitish -cne $rev -or !$build.compatibilityNotes -or
+    !$latest.body.Replace("`r","").Contains($build.compatibilityNotes) -or (Compare-Object $latest.assets.name $files -CaseSensitive)) {
     throw 'Latest does not identify the expected published build.'
 }
 foreach ($asset in $latest.assets) {
@@ -87,7 +89,7 @@ try {
        if(!$fresh.Multiplayer){throw 'Multiplayer disabled'}
        $defaults=$fresh.Controls
        if($defaults.Use -cne 'E' -or $defaults.Menu -cne 'Q' -or $defaults.View -cne 'B' -or
-          $defaults.Sprint -cne 'LeftShift' -or $defaults.Jump -cne 'Space' -or $defaults.Reel -cne 'R' -or
+          $defaults.Sprint -cne 'LeftShift' -or $defaults.Jump -cne 'Space' -or $defaults.Crouch -cne 'C' -or $defaults.Reel -cne 'R' -or
           $defaults.Pay -cne 'T' -or $defaults.Cancel -cne 'X'){throw 'Wrong public installer defaults'}
        [IO.File]::WriteAllText($config,'{"ShowHints":false}')
        [IO.File]::WriteAllText($friend,'synthetic mod')

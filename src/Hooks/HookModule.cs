@@ -63,14 +63,13 @@ public sealed partial class HookModule : IModule
             localBus.Register(this);
         subscriptions.Add(bus.On<Reset>(_ => Clear()));
         subscriptions.Add(bus.On<TruckView>(OnTruck));
-        subscriptions.Add(bus.On<TruckLost>(lost => Retire(lost.Truck)));
+        subscriptions.Add(bus.On<TruckLost>(lost => ForgetTruck(lost.Truck, transient:true)));
         subscriptions.Add(bus.On<MemberLeft>(left =>
         {
             Drop(left.Player, false);
             hands.Remove(left.Player);
             walking.Remove(left.Player);
-            attached.Remove(left.Home);
-            Retire(left.Home);
+            ForgetTruck(left.Home);
         }));
         subscriptions.Add(bus.On<CrewState>(OnCrew));
         subscriptions.Add(bus.On<WinchReadback>(OnCable));
@@ -90,10 +89,9 @@ public sealed partial class HookModule : IModule
         if (trucks.TryGetValue(view.Truck.NetworkId, out var old))
         {
             if (view.Truck.Generation < old.Truck.Generation) return;
-            if (old.Truck != view.Truck)
+            if (old.Truck != view.Truck || old.Driver != view.Driver)
             {
-                attached.Remove(old.Truck);
-                Retire(old.Truck);
+                ForgetTruck(old.Truck);
             }
         }
         trucks[view.Truck.NetworkId] = view;
@@ -104,10 +102,30 @@ public sealed partial class HookModule : IModule
         if (!trucks.TryGetValue(cable.Truck.NetworkId, out var view) || view.Truck != cable.Truck) return;
         if (cable.Attached)
         {
-            attached.Add(cable.Truck);
+            if (!attached.Add(cable.Truck)) return;
+            InvalidateTargets();
             Retire(cable.Truck);
         }
-        else attached.Remove(cable.Truck);
+        else if (attached.Remove(cable.Truck)) InvalidateTargets();
+    }
+
+    private void InvalidateTargets()
+    {
+        native?.Invalidate();
+        pickerTargets.Clear();
+        scanAfter = nextPickup = 0;
+    }
+
+    private void ForgetTruck(Truck truck, bool transient=false)
+    {
+        if (!trucks.TryGetValue(truck.NetworkId, out var old) || old.Truck != truck) return;
+        // Streaming can withdraw a native object before re-tracking the same
+        // generation. Keep the observed generation as a stale-packet barrier.
+        // Live() still requires the native reference to be present again.
+        if (!transient) trucks.Remove(truck.NetworkId);
+        attached.Remove(truck);
+        InvalidateTargets();
+        Retire(truck);
     }
 
     private void Retire(Truck truck)
@@ -255,6 +273,7 @@ public sealed partial class HookModule : IModule
                     i.Target.Kind != TargetKind.None || i.Target.Socket < 1 || carriers.ContainsKey(r.Sender))
                     return;
                 carriers.Add(r.Sender, new Carry(i.Truck, i.Target.Socket, bus.Current.NowMs));
+                InvalidateTargets();
                 Refresh(r.Sender, out _);
                 break;
             case ActionKind.CancelHook:
@@ -276,7 +295,11 @@ public sealed partial class HookModule : IModule
     {
         bool carrying = carriers.Remove(player, out var carry);
         shown.Remove(player);
-        if (carrying) port!.Hide(player);
+        if (carrying)
+        {
+            InvalidateTargets();
+            port!.Hide(player);
+        }
         if (player != bus.Current.Me) return;
         CancelSelection();
         highlighted = null;

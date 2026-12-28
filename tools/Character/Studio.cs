@@ -53,7 +53,7 @@ internal sealed partial class Preview
         var chest=pose[(int)Joint.Chest];
         for(int k=0;k<mesh.Skins.Length;k++)
         {
-            if(close && k<2) continue;
+            if((eyes && k==(int)Garment.Head) || (close && !eyes && k<2)) continue;
             var section=mesh.Skins[k];
             var points=new Point[section.Data.Count];
             for(int i=0;i<section.Data.Count;i++)
@@ -286,6 +286,7 @@ internal sealed partial class Preview
     {
         Directory.CreateDirectory(args[0]);
 #if HILL_GEAR
+        if(args.Length>1 && args[1]=="hook") { HookProfile(args[0]); return 0; }
         ContactChecks();
         if(args.Length>1 && args[1]=="contacts") return 0;
         if(args.Length==1 || args[1]!="steps") Equipment(args[0]);

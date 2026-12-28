@@ -5,7 +5,9 @@ using static HillCrew.Foot.Skeleton;
 
 namespace HillCrew.Foot;
 
-internal enum Garment { Upper, Lower, Sleeves, Gloves }
+// Four renderers in either view. The coat and trousers share the pelvis
+// section, so the eye camera can hide the head without losing the torso.
+internal enum Garment { Head, Body, Sleeves, Gloves }
 internal enum Study { Miniature, Trail, Natural }
 
 // A small authoring format in metres. Vertex groups use either one bone
@@ -64,10 +66,11 @@ internal sealed partial class TrailMesh
         light=Tint(coat,1.14f);
         // The three coat swatches have fixed UVs on the shared mesh.
         Palette.Add(coat); Palette.Add(fold); Palette.Add(light);
-        part=Skins[(int)Garment.Upper];
+        part=Skins[(int)Garment.Body];
         Jacket();
+        part=Skins[(int)Garment.Head];
         Portrait();
-        part=Skins[(int)Garment.Lower];
+        part=Skins[(int)Garment.Body];
         Trousers();
         for(int s=-1;s<=1;s+=2)
         {

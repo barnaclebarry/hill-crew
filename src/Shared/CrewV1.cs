@@ -17,6 +17,19 @@ namespace HillCrew.V1
     // IDs are per session. Zero generation is invalid. Never send Unity references.
     public readonly record struct Truck(uint NetworkId, uint Generation);
     public readonly record struct Vec(float X, float Y, float Z);
+    // The camera, glove and held tools share the same unobstructed eye.
+    // The camera's live sphere cast can only shorten this request.
+    public static class FirstPersonEye
+    {
+        public const float Limit = .255f;
+        private static float Ramp(float value)
+        {
+            float t = Math.Clamp(value,0,1);
+            return t*t*(3-2*t);
+        }
+        public static float Forward(float pitch) => float.IsFinite(pitch)
+            ? Limit * (.38f*Ramp((pitch-10)/30) + .62f*Ramp((pitch-30)/42)) : 0;
+    }
     public readonly record struct Target(int Socket, TargetKind Kind, Vec World, uint ObjectId = 0)
     {
         // The source socket is on Intent.Truck. Identify the moving far end separately.
@@ -33,6 +46,10 @@ namespace HillCrew.V1
     public readonly record struct TruckView(Truck Truck, int Driver, Vec Position, float SpeedMps);
     public readonly record struct TruckLost(Truck Truck);
     public readonly record struct Hand(int Player, Vec World);
+    // Local requests are edges. Accepted stance is set by the movement controller
+    // only after its capsule fits, and travels inside the next walking pose.
+    public readonly record struct CrouchToggle;
+    public readonly record struct StanceChanged(int Player, bool Crouched);
     public readonly record struct CameraTarget(Vec World, float Yaw);
     public readonly record struct SeatPose(Truck Truck, int Seat, Vec World, Vec EulerDegrees);
     public readonly record struct ExitCheck(Truck Truck, int Seat, bool Safe, Vec Ground);
@@ -53,7 +70,10 @@ namespace HillCrew.V1
     public readonly record struct Control(Truck Truck, uint Cable, uint Grant, int Operator);
     public readonly record struct DriveWinch(Truck Truck, uint Cable, uint Grant, Direction Direction,
         long ExpiresLocalMs);
-    public readonly record struct Pose(int Player, Vec Position, float Yaw, float SpeedMps, bool Carrying);
+    public readonly record struct Pose(int Player, Vec Position, float Yaw, float SpeedMps, bool Carrying)
+    {
+        public bool Crouched { get; init; } = false;
+    }
     public readonly record struct LocalPose(Pose Value);
     public readonly record struct RemotePose(Pose Value);
     public readonly record struct WinchReadback(Truck Truck, uint Cable, bool Attached, float LengthM,

@@ -15,16 +15,23 @@ public sealed partial class Equipment
         internal readonly object? Pilot;
         internal readonly Dictionary<GearPart, object> Keys = new();
         internal Panel? Lamp;
-        private float previousIn = -1, previousOut = -1, previousRelease = -1, previousLatch = -1;
+        private float previousIn = -1, previousOut = -1, previousRelease = -1, previousLatch = -1, previousGate = -1;
 
         internal Tool(GearAssets assets, bool hook)
         {
             Hook = hook;
             Owner = assets.Spawn(hook ? GearPart.Hook : GearPart.Case);
             Root = Live.Get(Owner, "transform");
-            if (hook) return;
             try
             {
+                if (hook)
+                {
+                    var gate = Live.Get(assets.Spawn(GearPart.Gate, Root), "transform");
+                    Keys[GearPart.Gate] = gate;
+                    GearAssets.Require(Live.Set(gate, "localPosition", Live.Vector(HandSpace.Game(HandSpace.Hinge))),
+                        "latch hinge");
+                    return;
+                }
                 foreach (var part in new[] { GearPart.In, GearPart.Out, GearPart.Trigger, GearPart.Latch })
                     Keys[part] = Live.Get(assets.Spawn(part, Root), "transform");
                 Pilot = assets.Pilot();
@@ -45,9 +52,17 @@ public sealed partial class Equipment
         {
             var center = HandSpace.Point(a.Grip!.Value);
             if (!Hook) center -= Vector3.Transform(HandSpace.Grip, a.Rotation);
+            var facing = Hook ? HandSpace.HookRotation(a.Rotation, a.Pose) : a.Rotation;
             GearAssets.Require(Live.Invoke(Root, "SetPositionAndRotation", out _,
-                Live.Vector(HandSpace.Game(center)), GearAssets.Rotation(a.Rotation)), "grip");
-            if (Hook) return;
+                Live.Vector(HandSpace.Game(center)), GearAssets.Rotation(facing)), "grip");
+            if (Hook)
+            {
+                if (a.Pose.GateTravel == previousGate) return;
+                GearAssets.Require(Live.Set(Keys[GearPart.Gate], "localRotation",
+                    GearAssets.Rotation(HandSpace.GateRotation(a.Pose))), "spring latch");
+                previousGate = a.Pose.GateTravel;
+                return;
+            }
             Move(GearPart.In, a.Pose, a.Pose.InTravel, ref previousIn);
             Move(GearPart.Out, a.Pose, a.Pose.OutTravel, ref previousOut);
             Move(GearPart.Trigger, a.Pose, a.Pose.ReleaseTravel, ref previousRelease);

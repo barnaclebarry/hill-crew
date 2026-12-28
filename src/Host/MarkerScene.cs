@@ -11,6 +11,8 @@ public sealed partial class GameSession
     private readonly List<Intent> ringScan = new(16);
     private readonly List<RingCue> worldRings = new(16);
     private long refreshRings;
+    private readonly List<Intent> ringPriority = new(64);
+    private readonly List<Intent> nearPriority = new(16);
     private bool showingDestinations;
     internal IReadOnlyList<RingCue> VisibleRings => worldRings;
 
@@ -29,6 +31,8 @@ public sealed partial class GameSession
         worldRings.Clear();
         if (!keepPaint) Painted.Clear();
         ringScan.Clear();
+        ringPriority.Clear();
+        nearPriority.Clear();
         refreshRings=0;
     }
 
@@ -61,22 +65,48 @@ public sealed partial class GameSession
         worldRings.Clear();
         ringScan.Clear();
         var origin=feet.Value;
-        var eye=origin with {Y=origin.Y+1.5f};
+        var eye=InteractionEye(origin);
         if (InteractionTarget.Look(out var camera,out _)) eye=camera;
         hooks.CollectMarkers(ringScan);
+        // An anchor-dense forest must not use every ray before the truck.
+        // First budget for reachable offers, then incoming vehicle sockets.
+        // Reuse the buffers, leaving both the native and picker order intact.
+        PrioritizeRings(ringScan, offers, nearPriority, ringPriority);
         // Bound physics queries separately from the number of native anchors.
         // A newly aimed usable endpoint is always drawn last by the overlay.
         int tested=0;
-        foreach(var intent in ringScan)
+        foreach(var intent in ringPriority)
         {
             if (intent.Kind!=(showingDestinations ? ActionKind.Clip : ActionKind.TakeHook)) continue;
             bool within=false;
             foreach(var offer in offers)
                 if (InteractionTarget.Same(intent,offer)) { within=true; break; }
             float opacity=RingOpacity(InteractionTarget.Distance(origin,intent.Target.World),showingDestinations,within);
-            if (opacity<.05f || tested++>=48 || !RingClear(eye,intent)) continue;
+            if (tested>=48) break;
+            if (opacity<.05f) continue;
+            tested++;
+            if (!RingClear(eye,intent)) continue;
             worldRings.Add(new RingCue(intent,within,opacity));
         }
+    }
+
+    internal static void PrioritizeRings(List<Intent> candidates, IReadOnlyList<Intent> reachable,
+        List<Intent> deferred, List<Intent> result)
+    {
+        result.Clear();
+        deferred.Clear();
+        foreach (var item in candidates)
+        {
+            bool close=false;
+            for(int i=0;i<reachable.Count;i++)
+                if(InteractionTarget.Same(item,reachable[i])) { close=true; break; }
+            if (close) result.Add(item);
+            else deferred.Add(item);
+        }
+        foreach (var item in deferred)
+            if (item.Target.Kind==TargetKind.Vehicle) result.Add(item);
+        foreach (var item in deferred)
+            if (item.Target.Kind!=TargetKind.Vehicle) result.Add(item);
     }
 
     internal readonly record struct RingCue(Intent Intent, bool WithinReach, float Opacity);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using HillCrew.Hands;
 using HillCrew.Hooks;
@@ -28,6 +29,8 @@ internal static class HandTests
             using var motors = bus.On<DriveWinch>(_ => ++drives);
             Drape(fps, Check);
             Pickup(fps, Check);
+            LowHands(fps, Check);
+            Strap(fps, Check);
             HandPose Step(int ms = 1, bool paused = false, float pitch = 0, int player = 7)
             {
                 HandPose value = default;
@@ -186,7 +189,46 @@ internal static class HandTests
         }
         if (count > 20000 || palette.Count is > 256 or < 12)
             throw new Exception("Equipment exceeds shared palette or mesh budget");
-        return checks + 1;
+        return checks + 1 + HookProfile();
+    }
+
+    // Project the generated enamel vertices, excluding the independent
+    // latch, pin, thimble and fabric. Measure the narrowest mouth between
+    // the point and the shoulder, not the wider inside of the bowl.
+    private static int HookProfile()
+    {
+        int checks=0;
+        void Check(bool ok,string part)
+        {
+            if(!ok) throw new Exception("Clevis profile: "+part);
+            ++checks;
+        }
+        var hook=RecoveryKit.Create(GearPart.Hook);
+        var cast=hook.Vertices.Where((p,i)=>hook.Tints[i]==RecoveryKit.Forging)
+            .Select(p=>1000*new Vector2(p.X,p.Y)).Distinct().ToArray();
+        var height=cast.Max(p=>p.Y)-cast.Min(p=>p.Y);
+        var width=cast.Max(p=>p.X)-cast.Min(p=>p.X);
+        var nose=cast.Where(p=>p.X< -120 && p.Y> -84).ToArray();
+        var back=cast.Where(p=>p.X> -114 && p.Y> -94 && p.Y< -41).ToArray();
+        float gap=nose.Min(a=>back.Min(b=>Vector2.Distance(a,b)));
+        Console.WriteLine($"Clevis body {height:F1} x {width:F1} mm, throat {gap:F1} mm, pin {RecoveryKit.PinRadius*2:F1} mm");
+        Check(MathF.Abs(height-129)<1,"overall height");
+        Check(MathF.Abs(width-87)<1,"forging width");
+        Check(MathF.Abs(gap-29)<1,"throat");
+        Check(RecoveryKit.PinRadius*2==11,"pin shaft diameter");
+        var closed=1000*HandSpace.Hinge+RecoveryKit.Catch;
+        Check(Vector3.Distance(closed,RecoveryKit.Nose)<2.5f,"gate meets turned-in nose");
+        var opened=1000*HandSpace.Hinge+Vector3.Transform(RecoveryKit.Catch,
+            HandSpace.GateRotation(default(HandPose) with {GateTravel=1}));
+        Check(opened.Y<closed.Y-22 && opened.X>closed.X+18 &&
+            Vector3.Distance(opened,RecoveryKit.Nose)>29,"spring opens into the bowl");
+        var strap=hook.Vertices.Where((p,i)=>hook.Tints[i] is 0xE2A946 or 0x8D5631 or 0xFFEABC)
+            .Select(p=>p*1000).ToArray();
+        Check(strap.All(p=>Vector3.Distance(p,RecoveryKit.Pin)>30),"cloth clears pin");
+        Check(strap.Any(p=>p.X< -85 && p.Y< -82 && MathF.Abs(p.Z)<2) &&
+            strap.Any(p=>p.X< -67 && p.Z< -14) && strap.Any(p=>p.X< -67 && p.Z>14),
+            "pull loop wraps both sides of shank");
+        return checks;
     }
 
     private static void Drape(int fps, Action<bool, string> check)
@@ -213,6 +255,75 @@ internal static class HandTests
         check(probes < 220, "stationary support queries are amortized");
         drape.Update(hint, new(18, .55f, 0), 1100, points, null);
         check(drape.Sag < .001f && points[6] == new Vec(9, .55f, 0), "no slack beyond native range");
+    }
+
+    private static void Strap(int fps, Action<bool, string> check)
+    {
+        var motion = new HandMotion();
+        var source = new HookSocket(new Truck(13, 1), 1, new(-.5f, .68f, 1), 10);
+        var drape = new CableDrape();
+        var cable = new Vec[CableDrape.Count];
+        float first = 0, last = 0, opened = 0, drift = 0;
+        bool continuous = true, returned = false;
+        for (int i = 0; i < fps; i++)
+        {
+            float t = i / (float)fps;
+            var actor = new Pose(3, new(t, 0, 0), 180 * t, 1.25f, true) { Crouched = t > .4f };
+            var p = motion.Sample(actor, 85 * t, true, 1f / fps, false, Panel.Off,
+                Direction.Neutral, Direction.Neutral, false, 1000 * i / fps, nearAnchor: t is > .25f and < .65f);
+            if (i == 0) first = p.Swing;
+            last = p.Swing;
+            opened = MathF.Max(opened, p.GateTravel);
+            returned |= opened == 1 && p.GateTravel == 0;
+            var glove = Quaternion.CreateFromYawPitchRoll(t * MathF.PI, t * 1.48f, .09f);
+            var rotation = HandSpace.HookRotation(glove, p);
+            var point = p.CarryDisplay.Value;
+            var eye = HandSpace.Game(HandSpace.Point(point) + Vector3.Transform(HandSpace.Swivel, rotation));
+            var hint = new HookLine(new Hand(actor.Player, point), source, default, HookProblem.NoAnchor);
+            drape.Update(hint, eye, i * 1000 / fps, cable, null);
+            continuous &= cable[0] == source.World && cable[^1] == eye && p.Raised == 0;
+            var expected = HandSpace.Point(point) + Vector3.Transform(new Vector3(-.168f, -.019f, 0), rotation);
+            drift = MathF.Max(drift, Vector3.Distance(HandSpace.Point(cable[^1]), expected));
+        }
+        check(continuous && drift < .00001f && first < -.07f && MathF.Abs(last) < .095f,
+            "the hanging hook settles without leaving a gap at the rope eye");
+        check(returned, "the spring gate opens fully over a valid target and returns when clear");
+        motion.ReleaseHook();
+        var reset = motion.Sample(new Pose(3, default, 0, 0, true), 0, true, 0, false, Panel.Off,
+            Direction.Neutral, Direction.Neutral, false, 1000);
+        check(reset.Swing < -.15f && reset.GateTravel == 0, "immediate re-grab starts with a fresh closed latch");
+    }
+
+    private static void LowHands(int fps, Action<bool, string> check)
+    {
+        var actor = new Pose(4, default, 0, 0, false);
+        float dt = 1f / fps;
+        foreach (bool hook in new[] { true, false })
+        {
+            var motion = new HandMotion();
+            var reference = new HandMotion();
+            var wall = new HandMotion();
+            bool aligned = true;
+            for (int i = 0; i < fps * 2; i++)
+            {
+                bool low = i >= fps / 2 && i < 3 * fps / 2;
+                HandPose Sample(HandMotion device, bool crouched, float? forward = null) =>
+                    device.Sample(actor with { Carrying = hook, Crouched = crouched }, 85, true, dt,
+                        !hook, Panel.In, Direction.In, Direction.In, false, i * 1000 / fps, forward);
+                static Vector3 Point(HandPose p) => HandSpace.Point(p.CarryDisplay ?? p.Center);
+                var normal = Sample(reference, false);
+                var held = Sample(motion, low);
+                var clipped = Sample(wall, low, .043f);
+                var offset = Point(normal) - Point(held);
+                var delta = Point(held) - Point(clipped);
+                float phase = i < fps / 2 ? 0 : low ? Math.Min(1, (i - fps / 2 + 1) * dt / .22f)
+                    : Math.Max(0, 1 - (i - 3 * fps / 2 + 1) * dt / .22f);
+                aligned &= Vector3.Distance(offset, Vector3.UnitY * (.49f * phase * phase * (3 - 2 * phase))) < .0001f &&
+                    Vector3.Distance(delta, Vector3.UnitZ * (.255f - .043f)) < .0001f &&
+                    held.Phase == normal.Phase && held.InTravel == normal.InTravel;
+            }
+            check(aligned, $"low look follows eye height and collision-limited advance, hook={hook}");
+        }
     }
 
     private static void Pickup(int fps, Action<bool, string> check)

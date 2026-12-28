@@ -1,0 +1,18 @@
+[
+  {
+    "status": "PASS",
+    "pluginSHA256": "933f5a80c83ce202f556eca13254a6a879b2860d6374cc359fcf6883acc3b9df",
+    "revision": "d7a75e7c116dbd6f26c31bd473cdd2fdb64f4009",
+    "steamBuild": "27598189",
+    "gameBuild": "26.12.22_4754739",
+    "scope": "local-pair"
+  },
+  {
+    "status": "PASS",
+    "pluginSHA256": "b24f90209d1f4e64f20a5e42a1641ed0f852553f7108073a3f03f1b5243a7cac",
+    "revision": "1b445b010d8aa8971a9b976eccc74d6ed8cef9c5",
+    "steamBuild": "27598189",
+    "gameBuild": "26.12.22_4754739",
+    "scope": "local-pair"
+  }
+]

@@ -55,9 +55,6 @@ internal sealed partial class TrailMesh
             new(1.307f,.211f,.142f,0,-.003f,.002f),new(1.348f,.221f,.131f,0,-.001f,.002f),
             new(1.376f,.227f,.116f),new(1.403f,.173f,.109f),new(1.431f,.096f,.088f)
         },warp:v=>v.Y<1.32f?v+P(0,.086f*MathF.Abs(v.X),0):v);
-        Loft(Wool,Joint.Neck,20,
-            new(1.373f,.080f,.080f),new(1.45f,.079f,.079f,0,.004f),
-            new(1.492f,.069f,.072f,0,.005f));
         Profile(IndigoDark,body,24,.86f,new Row[] {
             new(1.369f,.115f,.111f),new(1.404f,.138f,.132f),
             new(1.436f,.133f,.127f),new(1.46f,.116f,.111f)

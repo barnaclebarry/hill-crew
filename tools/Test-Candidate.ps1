@@ -31,6 +31,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Parallel/Controls.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Recovery.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Continuation.ps1')
+. (Join-Path $PSScriptRoot 'Parallel/Compatibility.ps1')
 . (Join-Path $root 'live/Lab/Support.ps1')
 
 function Get-CandidateRevision {
@@ -147,6 +148,7 @@ try {
     if ($RunField) {
         $phase='Signed-in field evidence or plugin mismatch'
         Assert-CrewFieldResult $fieldReport $revision $hash
+        $testedRuns=@($fieldReport)
         $continuation.key+="|$hash"
         $result.signedIn='PASS'
         $result | Add-Member -NotePropertyName field -NotePropertyValue 'PASS'
@@ -183,6 +185,7 @@ try {
                 if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
                 $phase="$name incomplete recovery evidence"
                 $field=$rows[0] | ConvertFrom-Json
+                $testedRuns+=$field
                 $measures[$name]=if ($route -eq 'Climb') {
                     Get-CrewClimbProof $field $revision $hash $driver $targetM
                 } elseif ($route -in 'Traverse','Cutoff') {
@@ -214,7 +217,8 @@ try {
                 if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
                 $phase="$name incomplete control, camera, motion or winch evidence"
                 $field=$rows[0] | ConvertFrom-Json
-                $outcomes[$name]=Get-CrewControlProof $field $revision $hash $driver $trial
+                $testedRuns+=$field
+                $outcomes[$name]=Get-CrewControlProof $field $revision $hash $driver $trial -RequireStance
                 if ($standing -and $field.controls.winch.point -cne 'Standing') { throw 'No independent standing tree.' }
                 $outcomes[$name].point=$field.controls.winch.point
                 Save-CrewRoute $continuation $name $dir
@@ -245,6 +249,7 @@ try {
                 if ($lines.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) { throw $phase }
                 $phase = "$name missing or inconsistent recovery evidence"
                 $field = $lines[0] | ConvertFrom-Json
+                $testedRuns+=$field
                 Assert-CrewRescueResult $field $revision $hash $driver $until -DirectUse:$directUse
                 $load = $field.rescue.loadedWinch
                 $matrix[$name] = [ordered]@{ seconds=$field.seconds
@@ -270,6 +275,13 @@ try {
         }
         $result | Add-Member -NotePropertyName rescues -NotePropertyValue $matrix
         $result.stockCable='PASS'
+    }
+    if ($RunRescue -and $RunRecovery -and $RunControls) {
+        $phase='Candidate game version or route count mismatch'
+        $complete=if ($DistanceM -eq 65) { 16 } else { 17 }
+        $tested=New-CrewTestedBuild -Build $build -Reports $testedRuns -Expected $complete
+        [IO.File]::WriteAllText("$dir/tested-build.json",($tested | ConvertTo-Json))
+        $result | Add-Member -NotePropertyName testedBuild -NotePropertyValue $tested
     }
     if ($ResumeFrom) {
         $result | Add-Member -NotePropertyName continuedFrom -NotePropertyValue $ResumeFrom

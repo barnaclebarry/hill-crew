@@ -39,6 +39,10 @@ function Get-FieldPair([string]$Directory,[string]$ToolUser='') {
 }
 
 function Test-FieldRendered($Person) {
+    if ($Person.seated) {
+        return $Person.hiddenInSeat -eq $true -and $Person.visible -eq $false -and
+            $Person.mesh -and $Person.supported -and $Person.drawnLayer
+    }
     if ($Person.visible -eq $true) { return $true }
     # Local hips are hidden by the frustum in the normal hood and eye views.
     # The engine still has to report an enabled, supported mesh on the right layer.

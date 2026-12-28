@@ -3,6 +3,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Path,[string]$ExpectedRevision)
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/Parallel/Compatibility.ps1"
 $allowed = 'Mods/HillCrew.dll','UserData/HillCrew.json','QUICKSTART.md','BUILD.json','Install-HillCrew.cmd','SHA256SUMS.txt'
 $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Path).Path)
 try {
@@ -19,6 +20,10 @@ try {
     if ($files.Count -ne $allowed.Count) { throw 'Incomplete archive.' }
     $build = [Text.Encoding]::UTF8.GetString($files['BUILD.json']) | ConvertFrom-Json
     if ($ExpectedRevision -and $ExpectedRevision -cne $build.sourceRevision) { throw 'Wrong source revision.' }
+    $notes=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../sprint/RELEASE.md')).Replace("`r`n","`n").Trim()
+    if ($build.releaseNotes -cne $notes -or !$notes.StartsWith("### Hill Crew $($build.version) ")) {
+        throw 'The bundle must carry the reviewed player notes for its own version.'
+    }
     $record = $build.recorded
     $expectedEngine = if ($record.pluginVersion -ceq '0.2.2' -and
         $record.pluginSHA256 -ceq '75af480d9782f8935d56f76f66ad818863d430a7d95768cd1ec07ec10b293242') { 26 } else { 34 }
@@ -34,7 +39,14 @@ try {
     foreach ($key in $defaults.Keys) {
         if ($settings.Controls.$key -cne $defaults[$key]) { throw "Unexpected default binding for $key." }
     }
-    if ($build.version -cne '0.5.0' -or $build.wireVersion -ne 7) { throw 'Unexpected multiplayer protocol version.' }
+    if ($build.version -cne '0.5.1' -or $build.wireVersion -ne 8) { throw 'Unexpected multiplayer protocol version.' }
+    $tested=@(Read-CrewCompatibilityFile (Split-Path -Parent $PSScriptRoot) $build.pluginSHA256)
+    if ($build.testedGameBuilds -isnot [array] -or
+        (ConvertTo-Json -InputObject $tested -Compress -Depth 5) -cne
+        (ConvertTo-Json -InputObject $build.testedGameBuilds -Compress -Depth 5) -or
+        (Format-CrewCompatibility -Tested $tested) -cne $build.compatibilityNotes) {
+        throw 'Published compatibility does not match the tested player DLL.'
+    }
     # Validate the guide in this archive. A later section may discuss a different release.
     $guide = [Text.Encoding]::UTF8.GetString($files['QUICKSTART.md']).TrimStart([char]0xFEFF)
     $intro = ($guide -split '(?m)^##[ \t]',2)[0]

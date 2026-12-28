@@ -6,18 +6,20 @@
 
 ## Install or update on both PCs
 
+**Already have an installer from 0.4.0 or 0.5.0?** Download a fresh copy once. The installer from 0.5.1 onward recognizes the same GitHub project under its planned name, `hill-crew`.
+
 1. Close the game. [Download Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) on each PC. No GitHub login is required.
 2. Double-click the file to update the usual Steam copy. For a separate test copy, [set the target folder in PowerShell](QUICKSTART.md#install-or-update-on-windows-x64) first. The installer checks downloads, adds missing dependencies and keeps compatible loaders, settings and other mods, including Wheel Tuning.
 3. Start the game, use a disposable save and invite your friend to a private session. Press **F9** in each truck. Look for **Host** and **Guest** and check both versions. For an exact match, compare the ten-character build IDs printed by the installers.
 
-This guide covers **0.5.0** (wire protocol **7**). The installer always follows the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). If it reports an earlier version, use the guide bundled with that build. See the [installer source](installer/Install-HillCrew.ps1) and [setup, controls and rollback](QUICKSTART.md).
+This guide covers **0.5.1** (wire protocol **8**). The installer always follows the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). If it reports an earlier version, use the guide bundled with that build. See the [installer source](installer/Install-HillCrew.ps1) and [setup, controls and rollback](QUICKSTART.md).
 
 ## Try a recovery
 
-- **Park and step out with E.** Walk with **WASD**, sprint with **Left Shift** and jump with **Space**. Hold **W** and tap **Space** at a low ledge to climb. **B** toggles first person and follow on foot, or hood and exterior in a seat.
-- **Aim at a bumper circle.** Move closer until it turns gold with a dot. Press **E** to take the hook. The rope follows your glove. Walk to a marked tree, stump, placed anchor or free point on a second truck and press **E** once at the clip prompt. Tap **Q** to pick both ends from a distance instead.
+- **Park and step out with E.** Walk with **WASD**, sprint with **Left Shift**, jump with **Space** and crouch with **C**. Hold **W** and tap **Space** at a low ledge to climb. **B** toggles first person and follow on foot, or hood and exterior in a seat.
+- **Aim at a bumper circle.** Move closer until it turns gold with a dot. Press **E** to take the hook. The rope follows your glove. Walk to a marked tree, stump, placed anchor or free point on a second truck and press **E** once at the clip prompt. For distant points, hold **Q**, choose **Winch** with **W** and release **Q**.
 - **Look for the remote and cable length.** If you see **E take** at the second truck, that prompt is for its own hook. Check the winch truck’s number and stand clear. Hold **R** to pull or **T** to pay out on the handheld remote. Release to stop. **X** cancels a selection, drops a loose hook or detaches the selected line.
-- **Ride home.** Aim at your friend's right door and press **E**. Use your own left door to drive again. Walking away won't recall you. **Ctrl+Home** returns you to your truck.
+- **Ride home.** Check the seat labels, aim at your friend's right door and press **E**. Use your own left door to drive again. When a door is blocked and a safe alternate exit appears, hold **E** for one second. Walking away won't recall you. **Ctrl+Home** returns you to your truck.
 
 ## Try both players on one PC
 

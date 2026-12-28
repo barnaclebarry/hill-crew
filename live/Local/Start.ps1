@@ -45,6 +45,7 @@ param(
     [Parameter(ParameterSetName='Traverse')][switch]$ParkFirst,
     [Parameter(ParameterSetName='Traverse')][switch]$ParkAtBank,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
+    [Parameter(ParameterSetName='Controls')][switch]$Portraits,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
     [Parameter(ParameterSetName='Controls')][switch]$Own,
@@ -93,9 +94,9 @@ $checkEquipment=$carryAnchor -or ($Tow -and !$Baseline) -or ($DirectUse -and $Un
     ($Controls -and $Trial -in 'Full','Picker')
 if ($checkEquipment) { . "$PSScriptRoot/Proof/HandsTrial.ps1" }
 if ($Traverse) { . "$PSScriptRoot/Proof/TraverseTrial.ps1" }
-if ($DirectUse -or $Tow -or $HookClimb) {
+if ($DirectUse -or $Tow -or $HookClimb -or $FocusCheck) {
     . "$PSScriptRoot/Proof/ViewTrial.ps1"
-    . "$PSScriptRoot/Proof/CarryUse.ps1"
+    if (!$FocusCheck) { . "$PSScriptRoot/Proof/CarryUse.ps1" }
 }
 
 function Write-FieldProgress([string]$Line,[int]$Percent) {
@@ -198,6 +199,7 @@ try {
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
+        if ($Portraits) { [IO.File]::WriteAllText("$run/portraits","character") }
         if ($Tow) { [IO.File]::WriteAllText("$run/tow.txt",$towRoute) }
         if ($Traverse) { [IO.File]::WriteAllText("$run/traverse",$Driver) }
         if ($MotorRange) { [IO.File]::WriteAllText("$run/motor-range",$Driver) }
@@ -255,6 +257,7 @@ try {
                 $result.survey=Get-SurveySummary (Invoke-FieldSurvey $run)
             } elseif ($FocusCheck) {
                 $result.switches=Invoke-FieldFocus $run
+                $result.cursor=Test-CursorTrace -Dir $run -RequireWheel
             } elseif (!$Check) {
                 while (!${ProgressState}?['Cancelled'] -and !$launched.Host.HasExited -and !$launched.Guest.HasExited -and
                        ![IO.File]::Exists("$run/stop")) {
@@ -291,6 +294,8 @@ try {
                 $result.cloudCacheChanges=$after.cloudCacheChanges
                 $result.screenSettingsRestored=$after.resolutionRestored
                 $result.screenSettingsVerified=$after.screenSettingsVerified
+                $result.steamBuild=Split-Path -Leaf $base
+                $result.gameBuild=Get-FieldGameBuild -Directory $run -Roles @($launched.Keys)
                 $result.seconds=[int]$started.Elapsed.TotalSeconds
                 $summary=$result | ConvertTo-Json -Depth 12 -Compress
                 [IO.File]::WriteAllText("$run/verdict.json",$summary)

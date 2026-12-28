@@ -117,6 +117,12 @@ function Invoke-FieldFocus([string]$Dir) {
         $null=Wait-FieldFact $Dir "$role exit with other driver seated" {
             param($s) Test-FieldSelection $s $role $true
         }
+        # A centered press and release must leave the reticle and eye live.
+        Send-FieldAction $Dir $role focus-wheel
+        $null=Wait-FieldFact $Dir "$role eye and free controls after Q" {
+            param($s) Test-FieldSelection $s $role $true
+        }
+        Start-Sleep -Milliseconds 350
         Send-FieldAction $Dir $role return
         $end=Wait-FieldFact $Dir "$role return and controls" {
             param($s) Test-FieldSelection $s $role $false
@@ -143,18 +149,19 @@ function Wait-FieldFact([string]$Dir,[string]$Name,[scriptblock]$Accept,[int]$Ti
 function Test-FieldFocusKey([string]$Lines,[string]$Action) {
     $expected=switch -CaseSensitive ($Action) {
         'exit' { 'exit plain eKey' }
+        'focus-wheel' { 'focus-wheel plain qKey' }
         'return' { 'return leftCtrlKey homeKey' }
         default { return $false }
     }
     return $Lines -cmatch "(?m)\bfocus binding $expected\r?$"
 }
 function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Role,
-        [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return',
+        [ValidateSet('exit','walk-forward','board','drive','reverse','pickup','cancel','return','focus-wheel',
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
             'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own',
-            'use','menu','tools','view','sprint','stride','jump','next','drop','pay')][string]$Action) {
+            'use','menu','winch-menu','tools','view','crouch','sprint','stride','jump','next','drop','pay')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
-    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','tools','view','sprint','stride','jump','next','drop','pay') {
+    if ($mode -cne 'Controls' -and $Action -cin 'use','menu','winch-menu','tools','view','crouch','sprint','stride','jump','next','drop','pay') {
         throw 'Contextual controls require the supervised Controls exercise.'
     }
     $tools=$Action -cin 'choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own'
@@ -176,9 +183,11 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
         $snapshot[$Role].mode -cne 'Walking' -or !$snapshot[$Role].tools.active)) {
         throw 'No active stock tool screen for the walking operator.'
     }
+    if ($Action -ceq 'focus-wheel' -and ($mode -cne 'Verify' -or !$snapshot -or
+        !(Test-FieldSelection $snapshot $Role $true))) { throw 'The focused walker must be outside.' }
     $permitted=$mode -cin 'Exercise','Rescue','RescueGround','Controls' -or
         ($mode -ceq 'FocusedRescue' -and (Test-FieldFocus $snapshot $Role)) -or
-        ($mode -ceq 'Verify' -and $Action -cin 'exit','return' -and
+        ($mode -ceq 'Verify' -and $Action -cin 'exit','focus-wheel','return' -and
         (Test-FieldFocus $snapshot $Role))
     if (!$permitted -or (Test-Path -LiteralPath "$Dir/stop") -or !$snapshot) { throw 'Game pair unavailable for automated input.' }
     $log="$Dir/$Role.log"

@@ -16,6 +16,7 @@ $rows=@(for ($i=0;$i -lt 32;$i++) {
         motion=@{owner=2;frame=100+$i;airborne=$stage -eq 'Air';speed=$speed}
         character=@{
             frame=100+$i;player=2;stage=$stage;mask=14;healthy=$true;first=$true
+            shadowMask=15;shadowsOnly=1;seated=$false
             vertices=17300;faces=24288;joints=55;driftMm=.1
             gloveMm=5.4;bootMm=.3;strideMm=195*$side;sleeveMm=-105*$side
             bakeFrame=@{Idle=100;Walk=104;Sprint=112;Air=122}[$stage]
@@ -32,6 +33,11 @@ foreach ($map in $true,$false) {
 $invalid=[ordered]@{
     noSkin={ $rows[5].character=$null }
     hiddenGlove={ $rows[20].character.mask=6 }
+    hiddenCoat={ $rows[20].character.mask=12 }
+    noHeadShadow={ $rows[20].character.shadowMask=14 }
+    shadowOnlyArm={ $rows[20].character.shadowsOnly=5 }
+    missingShadows={ $rows[20].character.Remove('shadowMask') }
+    hiddenSeat={ $rows[20].character.seated=$true }
     visibleHead={ $rows[20].character.mask=15 }
     badMaterial={ $rows[3].character.healthy=$false }
     wrongBody={ $rows[9].character.player=7 }
@@ -58,6 +64,20 @@ foreach ($id in $invalid.Keys) {
     if (!$refused) { throw "Accepted invalid character sample $id." }
 }
 Write-Output "PASS 2 JSON variants and $($invalid.Count) rejected synthetic character traces"
+foreach ($view in 'Seat','World') {
+    $seat=$view -eq 'Seat'
+    $mask=if ($seat) { 0 } else { 15 }
+    $sample=@{first=$false;seated=$seat;mask=$mask;shadowMask=$mask;shadowsOnly=0}
+    Assert-CrewCharacterView $sample $view
+    foreach ($field in 'mask','shadowMask','shadowsOnly','seated','first') {
+        $wrong=$sample.Clone()
+        $wrong[$field]=if ($wrong[$field] -is [bool]) { !$wrong[$field] } else { $wrong[$field] -bxor 1 }
+        $failed=$false
+        try { Assert-CrewCharacterView $wrong $view } catch { $failed=$true }
+        if (!$failed) { throw "Incorrect $view accepted for $field." }
+    }
+}
+Write-Output 'PASS seat and world views with 10 rejected renderer-state variants'
 if (!$GearSource) { $GearSource="$root/src/Hands" }
 $hasGear=Test-Path -LiteralPath "$GearSource/RecoveryKit.cs"
 if (!$hasGear -and !$Render -and !$Frames) {

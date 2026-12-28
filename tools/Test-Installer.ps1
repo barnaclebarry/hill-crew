@@ -45,12 +45,15 @@ function New-HillFixture([string]$Folder) {
 function Get-HillFixtureRelease {
     $tag = "v$($build.version)-build.10.1"
     $hash = (Get-FileHash -LiteralPath $package).Hash.ToLowerInvariant()
-    return [pscustomobject]@{ tag_name=$tag; draft=$false; prerelease=$false; assets=@(
+    return [pscustomobject]@{ tag_name=$tag; draft=$false; prerelease=$false; immutable=$true
+        html_url="https://github.com/$repository/releases/tag/$tag"; assets=@(
         [pscustomobject]@{ name='HillCrew-win-x64.zip'; state='uploaded'; size=(Get-Item -LiteralPath $package).Length
             digest="sha256:$hash"; browser_download_url="https://github.com/$repository/releases/download/$tag/HillCrew-win-x64.zip" }
     ) }
 }
-# Override only the two network operations and the running-game query, in this test process.
+# Override only network operations and the running-game query, in this test process.
+$script:fixtureRepo=$repository
+function Read-HillRepository { return @{ id=1512193808; full_name=$script:fixtureRepo; private=$false } }
 function Get-HillRelease { return Get-HillFixtureRelease }
 function Get-Process { if ($script:running) { return 'fixture process' } }
 function Receive-HillFile([string]$Url,[string]$OutFile) {
@@ -264,6 +267,24 @@ try {
     $bad = Get-HillFixtureRelease
     $bad.prerelease = $true
     Confirm-HillRefusal { Get-HillAsset $bad } 'published master'
+    foreach ($name in 'barnaclebarry/rv-over-the-hill-yet','barnaclebarry/hill-crew') {
+        $meta=@{id=1512193808;full_name=$name;private=$false}
+        Confirm-HillTest ((Resolve-HillRepository $meta) -ceq $name) 'original public project across rename'
+        $meta.id=1512193809
+        Confirm-HillRefusal { Resolve-HillRepository $meta } 'official public'
+        $meta.id=1512193808
+        $meta.private=$true
+        Confirm-HillRefusal { Resolve-HillRepository $meta } 'official public'
+    }
+    foreach ($name in 'other/hill-crew','barnaclebarry/hill-crew-copy','barnaclebarry/hill-crew/..') {
+        Confirm-HillRefusal { Resolve-HillRepository @{id=1512193808;full_name=$name;private=$false} } 'official public'
+    }
+    $bad = Get-HillFixtureRelease
+    $bad.immutable=$false
+    Confirm-HillRefusal { Get-HillAsset $bad } 'published master'
+    $bad = Get-HillFixtureRelease
+    $bad.html_url="https://github.com/other/hill-crew/releases/tag/$($bad.tag_name)"
+    Confirm-HillRefusal { Get-HillAsset $bad } 'published master'
     $bad = Get-HillFixtureRelease
     $bad.assets[0].browser_download_url = 'https://example.invalid/payload.zip'
     Confirm-HillRefusal { Get-HillAsset $bad } 'valid Windows'
@@ -303,6 +324,7 @@ try {
     $framework = Join-Path $game 'UserLibs/JoofOTHFramework.dll'
     $loader = Join-Path $game 'MelonLoader/net6/MelonLoader.dll'
     Confirm-HillTest ($script:downloads -eq 3) 'fresh install downloads dependencies'
+    $script:fixtureRepo='barnaclebarry/hill-crew'
     Confirm-HillTest ((Get-FileHash -LiteralPath $plugin).Hash -eq $build.pluginSHA256) 'plugin digest'
     Confirm-HillTest (([IO.File]::ReadAllText($config) | ConvertFrom-Json).Multiplayer) 'fresh multiplayer settings'
     if ([version]$build.version -ge [version]'0.4.0') {

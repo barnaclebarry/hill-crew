@@ -32,7 +32,27 @@ internal sealed class UnityHumanView : IDisposable
         public readonly object[] Bones=new object[Skeleton.Count];
         public readonly object[] Skins=new object[4];
         public readonly List<object> UpperBody=new(1);
-        public bool EyeView;
+        public bool EyeView,Seated;
+
+        public void Present(bool seated,bool eye,bool created=false)
+        {
+            // The seat is authoritative. Walking keeps a single world rig
+            // even when the picker owns input or the eye camera is looking down.
+            eye &= !seated;
+            if(!created && seated==Seated && eye==EyeView) return;
+            var head=Skins[(int)Garment.Head];
+            var mode=EnumValue("Rendering.ShadowCastingMode",eye?"ShadowsOnly":"On");
+            bool shadow=mode!=null && Live.Set(head,"shadowCastingMode",mode);
+            foreach(var skin in Skins)
+            {
+                // If shadow-only is unavailable, protect the eye from its
+                // own face. The other three sections remain fully visible.
+                bool visible=!seated && (skin!=head || !eye || shadow);
+                Require(Live.Set(skin,"enabled",visible),"Renderer.enabled");
+            }
+            Seated=seated;
+            EyeView=eye;
+        }
 
         public void Dispose()
         {
@@ -73,10 +93,10 @@ internal sealed class UnityHumanView : IDisposable
             exists??=ExistenceCheck();
             wardrobe??=new UnitySkin(rig.Jacket);
             wardrobe.Paint(rig.Jacket,out model.Atlas,out model.Material);
-            model.Skins[(int)Garment.Lower]=wardrobe.Attach(lower,Garment.Lower,bones,model.Material);
-            foreach(var part in new[]{Garment.Upper,Garment.Sleeves,Garment.Gloves})
+            model.Skins[(int)Garment.Body]=wardrobe.Attach(lower,Garment.Body,bones,model.Material);
+            foreach(var part in new[]{Garment.Head,Garment.Sleeves,Garment.Gloves})
                 model.Skins[(int)part]=wardrobe.Attach(Child(parent,part.ToString()),part,bones,model.Material);
-            model.UpperBody.Add(model.Skins[(int)Garment.Upper]);
+            model.UpperBody.Add(model.Skins[(int)Garment.Head]);
             return model;
         }
         catch
@@ -89,10 +109,7 @@ internal sealed class UnityHumanView : IDisposable
 
     public void SetEyeView(int player,bool active)
     {
-        if(!models.TryGetValue(player,out var model) || model.EyeView==active) return;
-        foreach(var part in model.UpperBody)
-            Require(Live.Set(part,"enabled",!active),"Renderer.enabled");
-        model.EyeView=active;
+        if(models.TryGetValue(player,out var model)) model.Present(model.Seated,active);
     }
 
     public void Draw(HumanRig rig)
@@ -107,6 +124,7 @@ internal sealed class UnityHumanView : IDisposable
         {
             var pose=rig.Joints;
             for(int i=0;i<pose.Length;i++) wardrobe.Place(model.Bones[i],pose[i]);
+            model.Present(rig.Seated,model.EyeView,created);
             if(created) Require(Live.Invoke(model.Root,"SetActive",out _,true),"GameObject.SetActive");
         }
         catch

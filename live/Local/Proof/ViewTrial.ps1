@@ -1,6 +1,106 @@
 #Requires -Version 7.2
 # Dot-source from the protected Controls runner. Test-ViewTrace can also replay a
 # private trace offline. A trace pass alone never claims that a game was launched.
+# The probe observes Unity cursor setters and mouse warps. A crosshair is
+# drawn by the game. Its presence is independent of the system pointer.
+function Test-CursorTrace {
+    param([Parameter(Mandatory)][string]$Dir,[switch]$RequireWheel)
+    $result=[ordered]@{}
+    $processes=@()
+    foreach ($role in 'Guest','Host') {
+        $previous=$null
+        $count=$idle=$moved=$repairs=0
+        $hoodRun=$wheelFrames=$openings=$afterWheel=0
+        $wheelClosed=$false
+        $lastEye=$lastIdle=$false
+        $file=Join-Path $Dir "$role.cursor.ndjson"
+        foreach ($line in [IO.File]::ReadAllLines($file)) {
+            $row=ConvertFrom-Json -InputObject $line -ErrorAction Stop
+            foreach ($key in 'host','scripted','focus','paused','eye','reticle','owned','mouse','moved') {
+                if ($row.$key -isnot [bool]) { throw "Missing $role cursor flag $key." }
+            }
+            if ($row.host -ne ($role -ceq 'Host') -or $row.scripted -or $row.pid -isnot [long] -or
+                $row.pid -le 0 -or $row.frame -isnot [long] -or $row.frame -lt 0 -or
+                ($previous -and ($row.pid -ne $previous.pid -or $row.frame -lt $previous.frame))) {
+                throw "Unexpected process, scripted input or stale $role cursor row."
+            }
+            foreach ($state in $row.before,$row.after) {
+                if ($state.mode -cnotin 'Locked','None','Confined' -or $state.visible -isnot [bool]) {
+                    throw "Missing $role cursor readback."
+                }
+                foreach ($key in 'locks','shows','warps','repairs') {
+                    if ($state.$key -isnot [long] -or $state.$key -lt 0 -or
+                        $row.before.$key -gt $row.after.$key -or
+                        ($previous -and $row.before.$key -lt $previous.after.$key)) {
+                        throw "Invalid $role cursor $key counter."
+                    }
+                }
+            }
+            # Session state can advance between input and the render callback.
+            # Compare consecutive active frames in the same walking interval.
+            $eye=$row.focus -and !$row.paused -and $row.mode -ceq 'Walking'
+            $wheel=$row.page -ceq 'Radial'
+            if ($row.focus -and !$row.paused -and $row.mode -ceq 'Driving' -and $row.owned) {
+                $hoodRun++
+                if ($hoodRun -ge 3 -and $row.after.visible) { throw "$role kept a visible pointer in hood view." }
+            } else { $hoodRun=0 }
+            $blur=!$row.focus -and $row.paused
+            if ($eye) {
+                $lateReset=$lastEye -and $row.before.mode -ceq 'Confined' -and
+                    $row.after.repairs -eq ($row.before.repairs+1) -and $row.after.locks -eq ($row.before.locks+1)
+                if ($row.page -cnotin 'Closed','Radial' -or !$row.eye -or !$row.mouse -or
+                    $row.reticle -eq $wheel -or !$row.owned -or
+                    $row.before.visible -or $row.after.visible -or
+                    ($row.before.mode -cne 'Locked' -and !$lateReset) -or $row.after.mode -cne 'Locked') {
+                    throw "$role lost foreground eye capture at frame $($row.frame)."
+                }
+                if ($wheel) {
+                    if (!$lastEye) { throw 'Missing focused walk before Q.' }
+                    if ($previous.page -cne 'Radial') { $openings++ }
+                    if ($row.frame -gt $previous.frame) { $wheelFrames++ }
+                } elseif ($wheelFrames) {
+                    if ($lastEye -and $previous.page -ceq 'Radial') { $wheelClosed=$true }
+                    if ($wheelClosed -and $lastEye -and $row.frame -gt $previous.frame) { $afterWheel++ }
+                }
+            }
+            if ($eye -and $lastEye) {
+                $lockDelta=$row.after.locks-$previous.after.locks
+                $repairDelta=$row.after.repairs-$previous.after.repairs
+                if ($lockDelta -ne $repairDelta -or ($repairs+$repairDelta) -gt 1) {
+                    throw "Unexpected $role relock at frame $($row.frame)."
+                }
+                $repairs+=$repairDelta
+                foreach ($key in 'shows','warps') {
+                    if ($row.after.$key -ne $previous.after.$key) {
+                        throw "Unexpected $role cursor write ($key) at frame $($row.frame)."
+                    }
+                }
+                if ($row.frame -gt $previous.frame) {
+                    $count++
+                    if ($row.moved) { $moved++ }
+                }
+            }
+            if ($blur -and $lastIdle) {
+                if ($row.owned) { throw "$role kept cursor capture after focus loss." }
+                if ($row.frame -gt $previous.frame) { $idle++ }
+            }
+            $lastEye=$eye
+            $lastIdle=$blur
+            $previous=$row
+        }
+        if ($count -lt 3 -or !$idle -or $previous.pid -in $processes) {
+            throw "Incomplete foreground and idle cursor observations on $role."
+        }
+        if ($RequireWheel -and ($openings -ne 1 -or $wheelFrames -lt 2 -or $afterWheel -lt 2)) {
+            throw "$role did not return directly to walking after one centered wheel."
+        }
+        $processes+=$previous.pid
+        $result[$role]=[ordered]@{walkingFrames=$count;pausedFrames=$idle;mouseDeltaFrames=$moved;
+            radialFrames=$wheelFrames;afterWheel=$afterWheel;repairs=$repairs}
+    }
+    return $result
+}
+
 function Get-ViewDelta([double]$A,[double]$B) {
     [Math]::Abs([Math]::IEEERemainder($A - $B,360))
 }

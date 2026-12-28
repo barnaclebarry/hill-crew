@@ -2,7 +2,7 @@
 # Verify one fresh, fully closed run and return only the measured outcomes.
 # The raw input, screenshots, paths and private identities stay on the test PC.
 function Get-CrewControlProof($Field,[string]$Revision,[string]$FixtureHash,
-        [ValidateSet('Host','Guest')][string]$Driver,[ValidateSet('Full','Picker')][string]$Trial) {
+        [ValidateSet('Host','Guest')][string]$Driver,[ValidateSet('Full','Picker')][string]$Trial,[switch]$RequireStance) {
     Set-StrictMode -Version Latest
     Assert-CrewPair $Field $Revision $FixtureHash
     $walker=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
@@ -71,6 +71,14 @@ function Get-CrewControlProof($Field,[string]$Revision,[string]$FixtureHash,
     if ($portable) { return $summary }
 
     $m=$c.walk.motion
+    if ($RequireStance) {
+        $stance=$c.walk.stance
+        Require-ControlMeasures @($stance.lowM,$stance.upM)
+        if ($stance.status -cne 'PASS' -or $stance.peer -cne $Driver -or
+            [math]::Abs($stance.lowM-1.27) -gt .005 -or [math]::Abs($stance.upM-1.82) -gt .005) {
+            throw 'Missing confirmation of controller height and peer crouch.'
+        }
+    }
     Require-ControlMeasures @($m.walkM,$m.sprintM,$m.jumpHeightM,$m.heldMs,$m.airborneSamples,$m.flightMs,
         $m.samples,$m.yawDriftDeg,$m.peer.samples,$m.peer.travelM,$m.peer.riseM,$c.walk.turns.travel)
     if ($c.walk.status -cne 'PASS' -or $c.walk.actor -cne $walker -or $c.walk.observer -cne $Driver -or

@@ -1,7 +1,11 @@
 using System;
+using System.Linq;
 using System.Numerics;
 using HillCrew.V1;
 using static HillCrew.Foot.Skeleton;
+using Object3D=UnityEngine.GameObject;
+using SkinRenderer=UnityEngine.SkinnedMeshRenderer;
+using Shadows=UnityEngine.Rendering.ShadowCastingMode;
 
 namespace HillCrew.Foot.Tests;
 
@@ -42,6 +46,13 @@ public static partial class Program
         Test(vertices is >8000 and <22000 && triangles is >12000 and <30000 && blended>1600 &&
             Count<64 && palette.Length<=256,$"character budget {vertices} vertices, {triangles} faces, {blended} blends");
         Test(Array.IndexOf(bound,false)==(int)Joint.Grip,"deforming joints and one marker socket");
+        var head=prototype.Skins[(int)Garment.Head].Data;
+        var body=prototype.Skins[(int)Garment.Body].Data;
+        Test(head.All(v=>v.W.A is >=Joint.Neck and <=Joint.Jaw) &&
+            body.All(v=>v.W.A is <Joint.Neck or >Joint.Jaw) &&
+            body.Any(v=>v.W.A==Joint.Chest) && body.Any(v=>v.W.A==Joint.Pelvis) &&
+            body.Any(v=>v.W.A==Joint.AnkleL) && body.Any(v=>v.W.A==Joint.AnkleR),
+            "only the face, hat, neck and neck warmer leave the first-person colour pass");
         for(int player=0;player<6;player++)
         {
             var jacket=new HumanRig(player).Jacket;
@@ -56,6 +67,60 @@ public static partial class Program
                 for(int j=0;j<a.Count;j++) equivalent &= a[j]==b[j];
             }
             Test(equivalent,$"shared mesh and individual palette for jacket {player}");
+        }
+    }
+
+    private static void VisibilityChecks()
+    {
+        static Object3D Avatar(int id)=>Object3D.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human."+id);
+        static bool Layers(Object3D root,bool seated,bool eye)
+        {
+            var parts=root.transform.Children;
+            return root.active && !root.Dead && parts.Count==4 && parts.Count(p=>p.Name=="Head")==1 &&
+                parts.All(o=>o.active && o.GetComponent(typeof(SkinRenderer)) is SkinRenderer skin &&
+                    skin.enabled!=seated && skin.shadowCastingMode==
+                        (eye && o.Name=="Head"?Shadows.ShadowsOnly:Shadows.On));
+        }
+        using var walker=new WalkerModule();
+        var bus=new Bus();
+        walker.Bind(bus);
+        bus.Emit(View);
+        bus.Emit(new TruckView(T2,2,new Vec(0,.55f,5),0));
+        var driver=new CrewState(1,Mode.Driving,T1,T1,0,default);
+        var seats=new[]{driver,Riding};
+        foreach(var seat in seats)
+        {
+            bus.Emit(seat);
+            bus.Emit(new SeatPose(T1,seat.Seat,View.Position,default));
+        }
+        bus.Tick();
+        foreach(var seat in seats)
+        {
+            int id=seat.Player;
+            void Refuse(ActionKind kind)=>bus.Emit(new Decision(
+                new Request(1,id,1,new Intent(kind,T1,seat.Seat)),false,"blocked"));
+            var car=Avatar(id);
+            Refuse(ActionKind.Exit);
+            bus.Tick();
+            Test(Layers(car,true,false) && walker.TryGetHuman(id,out var human) && human.Seated,
+                $"refused exit retains logical seat {id} without body or shadows");
+            bus.Emit(seat with {Mode=Mode.Walking,Seat=-1,Position=new Vec(id*2,0,0)});
+            bus.Tick();
+            var body=Avatar(id);
+            walker.SetView(0,true,false);
+            bool local=id==bus.Current.Me;
+            Test(car.Dead && Layers(body,false,local),$"committed exit restores one body {id}");
+            walker.Suspend();
+            Refuse(ActionKind.Board);
+            for(int i=0;i<4;i++) bus.Tick();
+            walker.Resume();
+            Test(Layers(body,false,local) && Avatar(id)==body,
+                $"suspension and refused boarding leave the existing walker {id} intact");
+            walker.SetView(0,false,false);
+            Test(Layers(body,false,false),$"follow restores the head for {id}");
+            bus.Emit(seat);
+            bus.Tick();
+            Test(body.Dead && Layers(Avatar(id),true,false),$"committed board hides {id} and all shadow casters");
         }
     }
 
@@ -142,11 +207,123 @@ public static partial class Program
         }
     }
 
+    private static void CrouchChecks()
+    {
+        var cap=new TrailMesh(new HumanRig(0).Jacket).Skins[(int)Garment.Head].Data;
+        var low=new Pose(0,default,0,0,false){ Crouched=true };
+        var high=low with { Crouched=false };
+        foreach(int fps in new[]{30,60,120})
+        {
+            float dt=1f/fps;
+            var actor=new HumanRig(0);
+            actor.Walk(low,dt);
+            // The movement module reports the last accepted pose again when
+            // a roof prevents standing. No toggle/input changes the rig.
+            bool settled=actor.Crouched && actor.Crouch==1;
+            for(int i=0;i<fps;i++)
+            {
+                actor.Walk(low,dt);
+                settled &= actor.Crouch==1 && MathF.Abs(actor.Joints[(int)Joint.EyeR].P.Y-1.06f)<.025f;
+            }
+            Test(settled,$"low late join and rejected stand at {fps} Hz");
+            foreach(bool down in new[]{false,true})
+            {
+                bool smooth=true;
+                var previous=actor.Crouch;
+                for(int i=1;i<=MathF.Ceiling(.22f*fps);i++)
+                {
+                    actor.Walk(down?low:high,dt);
+                    smooth &= (down?actor.Crouch>previous:actor.Crouch<previous) &&
+                        MathF.Abs(actor.Crouch-previous)<=1.5f*dt/.22f &&
+                        MathF.Abs(actor.LeftBoot.World.Y)+MathF.Abs(actor.RightBoot.World.Y)<.0001f;
+                    previous=actor.Crouch;
+                }
+                Test(smooth && actor.Crouch==(down?1:0),$"planted .22 s stance change down={down} at {fps} Hz");
+            }
+            actor.Walk(low with { Position=new(50,0,-50) },dt);
+            Test(MathF.Abs(actor.LeftBoot.World.X-50)<.2f && MathF.Abs(actor.RightBoot.World.Z+50)<.2f,
+                "large network corrections discard old foot plants");
+            actor.Sit(new SeatPose(T1,1,default,default),dt);
+            Test(!actor.Crouched && actor.Crouch==0,"sitting releases foot plants and crouch");
+            actor.Walk(low,dt);
+            Test(actor.Crouch==1 && !actor.Seated,"exit starts at the approved height");
+            actor.Walk(high,.1f);
+            float interrupted=actor.Crouch;
+            actor.Walk(low,.1f);
+            float t=.1f/.22f;
+            Test(MathF.Abs(actor.Crouch-interrupted-(1-interrupted)*t*t*(3-2*t))<.00001f,
+                "an interrupted stance starts from its current camera height");
+
+            foreach(var direction in new[]{Vector3.UnitZ,-Vector3.UnitZ,Vector3.UnitX,-Vector3.UnitX,
+                Vector3.Normalize(Vector3.UnitX+Vector3.UnitZ),Vector3.Zero})
+            {
+                var rig=new HumanRig(0);
+                Vector3 pos=default,l=default,r=default;
+                float top=0,gap=1,drift=0,flight=0,leftLift=0,rightLift=0;
+                for(int i=0;i<fps*2;i++)
+                {
+                    float speed=direction==Vector3.Zero || (i>fps && i<fps*1.25f)?0:1.25f;
+                    pos+=direction*(speed*dt);
+                    float yaw=direction==Vector3.Zero?i*dt*120:0;
+                    rig.Walk(low with { Position=Game(pos),SpeedMps=speed,Yaw=yaw,Carrying=i>fps },
+                        dt,Game(direction),false);
+                    if(i%(fps/10)==0)
+                    {
+                        foreach(var v in cap)
+                        {
+                            int a=(int)v.W.A,b=(int)v.W.B;
+                            var p=Vector3.Lerp(rig.Joints[a].Point(v.P-Bind[a]),rig.Joints[b].Point(v.P-Bind[b]),v.W.Blend);
+                            top=MathF.Max(top,p.Y);
+                        }
+                    }
+                    var nextL=V(rig.LeftBoot.World);
+                    var nextR=V(rig.RightBoot.World);
+                    if(i>0 && l.Y<.00001f && nextL.Y<.00001f) drift=MathF.Max(drift,Vector3.Distance(l,nextL));
+                    if(i>0 && r.Y<.00001f && nextR.Y<.00001f) drift=MathF.Max(drift,Vector3.Distance(r,nextR));
+                    l=nextL; r=nextR;
+                    gap=MathF.Min(gap,Vector3.Distance(l,r));
+                    flight=MathF.Max(flight,MathF.Abs(MathF.Min(l.Y,r.Y)));
+                    leftLift=MathF.Max(leftLift,l.Y);
+                    rightLift=MathF.Max(rightLift,r.Y);
+                }
+                Test(top is >1.2f and <1.27f && gap>.156f && drift<.001f &&
+                    flight<.0001f && MathF.Min(leftLift,rightLift)>.02f,
+                    $"low steps {direction} at {fps} Hz, crown {top:F4}, boot gap {gap:F3}, slide {drift:F5} m");
+            }
+            foreach(var direction in new[]{Vector3.UnitZ,Vector3.UnitX})
+            {
+                var rig=new HumanRig(0);
+                Vector3 pos=default,l=default,r=default;
+                float gap=1,slide=0;
+                for(int i=0;i<fps*3;i++)
+                {
+                    bool down=i*dt is >=.34f and <=2.42f;
+                    float speed=down?1.25f:2.15f;
+                    pos+=direction*(speed*dt);
+                    rig.Walk(low with { Position=Game(pos),Crouched=down,SpeedMps=speed },dt,Game(direction),false);
+                    var nextL=V(rig.LeftBoot.World);
+                    var nextR=V(rig.RightBoot.World);
+                    if(i*dt>.25f)
+                    {
+                        if(l.Y+nextL.Y<.0001f) slide=MathF.Max(slide,Vector3.Distance(l,nextL));
+                        if(r.Y+nextR.Y<.0001f) slide=MathF.Max(slide,Vector3.Distance(r,nextR));
+                        gap=MathF.Min(gap,Vector3.Distance(nextL,nextR));
+                    }
+                    l=nextL; r=nextR;
+                }
+                Test(gap>.156f && slide<.002f && rig.Crouch==0,
+                    $"moving stance transfer {direction} at {fps} Hz, boot gap {gap:F3}, slide {slide:F5} m");
+            }
+        }
+    }
+
     private static void CharacterChecks()
     {
         MeshChecks();
+        VisibilityChecks();
         StrideChecks();
         MountChecks();
+        CrouchChecks();
         static float Distance(Vec a,Vec b)=>Vector3.Distance(V(a),V(b));
         static bool Finite(Link link) =>
             FootMath.Valid(Game(link.P)) && MathF.Abs(link.Q.LengthSquared()-1)<.0002f;
@@ -194,19 +371,19 @@ public static partial class Program
                 MathF.Abs(rig.LeftBoot.World.Y-7)<.007f,$"uneven footing at {fps}");
             var levelGrip=rig.Grip;
             var points=rig.Joints;
-            var shank=points[(int)Joint.Grip];
+            var strap=points[(int)Joint.Grip];
             bool wrapped=true;
             for(int f=1;f<=4;f++)
             {
                 int digit=(int)Digit(1,f);
-                var palm=shank.Local(points[digit].P);
-                var knuckle=shank.Local(points[digit+1].P);
-                var far=shank.Local(points[digit+2].P);
+                var palm=strap.Local(points[digit].P);
+                var knuckle=strap.Local(points[digit+1].P);
+                var far=strap.Local(points[digit+2].P);
                 float radius=new Vector2(knuckle.X,knuckle.Y).Length();
                 wrapped &= radius is >.018f and <.04f && Vector3.Distance(palm,far)>.044f &&
                     MathF.Abs(far.Z-palm.Z)<.001f;
             }
-            Test(wrapped,$"all four fingers curl around the hook shank at {fps}");
+            Test(wrapped,$"all four fingers curl around the folded pull strap at {fps}");
             foreach(float pitch in new[]{-74f,68f})
             {
                 rig.SetCarryDisplay(shown,pitch);
@@ -217,6 +394,18 @@ public static partial class Program
                     $"pitch {pitch} affects displayed hook only at {fps}");
             }
             rig.SetCarryDisplay(null);
+            var oldEye=V(rig.CarryDisplay.World);
+            rig.Walk(carry,dt);
+            var returning=V(rig.CarryDisplay.World);
+            Test(Vector3.Distance(returning,oldEye)>.0001f && Vector3.Distance(returning,V(rig.Hand))>.05f,
+                $"changing to the follow camera eases the hook toward the world hand at {fps}");
+            for(int i=0;i<fps/3;i++)
+            {
+                rig.Walk(carry,dt);
+                normal.Walk(carry,dt);
+            }
+            Test(Distance(rig.Hand,rig.CarryDisplay.World)<.001f && Distance(rig.Hand,normal.Hand)<.001f,
+                $"follow camera returns to the unmodified interaction hand at {fps}");
             rig.SetFooting(0,0,0);
             var motion=level with { SpeedMps=2.15f };
             Vector3 last=default;

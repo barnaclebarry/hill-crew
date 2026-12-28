@@ -8,6 +8,17 @@ public static class ViewAim
     public static float YawDelta(float current, float target, bool mounted) =>
         mounted ? target - current : System.MathF.IEEERemainder(target - current, 360);
 
+    // Turning toward a nearby sill also swings the walking eye forward around
+    // the body. A full correction can overshoot on every update at steep pitch.
+    // The horizontal lever ratio bounds the correction from that moving eye.
+    public static float WalkingTurn(float error, float horizontal, float radius)
+    {
+        if (!float.IsFinite(error + horizontal + radius) || horizontal < 0 || radius < 0)
+            throw new System.InvalidOperationException("target");
+        if (radius == 0) return error;
+        return error * System.MathF.Max(.05f, horizontal / (horizontal + radius));
+    }
+
     // Wait only for an unavailable device before the first walking aim input.
     // Losing an acquired mouse or observing a held button ends the request.
     public sealed class MouseStart

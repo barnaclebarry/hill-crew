@@ -10,12 +10,59 @@ public sealed partial class GameSession
 {
     private readonly List<Intent> offers=new();
     private readonly Dictionary<Truck,int> drivers=new();
+    private Intent? pendingSeat;
+    private long seatDeadline;
+    private readonly record struct ExitHold(Truck Truck, int Seat, Vec Ground, long Start);
+    private ExitHold? exitHold;
+    public Func<Vec?> PreviewEmergencyExit { get; set; }
+    public Func<bool> TryEmergencyExit { get; set; }
+    public Vec? EmergencySpot
+    {
+        get
+        {
+            if(paused || DisposedOrAway() || Picker.Open || hooks.PortableUiActive ||
+                !buttons.Bound(LocalButton.Use) || self is not { Mode:Mode.Driving or Mode.Riding } actor ||
+                !drivers.ContainsKey(actor.Current) || seats.CanExit!=false || TryEmergencyExit==null ||
+                pendingSeat.HasValue && last<seatDeadline || PreviewEmergencyExit?.Invoke() is not Vec point ||
+                !float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z)) return null;
+            return point;
+        }
+    }
+    public string ExitPrompt
+    {
+        get
+        {
+            string use=Control(LocalButton.Use);
+            if(seats?.CanExit!=false) return $"{use}   get out";
+            if(!EmergencySpot.HasValue) return "No safe exit. Reposition or recover the truck.";
+            string progress=exitHold is ExitHold hold ? $"  {Math.Clamp((last-hold.Start)/10,0,100)}%" : "";
+            return $"Hold {use} for safe exit{progress}";
+        }
+    }
+    private DoorTag? nearbyDoor;
     public string TruckLabel(Truck truck) =>
         drivers.TryGetValue(truck,out int id) ? $"P{id}" : $"Truck {truck.NetworkId}";
+    private CabStatus? Cab(Truck truck) => drivers.ContainsKey(truck) ?
+        seats?.Occupancy(truck,last<seatDeadline ? pendingSeat : null) : null;
+    public string SeatStatus(Truck truck) => Cab(truck)?.ToString() ?? "";
+    internal (Vec Point, string Text)? DoorLabel
+    {
+        get
+        {
+            if(!ShowCrosshair || !settings.ShowHints && !Detailed || Picker.Open || hooks.Carrying || hooks.Awaiting ||
+                displayed?.Kind is ActionKind.TakeHook or ActionKind.Clip) return null;
+            var tag=displayed is {Kind:ActionKind.Board} board ?
+                new DoorTag(board.Truck,board.Seat,board.Target.World) : nearbyDoor;
+            if(tag is not DoorTag door || Cab(door.Truck) is not CabStatus cab) return null;
+            return (door.World,cab.Label(door.Seat));
+        }
+    }
     private readonly ContextInput buttons;
     private Vec? feet;
-    private bool placementPress,hovering, nextHeld, previousHeld, mouseHeld, radialKeyHeld;
+    private bool placementPress,hovering, nextHeld, previousHeld, mouseHeld;
+    private int radialKeys;
     private bool holdingReel,holdingPay;
+    private bool crouched;
     private long afterUse, nextOffer;
     private Intent? displayed;
     private bool offeredCarry;
@@ -34,6 +81,7 @@ public sealed partial class GameSession
     }
     public bool Scripted { get; set; }
     public bool FirstPerson => self?.Mode==Mode.Walking && view?.FirstPerson==true;
+    public bool Crouched => self?.Mode==Mode.Walking && crouched;
     public string Control(LocalButton b) => buttons.Bound(b) ? settings.Controls[b.ToString()] : "(rebind "+b+")";
     public bool ShowCrosshair => !paused && !DisposedOrAway() && self?.Mode==Mode.Walking &&
         !hooks.PortableUiActive && Picker.Page!=PickerPage.Radial;
@@ -41,14 +89,40 @@ public sealed partial class GameSession
 
     public void RenderCamera()
     {
-        if(!DisposedOrAway()) host.Bus.Emit(new RenderView());
+        if(!DisposedOrAway()) host.Bus.Emit(new RenderView { Crouched=Crouched });
     }
 
     private void ConnectContext(CrewBus bus)
     {
         bus.On<TruckView>(v=>drivers[v.Truck]=v.Driver);
-        bus.On<TruckLost>(e=>drivers.Remove(e.Truck));
-        bus.On<LocalPose>(p=>{if (p.Value.Player==world.Me) feet=p.Value.Position;});
+        void Lost(Truck truck)
+        {
+            drivers.Remove(truck);
+            if(exitHold?.Truck==truck) exitHold=null;
+            if(pendingSeat?.Truck==truck) pendingSeat=null;
+            if(nearbyDoor?.Truck==truck) nearbyDoor=null;
+        }
+        bus.On<TruckLost>(e=>Lost(e.Truck));
+        bus.On<MemberLeft>(e=>Lost(e.Home));
+        bus.On<Intent>(request=>
+        {
+            if(request.Kind is not (ActionKind.Exit or ActionKind.Board or ActionKind.ReturnHome)) return;
+            pendingSeat=request;
+            seatDeadline=last+2400;
+        });
+        bus.On<Decision>(reply=>
+        {
+            // Acceptance alone does not assign a seat. Wait for CrewState.
+            if(!reply.Accepted && reply.Request.Epoch==bus.Current.Epoch &&
+                reply.Request.Sender==world.Me && pendingSeat==reply.Request.Intent) pendingSeat=null;
+        });
+        bus.On<StanceChanged>(p=>{if(p.Player==world.Me) SetStance(p.Crouched);});
+        bus.On<LocalPose>(p=>
+        {
+            if(p.Value.Player!=world.Me) return;
+            feet=p.Value.Position;
+            SetStance(p.Value.Crouched);
+        });
         bus.On<LocalView>(v=>
         {
             view=v;
@@ -56,10 +130,24 @@ public sealed partial class GameSession
         });
         bus.On<CrewState>(e=>
         {
+            nextOffer=0;
+            if(displayed is { Kind:ActionKind.Board,Seat:1 } board &&
+                e.Mode==Mode.Riding && e.Current==board.Truck) displayed=null;
+            if(e.Player==world.Me && e.Mode==Mode.Driving && pendingSeat is { Kind:ActionKind.ReturnHome } home &&
+                e.Current==home.Truck) pendingSeat=null;
             if(e.Player!=world.Me || self is CrewState old && old.Mode==e.Mode &&
                old.Current==e.Current && old.Seat==e.Seat) return;
             ClearInteraction();
         });
+    }
+
+    private void SetStance(bool lowered)
+    {
+        if(crouched==lowered) return;
+        crouched=lowered;
+        nextOffer=0;
+        displayed=null;
+        ClearRings();
     }
 
     private void ClearInteraction()
@@ -69,13 +157,17 @@ public sealed partial class GameSession
         offers.Clear();
         ClearRings();
         placementPress=false;
+        nearbyDoor=null;
+        pendingSeat=null;
         displayed=null;
         feet=null;
+        crouched=false;
         view=null;
         nextOffer=0;
         afterUse=0;
         buttons.Reset();
-        hovering=nextHeld=previousHeld=mouseHeld=radialKeyHeld=false;
+        hovering=nextHeld=previousHeld=mouseHeld=false;
+        radialKeys=0;
     }
 
     private void EndLevers()
@@ -97,12 +189,14 @@ public sealed partial class GameSession
         Dispatch(new Input(action,false));
     }
 
+    internal Vec InteractionEye(Vec floor) => floor with { Y=floor.Y+(Crouched ? 1.06f : 1.55f) };
+
     private bool CanSee(Intent candidate)
     {
         if (candidate.Kind is ActionKind.TakeHook or ActionKind.Clip &&
             !UnityOverlay.CanAim(candidate.Target.World)) return false;
         if(!feet.HasValue) return true;
-        var from=feet.Value with {Y=feet.Value.Y+1.45f};
+        var from=InteractionEye(feet.Value);
         if (candidate.Kind==ActionKind.TakeHook || candidate.Target.Kind==TargetKind.Vehicle)
             return RingClear(from,candidate);
         return InteractionTarget.Clear(from,candidate,host.Bus.FindTruck(candidate.Truck));
@@ -111,7 +205,7 @@ public sealed partial class GameSession
     private Intent? LookForUse(CrewState actor, bool force)
     {
         if(actor.Mode!=Mode.Walking) return new Intent(ActionKind.Exit,actor.Current,actor.Seat);
-        if(hooks.Awaiting || Picker.Open) return null;
+        if(hooks.Awaiting || Picker.Open || pendingSeat.HasValue && last<seatDeadline) return null;
         Target? anchor=hooks.Preview is {CanClip:true} line ? line.Target : null;
         if(force || last>=nextOffer || offeredCarry!=hooks.Carrying || offeredAnchor!=anchor)
         {
@@ -119,6 +213,9 @@ public sealed partial class GameSession
             offeredAnchor=anchor;
             offers.Clear();
             nextOffer=last+65;
+            nearbyDoor=hooks.Carrying ? null : seats.NearestDoor();
+            if(nearbyDoor is DoorTag door && feet.HasValue && !InteractionTarget.MarkerClear(
+                InteractionEye(feet.Value),door.World,host.Bus.FindTruck(door.Truck))) nearbyDoor=null;
             if(!hooks.Carrying) seats.CollectDoors(offers);
             hooks.CollectUses(offers);
         }
@@ -142,7 +239,12 @@ public sealed partial class GameSession
         var choice=previous.Value;
         if(choice.Kind==ActionKind.Exit)
         {
-            // The walking module also checks parking speed and the door surface.
+            if(EmergencySpot is Vec spot)
+            {
+                exitHold=new ExitHold(actor.Current,actor.Seat,spot,last);
+                return;
+            }
+            // Ordinary E stays on the usual speed and door check.
             Pulse(ActionKind.Exit);
         }
         else if(choice.Kind==ActionKind.Board ? !seats.UseDoor(choice) : !hooks.Use(choice))
@@ -155,6 +257,22 @@ public sealed partial class GameSession
         displayed=null;
         afterUse=last+180;
         nextOffer=0;
+    }
+
+    private void HoldExit(CrewState actor)
+    {
+        if(exitHold is not ExitHold hold) return;
+        if(!buttons.Down(LocalButton.Use) || hold.Truck!=actor.Current || hold.Seat!=actor.Seat ||
+            EmergencySpot is not Vec ground || InteractionTarget.Distance(hold.Ground,ground)>.2f)
+        {
+            exitHold=null;
+            return;
+        }
+        if(last-hold.Start<1000) return;
+        // Consume the edge before calling the movement module. It rechecks
+        // current support and clearance and can synchronously change seats.
+        exitHold=null;
+        if(!TryEmergencyExit()) Inform("Exit changed. Check the marked spot and try again.");
     }
 
     private void ReleaseLine()
@@ -192,29 +310,39 @@ public sealed partial class GameSession
                 walker.Suspend();
                 hovering=true;
                 displayed=null;
-                radialKeyHeld=key("wKey") || key("dKey") || key("aKey") || key("sKey");
+                radialKeys=Directions();
                 mouseHeld=Live.Get(Live.Get(Mouse,"leftButton"),"isPressed") is true;
                 Picker.Begin();
             }
         }
         if(hovering && !Picker.Open) CloseMenu();
+        if(focus && walking && !tools && !Picker.Open && buttons.Press(LocalButton.Crouch))
+            host.Bus.Emit(new CrouchToggle());
         walker.SetModifiers(focus && !Picker.Open && buttons.Down(LocalButton.Sprint),
             focus && !Picker.Open && buttons.Down(LocalButton.Jump));
         host.Bus.Emit(new ViewInput(focus && Picker.Page!=PickerPage.Radial,tools || paused && !background,
             focus && !Picker.Open && buttons.Press(LocalButton.View)) {
-                AllowCursor=!Scripted, Picking=Picker.Page is PickerPage.Sockets or PickerPage.Points
+                AllowCursor=!Scripted, Picking=Picker.Page is PickerPage.Sockets or PickerPage.Points,
+                Radial=focus && Picker.Page==PickerPage.Radial
             });
     }
 
     private void CloseMenu()
     {
+        exitHold=null;
         Picker.Close(hooks);
         if(hovering && !paused) walker?.Resume();
         hovering=false;
         nextOffer=0;
         displayed=null;
-        buttons.Reset();
+        buttons.ConsumeHeld();
     }
+
+    private int Directions() =>
+        (key("upArrowKey") || key("wKey") ? 1 : 0) |
+        (key("rightArrowKey") || key("dKey") ? 2 : 0) |
+        (key("downArrowKey") || key("sKey") ? 4 : 0) |
+        (key("leftArrowKey") || key("aKey") ? 8 : 0);
 
     private static bool Edge(bool current,ref bool prior)
     {
@@ -231,8 +359,10 @@ public sealed partial class GameSession
 
     private void OpenWinch()
     {
+        nextHeld=key("rightArrowKey") || key("dKey") || key("tabKey");
+        previousHeld=key("leftArrowKey") || key("aKey");
         Picker.BeginSockets(hooks);
-        Picker.Refresh(hooks,last,feet??default,default,false);
+        Picker.Refresh(hooks,last,InteractionEye(feet??default),default,false);
         if(hooks.Carrying && Picker.Count==1 && Picker.ConfirmSocket(hooks)) return;
         if(Picker.Count==0)
         {
@@ -246,18 +376,21 @@ public sealed partial class GameSession
         var mouse=Mouse;
         bool click=Edge(Live.Get(Live.Get(mouse,"leftButton"),"isPressed") is true,ref mouseHeld);
         bool confirm=buttons.Press(LocalButton.Use) || click;
-        if(buttons.Press(LocalButton.Cancel)) {CloseMenu();return;}
+        if(buttons.Press(LocalButton.Cancel) || key("leftCtrlKey") || key("rightCtrlKey"))
+        {CloseMenu();return;}
         if(Picker.Page==PickerPage.Radial)
         {
-            bool keyHeld=key("wKey") || key("dKey") || key("aKey") || key("sKey");
+            // Motion from turning the camera in the opening frame and walk
+            // keys held before Q belong to gameplay, not to a choice.
+            if(buttons.Press(LocalButton.Menu)) return;
+            int down=Directions();
+            WheelItem? sector=(down & ~radialKeys) switch
+            {
+                1=>WheelItem.Winch, 2=>WheelItem.Tools, 4=>WheelItem.Release, 8=>WheelItem.Back,
+                0=>null, _=>WheelItem.Neutral
+            };
+            radialKeys=down;
             var delta=Live.Get(mouse,"delta");
-            WheelItem? sector=key("rightArrowKey") ? WheelItem.Tools :
-                key("leftArrowKey") ? WheelItem.Back : key("downArrowKey") ? WheelItem.Release :
-                key("upArrowKey") ? WheelItem.Winch : null;
-            if(!radialKeyHeld && keyHeld)
-                sector=key("dKey") ? WheelItem.Tools : key("sKey") ? WheelItem.Release :
-                       key("aKey") ? WheelItem.Back : WheelItem.Winch;
-            radialKeyHeld=keyHeld;
             Picker.Aim(Axis(delta,"x"),Axis(delta,"y"),sector);
             if(!buttons.Release(LocalButton.Menu) && !confirm) return;
             var selected=Picker.Sector;
@@ -282,7 +415,7 @@ public sealed partial class GameSession
             return;
         }
         bool look=InteractionTarget.Look(out var from,out var direction);
-        if(!Picker.Refresh(hooks,last,look ? from : feet??default,direction,look))
+        if(!Picker.Refresh(hooks,last,look ? from : InteractionEye(feet??default),direction,look))
         {
             Inform("Selection changed. Open the winch menu again.");
             CloseMenu(); return;
@@ -307,12 +440,14 @@ public sealed partial class GameSession
         placementPress=false;
         if(!connected || paused || hooks.PortableUiActive || self is not CrewState actor)
         {
+            exitHold=null;
             displayed=null;
             router.Suspend();
             return;
         }
         if(Picker.Open)
         {
+            exitHold=null;
             MenuFrame();
             return;
         }
@@ -323,7 +458,11 @@ public sealed partial class GameSession
             if(buttons.Press(LocalButton.Cancel)) { ReleaseLine(); return; }
         }
         if(buttons.Press(LocalButton.Use)) Use(actor);
-        else displayed=buttons.Bound(LocalButton.Use) ? LookForUse(actor,false) : null;
+        else
+        {
+            displayed=buttons.Bound(LocalButton.Use) ? LookForUse(actor,false) : null;
+            HoldExit(actor);
+        }
         router.Sample(true,key);
     }
 
@@ -341,10 +480,11 @@ public sealed partial class GameSession
         get
         {
             if(displayed is not Intent choice || !buttons.Bound(LocalButton.Use)) return "";
+            if(choice.Kind==ActionKind.Exit) return ExitPrompt;
             string action=choice.Kind switch
             {
-                ActionKind.Exit => seats.CanExit==false ? "" : "get out",
-                ActionKind.Board => choice.Seat==0 ? "drive" : $"ride with {TruckLabel(choice.Truck)}",
+                ActionKind.Board => choice.Seat==0 ? "drive" : Cab(choice.Truck)?.DriverAway==true ?
+                    $"take {TruckLabel(choice.Truck)} passenger seat" : $"ride with {TruckLabel(choice.Truck)}",
                 ActionKind.TakeHook => $"take {TruckLabel(choice.Truck)} hook {choice.Target.Socket}",
                 ActionKind.Clip => choice.Target.Kind == TargetKind.Vehicle
                     ? $"clip {TruckLabel(choice.Target.Destination)} hook {choice.Target.DestinationSocket}"

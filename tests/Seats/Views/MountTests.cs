@@ -184,6 +184,12 @@ internal static partial class Spec
         bus.Emit(new RenderView());
         Check(!Cursor.visible && camera.transform.position == down, "Refocus ignores the stale delta");
         mouse.delta.Value = default;
+        Cursor.lockState=CursorLockMode.Confined;
+        Cursor.visible=true;
+        int hoodLocks=Cursor.Locks, hoodShows=Cursor.Visibility;
+        for(int frame=0;frame<45;++frame) bus.Emit(Play);
+        Check(!Cursor.visible && Cursor.Visibility==hoodShows+1 && Cursor.Locks==hoodLocks,
+            "delayed foreground cursor reset hides once without fighting the native hood");
         local.LiveView = VehicleCameraView.Orbit;
         bus.Emit(Play with { Ui = true, Toggle = true });
         camera.transform.position = new Vector3(5, 7, 9);
@@ -257,6 +263,19 @@ internal static partial class Spec
         Check(local.LiveView == VehicleCameraView.Hood && foreign.Selections == 0, "Return to one's own hood");
         bus.Emit(Play);
         Check(Cursor.lockState == CursorLockMode.Locked, "Focused owner gets relative mouse look");
+        // Foreground replay. Unity can reset the hood to a visible confined
+        // cursor between input and an accepted exit in that same frame.
+        Cursor.lockState=CursorLockMode.Confined;
+        Cursor.visible=true;
+        int exitLocks=Cursor.Locks, exitShows=Cursor.Visibility;
+        bus.Emit(Walk);
+        Check(Cursor.lockState==CursorLockMode.Locked && !Cursor.visible &&
+            Cursor.Locks==exitLocks+1 && Cursor.Visibility==exitShows+1,
+            "first walking render already owns the hidden pointer");
+        bus.Emit(Play);
+        bus.Emit(new RenderView());
+        Check(Cursor.Locks==exitLocks+1 && Cursor.Visibility==exitShows+1,
+            "second walking frame writes neither cursor field");
         Application.isFocused = false;
         bus.Emit(Play);
         Check(Cursor.visible && Cursor.lockState == CursorLockMode.Confined, "Unity blur cannot hold the system cursor");

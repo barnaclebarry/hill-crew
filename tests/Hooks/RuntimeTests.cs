@@ -147,6 +147,8 @@ namespace Il2Cpp
         public static Vector3 ToLocal(Transform body, Vector3 world)
         {
             float x = world.x-body.position.x, y = world.y-body.position.y, z = world.z-body.position.z;
+            if (body.Roll != 0)
+                return body.Roll switch { 1 => new(y,-x,z), 2 => new(-x,-y,z), _ => new(-y,x,z) };
             return body.QuarterTurn ? new Vector3(-z,y,x) : new Vector3(x,y,z);
         }
         internal int ExpectedSlot = 1, Committed;
@@ -201,6 +203,7 @@ namespace UnityEngine
         public Vector3 forward => new(3,0,0);
         public int GetInstanceID() => GetHashCode();
         public bool QuarterTurn;
+        public int Roll;
         public Il2Cpp.CarWinchPoint? Marker;
         public object? GetComponent(Type type) => type == typeof(Il2Cpp.CarWinchPoint) ? Marker : null;
     }

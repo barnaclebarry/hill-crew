@@ -98,6 +98,30 @@ foreach ($mutation in @(0,'swivelMm',15), @(0,'riseMm',2.01), @(0,'riseMm',-1),
     if (!$blocked) { throw "Accepted an invalid $key." }
 }
 'PASS hand evidence scoring and 19 invalid traces'
+$gate=$rows[0] | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable
+$gate.hands.gateDrawn=$true
+$gate.hands.gateDegrees=53.285
+$gate.hands.gateTravel=1
+$gate.hands.hingeMm=.5
+if ((Measure-HandsTrial -Rows @($gate) -RequireGate).openGate -ne 1) { throw 'Open gate lost.' }
+foreach ($mutation in @('gateDrawn',$false), @('gateDegrees',0), @('gateTravel',1.1), @('hingeMm',3)) {
+    $field=$mutation[0]
+    $prior=$gate.hands[$field]
+    $gate.hands[$field]=$mutation[1]
+    $blocked=$false
+    try { $null=Measure-HandsTrial -Rows @($gate) } catch { $blocked=$true }
+    finally { $gate.hands[$field]=$prior }
+    if (!$blocked) { throw "Accepted invalid hook $field." }
+}
+$gate.hands.gateDegrees=0
+$gate.hands.gateTravel=0
+if ((Measure-HandsTrial -Rows @($gate)).openGate -ne 0) { throw 'Closed gate scored as open.' }
+foreach ($row in $gate,$rows[0]) {
+    $blocked=$false
+    try { $null=Measure-HandsTrial -Rows @($row) -RequireGate } catch { $blocked=$true }
+    if (!$blocked) { throw 'Missing or closed latch counted as open.' }
+}
+'PASS hinged hook and 6 rejected latch traces'
 # A short pickup at the rear bumper folded over the vehicle, with both pins
 # correct and no excess downward sag. Keep checking it even out of frame.
 $fold=$rows[0] | ConvertTo-Json -Depth 8 | ConvertFrom-Json -AsHashtable

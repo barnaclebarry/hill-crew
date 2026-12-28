@@ -85,6 +85,10 @@ internal static partial class Program
                 "walking after an idle interval does not wait for the next heartbeat");
             PoseAt(5303,step with { Position=new Vec(200,0,0) });
             Check(Count() == 21,"resumed movement still needs host travel approval");
+            PoseAt(5403,idle with { Crouched=true });
+            Check(Count()==22 && remote.Last<RemotePose>().Value.Crouched,"crouching while stopped reaches the peer");
+            PoseAt(5503,idle);
+            Check(Count()==23 && !remote.Last<RemotePose>().Value.Crouched,"standing resumes without waiting for idle refresh");
         }
     }
 }

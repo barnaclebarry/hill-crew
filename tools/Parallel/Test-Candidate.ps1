@@ -411,6 +411,7 @@ foreach ($driver in 'Host','Guest') {
                 samples=87;peer=@{samples=78;riseM=.77;travelM=2.6}
                 character=@{samples=87;vertices=17300;faces=24288;skinBakes=4;strideMm=1372;wristMm=555
                     maxGloveMm=5.3;maxBootMm=.16;maxDriftMm=0}}
+                stance=@{status='PASS';peer=$driver;lowM=1.27;upM=1.82}
                 eye=New-ControlCapture $walker Eye 8 -1
                 follow=New-ControlCapture $walker Follow 8 -1
                 turns=New-ControlCapture $walker Walking 8 -1}
@@ -430,6 +431,7 @@ foreach ($driver in 'Host','Guest') {
             $wrong+=@(
                 { $c.walk.motion.character.skinBakes=3 }, { $c.walk.motion.character.maxGloveMm=12 }
                 { $c.walk.motion.character.samples=86 }, { $c.walk.motion.character.wristMm=35 }
+                { $c.walk.stance.lowM=1.82 }, { $c.walk.stance.peer=$walker }, { $c.walk.stance.status='UNRUN' },
                 { $c.walk.motion.samples=2 }, { $c.walk.motion.jumpHeightM=0 }, { $c.walk.turns.maxYawDrift=22 }
                 { $c.walk.follow.picture=$c.walk.eye.picture }, { $c.walk.actor=$driver }
                 { $c.walk.motion.peer.riseM=0 }, { $c.hood.truck=$c.truck }, { $c.hook.aim.aimError=2 }
@@ -461,7 +463,7 @@ foreach ($driver in 'Host','Guest') {
             }
         }
         $good=$source | ConvertTo-Json -Depth 10 -Compress
-        $proof=Get-CrewControlProof ($good|ConvertFrom-Json) $revision $hash $driver $trial
+        $proof=Get-CrewControlProof ($good|ConvertFrom-Json) $revision $hash $driver $trial -RequireStance
         if ($proof.operator -cne $walker -or ($full -and $proof.frames -ne 15)) { throw 'Control summary mismatch.' }
         $controlChecks++
         foreach ($case in $wrong) {
@@ -469,7 +471,7 @@ foreach ($driver in 'Host','Guest') {
             $c=$field.controls
             . $case
             $refused=$false
-            try { $null=Get-CrewControlProof $field $revision $hash $driver $trial } catch { $refused=$true }
+            try { $null=Get-CrewControlProof $field $revision $hash $driver $trial -RequireStance } catch { $refused=$true }
             if (!$refused) { throw "Invalid $driver $trial control evidence accepted for $case" }
             $controlChecks++
         }

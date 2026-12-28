@@ -16,7 +16,7 @@ function Assert-Controls([bool]$Ok,[string]$Case) {
 function Initialize-ControlFixture($Driver='Host',$Fault='') {
     $walker=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
     $script:sim=@{
-        driver=$Driver; walker=$walker; mode='Driving'; hood=$true; eye=$true
+        driver=$Driver; walker=$walker; mode='Driving'; hood=$true; eye=$true; low=$false
         run=[guid]::NewGuid().ToString('N'); time=10000; tick=200; events=@(); saved=@(); fault=$Fault
         Host=@{owner=7;truck=301;generation=9}; Guest=@{owner=11;truck=522;generation=15}
     }
@@ -26,7 +26,8 @@ function Initialize-ControlFixture($Driver='Host',$Fault='') {
 }
 
 function New-ControlBody([int]$Owner,[bool]$Seated,[double]$Z=100,[double]$Height=0) {
-    @{owner=$Owner; x=12; y=8.925+$Height; z=$Z; seated=$Seated; carrying=$false
+    @{owner=$Owner; x=12; y=8.925+$Height; z=$Z; seated=$Seated; carrying=$false; hiddenInSeat=$Seated
+        crouched=$sim.low -and !$Seated; stance=[int]($sim.low -and !$Seated)
         mesh=$true; drawnLayer=$true; supported=$true; visible=$false; outsideFrame=$true}
 }
 
@@ -52,6 +53,9 @@ function New-ControlFrame([string]$Role) {
         $frame.people+=New-ControlBody $owner.owner ($side -eq $sim.driver -or $sim.mode -ne 'Walking')
     }
     if ($mode -eq 'Walking') {
+        $height=if ($sim.low) { 1.27 } else { 1.82 }
+        $frame.exitProbe=@{locked=$true;player=$actor.owner;ground=@{
+            grounded=$true;crouched=$sim.low;height=$height;radius=.3;center=@{y=$height/2};position=@{x=12;y=8;z=100}}}
         $frame.motion=@{owner=$actor.owner;truck=$actor.truck;firstPerson=$sim.eye;grounded=$true;airborne=$false
             upperHidden=$sim.eye;upperVisible=!$sim.eye;gloveEnabled=$true;speed=0;carrying=$false;x=12;y=8;z=100
             input=@{x=0;z=0;sprint=$false;jump=$false}}
@@ -92,6 +96,7 @@ function New-ControlTracks($Pair) {
         $stage=if ($lift -gt 0) { 'Air' } elseif ($sprint) { 'Sprint' } elseif ($forward) { 'Walk' } else { 'Idle' }
         $leg=if ($i%2) { 1 } else { -1 }
         $skin=@{player=$walker.me;frame=$m.frame;stage=$stage;healthy=$true;mask=14;first=$true
+            shadowMask=15;shadowsOnly=1;seated=$false
             vertices=17300;faces=24288;joints=55;driftMm=.1;gloveMm=5.4;bootMm=.3
             strideMm=195*$leg;sleeveMm=-105*$leg;bakeFrame=@{Idle=300;Walk=315;Sprint=354;Air=408}[$stage]}
         $local+=$common+@{me=$walker.me;pid=$walker.pid;mode='Walking';motion=$m;character=$skin;people=@($hips,$parked)}
@@ -249,6 +254,11 @@ function Wait-FieldFact($Dir,$Name,$Accept) {
         'prompt' { $v.offer.prompt='E   take hook' }
         'oldDoor' { $v.offer.generation++ }
         'glove' { if ($v.motion) { $v.motion.gloveEnabled=$false } }
+        'capsule' { if ($sim.low) { $v.exitProbe.ground.height=1.82 } }
+        'offset' { if ($sim.low) { $v.exitProbe.ground.center.y=.91 } }
+        'shiftedFeet' { if ($sim.low) { $v.exitProbe.ground.position.y+=.17 } }
+        'noPeer' { if ($sim.low) { (Get-FieldPerson $s[$sim.driver] $v.me).crouched=$false } }
+        'halfRise' { if ($sim.low) { (Get-FieldPerson $s[$sim.driver] $v.me).stance=.55 } }
         'step' { if ($v.motion) { $v.motion.input.z=1 } }
         'hidden' { if (!$sim.eye) { $v.motion.Remove('upperVisible') } }
         'moved' { if ($v.motion) { $s.Host.cars[0].x+=2 } }
@@ -277,6 +287,7 @@ function Send-FieldAction($Dir,$Role,$Action) {
         }
         'return' { $sim.mode='Driving'; $sim.hood=$true }
         'use' { $sim.mode='Walking'; $sim.eye=$true }
+        'crouch' { $sim.low=!$sim.low }
         'stride' { if ($sim.fault -eq 'interrupted') { throw 'Synthetic interruption.' } }
         'jump' {
             $tracks=New-ControlTracks $sim.start
@@ -328,7 +339,7 @@ function Invoke-PickerRoute($Dir,$Walker,$Driver,[switch]$Portable,[switch]$Stan
 }
 
 function Test-ControlReports {
-    $walk='view-Driver','view','view','use','view-Eye','stride','sprint','jump','view','view-Follow',
+    $walk='view-Driver','view','view','use','view-Eye','crouch','crouch','stride','sprint','jump','view','view-Follow',
         'start-Walking','step-forward','step-back','step-left','step-right','finish-Walking','view','return'
     $cabin='use','Driving','use','hook','Riding','view','view','sight','use','return'
     foreach ($driver in 'Guest','Host') {
@@ -380,6 +391,7 @@ function Test-ControlRefusals {
         Assert-Controls ($failed -and !$sim.events.Count) "requires supervision for $marker"
     }
     foreach ($bad in 'survey','generation','camera','exit','prompt','oldDoor','glove','step','hidden','moved',
+        'capsule','offset','shiftedFeet','noPeer','halfRise',
         'stale','identity','restore','interrupted','lost','existing','busy','race','board','hook','ride','sight','picker') {
         Initialize-ControlFixture Host $bad
         $trial=if ($bad -eq 'picker') { 'Picker' }

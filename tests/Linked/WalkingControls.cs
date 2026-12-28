@@ -167,6 +167,9 @@ internal static partial class Program
             Advance();
             Check(helper.Read("page") == "Radial" && owner.Read("page") == "Closed" &&
                 owner.Read("axes") == "stock", "simultaneous Q stays local to the walking operator");
+            helper.Key("wKey", true);
+            Advance(1);
+            helper.Key("wKey", false);
             owner.Key("qKey", false);
             helper.Key("qKey", false);
             Advance();

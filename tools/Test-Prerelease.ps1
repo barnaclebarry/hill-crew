@@ -11,7 +11,8 @@ if ($Tag -cnotmatch '\Adev-([0-9]+\.[0-9]+\.[0-9]+)-[1-9][0-9]*\.[1-9][0-9]*\z')
 $tagVersion=$Matches[1]
 . "$PSScriptRoot/Parallel/Runner.ps1"
 $root=Split-Path -Parent $PSScriptRoot
-$repo='barnaclebarry/rv-over-the-hill-yet'
+. "$PSScriptRoot/../installer/Install-HillCrew.ps1"
+$repo=Resolve-HillRepository (Read-HillRepository)
 $download="https://github.com/$repo/releases/download/$Tag"
 $publish=Join-Path $root 'artifacts/publish'
 $files='HillCrew-win-x64.zip','HillCrew-source.zip','Install-HillCrew.cmd','BUILD.json','QUICKSTART.md','SHA256SUMS.txt'
@@ -83,6 +84,7 @@ try {
     if ($release.draft -isnot [bool] -or $release.draft -or $release.prerelease -isnot [bool] -or
         !$release.prerelease -or $release.immutable -isnot [bool] -or !$release.immutable -or
         $release.tag_name -cne $Tag -or $release.target_commitish -cne $revision -or
+        !$build.compatibilityNotes -or !$release.body.Replace("`r","").Contains($build.compatibilityNotes) -or
         $release.assets.Count -ne $files.Count -or (Compare-Object $files $release.assets.name -CaseSensitive)) {
         throw 'Wrong or incomplete public prerelease.'
     }

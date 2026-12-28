@@ -5,6 +5,11 @@ using System.Collections.Generic;
 using System.Linq;
 using HillCrew.V1;
 
+namespace UnityEngine.Rendering
+{
+    public enum ShadowCastingMode { Off, On, TwoSided, ShadowsOnly }
+}
+
 namespace UnityEngine
 {
     public enum PrimitiveType { Cube, Sphere }
@@ -103,6 +108,7 @@ namespace UnityEngine
     }
     public class SkinnedMeshRenderer : Renderer
     {
+        public Rendering.ShadowCastingMode shadowCastingMode = Rendering.ShadowCastingMode.On;
         public Transform rootBone;
         public Transform[] bones { get; set; }
         public bool updateWhenOffscreen;
@@ -149,6 +155,10 @@ namespace UnityEngine
         public static bool FailRender;
         public int layer;
         public readonly string Name;
+        public sealed record Tyre(Vector3 At, float tireRadius);
+        public sealed record WheelProbe(Tyre wheelCol);
+        public WheelProbe[] wheelState;
+        public Vector3 GetWheelLocalPosition(Tyre wheel) => wheel.At;
         public bool active=true;
         public Transform transform=new();
         public List<Component> Components=new();
@@ -211,6 +221,7 @@ namespace HillCrew.Foot.Tests
 {
     using UnityEngine;
     using UnityEngine.InputSystem;
+    using UnityEngine.Rendering;
 
     public static partial class Program
     {
@@ -226,6 +237,14 @@ namespace HillCrew.Foot.Tests
             using var port=new UnityFootPort(bus);
             Test(port.TryLayout(View,out var layout) && layout.Yaw==90,"read vehicle heading");
             Test(!port.TryLayout(View with {Truck=T2},out _),"unresolved truck");
+            vehicle.wheelState=new GameObject.WheelProbe[]{new(new(new(1.45f,0,2.6f),.46f)),
+                new(new(new(-1.38f,0,-2.8f),.55f))};
+            vehicle.transform.eulerAngles=new Vector3(7,110,139);
+            Test(port.TryLayout(View,out var measured) && measured.Pitch==7 && measured.Roll==139 &&
+                measured.Yaw==110 && measured.DoorDistance>2 && measured.RearDistance>3.8f &&
+                measured.FrontDistance>3.5f,"actual tire extents in truck-local space and complete rotation");
+            vehicle.wheelState=null;
+            vehicle.transform.eulerAngles=new Vector3(0,90,0);
             ExitCheck Check() => ExitSolver.Find(View,1,layout,port,out _);
             Test(Check().Safe && Check().Ground.Z<-1,"reflection ground");
             Physics.Obstacle=true;
@@ -252,6 +271,28 @@ namespace HillCrew.Foot.Tests
             Gamepad.current.leftStick.Value=new Vector2(.7f,.5f);
             Test(port.ReadAxes()==new WalkAxes(.7f,.5f,90,false),"left stick");
             Gamepad.current=new Gamepad();
+
+            foreach (var hz in new[]{30,60,120})
+            {
+                var motor=new FootMotor();
+                var ledge=new Vec(0,3,0);
+                port.SetBody(true,ledge);
+                motor.Start(2,ledge,0);
+                bool falling=false;
+                for(int i=0;i<hz;i++)
+                {
+                    motor.Step(1f/hz,new WalkAxes(1,0,0),false,port,port);
+                    falling |= motor.Traversal.Phase==TraversalPhase.Falling && motor.Pose.Position.X>.2f;
+                }
+                Test(falling && motor.Grounded && Near(motor.Pose.Position.Y,0) && motor.Pose.Position.X>1.5f,
+                    "steer a three metre measured fall back to firm ground");
+                var high=ledge with {Y=6};
+                port.SetBody(true,high);
+                motor.Start(2,high,0);
+                for(int i=0;i<hz;i++) motor.Step(1f/hz,default,false,port,port);
+                Test(motor.Traversal.Phase==TraversalPhase.Waiting && motor.Pose.Position==high,
+                    "an unknown depth is not an unbounded drop");
+            }
 
             // Observed in Unity: layer 2 ignores Default. Native Move can advance
             // the full 0.8 m despite a 27 mm gap at a 0.3 m capsule radius.
@@ -295,6 +336,28 @@ namespace HillCrew.Foot.Tests
             Test(control.height==ExitSolver.Height && control.slopeLimit==42 && body.active &&
                 control.radius==ExitSolver.Radius && body.layer==2,"capsule live and configured");
             Test(bus.Last<LocalPose>().Value.Position.Z<Check().Ground.Z,"controller motion");
+            Keyboard.current.dKey.isPressed=false;
+            var fixedFeet=body.transform.position;
+            bus.Emit(new CrouchToggle());
+            bus.Tick(50);
+            Test(control.height==1.27f && control.center==new Vector3(0,.635f,0) &&
+                control.radius==.30f && body.transform.position==fixedFeet && bus.Last<LocalPose>().Value.Crouched,
+                "live projection shrinks height and centre together, preserving boots and shoulder width");
+            Physics.Ceiling=1.50f;
+            bus.Emit(new CrouchToggle());
+            Keyboard.current.dKey.isPressed=true;
+            bus.Tick(50);
+            Test(control.height==1.27f && body.transform.position!=fixedFeet &&
+                bus.Last<LocalPose>().Value.Crouched,"same projected controller walks under cover after a blocked stand");
+            Physics.Ceiling=null;
+            Keyboard.current.dKey.isPressed=false;
+            fixedFeet=body.transform.position;
+            bus.Emit(new CrouchToggle());
+            for(int i=0;i<6;i++) bus.Tick(50);
+            Test(ReferenceEquals(control,body.GetComponent(typeof(CharacterController))) && control.height==1.82f &&
+                control.center==new Vector3(0,.91f,0) && body.transform.position==fixedFeet &&
+                !bus.Last<LocalPose>().Value.Crouched,"restore full standing volume in place");
+            Keyboard.current.dKey.isPressed=true;
             var root=GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0");
             var children=root.transform.Children;
             SkinnedMeshRenderer Skin(GameObject go)=>(SkinnedMeshRenderer)go.GetComponent(typeof(Renderer));
@@ -320,8 +383,9 @@ namespace HillCrew.Foot.Tests
             Test(GameObject.All.Count==allocated,"render reuse");
             bool Visible(GameObject obj) => ((Renderer)obj.GetComponent(typeof(Renderer))).enabled;
             module.SetView(0,true,false);
-            Test(children.Count(Visible)==3 && !Visible(children[1]) && Visible(children.Last()),
-                "hide only the head and torso immediately");
+            Test(children.All(Visible) && skins[1].shadowCastingMode==ShadowCastingMode.ShadowsOnly &&
+                skins.Where((skin,i)=>i!=1).All(skin=>skin.shadowCastingMode==ShadowCastingMode.On),
+                "in first person the head casts shadows while the torso, legs and arms remain visible");
             bus.Tick(50);
             Test(bus.Last<LocalPose>().Value.Yaw==0 && bus.Last<LocalPose>().Value.Position.X>Check().Ground.X,
                 "first-person strafe follows explicit look heading");
@@ -334,12 +398,14 @@ namespace HillCrew.Foot.Tests
             Test(Near(bus.Last<LocalPose>().Value.Position.X-start.X,.025f*2.15f),"scaled simulation clock");
             Time.deltaTime=null;
             module.SetView(90,false,false);
-            Test(children.All(Visible),"restore all renderers on toggle");
+            Test(children.All(Visible) && skins.All(s=>s.shadowCastingMode==ShadowCastingMode.On),
+                "restore all renderers and shadows on toggle");
             module.SetView(0,true,false);
             bus.Emit(state with {Player=3,Mode=Mode.Walking,Seat=-1,Position=default});
             bus.Tick();
             var peer=GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.3");
-            Test(peer.transform.Children.All(Visible),"local eye view leaves remote head and torso visible");
+            Test(peer.transform.Children.All(c=>Visible(c) && Skin(c).shadowCastingMode==ShadowCastingMode.On),
+                "local eye view leaves remote head and torso visible");
             bus.Emit(state);
             Test(!body.active && body.Dead && root.Dead && material.Dead && atlas.Dead &&
                 bones.All(b=>b.owner.Dead),"boarding clears skeleton, material and palette");
@@ -348,8 +414,8 @@ namespace HillCrew.Foot.Tests
                 !peerCoat.Dead && peerCoat.mainTexture.Palette[0,0]!=atlas.Palette[0,0],
                 "same mesh set, distinct jacket and independent lifetime");
             bus.Tick();
-            Test(GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0").transform.Children.All(Visible),
-                "boarding restores full rig");
+            Test(GameObject.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.0").transform.Children.All(c=>!Visible(c)),
+                "boarding hides all four sections and their shadows");
             module.Dispose();
             Test(GameObject.All.All(o=>o==vehicle || o.Dead) && meshes.All(m=>m.Dead) &&
                 peerCoat.Dead && peerCoat.mainTexture.Dead,"no remaining character resources");

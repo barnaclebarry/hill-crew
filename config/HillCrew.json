@@ -23,6 +23,7 @@
     "View": "B",
     "Sprint": "LeftShift",
     "Jump": "Space",
+    "Crouch": "C",
     "Reel": "R",
     "Pay": "T",
     "Cancel": "X"

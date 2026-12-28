@@ -9,9 +9,9 @@ namespace HillCrew.Net;
 // Do not serialize local references or local monotonic clock values.
 internal static class Wire
 {
-    // v7 carries the far truck generation, original socket and body-local
-    // attachment. A v6 peer only knows a point in world space.
-    public const byte Version = 7;
+    // v8 includes the applied stance and distinguishes deliberate emergency
+    // exits from ordinary door exits. Both ends must agree on the layout.
+    public const byte Version = 8;
     public const int MaxBytes = 256;
     internal enum Phase : byte { Challenge, Reply, Ready, Probe, KeepAlive }
     internal readonly record struct Hello(Phase Phase, long Token = 0);
@@ -67,7 +67,7 @@ internal static class Wire
                 w.Write(a.LengthM); w.Write(a.NormalizedTension); w.Write(a.Stalled); w.Write(a.Slipping); break;
             case Pose p:
                 w.Write((byte)Tag.Pose); w.Write(p.Player); Point(p.Position);
-                w.Write(p.Yaw); w.Write(p.SpeedMps); w.Write(p.Carrying); break;
+                w.Write(p.Yaw); w.Write(p.SpeedMps); w.Write(p.Carrying); w.Write(p.Crouched); break;
             default: throw new ArgumentException("Unsupported network message");
         }
         if (stream.Length > MaxBytes) throw new ArgumentException("Oversized network message");
@@ -107,7 +107,7 @@ internal static class Wire
                 Tag.Audit => new Audit(Stroke(),rd.ReadBoolean()),
                 Tag.Motor => new DriveWinch(TruckId(),UInt(),UInt(),(Direction)rd.ReadByte(),0),
                 Tag.Cable => new WinchReadback(TruckId(),UInt(),rd.ReadBoolean(),Float(),Float(),rd.ReadBoolean(),rd.ReadBoolean()),
-                Tag.Pose => new Pose(Int(),Point(),Float(),Float(),rd.ReadBoolean()),
+                Tag.Pose => new Pose(Int(),Point(),Float(),Float(),rd.ReadBoolean()) { Crouched=rd.ReadBoolean() },
                 _ => null
             };
             if (value == null || rd.BaseStream.Position != bytes.Length || session == 0 || sequence == 0 ||

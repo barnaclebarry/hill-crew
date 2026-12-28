@@ -21,6 +21,8 @@ internal sealed partial class UnitySeatPort
     private readonly Type? query = Live.TypeOf("UnityEngine.QueryTriggerInteraction");
     private Vec eye;
     private bool paused;
+    private bool mayEnterEye;
+    private bool recoveredWalkLock;
     private object? cursor;
     private bool visible;
     private object? lens;
@@ -53,25 +55,33 @@ internal sealed partial class UnitySeatPort
             Live.Get(Live.Get(mouse, "rightButton"), "isPressed") is true);
     }
 
-    private void Grab(bool active)
+    private void Grab(bool active, bool enteringEye = false)
     {
+        if (!active || enteringEye) recoveredWalkLock = false;
+        // Take one lease per focused interaction. A native menu or a window
+        // switch can change either field first. Do not fight that change.
+        if (active == (cursor != null) && !(active && enteringEye)) return;
+        var current = Live.Get(cursorType, "lockState");
+        var showing = Live.Get(cursorType, "visible");
         if (active)
         {
-            var current = Live.Get(cursorType, "lockState");
-            if (current is not Enum mode || !Enum.TryParse(mode.GetType(), "Locked", out var locked)) return;
+            if (showing is not bool wasVisible || current is not Enum mode ||
+                !Enum.TryParse(mode.GetType(), "Locked", out var locked)) return;
             if (cursor == null)
             {
                 cursor = mode;
-                visible = Live.Get(cursorType, "visible") is true;
+                visible = wasVisible;
             }
+            if (wasVisible) Live.Set(cursorType, "visible", false);
             if (!Equals(mode, locked)) Live.Set(cursorType, "lockState", locked);
-            if (Live.Get(cursorType, "visible") is true) Live.Set(cursorType, "visible", false);
         }
-        else if (cursor != null)
+        else
         {
-            Live.Set(cursorType, "lockState", cursor);
-            Live.Set(cursorType, "visible", visible);
+            var saved = cursor;
             cursor = null;
+            if (current?.ToString() == "Locked" && !Equals(current, saved))
+                Live.Set(cursorType, "lockState", saved);
+            if (visible && showing is false) Live.Set(cursorType, "visible", true);
         }
     }
 
@@ -81,12 +91,18 @@ internal sealed partial class UnitySeatPort
         // Leave an unfocused window's camera in place while releasing relative
         // input. A real menu, on the other hand, supplies its own temporary view.
         bool capture = input.AllowCursor && Live.Get(application, "isFocused") is true;
+        mayEnterEye = capture && input.Focused && !paused;
         if (input.AllowCursor && !capture) input = input with { Focused = false };
         if (followingWalker)
         {
             walk.Read(input, paused || !input.Focused ? default : ReadPointer());
-            Grab(capture && walk.Grab);
-            bus.Emit(walk.Heading);
+            // Local UI uses relative deltas, so an eye -> wheel -> picker
+            // transition need not release and reacquire a centered pointer.
+            bool relative = capture && !paused && (walk.Grab || input.Radial || input.Focused && input.Picking);
+            Grab(relative);
+            if (relative) RecoverWalkLock();
+            var origin = new Vector3(eye.X, eye.Y, eye.Z);
+            bus.Emit(walk.Heading with { EyeAdvance = walk.Advance(origin, EyeClearance) });
         }
         else
         {
@@ -100,19 +116,37 @@ internal sealed partial class UnitySeatPort
         if (paused) RestoreLens();
     }
 
-    private float Clearance(Vector3 start, Vector3 direction, float length)
+    private float Clearance(Vector3 start, Vector3 direction, float length) =>
+        Clearance(start, direction, length, .18f);
+    private float EyeClearance(Vector3 start, Vector3 direction, float length) =>
+        Clearance(start, direction, length, .075f);
+    private float Clearance(Vector3 start, Vector3 direction, float length, float radius)
     {
         if (physics == null || hitType == null || query == null) return 0;
-        object[] args = { Live.Vector(ToVec(start)), .18f, Live.Vector(ToVec(direction)),
+        object[] args = { Live.Vector(ToVec(start)), radius, Live.Vector(ToVec(direction)),
             Activator.CreateInstance(hitType)!, length, ~(1 << 2), Enum.Parse(query, "Ignore") };
         // The walker alone lives on Ignore Raycast. Include other trucks and solid scenery.
         if (!Live.Invoke(physics, "SphereCast", out var found, args)) return 0;
         return found is false ? length : MathF.Max(0, (Live.Get(args[3], "distance") as float? ?? 0) - .025f);
     }
 
-    private void Render(RenderView _)
+    // Unity may confine the mouse between gameplay input and the camera pass.
+    // Restore one hidden lock per lease, including that late change. A visible
+    // cursor, blur or None belongs to the native UI.
+    private void RecoverWalkLock()
+    {
+        if (recoveredWalkLock || cursor == null ||
+            Live.Get(cursorType,"lockState") is not Enum mode || mode.ToString()!="Confined" ||
+            Live.Get(cursorType,"visible") is not false || Live.Get(application,"isFocused") is not true ||
+            !Enum.TryParse(mode.GetType(),"Locked",out var locked)) return;
+        recoveredWalkLock = true;
+        Live.Set(cursorType,"lockState",locked);
+    }
+
+    private void Render(RenderView state)
     {
         if (paused || (!followingWalker && mount == null)) return;
+        if (followingWalker) RecoverWalkLock();
         var camera = Live.Get(cameraType, "main");
         if (!Live.Alive(camera)) return;
         // A late fallback and the game's final Cinemachine callback may both
@@ -134,7 +168,7 @@ internal sealed partial class UnitySeatPort
             return;
         }
         SaveLens(camera!);
-        var pose = walk.Place(eye, seconds, Clearance);
+        var pose = walk.Place(eye, seconds, Clearance, state.Crouched, EyeClearance);
         SetPose(ReadTransform(camera), ToVec(pose.Position), new Vec(pose.Pitch, pose.Yaw, 0));
         if (fov > 0) Live.Set(camera, "fieldOfView", 68f);
         if (near > 0) Live.Set(camera, "nearClipPlane", .045f);

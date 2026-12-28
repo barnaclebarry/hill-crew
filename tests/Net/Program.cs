@@ -20,6 +20,7 @@ internal static partial class Program
     static void Main()
     {
         Decisions();
+        ValidateExitAndStance();
         PoseTests();
         ManualSelection();
         Solo();
@@ -31,6 +32,44 @@ internal static partial class Program
         Tour(false);
         Tour(true);
         Console.WriteLine($"PASS {count} offline network assertions");
+    }
+
+    static void ValidateExitAndStance()
+    {
+        var sent = new List<object>();
+        var auth = new CrewAuthority(4,(_,m) => sent.Add(m));
+        var truck = new TruckView(A,1,new Vec(0,1,0),0);
+        auth.Observe(truck);
+        auth.Observe(new ExitCheck(A,0,true,new Vec(2,0,0)));
+        var foot = new Vec(-2,1,0);
+        int calls=0;
+        auth.ValidateExit=(player,key,seat,point,emergency) =>
+        {
+            ++calls;
+            return player==1 && key==A && seat==0 && point==foot && emergency;
+        };
+        uint seq=0;
+        bool Exit(Vec point,uint kind) => auth.Submit(1,new Request(4,1,++seq,
+            new Intent(ActionKind.Exit,A,Target:new Target(0,TargetKind.None,point),Ref:kind)),10);
+        Check(!Exit(foot,0) && calls==1,"a stale positive exit cannot override an obstructed point");
+        Check(!Exit(new Vec(7,1,0),1) && !Exit(foot,2) && !Exit(new Vec(float.NaN,0,0),1) &&
+              calls==1,"reject unsafe exit payloads before geometry");
+        auth.Observe(truck with {SpeedMps=5});
+        Check(!Exit(foot,1) && calls==1,"cannot use emergency exit while driving");
+        auth.Observe(truck);
+        Check(Exit(foot,1) && calls==2 && sent.OfType<CrewState>().Last().Position==foot,
+            "commit exactly the rechecked emergency point");
+        var crouch=new Pose(1,foot,44,0,false){Crouched=true};
+        Check(auth.Walk(1,crouch),"accept an idle lowered stance");
+        sent.Clear();
+        auth.Join(3);
+        Check(sent.OfType<Pose>().Single()==crouch,"late join sees the confirmed stance");
+        var bytes=Wire.Encode(new Wire.Packet(4,42,11,crouch));
+        Check(Wire.TryDecode(bytes,out var decoded) && (Pose)decoded.Value==crouch,
+            "stance survives the transport");
+        Check(!Wire.TryDecode(bytes[..^1],out _),"truncated stance is rejected");
+        bytes[0]=7;
+        Check(!Wire.TryDecode(bytes,out _),"previous protocol cannot silently lose stance");
     }
 
     static void Decisions()

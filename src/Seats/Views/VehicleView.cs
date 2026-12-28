@@ -35,7 +35,7 @@ internal sealed partial class UnitySeatPort
     private sealed record Mount(Truck Truck, object Car, bool Passenger, long Entered)
     {
         internal long NextProbe;
-        internal bool Initialized, Hood;
+        internal bool Initialized, Hood, RecoveredPointer;
         internal object? Anchor;
         internal readonly HoodLook Look = new();
     }
@@ -182,6 +182,16 @@ internal sealed partial class UnitySeatPort
         bool live = !paused && HoodLive(seat);
         bool active = input.Focused && live;
         Grab(capture && active);
+        if (!capture || !active) seat.RecoveredPointer = false;
+        // Windows and Unity can complete a focus transfer one frame after
+        // we took the hood. Hide a reappearing confined pointer just once.
+        // A native menu (None) and a real blur always keep control.
+        else if (!seat.RecoveredPointer && cursor!=null &&
+            Live.Get(cursorType,"visible") is true && Live.Get(cursorType,"lockState")?.ToString()=="Confined")
+        {
+            seat.RecoveredPointer=true;
+            Live.Set(cursorType,"visible",false);
+        }
         seat.Look.Read(active, active ? ReadPointer() : default);
         if (!live) RestoreLens();
     }
