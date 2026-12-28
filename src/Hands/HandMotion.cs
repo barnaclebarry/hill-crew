@@ -24,7 +24,7 @@ internal static class HandSpace
     internal const float Stroke = .004f;
     internal static readonly Vector3 Grip = new(.040f, -.013f, .008f);
     internal static readonly Vector3 Swivel = new(-.168f, -.019f, 0);
-    internal static readonly Vector3 Hinge = new(-.086f, -.064f, 0);
+    internal static readonly Vector3 Hinge = new(-.086f, -.058f, 0);
     internal static Quaternion HookRotation(Quaternion grip, HandPose pose) =>
         grip * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, pose.Swing);
     internal static Quaternion GateRotation(HandPose pose) =>

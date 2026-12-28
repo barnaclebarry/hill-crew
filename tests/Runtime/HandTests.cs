@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using HillCrew.Hands;
 using HillCrew.Hooks;
@@ -188,7 +189,46 @@ internal static class HandTests
         }
         if (count > 20000 || palette.Count is > 256 or < 12)
             throw new Exception("Equipment exceeds shared palette or mesh budget");
-        return checks + 1;
+        return checks + 1 + HookProfile();
+    }
+
+    // Project the generated enamel vertices, excluding the independent
+    // latch, pin, thimble and fabric. Measure the narrowest mouth between
+    // the point and the shoulder, not the wider inside of the bowl.
+    private static int HookProfile()
+    {
+        int checks=0;
+        void Check(bool ok,string part)
+        {
+            if(!ok) throw new Exception("Clevis profile: "+part);
+            ++checks;
+        }
+        var hook=RecoveryKit.Create(GearPart.Hook);
+        var cast=hook.Vertices.Where((p,i)=>hook.Tints[i]==RecoveryKit.Forging)
+            .Select(p=>1000*new Vector2(p.X,p.Y)).Distinct().ToArray();
+        var height=cast.Max(p=>p.Y)-cast.Min(p=>p.Y);
+        var width=cast.Max(p=>p.X)-cast.Min(p=>p.X);
+        var nose=cast.Where(p=>p.X< -120 && p.Y> -84).ToArray();
+        var back=cast.Where(p=>p.X> -114 && p.Y> -94 && p.Y< -41).ToArray();
+        float gap=nose.Min(a=>back.Min(b=>Vector2.Distance(a,b)));
+        Console.WriteLine($"Clevis body {height:F1} x {width:F1} mm, throat {gap:F1} mm, pin {RecoveryKit.PinRadius*2:F1} mm");
+        Check(MathF.Abs(height-129)<1,"overall height");
+        Check(MathF.Abs(width-87)<1,"forging width");
+        Check(MathF.Abs(gap-29)<1,"throat");
+        Check(RecoveryKit.PinRadius*2==11,"pin shaft diameter");
+        var closed=1000*HandSpace.Hinge+RecoveryKit.Catch;
+        Check(Vector3.Distance(closed,RecoveryKit.Nose)<2.5f,"gate meets turned-in nose");
+        var opened=1000*HandSpace.Hinge+Vector3.Transform(RecoveryKit.Catch,
+            HandSpace.GateRotation(default(HandPose) with {GateTravel=1}));
+        Check(opened.Y<closed.Y-22 && opened.X>closed.X+18 &&
+            Vector3.Distance(opened,RecoveryKit.Nose)>29,"spring opens into the bowl");
+        var strap=hook.Vertices.Where((p,i)=>hook.Tints[i] is 0xE2A946 or 0x8D5631 or 0xFFEABC)
+            .Select(p=>p*1000).ToArray();
+        Check(strap.All(p=>Vector3.Distance(p,RecoveryKit.Pin)>30),"cloth clears pin");
+        Check(strap.Any(p=>p.X< -85 && p.Y< -82 && MathF.Abs(p.Z)<2) &&
+            strap.Any(p=>p.X< -67 && p.Z< -14) && strap.Any(p=>p.X< -67 && p.Z>14),
+            "pull loop wraps both sides of shank");
+        return checks;
     }
 
     private static void Drape(int fps, Action<bool, string> check)

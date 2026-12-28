@@ -18,9 +18,13 @@ internal sealed partial class Preview
     private void DrawPart(GearPart part,HandPose hand,Link frame)
     {
         if(!Parts.TryGetValue(part,out var geometry)) Parts[part]=geometry=RecoveryKit.Create(part);
+        DrawGearMesh(geometry,frame,RecoveryKit.Stroke(part,hand));
+    }
+
+    private void DrawGearMesh(GearMesh geometry,Link frame,Vector3 delta)
+    {
         var positions=geometry.Vertices;
         var indices=geometry.Triangles;
-        var delta=RecoveryKit.Stroke(part,hand);
         Vector3 Pos(int k)=>frame.Point(positions[k]+delta);
         for(int i=0;i<indices.Count;i+=3)
         {

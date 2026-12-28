@@ -286,6 +286,7 @@ internal sealed partial class Preview
     {
         Directory.CreateDirectory(args[0]);
 #if HILL_GEAR
+        if(args.Length>1 && args[1]=="hook") { HookProfile(args[0]); return 0; }
         ContactChecks();
         if(args.Length>1 && args[1]=="contacts") return 0;
         if(args.Length==1 || args[1]!="steps") Equipment(args[0]);

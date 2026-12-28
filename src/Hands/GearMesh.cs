@@ -109,16 +109,16 @@ internal sealed class GearMesh
         Sweep(paint, MathF.Abs(Vector3.Normalize(b - a).X) < .8f ? Vector3.UnitX : Vector3.UnitY,
             sides, (a, radius), (b, radius));
 
-    // Thick woven tape. Follow the folded edges continuously as the strap
-    // passes through the fist and flattens against the clevis pin.
+    // Closed woven loop passing through the glove and around the shank.
+    // Continue the tangent across the seam without internal end caps.
     internal void Webbing(uint cloth, uint edge, uint thread,
         params (Vector3 At, float HalfWidth, float HalfDepth)[] path)
     {
         Vector3[]? previous = null;
-        for (int i = 0; i < path.Length; ++i)
+        for (int i = 0; i <= path.Length; ++i)
         {
-            var (p, w, d) = path[i];
-            var axis = Vector3.Normalize(path[Math.Min(i + 1, path.Length - 1)].At - path[Math.Max(i - 1, 0)].At);
+            var (p, w, d) = path[i % path.Length];
+            var axis = Vector3.Normalize(path[(i + 1) % path.Length].At - path[(i - 1 + path.Length) % path.Length].At);
             var normal = Vector3.Normalize(Vector3.Cross(axis, Vector3.UnitY));
             var width = Vector3.Cross(normal, axis);
             Vector3 Corner(float u, float v) => p + width * (u * w) + normal * (v * d);
@@ -126,8 +126,7 @@ internal sealed class GearMesh
                 Corner(-.54f, -1), Corner(.54f, -1), Corner(.68f, -1), Corner(.86f, -1),
                 Corner(1, -.54f), Corner(1, .54f), Corner(.86f, 1), Corner(.68f, 1),
                 Corner(.54f, 1), Corner(-.54f, 1), Corner(-.68f, 1), Corner(-.86f, 1), Corner(-1, .54f) };
-            if (previous == null) Cap(edge, ring, true);
-            else for (int k = 0; k < ring.Length; ++k)
+            if (previous != null) for (int k = 0; k < ring.Length; ++k)
             {
                 int j = (k + 1) % ring.Length;
                 uint color = (k % 8) switch { 0 or 6 or 7 => edge, 2 or 4 => thread, _ => cloth };
@@ -135,7 +134,6 @@ internal sealed class GearMesh
             }
             previous = ring;
         }
-        Cap(edge, previous!, false);
     }
 
     // Silk-screened and inlaid graphics. These sit on the button mesh and move with the switch.
