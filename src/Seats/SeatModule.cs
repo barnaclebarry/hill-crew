@@ -8,7 +8,7 @@ using static HillCrew.Seats.SeatLayout;
 namespace HillCrew.Seats;
 
 /// <summary>Local presentation and requests only. A seat changes owner only via a CrewState.</summary>
-public sealed class SeatModule : IModule
+public sealed partial class SeatModule : IModule
 {
     private const float Parked = .5f;
     private static readonly int[] Ranges = { 50, 250, 1000 };
