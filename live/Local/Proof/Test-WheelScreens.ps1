@@ -108,3 +108,4 @@ foreach ($walker in 'Host','Guest') {
     }
 }
 Write-Host "PASS $count offline wheel screen checks"
+& "$PSScriptRoot/Test-WheelImages.ps1"

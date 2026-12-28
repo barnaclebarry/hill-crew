@@ -69,6 +69,31 @@ foreach ($driver in 'Host','Guest') {
                     @{action='Map';frames=5;first=$true;inset=$false;shutter=$false},
                     @{action='Compendium';frames=7;first=$true;modal='StateCompendiumMenu';observations=2;exitKey='escapeKey';shutter=$false},
                     @{action='Photo';frames=5;first=$true;modal='StatePolaroidModeMenu';observations=2;exitKey='escapeKey';originM=0;angle=0;shutter=$false})}
+                $enabled='Camera','Music','Winch','Tools','Photo','Compendium','Map'
+                $p=@{}
+                foreach ($name in $enabled) { $p[$name]=@{area=484;light=192;edges=44;white=192;gold=0;toGold=0} }
+                $p.Ignition=@{area=484;light=0;edges=0;white=0;gold=0;toGold=0}
+                $p.Camera.white=0
+                $p.Camera.gold=$p.Camera.toGold=192
+                $c.wheelScreens.visual=@{status='PASS';from=24;to=33;selected='Camera';available=$enabled;pixels=$p}
+                foreach ($step in $c.wheelScreens.steps) { $step.neutralMs=0; $step.highlightMs=0 }
+                $c.wheelScreens.steps[0].neutralMs=230
+                $c.wheelScreens.steps[0].highlightMs=165
+                { $b.controls.wheelScreens.visual=$null }
+                { $b.controls.wheelScreens.visual.from=33 }
+                { $b.controls.wheelScreens.visual.to='33' }
+                { $b.controls.wheelScreens.visual.selected='Map' }
+                { $b.controls.wheelScreens.visual.available+='Ignition' }
+                { $b.controls.wheelScreens.visual.pixels.Map.edges=0 }
+                { $b.controls.wheelScreens.visual.pixels.Compendium.white=0 }
+                { $b.controls.wheelScreens.visual.pixels.Camera.toGold=4 }
+                { $b.controls.wheelScreens.visual.pixels.Camera.gold=0 }
+                { $b.controls.wheelScreens.visual.pixels.Winch.gold=$b.controls.wheelScreens.visual.pixels.Winch.toGold=192 }
+                { $b.controls.wheelScreens.visual.pixels.Tools.light='192' }
+                { $b.controls.wheelScreens.steps[0].neutralMs=219 }
+                { $b.controls.wheelScreens.steps[0].highlightMs=149 }
+                { $b.controls.wheelScreens.steps[1].highlightMs=150 }
+                { $b.controls.wheelScreens.steps[0].frames=2 }
                 { $b.controls.wheelScreens.steps[0].first=$true }
                 { $b.controls.wheelScreens.steps[1].frames=0 }
                 { $b.controls.wheelScreens.steps[2].paints=0 }

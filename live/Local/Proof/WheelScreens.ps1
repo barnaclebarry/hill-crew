@@ -1,4 +1,5 @@
 #Requires -Version 7.2
+. "$PSScriptRoot/WheelImages.ps1"
 # -Controls -Driver Host|Guest -Trial Cabin -WheelScreens. Only after a
 # replicated E exit. The paired driver stays parked and never opens Q.
 function Test-WheelScreenStep($Pair,[string]$Walker,[string]$Driver,[int]$Step,$Start,$Prior) {
@@ -103,6 +104,7 @@ function Invoke-WheelScreens([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[
         }
         Save-RescueCheckpoint $Dir "wheel-screens-$index" $observed
         $data=$observed[$Walker]
+        if ($index -eq 1) { $first=$data }
         $steps+=[ordered]@{action=$data.wheelScreens.reading.action;frames=$data.navigation.wheel.native
             neutralMs=$data.wheelScreens.reading.neutralMs;highlightMs=$data.wheelScreens.reading.highlightMs
             first=$data.view.first;inset=$data.navigation.open;paints=$data.navigation.inset.paints
@@ -111,6 +113,7 @@ function Invoke-WheelScreens([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[
             angle=$data.wheelScreens.reading.angle;shutter=$data.wheelScreens.reading.shutter}
         $previous=$observed
     }
-    return [ordered]@{status='PASS';walker=$Walker;driver=$Driver;steps=$steps
+    $visual=Measure-WheelImages $Dir $Walker $start[$Walker] $first
+    return [ordered]@{status='PASS';walker=$Walker;driver=$Driver;steps=$steps;visual=$visual
         driverChecks=$previous[$Driver].wheelScreens.checks-$start[$Driver].wheelScreens.checks}
 }

@@ -162,13 +162,21 @@ function Get-CrewFieldProof([string]$Case,[string]$Driver,$Report,[string]$Revis
             $row.parkedZoom=$z.$other.levels
         }
     } elseif ($Case -ceq 'Wheel') {
+        . "$PSScriptRoot/../../live/Local/Proof/WheelImages.ps1"
         $w=$c.wheelScreens
         $s=$w.steps
         if ($w.status -cne 'PASS' -or $w.driver -cne $Driver -or $w.walker -cne $other -or
             $w.driverChecks -lt 6 -or $s.Count -ne 6 -or
             ($s.action -join ',') -cne 'Camera,Camera,Map,Map,Compendium,Photo') { throw 'Incomplete walking wheel sequence.' }
+        Assert-WheelImages $w.visual
+        if ($s[0].neutralMs -lt 220 -or $s[0].highlightMs -lt 150 -or $s[0].neutralMs+$s[0].highlightMs -gt 4800 -or
+            $s[0].frames -lt 4) { throw 'Missing sustained Q centre and selection.' }
         foreach ($i in 0..5) {
-            if ($s[$i].first -isnot [bool] -or $s[$i].first -ne ($i -ne 0) -or $s[$i].frames -lt 1 -or
+            foreach ($n in $s[$i].frames,$s[$i].neutralMs,$s[$i].highlightMs) {
+                if (($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0) { throw 'Invalid Q frame or duration.' }
+            }
+            if ($i -and ($s[$i].neutralMs -or $s[$i].highlightMs)) { throw 'Expected a quick Q action after the first.' }
+            if ($s[$i].first -isnot [bool] -or $s[$i].first -ne ($i -ne 0) -or $s[$i].frames -lt 2 -or
                 $s[$i].shutter -isnot [bool] -or $s[$i].shutter) {throw 'Missing Q release or view change.'}
             if ($i -ge 4 -and ($s[$i].observations -lt 2 -or $s[$i].exitKey -cne 'escapeKey')) {
                 throw 'Missing a safe wheel screen exit.'
@@ -180,6 +188,8 @@ function Get-CrewFieldProof([string]$Case,[string]$Driver,$Report,[string]$Revis
             !(Test-CrewMeasure $s[5].originM) -or $s[5].originM -gt .25 -or
             !(Test-CrewMeasure $s[5].angle) -or $s[5].angle -gt 2) { throw 'Unconfirmed wheel action or Photo origin.' }
         $row.driverChecks=$w.driverChecks
+        $row.visibleActions=$w.visual.available.Count
+        $row.cameraGoldPixels=$w.visual.pixels.Camera.toGold
         $row.photo=$s[5].modal
         $row.originM=$s[5].originM
         $row.angle=$s[5].angle
