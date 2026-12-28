@@ -1,0 +1,382 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Numerics;
+using Tile = HillCrew.Local.TrailRoad.Tile;
+
+namespace HillCrew.Local;
+
+// Optional long approach. Search measured ground in the original gate plane
+// before driving. Permit a lateral traverse or a short turn back around a
+// dead end. A complete track supplies guidance only, never a trail event.
+internal sealed partial class TrailAtlas
+{
+    private const float Grid=1.7f;
+    private const int ProbeLimit=45000, ExpansionLimit=180000;
+    private static readonly (int x,int y)[] Directions={
+        (-1,-2),(0,-2),(1,-2),(2,-2),(2,-1),(2,0),(2,1),(2,2),(1,2),(0,2),(-1,2)
+    };
+    private readonly record struct Cell(int X,int Y,int Heading);
+
+    private sealed class Step
+    {
+        internal Cell Cell;
+        internal Step From;
+        internal Vector2 Position;
+        internal float Cost,Metres,Elevation;
+        internal bool Slow;
+    }
+
+    private readonly PriorityQueue<Step,(float,int)> open=new();
+    private readonly Dictionary<Cell,Step> best=new();
+    private readonly HashSet<Cell> closed=new();
+    private readonly HashSet<Cell> retired=new();
+    private readonly Dictionary<Cell,bool> checkedEdges=new();
+    private readonly Dictionary<Vector2,Tile> cells=new();
+    private readonly List<(Vector2 Point,Tile Tile)> record;
+    private readonly float distance,entry,exit,flank,spacing;
+    private readonly Vector2 goal;
+    private readonly int rows,width;
+    private readonly int nx,ny,stride;
+    private readonly float dx,dy;
+    private readonly Tile[] map;
+    private readonly float[] guide;
+    private int mapped;
+    private Step[] proposed;
+    private int checkIndex;
+    private bool reroute;
+    private readonly Step first;
+    private int serial,probes,frames;
+    private Step[] path;
+    private int segment;
+    private float high;
+    internal int Missing {get;private set;}
+    internal int Steep {get;private set;}
+    internal int Banked {get;private set;}
+    internal int Expanded {get;private set;}
+    internal int Plans {get;private set;}
+    internal int FailedEdges=>retired.Count;
+    internal int Probes=>probes;
+    internal int Frames=>frames;
+    internal bool Done=>Reason.Length!=0;
+    internal string Reason {get;private set;}="";
+    internal bool Reached=>path!=null;
+    internal float Length=>path==null ? 0 : path[^1].Metres;
+    internal int Points=>path?.Length ?? 0;
+    internal int TurnsBack {get;private set;}
+    internal float Flank=>flank;
+    internal float Progress {get;private set;}
+
+    internal TrailAtlas(float distance,float entry,float exit,float flank,bool capture=false)
+    {
+        if(distance is not (>=90 and <=540) || entry is not (>=-.96f and <=.96f) ||
+            exit is not (>=-1.5f and <=1.5f) || flank is not (>=1.15f and <=Grid))
+            throw new ArgumentOutOfRangeException();
+        this.distance=distance;
+        this.entry=entry;
+        this.exit=exit;
+        this.flank=flank;
+        rows=2*(int)MathF.Ceiling(distance/(2*Grid));
+        width=Math.Min(96,(int)MathF.Ceiling(.40f*rows));
+        spacing=distance/rows;
+        nx=(rows+3)/4;
+        ny=(width+3)/4;
+        stride=ny*2+1;
+        dx=distance/nx;
+        dy=width*Grid/ny;
+        map=new Tile[(nx+1)*stride];
+        guide=new float[map.Length];
+        goal=new(distance,0);
+        if(capture) record=new List<(Vector2,Tile)>();
+        float match=float.MaxValue;
+        int h=5;
+        for(int i=0;i<Directions.Length;i++)
+        {
+            float error=MathF.Abs(entry-Angle(i));
+            if(error<match) {h=i;match=error;}
+        }
+        first=new Step {Cell=new(0,0,h)};
+        Restart();
+    }
+
+    private void Restart()
+    {
+        Plans++;
+        proposed=null;
+        reroute=false;
+        open.Clear();
+        closed.Clear();
+        best.Clear();
+        best[first.Cell]=first;
+        open.Enqueue(first,(0,0));
+    }
+
+    private float Angle(int h)=>MathF.Atan2(Directions[h].y*Grid,Directions[h].x*spacing);
+
+    // The delegate returns elevations relative to the original vehicle,
+    // and no surface for an obstacle, water or an unloaded tile.
+    private Tile Read(Func<float,float,Tile> sample,Vector2 p)
+    {
+        if(cells.TryGetValue(p,out var value)) return value;
+        value=sample(p.X,p.Y);
+        probes++;
+        if(!float.IsFinite(value.Y) || !float.IsFinite(value.Up)) value=default;
+        record?.Add((p,value));
+        if(value.Up==0) Missing++;
+        else if(!Ground(value)) Steep++;
+        cells.Add(p,value);
+        return value;
+    }
+
+    private static bool Ground(Tile p)=>p.Up is >=.805f and <=1.001f;
+
+    // A sparse scan discovers the far side of wide water or cliffs before
+    // committing to a descent. Its only purpose is to prioritize the search.
+    // The detailed route still has to clear every measured cross section.
+    private void Prioritize()
+    {
+        int end=nx*stride+ny;
+        Array.Fill(guide,float.PositiveInfinity);
+        guide[end]=0;
+        var todo=new PriorityQueue<int,float>();
+        todo.Enqueue(end,0);
+        while(todo.TryDequeue(out var i,out var cost))
+        {
+            if(cost>guide[i]) continue;
+            for(int a=-1;a<=1;a++)
+            for(int b=-1;b<=1;b++)
+            {
+                int x=i/stride+a,y=i%stride+b;
+                if(x<0 || x>nx || y<0 || y>=stride || (a==0 && b==0)) continue;
+                int j=x*stride+y;
+                float step=MathF.Sqrt(a*a*dx*dx+b*b*dy*dy);
+                float elevation=MathF.Abs(map[i].Y-map[j].Y);
+                float added=!Ground(map[i]) || !Ground(map[j]) ? step*4 :
+                    step+elevation*1.2f+14*(1-map[j].Up)+MathF.Max(0,elevation-.35f*step)*5;
+                if(cost+added>=guide[j]) continue;
+                guide[j]=cost+added;
+                todo.Enqueue(j,guide[j]);
+            }
+        }
+    }
+
+    private float Estimate(Vector2 p)
+    {
+        float x=Math.Clamp(p.X/dx,0,nx),y=Math.Clamp(ny+p.Y/dy,0,ny*2);
+        int a=Math.Min((int)x,nx-1),b=Math.Min((int)y,ny*2-1);
+        int index=a*stride+b;
+        float At(int i)=>guide[i]+(y-b)*(guide[i+1]-guide[i]);
+        return At(index)+(x-a)*(At(index+stride)-At(index));
+    }
+
+    // The search tests shared grid positions. Only an independent pass of
+    // three actual continuous tracks along every edge may promote a route.
+    private void Visit(Func<float,float,Tile> sample,Step source,int h)
+    {
+        var move=Directions[h];
+        int x=source.Cell.X+move.x,y=source.Cell.Y+move.y;
+        if(x<2 || x>rows || Math.Abs(y)>width) return;
+        bool final=x==rows && y==0;
+        if(final && MathF.Abs(Angle(h)-exit)>.54f) return;
+        var cell=new Cell(x,y,h);
+        if(closed.Contains(cell) || retired.Contains(cell)) return;
+        var point=new Vector2(x*spacing,y*Grid);
+        var delta=point-source.Position;
+        // The last grid direction alone cannot align a rolling truck.
+        // Leave roughly one measured turn radius to face the next gate.
+        if(Vector2.Distance(point,goal)<14 && MathF.Abs(Angle(h)-exit)>.70f) return;
+        float length=delta.Length(),metres=source.Metres+length;
+        if(metres>distance*1.55f) return;
+        float turn=MathF.Abs(Angle(h)-(source.From==null ? entry : Angle(source.Cell.Heading)));
+        if(turn>.50f) return;
+        float cost=source.Cost+length+7.2f*turn;
+        if(source.From!=null && source.From.Cell.Heading!=source.Cell.Heading && h!=source.Cell.Heading)
+            cost+=4;
+        if(best.TryGetValue(cell,out var previous) && previous.Cost<=cost) return;
+        var center=Read(sample,point);
+        if(!Ground(center) || MathF.Abs(center.Y-source.Elevation)>length*.62f) return;
+        int sx=Math.Abs(move.y)==2 ? -Math.Sign(move.y) : 0;
+        int sy=move.x==2 ? 1 : 0;
+        var l=Read(sample,new((x-sx)*spacing,(y-sy)*Grid));
+        var r=Read(sample,new((x+sx)*spacing,(y+sy)*Grid));
+        float grade=(center.Y-source.Elevation)/length;
+        float bank=0;
+        if(!Ground(l) || !Ground(r)) cost+=14;
+        else
+        {
+            var edge=new Vector2(sx*spacing,sy*Grid);
+            float along=Vector2.Dot(edge,delta)/length;
+            float across=MathF.Abs(edge.Y*delta.X-edge.X*delta.Y)/length;
+            bank=MathF.Abs((r.Y-l.Y)*.5f-grade*along)/across;
+            if(bank>.41f) cost+=15;
+        }
+        float excess=MathF.Max(0,MathF.Min(bank,.5f)-.17f);
+        cost+=14*(1-MathF.Min(center.Up,1))+140*excess*excess+
+            MathF.Abs(center.Y-source.Elevation)*1.2f;
+        // Prefer room to round a corner beyond the exact tyre clearance.
+        if(!Ground(Read(sample,new((x-2*sx)*spacing,(y-2*sy)*Grid))) ||
+           !Ground(Read(sample,new((x+2*sx)*spacing,(y+2*sy)*Grid)))) cost+=5;
+        if(final) cost+=16*MathF.Abs(Angle(h)-exit);
+        if(previous!=null && previous.Cost<=cost) return;
+        var target=new Step {Cell=cell,From=source,Position=point,Cost=cost,Metres=metres,
+            Elevation=center.Y};
+        best[cell]=target;
+        float remaining=Vector2.Distance(point,goal);
+        float horizon=MathF.Min(remaining,19);
+        var beyond=point+delta*(horizon/length);
+        float future=Estimate(beyond)+horizon+
+            MathF.Max(0,beyond.X-distance)+MathF.Max(0,MathF.Abs(beyond.Y)-width*Grid);
+        float estimate=.48f*Estimate(point)+.52f*future;
+        open.Enqueue(target,(cost+1.48f*estimate,++serial));
+    }
+
+    // Measure the real centre and both projected flanks. The first three
+    // metres are occupied by the parked vehicle. Every subsequent span is
+    // split at most 1.8 m apart, with the same grade limits as the strip.
+    private bool Verify(Func<float,float,Tile> sample,Step end)
+    {
+        if(checkedEdges.TryGetValue(end.Cell,out bool slow)) {end.Slow=slow;return true;}
+        var source=end.From;
+        var delta=end.Position-source.Position;
+        var length=delta.Length();
+        var side=new Vector2(-delta.Y,delta.X)*(flank/length);
+        int steps=source.From==null ? 1 : (int)MathF.Ceiling(length/1.8f);
+        float elevation=source.Elevation;
+        for(int i=1;i<=steps;i++)
+        {
+            var p=i==steps ? end.Position : source.Position+delta*((float)i/steps);
+            var center=Read(sample,p);
+            if(!Ground(center)) return false;
+            float grade=(center.Y-elevation)*steps/length;
+            if(MathF.Abs(grade)>.62f) return false;
+            var l=Read(sample,p-side);
+            if(!Ground(l)) return false;
+            var r=Read(sample,p+side);
+            if(!Ground(r)) return false;
+            float cross=MathF.Max(MathF.Abs(l.Y-center.Y),MathF.Abs(r.Y-center.Y));
+            float bank=MathF.Abs(l.Y-r.Y)/(2*flank);
+            if(cross>.75f*(flank/Grid) || bank>.41f) {Banked++;return false;}
+            if(grade<-.285f || bank>.30f && grade<-.19f) end.Slow=true;
+            elevation=center.Y;
+        }
+        checkedEdges.Add(end.Cell,end.Slow);
+        return true;
+    }
+
+    internal void Sample(Func<float,float,Tile> sample)
+    {
+        if(Done) return;
+        frames++;
+        int budget=probes+65;
+        if(frames==1 && !Ground(Read(sample,goal))) {Reason="Goal";return;}
+        while(mapped<map.Length && probes<budget)
+        {
+            map[mapped]=Read(sample,new((mapped/stride)*dx,(mapped%stride-ny)*dy));
+            if(++mapped==map.Length) Prioritize();
+        }
+        // No more than five cells per proposed direction (three choices)
+        // or nine per complete cross-section check.
+        for(int i=0;i<480 && probes+15<=budget;i++)
+        {
+            if(probes+15>ProbeLimit || Expanded>=ExpansionLimit) {Reason="Budget";return;}
+            if(proposed!=null)
+            {
+                var end=proposed[checkIndex++];
+                if(!Verify(sample,end)) {retired.Add(end.Cell);reroute=true;}
+                if(checkIndex<proposed.Length) continue;
+                if(reroute) {Restart();continue;}
+                path=proposed;
+                foreach(var item in path) if(item.From!=null && item.Cell.X<item.From.Cell.X) TurnsBack++;
+                Reason="Measured";
+                return;
+            }
+            if(!open.TryDequeue(out var node,out _)) {Reason="Disconnected";return;}
+            if(!ReferenceEquals(best[node.Cell],node) || !closed.Add(node.Cell)) continue;
+            Expanded++;
+            if(node.Cell.X==rows && node.Cell.Y==0)
+            {
+                var route=new List<Step>();
+                for(var item=node;item!=null;item=item.From) route.Add(item);
+                route.Reverse();
+                proposed=route.ToArray();
+                checkIndex=1;
+                continue;
+            }
+            for(int h=Math.Max(0,node.Cell.Heading-1);h<=Math.Min(Directions.Length-1,node.Cell.Heading+1);h++)
+                Visit(sample,node,h);
+        }
+    }
+
+    internal void StopSurvey()
+    {
+        if(!Done) Reason="SurveyTime";
+    }
+
+    // Project movement onto a short continuous portion of the proposed
+    // path. Nearby returning legs cannot earn progress or skip a U-turn.
+    internal bool Guide(Vector2 position,float speed,out Vector2 aim,out bool descent)
+    {
+        aim=default;
+        descent=false;
+        if(!Reached || speed is not (>=0 and <=14) ||
+            !float.IsFinite(position.X) || !float.IsFinite(position.Y)) return false;
+        int current=segment;
+        float bestDistance=float.PositiveInfinity,along=0;
+        for(int k=Math.Max(0,segment-1);k<path.Length-1 && path[k].Metres<high+6;k++)
+        {
+            var a=path[k]; var b=path[k+1];
+            var line=b.Position-a.Position;
+            float t=Vector2.Dot(position-a.Position,line)/line.LengthSquared();
+            if((k==0 && t<0 && t*line.Length()<-3) ||
+                (k==path.Length-2 && t>1 && (t-1)*line.Length()>2.5f)) continue;
+            t=Math.Clamp(t,0,1);
+            float next=a.Metres+t*line.Length();
+            if(next<high-3 || next>high+6) continue;
+            float distance=Vector2.Distance(position,a.Position+line*t);
+            if(distance>=bestDistance) continue;
+            current=k;
+            along=next;
+            bestDistance=distance;
+        }
+        if(bestDistance>5) return false;
+        segment=current;
+        high=MathF.Max(high,along);
+        Progress=along;
+        float target=MathF.Min(Length,along+Math.Clamp(4.5f+.68f*speed,5,9));
+        for(int k=Math.Max(1,segment);k<path.Length && path[k-1].Metres<along+9;k++)
+            if(path[k].Metres>=along-2 && path[k].Slow) descent=true;
+        for(int k=current+1;k<path.Length;k++)
+        {
+            var a=path[k-1]; var b=path[k];
+            if(b.Metres<target) continue;
+            aim=Vector2.Lerp(a.Position,b.Position,Math.Clamp((target-a.Metres)/(b.Metres-a.Metres),0,1));
+            return true;
+        }
+        return false;
+    }
+
+    // Replay only relative terrain readings. No world locations or input
+    // commands. The private runner has no reader and never follows a file.
+    internal void Write(BinaryWriter output)
+    {
+        if(!Done || record==null) throw new InvalidOperationException();
+        output.Write(0x31414348); // HCA1
+        output.Write(distance);
+        output.Write(entry);
+        output.Write(exit);
+        output.Write(flank);
+        output.Write(Reason);
+        output.Write(Frames);
+        output.Write(Expanded);
+        output.Write(Points);
+        output.Write(Length);
+        output.Write(record.Count);
+        foreach(var sample in record)
+        {
+            output.Write(sample.Point.X);
+            output.Write(sample.Point.Y);
+            output.Write(sample.Tile.Y);
+            output.Write(sample.Tile.Up);
+        }
+    }
+}

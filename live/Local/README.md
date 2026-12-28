@@ -15,7 +15,13 @@
 | Recover | **Ctrl+Home** returns to your own truck when safe. **F9** shows the current controls. |
 | Finish | Close either game window. Allow both to quit before starting Steam play or another local session. The launcher restores the original screen settings and checks the files. |
 
-These are the 0.5.0 defaults. The [controls guide](../../QUICKSTART.md) also covers shortcuts. The desktop shortcut runs a pinned build. It works while the checkout changes branches or the ordinary installation gains or loses other mods. Re-run `./live/Local/New-Shortcut.ps1` on a reviewed clean revision to update it. [Play-OverTheHill.cmd](../../Play-OverTheHill.cmd) instead rebuilds the current clean checkout. [Play-HillCrew.cmd](../../Play-HillCrew.cmd) opens the separate simulated practice yard.
+The [controls guide](../../QUICKSTART.md) also covers shortcuts. The desktop shortcut runs a pinned build. It works while the checkout changes branches or the ordinary installation gains or loses other mods. Re-run `./live/Local/New-Shortcut.ps1` on a reviewed clean revision to update it. [Play-OverTheHill.cmd](../../Play-OverTheHill.cmd) instead rebuilds the current clean checkout. [Play-HillCrew.cmd](../../Play-HillCrew.cmd) opens the separate simulated practice yard.
+
+### Update the local shortcut to a tested release
+
+With the desktop reserved for testing, run `./live/Local/New-Shortcut.ps1 -VerifyRelease` from the clean release revision. It matches the DLL against the recorded game build and opens the two private copies from the new pinned folder. Both must connect, send input and close cleanly before the shortcut switches. If the check fails, the previous shortcut remains selected. A successful update reports `LaunchVerified = True`. The command without the switch still supports untested development builds without launching Steam play.
+
+This shortcut is for one-PC testing. For two PCs, both people use the regular [release installer](../../QUICKSTART.md#install-or-update-on-windows).
 
 ## First setup for a developer
 

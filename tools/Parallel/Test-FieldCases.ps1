@@ -23,7 +23,7 @@ Reject-FieldCase { Get-CrewFieldParameters 'Survey' Host }
 Reject-FieldCase { Get-CrewFieldParameters 'Map' Third }
 foreach ($driver in 'Host','Guest') {
     $other=if ($driver -ceq 'Host') {'Guest'}else{'Host'}
-    $base=@{status='PASS';revision=$revision;plugin=$hash;area='R1A1_Valley';dynamicBodies=2;steamBuild='27598189'
+    $base=@{status='PASS';revision=$revision;plugin=$hash;area='R1A1_Valley';dynamicBodies=2;steamBuild='27598189';runId=('f'*32)
         gameBuild='26.12.22_4754739';seconds=115;savesAndMods='unchanged';cloudCacheChanges=0
         screenSettingsRestored=0;screenSettingsVerified=$true;loopback=$true;crew=$true;input=$true
         exitCodes=@{Host=0;Guest=0}}
@@ -133,11 +133,11 @@ foreach ($driver in 'Host','Guest') {
         }
         $json=$s|ConvertTo-Json -Depth 6 -Compress
         $result=Get-CrewFieldProof $case $driver ($json|ConvertFrom-Json) $revision $hash
-        if ($result.driver -cne $driver -or $result.case -cne $case) {throw 'Wrong receipt.'}
+        if ($result.driver -cne $driver -or $result.case -cne $case -or $result.runId -cne ('f'*32)) {throw 'Wrong receipt.'}
         $checks++
         Reject-FieldCase { Get-CrewFieldProof $case $other ($json|ConvertFrom-Json) $revision $hash }
         foreach ($edit in (@($extra)+@(
-            { $b.exitCodes.Host=1 },{ $b.exitCodes.Guest='0' },{ $b.exitCodes=$null },
+            { $b.runId='../outside' },{ $b.runId=1 },{ $b.exitCodes.Host=1 },{ $b.exitCodes.Guest='0' },{ $b.exitCodes=$null },
             { $b.status='OBSERVED' },{ $b.cloudCacheChanges=1 },{ $b.gameBuild='' },
             { $b.plugin='c'*64 },{ $b.revision='d'*40 },{ $b.input=$false },{ $b.screenSettingsVerified=$false }
         ))) {

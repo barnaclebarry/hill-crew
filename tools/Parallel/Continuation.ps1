@@ -2,12 +2,13 @@
 # Optional continuation of a local candidate. CI, Duo and the cabin remain fresh.
 # A receipt exists only after the route reader checked this exact log, including
 # clean shutdown. Recheck the report with that same reader on every continuation.
-function New-CrewContinuation([string]$Root,[string]$Previous,[string]$Key) {
+function New-CrewContinuation([string]$Root,[string]$Previous,[string]$Key,[switch]$FieldCases) {
+    $collection=if ($FieldCases) {'field-cases'} else {'candidates'}
     $source=$null
     if ($Previous) {
         if ($Previous -cnotmatch '\A[a-f0-9]{32}\z') { throw 'Expected a candidate ID.' }
         $source=$Root
-        foreach ($part in 'artifacts','candidates',$Previous) {
+        foreach ($part in 'artifacts',$collection,$Previous) {
             $source=Join-Path $source $part
             $item=[IO.DirectoryInfo]::new($source)
             if (!$item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -15,12 +16,21 @@ function New-CrewContinuation([string]$Root,[string]$Previous,[string]$Key) {
             }
         }
     }
-    return @{from=$source;key=$Key;restored=[Collections.Generic.List[string]]::new()}
+    return @{from=$source;key=$Key;features=[bool]$FieldCases;restored=[Collections.Generic.List[string]]::new()}
+}
+
+function Assert-CrewFeatureContinuation([string]$Previous,[bool]$Run,[string]$Plugin,[int]$Count) {
+    if ($Previous -and (!$Run -or !$Plugin -or $Count -lt 2)) {
+        throw 'Use -ResumeFrom with -Run, the reviewed -Plugin hash and at least two trips. The last trip is always fresh.'
+    }
 }
 
 function Restore-CrewRoute($State,[string]$Name,[string]$OutputDirectory) {
     if (!$State.from) { return $false }
-    if ($Name -cnotmatch '\A(?:Controls-(?:Full|Picker)|Drive|Anchor|Tow[EQ]|Traverse|Cutoff|Climb|Repair)-(?:Host|Guest)\z') {
+    if ($State.features) {
+        if ($Name -cnotmatch '\A([A-Za-z]+)-(Host|Guest)\z') { throw 'Invalid feature route.' }
+        $null=Get-CrewFieldParameters $Matches[1] $Matches[2]
+    } elseif ($Name -cnotmatch '\A(?:Controls-(?:Full|Picker)|Drive|Anchor|Tow[EQ]|Traverse|Cutoff|Climb|Repair)-(?:Host|Guest)\z') {
         throw 'Invalid field route.'
     }
     $receipt=[IO.FileInfo]::new((Join-Path $State.from "$Name.ok"))

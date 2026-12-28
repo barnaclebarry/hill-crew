@@ -19,9 +19,13 @@ internal sealed class TrailCourse
     private readonly Vector3[] points;
     private readonly WalkerModule walker;
     private readonly Action<int,TrailRoad> report;
+    private readonly Action<TrailAtlas> archive;
     private readonly int mask;
     private Vector3 origin,ahead,right,goal,aim;
     private TrailRoad road;
+    private TrailAtlas atlas;
+    private object firstSurvey;
+    private float pathMark;
     private long lastAdvance;
     private long missing=-1;
     private float initial,remaining,best,speed,error,peak;
@@ -36,10 +40,12 @@ internal sealed class TrailCourse
     private static Vector3 Flat(Vector3 p)=>new(p.x,0,p.z);
     private static float Gap(Vector3 a,Vector3 b)=>Flat(a-b).magnitude;
 
-    internal TrailCourse(WalkerModule port,Rigidbody body,uint id,bool full=false,Action<int,TrailRoad> report=null)
+    internal TrailCourse(WalkerModule port,Rigidbody body,uint id,bool full=false,Action<int,TrailRoad> report=null,
+        Action<TrailAtlas> archive=null)
     {
         walker=port;
         this.report=report;
+        this.archive=archive;
         Id=id;
         int water=LayerMask.NameToLayer("Water");
         mask=~((1<<2)|(water<0 ? 0 : 1<<water));
@@ -100,6 +106,20 @@ internal sealed class TrailCourse
             if(MathF.Abs(bend)>.34f) exit=Math.Sign(bend);
         }
         road=new(remaining,origin.y,Vector3.Dot(car,right)/forward,exit,record:report!=null);
+        atlas=null;
+        if(surveys==1 && remaining>=90)
+        {
+            var info=body.GetComponent<VehicleCustomizationController>()?.CurrentCarInfo;
+            if(info!=null)
+            {
+                var size=info.CarColliderBounds;
+                float side=MathF.Max(1.15f,size.size.x*.5f+MathF.Abs(size.center.x)+.25f);
+                var future=Flat(next-gate).normalized;
+                float bend=MathF.Atan2(Vector3.Dot(future,right),Vector3.Dot(future,ahead));
+                if(size.size.x is >=1.5f and <=3 && side<=TrailRoad.Spacing && MathF.Abs(bend)<=1.5f)
+                    atlas=new(remaining,MathF.Atan2(Vector3.Dot(car,right),forward),bend,side,archive!=null);
+            }
+        }
         descent=false;
         lastAdvance=Environment.TickCount64;
     }
@@ -118,6 +138,12 @@ internal sealed class TrailCourse
         if (walker.TryWaterSurface(new Vec(q.x,q.y,q.z),out float y) && y-q.y>.08f ||
             Physics.CheckSphere(q+Vector3.up*1.38f,.94f,mask,QueryTriggerInteraction.Ignore)) return default;
         return new(q.y,hit.normal.y);
+    }
+
+    private TrailRoad.Tile RelativeProbe(float along,float across)
+    {
+        var tile=Probe(along,across);
+        return tile.Up==0 ? default : new(tile.Y-origin.y,tile.Up);
     }
 
     internal void Witness(ChallengeTrail source,string action)
@@ -182,7 +208,26 @@ internal sealed class TrailCourse
                 Begin(body,points[legs.Leg]);
                 return Halt();
         }
-        if (!road.Finished)
+        if(atlas is {Done:false})
+        {
+            if(Gap(position,origin)>.45f || speed>.5f) {Issue="SurveyDrift";return 0;}
+            if(now-lastAdvance>25000) atlas.StopSurvey();
+            else atlas.Sample(RelativeProbe);
+            if(atlas.Done)
+            {
+                archive?.Invoke(atlas);
+                firstSurvey=new {reason=atlas.Reason,plans=atlas.Plans,frames=atlas.Frames,
+                    probes=atlas.Probes,expanded=atlas.Expanded,failed=atlas.FailedEdges,
+                    flank=atlas.Flank,metres=atlas.Length,points=atlas.Points,turnsBack=atlas.TurnsBack};
+                // A late-loading map or a blocked search falls back to the
+                // original rolling scans at the parked truck. No steering
+                // from incomplete geometry or extra time for the attempt.
+                if(!atlas.Reached) atlas=null;
+                lastAdvance=now;
+            }
+            return Halt();
+        }
+        if (atlas==null && !road.Finished)
         {
             road.Sample(Probe);
             if (road.Finished)
@@ -214,26 +259,35 @@ internal sealed class TrailCourse
             return Halt();
         }
         remaining=Gap(position,goal);
-        if (remaining<best-.45f) {lastAdvance=now;best=remaining;}
-        if (now-lastAdvance>7500) {Issue="NoProgress";return 0;}
         float along=Vector3.Dot(position-origin,ahead);
-        float offset=Vector3.Dot(position-origin,right)-road.Across(along);
-        if (MathF.Abs(offset)>5 || along< -3 || along>road.Step*road.Row+2.5f)
-        {Issue="OffLane";return 0;}
-        if (!road.Reached && road.Step*road.Row-along<road.ResurveyLead)
+        float across=Vector3.Dot(position-origin,right);
+        if(atlas!=null)
         {
-            if (speed<1.2f) Begin(body,goal);
-            return Halt();
+            if(!atlas.Guide(new(along,across),speed,out var point,out descent)) {Issue="OffLane";return 0;}
+            aim=origin+ahead*point.X+right*point.Y;
+            if(atlas.Progress>pathMark+.45f) {lastAdvance=now;pathMark=atlas.Progress;}
+            best=MathF.Min(best,remaining);
+            if (now-lastAdvance>7500) {Issue="NoProgress";return 0;}
         }
-        // Aim 5-9 metres ahead and damp the actual yaw rate. The field trial
-        // keeps a conservative speed on bends, near triggers and downhill.
-        float look=road.Fitted ? Math.Clamp(3.6f+.55f*speed,4,6) : Math.Clamp(4.5f+.68f*speed,5,9);
-        float mark=Math.Clamp(along+look,0,road.Row*road.Step);
-        aim=origin+ahead*mark+right*road.Across(mark);
+        else
+        {
+            if (remaining<best-.45f) {lastAdvance=now;best=remaining;}
+            if (now-lastAdvance>7500) {Issue="NoProgress";return 0;}
+            if (MathF.Abs(across-road.Across(along))>5 || along< -3 || along>road.Step*road.Row+2.5f)
+            {Issue="OffLane";return 0;}
+            if (!road.Reached && road.Step*road.Row-along<road.ResurveyLead)
+            {
+                if (speed<1.2f) Begin(body,goal);
+                return Halt();
+            }
+            float look=road.Fitted ? Math.Clamp(3.6f+.55f*speed,4,6) : Math.Clamp(4.5f+.68f*speed,5,9);
+            float mark=Math.Clamp(along+look,0,road.Row*road.Step);
+            aim=origin+ahead*mark+right*road.Across(mark);
+            descent=road.Descending(along);
+        }
         var target=Flat(aim-position).normalized;
         error=MathF.Atan2(target.x*facing.z-target.z*facing.x,Vector3.Dot(facing,target));
         if (!(MathF.Abs(error)<1.45f)) {Issue="Heading";return 0;}
-        descent=road.Descending(along);
         float limit=remaining<10 || descent ? 2.25f : MathF.Abs(error)>.27f || velocity.y< -1.7f ? 3.7f : 5.75f;
         if(road.Fitted) limit=MathF.Min(limit,3.5f);
         int keys=TrailRoad.Controls(error,body.angularVelocity.y,speed,limit,false);
@@ -243,8 +297,10 @@ internal sealed class TrailCourse
     internal object Sample()=>new
     {
         id=Id, initial, gate=At(gate), target=At(goal), aim=At(aim), next=At(next),
-        stage=Done ? "Stopped" : (legs.Finished || !full && checkpoint) ? "Braking" : road?.Finished!=true ? "Survey" :
+        stage=Done ? "Stopped" : (legs.Finished || !full && checkpoint) ? "Braking" :
+            atlas?.Reached!=true && road?.Finished!=true ? "Survey" :
             second ? "Checkpoint" : "Gate",
+        firstSurvey,pathMark,
         full,leg=legs.Leg,confirmed=legs.Confirmed,terminal=legs.Finished,latest=legs.Index,
         reached=legs.Reached,started=legs.Started,firstMarker=legs.FirstMarker,firstIndex=legs.FirstIndex,
         remaining, best, speed, peak, error, start, second, attempt, index, checkpoint, surveys, probes,

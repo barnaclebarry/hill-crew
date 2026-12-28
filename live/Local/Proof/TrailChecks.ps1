@@ -255,7 +255,9 @@ function Test-TrailRole($Driver,$Rider) {
 Test-TrailRole Host Guest
 Test-TrailRole Guest Host
 if (!('HillCrew.Local.TrailRoadTests' -as [type])) {
-    Add-Type -Path "$PSScriptRoot/TrailRoad.cs","$PSScriptRoot/TrailLegs.cs","$PSScriptRoot/TrailRoadTests.cs"
+    Add-Type -Path "$PSScriptRoot/TrailRoad.cs","$PSScriptRoot/TrailLegs.cs","$PSScriptRoot/TrailRoadTests.cs",
+        "$PSScriptRoot/TrailAtlas.cs","$PSScriptRoot/TrailAtlasTests.cs"
 }
 $script:passed+=[HillCrew.Local.TrailRoadTests]::Check()
+$script:passed+=[HillCrew.Local.TrailAtlasTests]::Check()
 "PASS $script:passed synthetic challenge survey, checkpoint and session-finish checks"

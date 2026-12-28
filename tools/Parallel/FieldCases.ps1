@@ -46,6 +46,11 @@ function Get-CrewFieldProof([string]$Case,[string]$Driver,$Report,[string]$Revis
     }
     $other=if ($Driver -ceq 'Host') {'Guest'}else{'Host'}
     $row=[ordered]@{case=$Case;driver=$Driver;seconds=$Report.seconds}
+    # Older captures are still useful offline. Never copy a path or arbitrary text into a receipt.
+    if ('runId' -cin $Report.PSObject.Properties.Name -or ($Report -is [Collections.IDictionary] -and $Report.Contains('runId'))) {
+        if ($Report.runId -isnot [string] -or $Report.runId -cnotmatch '\A[a-f0-9]{32}\z') { throw 'Invalid private trip ID.' }
+        $row.runId=$Report.runId
+    }
     if ($Case -cin 'RollHand','RollQ') {
         $tow=Get-CrewTowProof $Report $Revision $Hash $Driver ($Case -ceq 'RollHand')
         $proof=$Report.tow.roll

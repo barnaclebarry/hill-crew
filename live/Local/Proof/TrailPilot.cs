@@ -6,6 +6,7 @@ using HillCrew.Foot;
 using HillCrew.Host;
 using HillCrew.Lab;
 using HillCrew.V1;
+using Il2Cpp;
 using Il2CppVehiclePhysics;
 using MelonLoader;
 
@@ -66,6 +67,12 @@ internal static class TrailPilot
                 states.Count!=2 || !states.TryGetValue(own.Player,out var local) || local.Mode!=Mode.Driving ||
                 local.Current!=own.Current || local.Home!=own.Home)
             {Fail("Guard");return;}
+            var maps=GameInput.GetActiveMaps();
+            if(!GameInput.IsReady || maps==null || maps.Length==0 || maps[0]!=GameInput.Map.Driving ||
+                !GameInput.IsMapActive(GameInput.Map.Driving) ||
+                GameInput.IsMapActive(GameInput.Map.UIWithCameraZoomAndOrbit) ||
+                StateMapScreen.IsOpen || session.MapOpen || session.Picker.Open)
+            {Fail("DriverInput");return;}
             CrewState passenger=default;
             foreach(var s in states.Values) if (s.Player!=own.Player) passenger=s;
             if (passenger.Mode!=Mode.Riding || passenger.Seat!=1 || passenger.Current!=own.Home ||
@@ -96,6 +103,11 @@ internal static class TrailPilot
                     string output=Path.Combine(dir,$"{driver}.road-{survey}-{road.Width}{extra}.bin");
                     using var writer=new BinaryWriter(new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None));
                     road.Write(writer);
+                },atlas=>
+                {
+                    string output=Path.Combine(dir,$"{driver}.approach.bin");
+                    using var writer=new BinaryWriter(new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None));
+                    atlas.Write(writer);
                 });
             }
             string scope=full ? "finish|" : "";

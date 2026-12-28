@@ -505,6 +505,8 @@ try {
                 $result.steamBuild=Split-Path -Leaf $base
                 $result.gameBuild=Get-FieldGameBuild -Directory $run -Roles @($launched.Keys)
                 $result.seconds=[int]$started.Elapsed.TotalSeconds
+                # Let a reviewer find both live tracks even after a second pair has started.
+                $result.runId=Split-Path -Leaf $run
                 $summary=$result | ConvertTo-Json -Depth 12 -Compress
                 [IO.File]::WriteAllText("$run/verdict.json",$summary)
                 if (!$deployed -and $Terrain -cin 'Roof','Swim' -and $result.status -ceq 'PASS') {

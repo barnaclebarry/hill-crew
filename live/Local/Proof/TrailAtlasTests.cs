@@ -1,0 +1,211 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Numerics;
+using Tile = HillCrew.Local.TrailRoad.Tile;
+
+namespace HillCrew.Local;
+
+internal sealed partial class TrailAtlas
+{
+    // Only compiled in the offline runner. Do not load routes in the game.
+    internal static TrailAtlas Replay(byte[] data)
+    {
+        if(data==null || data.Length>ProbeLimit*16+96) throw new InvalidDataException();
+        using var input=new BinaryReader(new MemoryStream(data));
+        if(input.ReadInt32()!=0x31414348) throw new InvalidDataException();
+        var atlas=new TrailAtlas(input.ReadSingle(),input.ReadSingle(),input.ReadSingle(),input.ReadSingle());
+        string reason=input.ReadString();
+        int frames=input.ReadInt32(),expanded=input.ReadInt32(),points=input.ReadInt32();
+        float length=input.ReadSingle();
+        int count=input.ReadInt32();
+        if(frames is <0 or >4096 || count is <0 or >ProbeLimit || !float.IsFinite(length) ||
+            input.BaseStream.Length-input.BaseStream.Position!=count*16) throw new InvalidDataException();
+        for(int i=0;i<frames && !atlas.Done;i++)
+            atlas.Sample((x,y)=>
+            {
+                var sample=new Vector2(input.ReadSingle(),input.ReadSingle());
+                if(!(Vector2.Distance(sample,new(x,y))<.001f)) throw new InvalidDataException("Different survey.");
+                return new Tile(input.ReadSingle(),input.ReadSingle());
+            });
+        if(reason=="SurveyTime") atlas.StopSurvey();
+        if(!atlas.Done || atlas.Reason!=reason || atlas.Frames!=frames || atlas.Expanded!=expanded ||
+            atlas.Points!=points || !(MathF.Abs(atlas.Length-length)<.001f) ||
+            atlas.Probes!=count || input.BaseStream.Position!=data.Length) throw new InvalidDataException("Different route.");
+        return atlas;
+    }
+
+    internal void CheckPath(Action<bool> check)
+    {
+        check(Reached && path.Length>1 && path[0].Metres==0 && path[^1].Position.X>=distance-.01f &&
+            path[^1].Cell.Y==0 && path[^1].Metres<=distance*1.55f);
+        check(!Guide(path[^1].Position,3,out _,out _));
+        check(!Guide(new(-5,0),0,out _,out _));
+        check(!Guide(default,15,out _,out _) && !Guide(default,float.NaN,out _,out _));
+        float previous=0;
+        for(int i=1;i<path.Length;i++)
+        {
+            var a=path[i-1];var b=path[i];
+            if(!checkedEdges.ContainsKey(b.Cell) || retired.Contains(b.Cell) ||
+                Math.Abs(a.Cell.Heading-b.Cell.Heading)>1) throw new InvalidOperationException("Unverified turn.");
+            foreach(float amount in new[]{0f,.33f,.66f,1})
+            {
+                var p=Vector2.Lerp(a.Position,b.Position,amount);
+                if(!Guide(p,3,out var aim,out _) || Progress<previous-.001f || Progress-previous>1.75f ||
+                    !float.IsFinite(aim.X) || !float.IsFinite(aim.Y) || Vector2.Distance(p,aim)>9.01f)
+                    throw new InvalidOperationException("Path skipped a turn.");
+                previous=Progress;
+            }
+        }
+        check(MathF.Abs(previous-Length)<.01f && !Guide(path[0].Position,1,out _,out _));
+    }
+}
+
+public static class TrailAtlasTests
+{
+    // Steering-only regression. The three observed approaches yielded
+    // ~.15 s lag, .175-.245 s response and .070-.081 rad/m curvature.
+    // Prescribe speeds, not tyre forces. The real drive and stock events
+    // remain mandatory; this only catches bad guidance before a field trip.
+    private static bool Follow(TrailAtlas route,Func<float,float,Tile> ground,int sign,int hz)
+    {
+        var delay=new Queue<float>(new float[(int)MathF.Round(.15f*hz)]);
+        var p=Vector2.Zero;
+        float speed=5.75f,steer=0,heading=sign*.19f,decay=MathF.Exp(-1/(.21f*hz));
+        static Vector2 Facing(float a)=>new(MathF.Cos(a),MathF.Sin(a));
+        for(int i=0;i<hz*190;i++)
+        {
+            var forward=Facing(heading);
+            var side=new Vector2(-forward.Y,forward.X)*.9f;
+            bool Clear(Vector2 q)=>ground(q.X,q.Y).Up is >=.805f and <=1;
+            if(!Clear(p) || !Clear(p+side) || !Clear(p-side)) return false;
+            float remaining=Vector2.Distance(p,new(422.77f,0));
+            if(remaining<2.25f) return Vector2.Dot(forward,Facing(-.055f*sign))>.58f;
+            if(!route.Guide(p,speed,out var aim,out var descent)) return false;
+            var f=Vector2.Normalize(aim-p);
+            float error=MathF.Atan2(f.Y*forward.X-f.X*forward.Y,Vector2.Dot(forward,f));
+            if(!(MathF.Abs(error)<1.45f)) return false;
+            speed=remaining<10 || descent ? 2.25f : MathF.Abs(error)>.27f ? 3.7f : 5.75f;
+            int keys=TrailRoad.Controls(error,steer*.0752f*speed,speed,speed,false);
+            delay.Enqueue((keys&4)>0 ? 1 : (keys&2)>0 ? -1 : 0);
+            steer=steer*decay+delay.Dequeue()*(1-decay);
+            float step=speed/hz,turn=steer*.0752f*step;
+            p+=Facing(heading+.5f*turn)*step;
+            heading+=turn;
+        }
+        return false;
+    }
+
+    public static string Replay(byte[] data)
+    {
+        var p=TrailAtlas.Replay(data);
+        return $"{p.Reason}, {p.Probes} measurements, {p.Frames} updates, {p.Expanded} nodes, " +
+            $"{p.Points} positions, {p.Plans} plans, {p.FailedEdges} blocked sections, {p.Length:F2} m";
+    }
+
+    public static int Check()
+    {
+        int count=0;
+        void Check(bool valid)
+        {
+            if(!valid) throw new InvalidOperationException("Trail atlas check "+count);
+            count++;
+        }
+        void Run(TrailAtlas atlas,Func<float,float,Tile> probe)
+        {
+            int peak=0;
+            while(!atlas.Done && atlas.Frames<4096)
+            {
+                int prior=atlas.Probes;
+                atlas.Sample(probe);
+                peak=Math.Max(peak,atlas.Probes-prior);
+            }
+            Check(peak<=65 && atlas.Probes<=45000 && atlas.Expanded<=180000 && atlas.Done);
+        }
+        void RoundTrip(TrailAtlas atlas)
+        {
+            using var stream=new MemoryStream();
+            using(var writer=new BinaryWriter(stream)) atlas.Write(writer);
+            var bytes=stream.ToArray();
+            var copy=TrailAtlas.Replay(bytes);
+            Check(copy.Points==atlas.Points && copy.FailedEdges==atlas.FailedEdges &&
+                copy.Reached==atlas.Reached && copy.Flank==atlas.Flank);
+            try { TrailAtlas.Replay(bytes[..^1]);Check(false); } catch(InvalidDataException){Check(true);}
+            if(atlas.Probes>0)
+            {
+                bytes[^13]^=0x40;
+                try { TrailAtlas.Replay(bytes);Check(false); } catch(InvalidDataException){Check(true);}
+            }
+        }
+        foreach(var sign in new[]{1,-1})
+        {
+            Tile Open(float x,float y)=>new(-.131f*x,.9915f);
+            var straight=new TrailAtlas(422.77f,.19f*sign,0,1.15f,true);
+            Run(straight,Open);
+            Check(straight.Reached && straight.Length<424 && straight.FailedEdges==0);
+            straight.CheckPath(Check);
+            RoundTrip(straight);
+
+            // The measured approach reached a blockage after about 210 m.
+            // These long barriers and their far-side openings are synthetic.
+            foreach(var width in new[]{6,19,42,70})
+            {
+                var detour=new TrailAtlas(422.77f,.19f*sign,0,1.15f,true);
+                Run(detour,(x,y)=>x>195 && x<253 && y*sign<width ? default : Open(x,y));
+                Check(detour.Reached && detour.Length>424 && detour.Length<500);
+                detour.CheckPath(Check);
+                RoundTrip(detour);
+            }
+
+            var sweep=new TrailAtlas(422.77f,.19f*sign,0,1.15f,true);
+            Run(sweep,(x,y)=>x>200 && x<236 && y*sign<60 || x>280 && x<320 && y*sign>0
+                ? new Tile(0,.55f) : Open(x,y));
+            Check(sweep.Reached && sweep.Length>460);
+            sweep.CheckPath(Check);
+            RoundTrip(sweep);
+            // A tightly spaced second bend used to face the truck away
+            // from the next leg. The separate bluff clipped an inside tyre
+            // despite a clear centre and a navigable outside verge.
+            foreach(var hz in new[]{30,60})
+            foreach(var bluff in new[]{false,true})
+            {
+                Tile Turns(float x,float right)
+                {
+                    float y=right*sign;
+                    bool blocked=bluff ? x>196 && x<253 && y<67 && y>-51 :
+                        x>200 && x<236 && y<60 || x>280 && x<320 && y>0;
+                    return blocked ? default : Open(x,right);
+                }
+                var truck=new TrailAtlas(422.77f,.19f*sign,-.055f*sign,1.15f);
+                Run(truck,Turns);
+                Check(truck.Reached && Follow(truck,Turns,sign,hz));
+            }
+
+            // An obstruction invisible to a centre-only coarse plan must
+            // invalidate that edge during the physical flank inspection.
+            var flank=new TrailAtlas(140,0,0,1.15f,true);
+            Run(flank,(x,y)=>x>65 && x<71 && MathF.Abs(y*sign-1.15f)<.01f ? default : Open(x,y));
+            Check(flank.Reached && flank.FailedEdges>0 && flank.Plans>1 && flank.Length>140);
+            flank.CheckPath(Check);
+            RoundTrip(flank);
+        }
+        var missing=new TrailAtlas(110,0,0,1.15f,true);
+        Run(missing,(x,y)=>default);
+        Check(!missing.Reached && missing.Reason=="Goal" && missing.Probes==1 &&
+            !missing.Guide(default,0,out _,out _));
+        RoundTrip(missing);
+        var slow=new TrailAtlas(200,0,0,1.15f,true);
+        slow.Sample((x,y)=>new Tile(0,1));
+        slow.StopSurvey();
+        Check(slow.Done && !slow.Reached && slow.Reason=="SurveyTime");
+        RoundTrip(slow);
+        foreach(var hazard in new[]{default(Tile),new Tile(0,.8049f),new Tile(40,1),new Tile(float.NaN,1)})
+        {
+            var barrier=new TrailAtlas(104,0,0,1.15f,true);
+            Run(barrier,(x,y)=>x>18 && x<44 ? hazard : new Tile(0,1));
+            Check(!barrier.Reached && barrier.Reason is "Disconnected" or "Budget");
+            RoundTrip(barrier);
+        }
+        return count;
+    }
+}

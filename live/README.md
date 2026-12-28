@@ -38,7 +38,9 @@ Preview the named trips first. Add `-Run` to start the signed-in copies on the a
 ./tools/Test-FieldCases.ps1 -Case Roof,Swim,Trail -Run
 ```
 
-For a release, pass `-Plugin` with the SHA-256 of the DLL from the reviewed package. Each fresh run uses the same commit, DLL, Steam build and game version. The selector stops on the first failed trip. Inspect only that trip’s private log under `artifacts/field-cases/`, then run its name and driver again. One short summary records the closed trips. This is extra evidence alongside the complete candidate check.
+For a release, pass `-Plugin` with the SHA-256 of the DLL from the reviewed package. Each fresh run uses the same commit, DLL, Steam build and game version. The selector stops on the first failed trip. Inspect only that trip’s private log under `artifacts/field-cases/`, then run its name and driver again. Each summary lists fresh trips under `live` and previously completed trips under `rechecked`. Use each receipt’s `runId` to find its private pair of recordings or replay a terrain measurement. This is extra evidence alongside the complete candidate check.
+
+To finish an interrupted set on the same commit, repeat its command with `-Plugin` and `-ResumeFrom` followed by the 32-character field-cases ID. Each reused report must have the original hash, role, action measurements and clean shutdown. The final trip always runs again to confirm the installed game version. A single-case command is always fresh and takes no continuation ID. Omit `-ResumeFrom` after a fix.
 
 * **Map** follows the passenger's marker under a real throttle input. **Zoom** adds a parked 4× → 8× → 4× → 2× → 4× cycle before the moving check. **Shove** measures two independent pushes in one hold.
 * **Roof** measures movement, jump and release on a real vehicle. **Swim** requires deep water, a 30-second tread, and a return to land.
