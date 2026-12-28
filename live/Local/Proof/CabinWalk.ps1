@@ -169,7 +169,7 @@ function Get-CabinPath($Plan) {
     if ($cross) {
         if ($from.ahead -lt $front-.35) { Get-CabinPoint $car $from.right 0 $front }
         $turn=$to.right
-        if ($Plan.Contains('bankAisle') -and $Plan.bankAisle -and [math]::Abs($turn) -gt 1.25) {
+        if ($Plan.Contains('mantleAisle') -and $Plan.mantleAisle -and [math]::Abs($turn) -gt 1.25) {
             # A walker accepting the inner edge of the .36 m waypoint can
             # reverse into the front corner. Spend half this allowance on
             # clearance before turning, without changing the mantle point.

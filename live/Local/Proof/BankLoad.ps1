@@ -294,7 +294,7 @@ function Test-BankLoadFixtures {
         $goal=@{x=1.55*$sign;y=0;z=1.38}
         $plan=@{start=@{Guest=$survey};walker='Guest';owner=1;truck=8;socket=1;goal=$goal}
         $ordinary=@(Get-CabinPath $plan)
-        $plan.bankAisle=$true
+        Set-RoofApproach $plan @{start=$goal} $false
         $path=@(Get-CabinPath $plan)
         if ($path.Count -ne 3 -or $path[-1] -ne $goal -or $ordinary[-1] -ne $goal) {
             throw 'Wrong measured bank approach.'
@@ -312,6 +312,33 @@ function Test-BankLoadFixtures {
             }
             $tests++
         }
+    }
+    # Replay the ordinary bank stop in the measured world heading,
+    # translated to the target truck's origin. Reversing at this point
+    # stalled against the fender twice. Mirror the same turn as well.
+    foreach ($mirror in -1,1) {
+        $car=@{x=0;y=0;z=0;id=8;owner=1;stock=@{
+            right=@{x=.9847382;y=.17282966*$mirror;z=.02051047*$mirror}
+            facing=@{x=-.02392714*$mirror;y=.017708689;z=.99955684}}}
+        $survey=@{cars=@($car,@{x=4.9951*$mirror;y=.285;z=.1416;owner=2;id=9})
+            motion=@{x=3.3676*$mirror;y=.15;z=.25082}}
+        $goal=@{x=-1.5826*$mirror;y=-.26842;z=1.34253}
+        $plan=@{start=@{Guest=$survey};walker='Guest';owner=1;truck=8;socket=1;goal=$goal}
+        $ordinary=@(Get-CabinPath $plan)
+        Set-RoofApproach $plan @{start=$goal} $false
+        $path=@(Get-CabinPath $plan)
+        $before=@{x=-1.3228*$mirror;z=3.14871}
+        $after=@{x=-1.75659*$mirror;z=3.13528}
+        $yaw=-1.7737122*$mirror
+        $step=if ($mirror -eq 1) {'step-left'} else {'step-right'}
+        if ((Get-FieldDistanceM $before $ordinary[-2]) -gt .36 -or
+            (Get-FieldDistanceM $before $path[-2]) -le .36 -or
+            (Get-RescueStep $before $path[-2] $yaw) -cne $step -or
+            (Get-FieldDistanceM $after $path[-2]) -gt .36 -or
+            (Get-RescueStep $after $path[-1] $yaw) -cne 'walk-back' -or $goal -ne $path[-1]) {
+            throw 'Ordinary roof run reversed into the front corner.'
+        }
+        $tests++
     }
     foreach ($case in 'wrong','stale','lost','start','drift','jump','speed','hold','nan') {
         $pilot=[HillCrew.Local.BankLoadPilot]::new()

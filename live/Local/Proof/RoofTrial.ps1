@@ -248,7 +248,27 @@ function Get-TerrainAscent($Roof,[int]$Stuck) {
     @{key=$key;x=$dir.x;z=$dir.z;method=$guide.via}
 }
 
-function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair,[switch]$Bed,[switch]$BankAisle) {
+# Short diagonal alignment taps move about 11 cm each. Count them
+# separately so a measured hood landing still has room to reach the roof.
+function Use-RoofAttempt($Budget,[string]$Key) {
+    if ($Key -ceq 'roof-align') {
+        if ($Budget.align -ge 8) {return $false}
+        $Budget.align++
+    } else {
+        if ($Budget.climb -ge 10) {return $false}
+        $Budget.climb++
+    }
+    return $true
+}
+
+function Set-RoofApproach($Plan,$Route,[bool]$Bed) {
+    # The front corner is physical on every roof route, even when this
+    # trip will not measure suspension loads. Keep the stock goal.
+    $Plan.goal=$Route.start
+    $Plan.mantleAisle=!$Bed
+}
+
+function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair,[switch]$Bed) {
     $plot=$Pair[$Walker].roof.survey
     if (!$plot.route -or !(Test-TerrainNumber $plot.top)) { throw 'No verified route onto this truck from the ground.' }
     $route=$plot.route
@@ -257,17 +277,18 @@ function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair,[switch]$Bed,[switch]$Bank
     # Reuse the measured aisle approach, without touching the winch.
     $plan=New-CabinPlan $Pair $Walker $Driver $true
     if (!$plan) { throw 'No clear front approach for the selected truck.' }
-    $plan.goal=$route.start
-    if ($BankAisle) { $plan.bankAisle=$true }
+    Set-RoofApproach $plan $route ([bool]$Bed)
     $Pair=Move-CabinWalker $Dir $plan $Pair
     $from=$Pair[$Walker].roof
     if (!$from.ground -or $from.attached -or $from.measured) { throw 'Require a genuine ground approach.' }
     $stuck=0
     $actions=@()
     $resets=0
-    for ($i=0;$i -lt 10;$i++) {
+    $budget=@{align=0;climb=0}
+    for ($i=0;$i -lt 18;$i++) {
         $before=$Pair[$Walker].roof
         $go=Get-TerrainAscent $before $stuck
+        if (!(Use-RoofAttempt $budget $go.key)) {break}
         $heading=[math]::Atan2($go.x,$go.z)*180/[math]::PI
         if ($go.key -ceq 'roof-vault' -or (Get-ViewDelta $Pair[$Walker].view.worldYaw $heading) -gt 2) {
             Set-TerrainHeading $Dir $Walker $before.root $go.x $go.z
@@ -401,7 +422,7 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
                     $null=Measure-RiderLoadWindow $empty Empty
                     $loaded=$empty
                 } else {
-                    $report.ascent=Enter-TerrainRoof $Dir $walker $Driver $initial -Bed:$bed -BankAisle:([bool]$bank)
+                    $report.ascent=Enter-TerrainRoof $Dir $walker $Driver $initial -Bed:$bed
                     if ($bank) { $report.stance=Set-BankLoadStance $Dir $bank }
                 }
                 if ($weigh -and $bank -cne 'Empty') {
@@ -526,6 +547,21 @@ function Test-CrewTerrainFixtures {
     Set-StrictMode -Version Latest
     $ErrorActionPreference='Stop'
     $checks=0
+    # Observed front approach. Three trim taps, a miss against the
+    # bumper, four more trims, a real vault and a step reached the hood.
+    $budget=@{align=0;climb=0}
+    foreach ($key in (@('roof-align')*3+@('vault')+@('roof-align')*4+@('roof-vault','step-forward'))) {
+        if (!(Use-RoofAttempt $budget $key)) {throw 'Stopped on the hood.'}
+    }
+    if ($budget.align -ne 7 -or $budget.climb -ne 3 -or !(Use-RoofAttempt $budget 'roof-align') -or
+        (Use-RoofAttempt $budget 'roof-align')) {throw 'Unbounded diagonal approach.'}
+    foreach ($i in 1..7) {
+        if (!(Use-RoofAttempt $budget 'step-forward')) {throw 'Lost a roof step.'}
+    }
+    if ((Use-RoofAttempt $budget 'vault') -or (Use-RoofAttempt $budget 'step-forward')) {
+        throw 'Allowed an eleventh climb attempt.'
+    }
+    $checks+=4
     # Regress a missed vault and a stationary catch at the same bumper.
     $road=@{local=$true;ground=$true;measured=$false;attached=$false;caught=$false;truck=5;generation=6;rider=7;root=@{x=0;y=0;z=0}}
     $slide=$road.Clone()
