@@ -14,10 +14,10 @@ This guide covers **0.5.1** (wire protocol **8**). The installer always follows 
 
 ## Try a recovery
 
-- **Park and step out with E.** Walk with **WASD**, sprint with **Left Shift** and jump with **Space**. Hold **W** and tap **Space** at a low ledge to climb. **B** toggles first person and follow on foot, or hood and exterior in a seat.
-- **Aim at a bumper circle.** Move closer until it turns gold with a dot. Press **E** to take the hook. The rope follows your glove. Walk to a marked tree, stump, placed anchor or free point on a second truck and press **E** once at the clip prompt. Tap **Q** to pick both ends from a distance instead.
+- **Park and step out with E.** Walk with **WASD**, sprint with **Left Shift**, jump with **Space** and crouch with **C**. Hold **W** and tap **Space** at a low ledge to climb. **B** toggles first person and follow on foot, or hood and exterior in a seat.
+- **Aim at a bumper circle.** Move closer until it turns gold with a dot. Press **E** to take the hook. The rope follows your glove. Walk to a marked tree, stump, placed anchor or free point on a second truck and press **E** once at the clip prompt. For distant points, hold **Q**, choose **Winch** with **W** and release **Q**.
 - **Look for the remote and cable length.** If you see **E take** at the second truck, that prompt is for its own hook. Check the winch truck’s number and stand clear. Hold **R** to pull or **T** to pay out on the handheld remote. Release to stop. **X** cancels a selection, drops a loose hook or detaches the selected line.
-- **Ride home.** Aim at your friend's right door and press **E**. Use your own left door to drive again. Walking away won't recall you. **Ctrl+Home** returns you to your truck.
+- **Ride home.** Check the seat labels, aim at your friend's right door and press **E**. Use your own left door to drive again. When a door is blocked and a safe alternate exit appears, hold **E** for one second. Walking away won't recall you. **Ctrl+Home** returns you to your truck.
 
 ## Try both players on one PC
 

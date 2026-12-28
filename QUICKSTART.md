@@ -6,7 +6,7 @@
 
 1. Close the game. On each PC, [download a fresh Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd). No GitHub login is required. Windows may ask about the unsigned file. You can [review the installer](https://github.com/barnaclebarry/rv-over-the-hill-yet/tree/master/installer).
 2. **For the usual Steam copy**, double-click the file. If asked to locate the game, select `over the hill.exe`. **For a separate test copy**, use the PowerShell commands below. Keep the same target folder on updates.
-3. Compare the version, ten-character build ID and protocol printed on both PCs. A saved 0.4.0 installer also fetches the [latest published build](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest). The script itself stays unchanged. Download a fresh copy for the new MelonLoader and Harmony checks, especially after disabling or restoring mods.
+3. Compare the version, ten-character build ID and protocol printed on both PCs. Download a fresh installer if you saved a copy before 0.5.1. The new one checks the original GitHub project ID and supports the planned move to `hill-crew`.
 4. Launch the updated copy yourself, through Steam for the usual install. Allow MelonLoader to finish its first launch. Start a private session and invite your friend as usual. In each truck press **F9**. Check for **Host** on one panel, **Guest** on the other and advancing input sample counts. **Solo** is for playing alone.
 
 To update a separate copy, open PowerShell in the installer folder. Change the example path and run both commands in the same window.
@@ -25,6 +25,8 @@ The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hi
 | Default | Action |
 |---|---|
 | **E** | Stop with a clear door and step out in first person. Aim at your friend's right door to ride or your own left door to drive. Press once at the prompt. Each truck has one passenger seat. |
+| **Hold E** | If a blocked door has a safe alternate exit, hold for one second while the preview stays in place. Releasing the key or losing the preview cancels. |
+| **C** | Crouch and walk under obstacles. Press again to stand when you have room overhead. The collision capsule stays low while crouched. Stand to sprint or jump. |
 | **WASD**, **Left Shift**, **Space** | Walk with **WASD**, hold **Left Shift** to sprint or tap **Space** to jump. On a continuous steep bank, keep walking to scramble up. |
 | **W + Space** | Face a low ledge, hold forward and tap jump. You need room overhead and a clear landing. Press **S** during the lift to back down. Carrying a hook reduces your reach. |
 | **B** | Switch between first person and follow on foot. Left-drag to orbit, right-drag to turn and scroll to zoom in follow view. In either seat, toggle hood and exterior. In hood view, move the mouse toward your door (left for the driver, right for the passenger), then look down. Tall grass can hide the ground. |
@@ -46,7 +48,7 @@ The remote works within **60 m of the truck with the winch**. The truck’s cabl
 
 ### Choose points from a distance
 
-Tap **Q** on foot. Aim, scroll or use **A**, **D** or **Tab** to cycle. The top label names the current choice. A gold dot marks it in view. White circles show alternatives, even beyond hand reach. Press **E** or left-click to confirm the selected truck socket, then the destination. You can confirm an offscreen choice by its label or turn to see it first. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
+Hold **Q**, point up or tap **W** for **Winch**, then release **Q**. A quick tap or a centered release cancels. Aim, scroll or use **A**, **D** or **Tab** to cycle. The top label names the current choice. A gold dot marks it in view. White circles show alternatives, even beyond hand reach. Press **E** or left-click to confirm the selected truck socket, then the destination. A carried hook can skip the socket step. The game checks cable range and obstructions even when a point is beyond arm's reach. **Q** or **X** closes the chooser.
 
 ### Place a portable anchor
 
@@ -58,7 +60,7 @@ Equip a charged anchor on **your own truck**, even when you plan to use a friend
 
 - **Waiting for a compatible host** or no Guest panel. Compare installer IDs and check `UserLibs/JoofOTHFramework.NOTICE.txt` on both PCs. Windows builds 1 and 2 both report 1.2.0. Build 2 fixes co-op messages. Rejoin after restarting both games. If using your own compatible framework, check it includes the full 16-byte message label fix.
 - **No pickup circles.** Ask the driver to close the stock winch menu and free any attached cable. Move close to a free socket and face it.
-- **Stopped on a slope or after a jump.** Missing ground or a steep face can stop the walker. A snagged landing can put you back at your last foothold and shift your view. If the controller can’t recover safely, the mod can still return you to your truck.
+- **Stopped on a slope or after a jump.** Keep steering, shimmy along the ledge or back down. A snagged landing can put you back at a nearby clear foothold. Use **Ctrl+Home** if you want to return to the truck.
 - **No movement or stuck controls.** Release both winch keys after a menu, lost focus or a range change. Return within range and press again. Remote input expires after 400 ms without a fresh command. The drum can take a few more frames to stop. Five seconds without mod communication can return a passenger to their truck. Rejoin and board again.
 - **Zero input samples.** Give the mod five seconds of active play to retry. Use the driver's stock winch until the count rises. If a door or landing is blocked, reposition the truck. If controls or camera stay stuck, end the session. For troubleshooting, set `Diagnostics` to true and record the game build, truck, step and Hill Crew messages. Omit account IDs and room codes.
 - **Roll back or remove.** Close the game. Restore a previous `UserData/HillCrew/Backups/HillCrew-*.bak` as `Mods/HillCrew.dll` or remove only that DLL. Leave shared dependencies in place. To undo a framework upgrade, restore the matching `JoofOTHFramework.dll-*.bak` and `JoofOTHFramework.NOTICE.txt-*.bak` from the same backup folder to their original names under `UserLibs`. Match the final identifier. Windows build 1 restores the message bug.
