@@ -69,3 +69,26 @@ function Read-CrewCompatibilityFile([string]$Root,[string]$PluginSHA256) {
     if ($evidence -isnot [array]) { throw 'Expected a list of reviewed game test records.' }
     Get-CrewCompatibility -PluginSHA256 $PluginSHA256 -Evidence $evidence
 }
+
+function New-CrewTestedBuild {
+    # Called after all route-specific assertions and identity checks, including
+    # on resumed proofs. Reject mixed game builds across the entire matrix.
+    param([Parameter(Mandatory)]$Build,[Parameter(Mandatory)][object[]]$Reports,
+          [Parameter(Mandatory)][int]$Expected)
+    if (!$Expected -or $Reports.Count -ne $Expected) { throw 'Incomplete field matrix.' }
+    $version=$null
+    foreach ($report in $Reports) {
+        if ($report.status -isnot [string] -or $report.status -cne 'PASS' -or
+            $report.steamBuild -isnot [string] -or $report.steamBuild -cne $Build.targetSteamBuild -or
+            $report.gameBuild -isnot [string] -or ($null -ne $version -and $report.gameBuild -cne $version)) {
+            throw 'Game build changed or was not measured for all field runs.'
+        }
+        $version=$report.gameBuild
+    }
+    $summary=[ordered]@{
+        status='PASS'; pluginSHA256=$Build.pluginSHA256; revision=$Build.sourceRevision
+        steamBuild=$Build.targetSteamBuild; gameBuild=$version; scope='local-pair'
+    }
+    $null=Get-CrewCompatibility -PluginSHA256 $Build.pluginSHA256 -Evidence @($summary)
+    return $summary
+}

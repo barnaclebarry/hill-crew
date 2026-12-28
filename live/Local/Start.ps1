@@ -291,6 +291,8 @@ try {
                 $result.cloudCacheChanges=$after.cloudCacheChanges
                 $result.screenSettingsRestored=$after.resolutionRestored
                 $result.screenSettingsVerified=$after.screenSettingsVerified
+                $result.steamBuild=Split-Path -Leaf $base
+                $result.gameBuild=Get-FieldGameBuild -Directory $run -Roles @($launched.Keys)
                 $result.seconds=[int]$started.Elapsed.TotalSeconds
                 $summary=$result | ConvertTo-Json -Depth 12 -Compress
                 [IO.File]::WriteAllText("$run/verdict.json",$summary)

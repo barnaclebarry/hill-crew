@@ -1,6 +1,31 @@
 #Requires -Version 7.2
 . "$PSScriptRoot/../Native/Transaction.ps1"
 
+function Get-FieldGameBuild {
+    param([Parameter(Mandatory)][string]$Directory,
+          [Parameter(Mandatory)][ValidateSet('Host','Guest')][string[]]$Roles)
+    # Only use the game's own startup line from fresh per-process logs. Do
+    # not mistake a Unity engine, MelonLoader or assembly version for it.
+    $label=''
+    $missing=$false
+    foreach ($role in $Roles) {
+        $path=Join-Path $Directory "$role-player.log"
+        $found=$false
+        if ([IO.File]::Exists($path)) {
+            foreach ($line in [IO.File]::ReadLines($path)) {
+                if ($line -cmatch '\ABuild:\s+([a-zA-Z0-9][a-zA-Z0-9_.+-]{0,63})\s*\z') {
+                    if ($label -and $label -cne $Matches[1]) { throw 'Different game builds in the same field run.' }
+                    $label=$Matches[1]
+                    $found=$true
+                }
+            }
+        }
+        if (!$found) { $missing=$true }
+    }
+    if ($missing) { return '' }
+    return $label
+}
+
 function Get-FieldScreen {
     $values=[ordered]@{}
     $key=Get-Item -LiteralPath 'HKCU:\Software\Funselektor\over the hill' -ErrorAction Stop
