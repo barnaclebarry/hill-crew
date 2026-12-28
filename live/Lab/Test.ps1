@@ -20,7 +20,7 @@ function Assert-Denied([scriptblock]$Action) {
     try { & $Action } catch { $denied=$true }
     Assert-Check $denied
 }
-foreach ($file in 'Prepare.ps1','Run.ps1','Support.ps1','../Native/Run.ps1') {
+foreach ($file in 'Prepare.ps1','Run.ps1','Support.ps1','../Native/Run.ps1','../Engine/Run-Cabin.ps1') {
     $errors=$null
     [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path "$PSScriptRoot/$file").Path,[ref]$null,[ref]$errors)
     Assert-Check ($errors.Count -eq 0)
@@ -136,9 +136,23 @@ Assert-Check ((Get-LabOutcome 'UNRUN' $false $ended).Reason -ceq 'out-of-memory'
 Assert-Denied { Get-LabOutcome 'PASS' $true @{} }
 Assert-Denied { Get-LabOutcome 'unknown' $true $running }
 $build=Join-Path $dir 'build'
-& "$PSScriptRoot/../Engine/Build.ps1" -OutDir $build *> "$dir/build.log"
+$prior=$env:HILLCREW_CABIN_LAB
+try {
+    $env:HILLCREW_CABIN_LAB='0'
+    & "$PSScriptRoot/../Engine/Build.ps1" -OutDir $build *> "$dir/build.log"
+} finally { $env:HILLCREW_CABIN_LAB=$prior }
 $assembly=[Reflection.AssemblyName]::GetAssemblyName((Join-Path $build 'HillCrew.EngineTests.dll'))
 Assert-Check ($assembly.Name -ceq 'HillCrew.EngineTests')
 Assert-Check (@(Get-ChildItem -LiteralPath $build -File -Filter '*.dll').Count -eq 1)
 Assert-Check (@(Get-ChildItem -LiteralPath "$build/plugin" -File -Filter '*.dll').Name -ceq 'HillCrew.dll')
+# The optional assembly reuses the same release plugin. Compile both forms
+# here without starting Unity, Docker, the private launcher or a player.
+& "$PSScriptRoot/../Engine/Test-Cabin.ps1"
+try {
+    $env:HILLCREW_CABIN_LAB='1'
+    & "$PSScriptRoot/../Engine/Build.ps1" -PluginPath "$build/plugin/HillCrew.dll" -OutDir "$dir/cabin" *> "$dir/cabin.log"
+} finally { $env:HILLCREW_CABIN_LAB=$prior }
+$type='CabinEngine'
+Assert-Check (![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$build/HillCrew.EngineTests.dll")).Contains($type))
+Assert-Check ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$dir/cabin/HillCrew.EngineTests.dll")).Contains($type))
 "PASS $script:checks lab safety and isolated compilation checks"

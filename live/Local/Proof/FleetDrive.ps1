@@ -33,10 +33,37 @@ function New-FleetRide($Rows) {
         $p.target.Fourth=@{driver='Host';seat=3}
     } elseif ($layout['count'] -eq 2) {
         $p.kind='two pairs'
-        $p.drivers+=@('Third')
-        $p.walkers=@('Guest','Fourth')
-        $p.target.Guest=@{driver='Host';seat=1}
-        $p.target.Fourth=@{driver='Third';seat=1}
+        # The three guests can arrive in any order. Pair each rear truck
+        # with the truck in front of it, using the actual four views of
+        # the cabin spawn. A late roster or a different formation cannot
+        # authorize a drive. Test-FleetLane still runs for both drivers.
+        $places=@{}
+        foreach ($observer in $roles) {
+            $fleet=$Rows[$observer].cars
+            $lead=$fleet.Where({$_.id -eq $front})
+            if ($lead.Count -ne 1) { return }
+            $position=@{}
+            foreach ($peer in $roles[1..3]) {
+                $car=$fleet.Where({$_.id -eq $Rows[$peer].current -and $_.owner -eq $Rows[$peer].me})
+                if ($car.Count -ne 1) { return }
+                $offset=Get-RideOffset $lead[0] $car[0]
+                $left=[math]::Abs($offset.right) -lt .8
+                $right=[math]::Abs($offset.right-5) -lt .8
+                $back=[math]::Abs($offset.ahead+7) -lt .9
+                $place=if ($back -and $left) { 'rearLeft' }
+                    elseif ($back -and $right) { 'rearRight' }
+                    elseif ($right -and [math]::Abs($offset.ahead) -lt .9) { 'frontRight' }
+                    else { return }
+                if ($position.Contains($place) -or
+                    ($places.Contains($place) -and $places[$place] -cne $peer)) { return }
+                $position[$place]=$peer
+            }
+            $places=$position
+        }
+        $p.drivers+=@($places.frontRight)
+        $p.walkers=@($places.rearLeft,$places.rearRight)
+        $p.target[$places.rearLeft]=@{driver='Host';seat=1}
+        $p.target[$places.rearRight]=@{driver=$places.frontRight;seat=1}
     } else { throw 'Inconclusive cabin. Cannot authorize boarding.' }
     $p.seating=[ordered]@{}
     foreach ($driver in $p.drivers) {
@@ -374,6 +401,28 @@ function Read-FleetTrace($Plan,$Start,$End,$Offsets,[switch]$Brake) {
     return $records
 }
 
+# The host's last-confirmed echo can stay empty even under throttle. The
+# existing brake observer reads this cabin's current packet on the input
+# owner and the confirmed packet on the riding peer. Require both, never
+# substitute whichever value happens to indicate motion.
+function Get-FleetDriveTick($Frame,$Car,$Role,$Driver) {
+    $b=$Frame.brake
+    $local=$Role -ceq $Driver
+    if (!(Test-BrakePacket $b $Role $local) -or $b.me -ne $Frame.me -or
+        $b.truck -ne $Car.id -or $b.generation -ne $Car.cable.generation -or
+        $b.seat -ne $Frame.view.seat -or $b.driver -ne $Car.owner -or
+        $b.gas -isnot [bool] -or $Frame.view.w -isnot [bool] -or
+        ($b.inputTick -isnot [int] -and $b.inputTick -isnot [long]) -or
+        ($b.throttle -isnot [long] -and $b.throttle -isnot [double]) -or
+        ($b.speed -isnot [long] -and $b.speed -isnot [double]) -or
+        ![double]::IsFinite($b.throttle) -or $b.speed -ne $Car.speed -or
+        (!$local -and ($b.gas -or $Frame.view.w -or $b.throttle -ne $Car.throttle))) {
+        throw "Unmatched $Role throttle or driver during $Driver drive."
+    }
+    if ($Car.speed -gt .5 -and $b.throttle -gt .2 -and (!$local -or ($b.gas -and $Frame.view.w))) {return $b.inputTick}
+    0
+}
+
 function Measure-FleetRun($Plan,$Records,[string]$Driver) {
     if ($Driver -cnotin $Plan.drivers -or $Plan.walkers.Where({$Plan.mounted[$_].seat -ne $Plan.target[$_].seat -or
         $Plan.mounted[$_].driver -cne $Plan.target[$_].driver}).Count) { throw 'Unexpected driver or incomplete fleet.' }
@@ -388,6 +437,8 @@ function Measure-FleetRun($Plan,$Records,[string]$Driver) {
         $leg=$Plan.mounted[$role]
         $atWindow=0
         $moving=$powered=0
+        $cabin=$leg.driver -ceq $Driver
+        $lastPowered=0L
         $peak=0.0
         $startCar=$first.cars.Where({$_.id -eq $id})[0]
         foreach ($s in $frames) {
@@ -400,7 +451,10 @@ function Measure-FleetRun($Plan,$Records,[string]$Driver) {
             foreach ($car in $s.cars) {
                 if ($car.id -eq $id) {
                     if ($car.speed -gt .5) { $moving++ }
-                    if ($car.throttle -gt .2 -and $car.speed -gt .5) { $powered++ }
+                    if ($cabin) {
+                        $packet=Get-FleetDriveTick $s $car $role $Driver
+                        if ($packet -gt $lastPowered) { $lastPowered=$packet; $powered++ }
+                    } elseif ($car.throttle -gt .2 -and $car.speed -gt .5) { $powered++ }
                     $peak=[math]::Max($peak,[double]$car.speed)
                 } else {
                     $parked=$first.cars.Where({$_.id -eq $car.id})[0]
@@ -415,7 +469,7 @@ function Measure-FleetRun($Plan,$Records,[string]$Driver) {
             throw "No unobstructed rear window sample for $role in seat $($leg.seat) during $Driver drive."
         }
         $distance=Get-FieldDistanceM $startCar $endCar
-        if ($moving -lt 2 -or ($role -eq $Driver -and $powered -lt 2) -or $distance -lt 2 -or
+        if ($moving -lt 2 -or ($cabin -and $powered -lt 2) -or $distance -lt 2 -or
             $startCar.speed -gt .12 -or $endCar.speed -gt .12 -or $last.atMs-$first.atMs -lt 1750) {
             throw "Missing $role displacement, throttle, motion or stop."
         }

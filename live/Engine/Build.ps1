@@ -13,6 +13,9 @@ $ErrorActionPreference='Stop'
     }
     $plugin=(Resolve-Path -LiteralPath $PluginPath).Path
     $project=Join-Path $root 'live/Engine/HillCrew.EngineTests.csproj'
+    # Run-Cabin.ps1 requests the isolated four-seat and truck-bed course.
+    # Apply the symbol to this test assembly only, never to the plugin or Duo.
+    if (!$Duo -and $env:HILLCREW_CABIN_LAB -ceq '1') { $options+='-p:DefineConstants=HILLCREW_CABIN_LAB' }
     & $sdk build $project @options "-p:BaseIntermediateOutputPath=$obj/cases/" "-p:PluginPath=$plugin" -o $OutDir
     if ($LASTEXITCODE -or ![IO.File]::Exists((Join-Path $OutDir 'HillCrew.EngineTests.dll'))) { throw 'Engine fixture compile failed.' }
     if ($Duo) {

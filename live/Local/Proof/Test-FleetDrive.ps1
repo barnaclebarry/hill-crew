@@ -30,6 +30,7 @@ function New-DriveFrame($Assignments,[int]$Count,[int]$Tick=0,[string]$Drive='',
         $eye=@{x=0;y=1.45;z=.75}
         if ($a.seat -ge 2) { $eye=@{x=1.35*(2*($a.seat%2)-1);y=1.49;z=-.75} }
         $show=$driver -eq 2 -and $held
+        $powered=$moving -and $a.driver -ceq $Drive
         $edit=[int]($changed -and $driver -eq 2)
         $pick=[int]($edit -and $ride)
         $rows[$role]=$v=@{
@@ -49,7 +50,8 @@ function New-DriveFrame($Assignments,[int]$Count,[int]$Tick=0,[string]$Drive='',
             brake=@{me=$id;local=!$ride;truck=$current;generation=1;seat=$a.seat;driver=$driver;inputTick=200+$Tick
                 stateAuthority=$role -ceq 'Host';frameTick=200+$Tick;frameBrake=$show
                 confirmedTick=$(if ($role -ceq 'Host'){0}else{200+$Tick});confirmedBrake=$role -cne 'Host' -and $show
-                speed=0L;throttle=0L;pedal=0L;steering=0L;stock=$false;stockAgeMs=5;stockTick=100+$Tick;binding=$true
+                speed=2L*[long]$powered;throttle=[long]$powered;gas=($powered -and !$ride)
+                pedal=0L;steering=0L;stock=$false;stockAgeMs=5;stockTick=100+$Tick;binding=$true
                 prompt=$ride;shown=$show;accepted=@(if($show){1});parking=$show;g=$show -and $ride;brake='Disengaged'}
             navigation=@{stage='Closed';open=$false;orbit=$ride;driving=!$ride;top='Input'
                 wheel=@{fault=$false;opened=$pick;closed=$pick;frames=4;native=4;mode=$mode;neutral=!$pick
@@ -62,6 +64,7 @@ function New-DriveFrame($Assignments,[int]$Count,[int]$Tick=0,[string]$Drive='',
                 truck=$current;incarnation=1;album=1;track=4+$edit;playing=$true;snapshot=$false;restart=$false
                 deck=@{album=1;track=4+$edit;playing=$true;index=3+$edit;count=6}}
         }
+        $v.view.w=$v.brake.gas
         foreach ($owner in $roles) {
             $who=$owners[$owner]
             $go=$moving -and $owner -eq $Drive
@@ -71,7 +74,7 @@ function New-DriveFrame($Assignments,[int]$Count,[int]$Tick=0,[string]$Drive='',
             $z=7*[int]($who%2 -eq 0)
             if ($owner -ceq $Drive) { $z+=.2*[math]::Min(15,$Tick) }
             $v.cars+=@{owner=$who;id=$truck;kinematic=$false;local=$who -eq $id;speed=2*[int]$go
-                throttle=[int]$go;x=$x;y=1;z=$z;cable=@{id=0;generation=1;attached=$false}
+                throttle=[int]($go -and $role -cne 'Host');x=$x;y=1;z=$z;cable=@{id=0;generation=1;attached=$false}
                 stock=@{facing=@{x=0;y=0;z=1};right=@{x=1;y=0;z=0}}}
             $c=@{id=$truck;generation=1;driver=$who;count=$truckSize;measured=$truckSize -eq 4
                 basis=if($truckSize -eq 4){'seats'}else{'front'}
@@ -152,6 +155,29 @@ $roles=@('Host','Guest','Third','Fourth')
 $owners=@{Host=4;Guest=3;Third=2;Fourth=1}
 $initial=@{}
 foreach ($r in $roles) { $initial[$r]=@{driver=$r;seat=0} }
+# Replay all join orders at the stock four-truck spawn. Player names and
+# vehicle ownership are fixed. Only the measured parking places change.
+foreach ($right in $roles[1..3]) {
+    foreach ($left in $roles[1..3].Where({$_ -cne $right})) {
+        $tail=$roles[1..3].Where({$_ -cne $right -and $_ -cne $left})[0]
+        $shuffle=New-DriveFrame $initial 2
+        foreach ($view in $shuffle.Values) {
+            foreach ($car in $view.cars) {
+                $car.x=5*[int]($car.owner -in $owners[$right],$owners[$tail])
+                $car.z=7*[int]($car.owner -in $owners.Host,$owners[$right])
+            }
+        }
+        $result=New-FleetRide $shuffle
+        Assert-Convoy ($result.drivers[1] -ceq $right -and $result.walkers[0] -ceq $left -and
+            $result.walkers[1] -ceq $tail -and $result.target[$tail].driver -ceq $right -and
+            $result.target[$left].driver -ceq 'Host') "rear pair behind Host and $right"
+        foreach ($view in $shuffle.Values) { $view.cars.Where({$_.owner -eq $owners[$left]})[0].x=.65 }
+        $shuffle.Fourth.cars.Where({$_.owner -eq $owners[$left]})[0].x=1
+        Assert-Convoy (!(New-FleetRide $shuffle)) 'conflicting spawn row on just one observer'
+        foreach ($view in $shuffle.Values) { $view.cars.Where({$_.owner -eq $owners[$left]})[0].x=5 }
+        Assert-Convoy (!(New-FleetRide $shuffle)) 'two walkers in one place'
+    }
+}
 foreach ($size in 4,2) {
     $start=New-DriveFrame $initial $size
     $p=New-FleetRide $start
@@ -226,6 +252,8 @@ foreach ($size in 4,2) {
     foreach ($driver in $p.drivers) {
         $records=New-DriveRecords $p $size $driver
         $proof=Measure-FleetRun $p $records $driver
+        Assert-Convoy ($proof.views[$driver].powered -eq 15 -and
+            $proof.views[$proof.passengers[0]].powered -eq 15) 'driver current input and independent replicated throttle'
         Assert-Convoy ($proof.status -eq 'PASS' -and $proof.views.Count -eq 4 -and
             $proof.passengers.Count -eq $(if ($size -eq 4) {3} else {1})) 'moving ride'
         if ($size -eq 4) {
@@ -270,7 +298,23 @@ foreach ($size in 4,2) {
             Reject-Convoy {Measure-FleetRun $p $records $driver} "$fault"
             $records.Host.frames[1]=(New-DriveFrame $p.mounted $size 1 $driver).Host
         }
-        foreach ($f in $records[$driver].frames) { $f.cars | ForEach-Object {$_.throttle=0} }
+        $rider=$proof.passengers[0]
+        foreach ($edit in @(
+            {$f.brake.local=$false},{$f.brake.truck++},{$f.brake.inputTick++},
+            {$f.brake.generation++},{$f.brake.gas=$false},{$f.view.w=$false},
+            {$f.brake.throttle='1'},{$f.brake.throttle=0L},
+            {$f.brake.frameTick=$f.brake.inputTick=90},{$passenger.brake.confirmedTick++},
+            {$passenger.brake.throttle=0L},{$passenger.brake.gas=$true}
+        )) {
+            $fake=New-DriveRecords $p $size $driver
+            foreach ($i in 2..16) {
+                $f=$fake[$driver].frames[$i]
+                $passenger=$fake[$rider].frames[$i]
+                & $edit
+            }
+            Reject-Convoy {Measure-FleetRun $p $fake $driver} "unverified $driver packet or raw W $edit"
+        }
+        foreach ($f in $records[$driver].frames) { $f.brake.throttle=0L;$f.cars | ForEach-Object {$_.throttle=0} }
         Reject-Convoy {Measure-FleetRun $p $records $driver} 'coasting only'
     }
     if ($size -eq 4) {
