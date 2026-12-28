@@ -29,7 +29,8 @@ namespace HillCrew.Foot
             public readonly RemoteMotion Remote = new();
             public bool Visible;
             public Truck? Hook;
-            public bool Recovering;
+            public long RetryBody;
+            public bool Started,Warned;
             public long LastCheck = -1000;
             public long LastPose;
             public Vec WalkFeet;
@@ -181,7 +182,8 @@ namespace HillCrew.Foot
             }
             if (state.Player == bodyOwner) ReleaseBody();
             Hide(actor);
-            actor.Recovering=false;
+            actor.Started=actor.Warned=false;
+            actor.RetryBody=0;
             actor.LastCheck=-1000;
             actor.LastPose=crew.Current.NowMs;
             actor.WalkFeet=state.Position;
@@ -394,11 +396,17 @@ namespace HillCrew.Foot
                 }
                 else if (state.Player == frame.Me)
                 {
-                    if (actor.Recovering) continue;
+                    if (frame.NowMs<actor.RetryBody) continue;
                     try
                     {
                         var pose=Advance(actor,frame);
                         actor.WalkFeet=pose.Position;
+                        if (motor.Grounded) actor.Warned=false;
+                        if (!actor.Warned && motor.Traversal.Reason=="Blocked")
+                        {
+                            actor.Warned=true;
+                            Notify("Footing blocked. Move to clear ground or use Ctrl+Home.");
+                        }
                         Prepare(actor.Rig,pose,motor.Grounded,motor.Traversal.Climb,motor.Brace);
                         actor.Rig.Walk(pose,frame.DeltaSeconds,motor.Travel,
                             !motor.Grounded && motor.Traversal.Phase!=TraversalPhase.Mantle);
@@ -408,10 +416,10 @@ namespace HillCrew.Foot
                     catch (Exception error)
                     {
                         ReleaseBody();
-                        Hide(actor);
+                        // Do not move the player, issue a seat request or drop
+                        // the cable when a local controller is unavailable.
+                        actor.RetryBody=frame.NowMs+250;
                         Report(error);
-                        actor.Recovering=true;
-                        crew.Emit(new Intent(ActionKind.ReturnHome,state.Home));
                         continue;
                     }
                 }
@@ -472,19 +480,29 @@ namespace HillCrew.Foot
             var state=actor.State;
             if (bodyOwner != frame.Me)
             {
-                var feet=state.Position;
-                if (!FootMath.Valid(feet) || !ground.TryFloor(feet,out var floor) ||
-                    !ExitSolver.Walkable(floor) || MathF.Abs(feet.Y-floor.Height)>ExitSolver.MaxStep ||
-                    !ExitSolver.Supported(ground,feet with {Y=floor.Height}) ||
-                    !ground.CanStand(feet,ExitSolver.Radius,ExitSolver.Height))
-                    throw new InvalidOperationException("No safe ground at this exit. Returning home.");
-                float yaw=0;
-                if (trucks.TryGetValue(state.Current,out var truck))
-                    yaw=MathF.Atan2(feet.X-truck.Position.X,feet.Z-truck.Position.Z)*180/MathF.PI;
-                feet=feet with { Y=floor.Height };
+                var feet=actor.WalkFeet;
+                float yaw;
+                if (actor.Started)
+                {
+                    if (!FootMotor.TrySupport(ground,feet,motor.Traversal.LastSafeFeet,out feet))
+                        throw new InvalidOperationException("Waiting for clear footing. Ctrl+Home returns to your truck.");
+                    yaw=motor.Pose.Yaw;
+                }
+                else
+                {
+                    if (!FootMath.Valid(feet) || !ground.TryFloor(feet,out var floor) ||
+                        !ExitSolver.Walkable(floor) || MathF.Abs(feet.Y-floor.Height)>ExitSolver.MaxStep ||
+                        !ExitSolver.Supported(ground,feet with {Y=floor.Height}) ||
+                        !ground.CanStand(feet,ExitSolver.Radius,ExitSolver.Height))
+                        throw new InvalidOperationException("Waiting for the approved exit to clear. Ctrl+Home returns to your truck.");
+                    yaw=trucks.TryGetValue(state.Current,out var truck) ?
+                        MathF.Atan2(feet.X-truck.Position.X,feet.Z-truck.Position.Z)*180/MathF.PI : 0;
+                    feet=feet with { Y=floor.Height };
+                }
                 motor.Start(frame.Me,feet,yaw);
                 bodyOwner=frame.Me;
                 port?.SetBody(true,feet);
+                actor.Started=true;
             }
             var axes=suspended ? default : input?.ReadAxes() ?? default;
             // Injected IWalkingInput providers own their heading and buttons.

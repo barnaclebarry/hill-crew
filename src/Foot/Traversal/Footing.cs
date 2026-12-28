@@ -3,7 +3,7 @@ using HillCrew.V1;
 
 namespace HillCrew.Foot;
 
-public enum TraversalPhase { Grounded, Scramble, Mantle, Airborne, Waiting }
+public enum TraversalPhase { Grounded, Scramble, Mantle, Airborne, Waiting, Falling, Hanging }
 
 public readonly record struct TraversalSample(TraversalPhase Phase, Vec LastSafeFeet,
     float SlopeDegrees, float Rise, float Progress, string Reason)

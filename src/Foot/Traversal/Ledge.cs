@@ -15,16 +15,18 @@ public static class Ledge
     public static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing) =>
         TryLanding(world,from,direction,carrying,out landing,out _);
 
-    internal static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge)
-        => TryPad(world,from,direction,carrying,out landing,out edge) && ClearPath(world,from,landing);
+    internal static bool TryLanding(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge,
+        bool hanging=false)
+        => TryPad(world,from,direction,carrying,out landing,out edge,hanging) && ClearPath(world,from,landing);
 
-    internal static bool TryPad(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge)
+    internal static bool TryPad(IFootGround world,Vec from,Vec direction,bool carrying,out Vec landing,out Vec edge,
+        bool hanging=false)
     {
         landing=edge=default;
         float length=MathF.Sqrt(direction.X*direction.X+direction.Z*direction.Z);
         if (!(length>.01f && float.IsFinite(length)) || !FootMath.Valid(from) ||
             !world.TryFloor(from,out var baseFloor) || !ExitSolver.Walkable(baseFloor) ||
-            MathF.Abs(from.Y-baseFloor.Height)>.16f) return false;
+            MathF.Abs(from.Y-baseFloor.Height)>(hanging ? .55f : .16f)) return false;
         float dx=direction.X/length,dz=direction.Z/length;
         Vec At(float distance) => new(from.X+dx*distance,from.Y+.74f,from.Z+dz*distance);
         float limit=carrying ? OneHandRise : MaxRise;
@@ -37,7 +39,7 @@ public static class Ledge
             if (lip.Height-from.Y<=ExitSolver.MaxStep) continue;
             if (!ExitSolver.Walkable(lip) || lip.Height-from.Y>limit ||
                 !world.TryFloor(At(reach-.16f),out var below) || !ExitSolver.Walkable(below) ||
-                MathF.Abs(below.Height-from.Y)>.18f || lip.Height-below.Height<.26f) return false;
+                MathF.Abs(below.Height-(hanging ? baseFloor.Height : from.Y))>.18f || lip.Height-below.Height<.26f) return false;
             var pad=At(reach+.32f);
             if (!world.TryFloor(pad,out var top) || !ExitSolver.Walkable(top) ||
                 top.Height-from.Y<=ExitSolver.MaxStep || top.Height-from.Y>limit ||
@@ -139,12 +141,13 @@ internal sealed partial class FootMotor
     {
         if (climbing is not Climb path)
         {
-            if (!Grounded || buffered<=0 || axes.Forward<.45f ||
-                !Ledge.TryLanding(world,feet,desired,carrying,out var end,out var lip)) return false;
+            bool hanging=Traversal.Phase==TraversalPhase.Hanging;
+            if ((!Grounded && !hanging) || buffered<=0 || axes.Forward<.45f ||
+                !Ledge.TryLanding(world,feet,desired,carrying,out var end,out var lip,hanging)) return false;
             path=new(feet,end,lip,carrying ? .94f : .82f,0,false);
             if (port is UnityFootPort unity) unity.SetBank(false);
             Grounded=jumping=false;
-            flightTime=unsupportedFor=grace=vertical=0;
+            unsupportedFor=grace=vertical=0;
             velocity=default;
         }
         buffered=0;

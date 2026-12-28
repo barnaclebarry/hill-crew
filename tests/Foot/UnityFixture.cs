@@ -272,6 +272,28 @@ namespace HillCrew.Foot.Tests
             Test(port.ReadAxes()==new WalkAxes(.7f,.5f,90,false),"left stick");
             Gamepad.current=new Gamepad();
 
+            foreach (var hz in new[]{30,60,120})
+            {
+                var motor=new FootMotor();
+                var ledge=new Vec(0,3,0);
+                port.SetBody(true,ledge);
+                motor.Start(2,ledge,0);
+                bool falling=false;
+                for(int i=0;i<hz;i++)
+                {
+                    motor.Step(1f/hz,new WalkAxes(1,0,0),false,port,port);
+                    falling |= motor.Traversal.Phase==TraversalPhase.Falling && motor.Pose.Position.X>.2f;
+                }
+                Test(falling && motor.Grounded && Near(motor.Pose.Position.Y,0) && motor.Pose.Position.X>1.5f,
+                    "steer a three metre measured fall back to firm ground");
+                var high=ledge with {Y=6};
+                port.SetBody(true,high);
+                motor.Start(2,high,0);
+                for(int i=0;i<hz;i++) motor.Step(1f/hz,default,false,port,port);
+                Test(motor.Traversal.Phase==TraversalPhase.Waiting && motor.Pose.Position==high,
+                    "an unknown depth is not an unbounded drop");
+            }
+
             // Observed in Unity: layer 2 ignores Default. Native Move can advance
             // the full 0.8 m despite a 27 mm gap at a 0.3 m capsule radius.
             port.SetBody(true,new Vec(0,0,2.223f));

@@ -146,10 +146,13 @@ namespace HillCrew.Foot
             return Live.Call(physics,"CheckCapsule",Live.Vector(start),Live.Vector(end),.02f,waterMask,collide) is false;
         }
 
-        public bool TryFloor(Vec near,out Floor floor)
+        public bool TryFloor(Vec near,out Floor floor) => FloorAt(near,1.94f,out floor);
+        internal bool TryDrop(Vec near,out Floor floor) => FloorAt(near,4.49f,out floor);
+
+        private bool FloorAt(Vec near,float range,out Floor floor)
         {
             floor=default;
-            if (!Masks() || !Ray(near with {Y=near.Y+.48f},1.94f,floorMask,ignore,out var hit) ||
+            if (!Masks() || !Ray(near with {Y=near.Y+.48f},range,floorMask,ignore,out var hit) ||
                 Live.Alive(Live.Get(hit,"rigidbody")) ||
                 !Live.TryPosition(Live.Get(hit,"point"),out var point) ||
                 !Live.TryPosition(Live.Get(hit,"normal"),out var normal) ||

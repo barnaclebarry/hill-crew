@@ -79,9 +79,84 @@ namespace HillCrew.Foot.Tests
             Test(motor.Pose.Position==edge && !motor.Grounded,"unloaded terrain holds the last step without returning to the car");
             ground.FloorAt=p=>new Floor(-.65f,1);
             Test(Move(forward).Position.X>edge.X && motor.Grounded,"movement resumes when terrain loads");
+            HangTests();
             TrailTests();
             MantleTests();
             SurfaceLossTests();
+        }
+
+        private static void HangTests()
+        {
+            foreach (var hz in new[]{30,60,120})
+            foreach (bool hook in new[]{true,false})
+            {
+                var motor=new FootMotor();
+                var scene=new Scene();
+                // A lip blocks descent over a supporting surface. The player
+                // can sidestep, back off, or use one new press to hop clear.
+                void Start()
+                {
+                    var start=new Vec(0,.255f,0);
+                    scene.Clear=p=>p.Y>=.25f || p.Z<-.35f || MathF.Abs(p.X)>.6f;
+                    scene.SetBody(true,start);
+                    motor.Start(2,start,0);
+                }
+                Pose Move(WalkAxes axes=default) => motor.Step(1f/hz,axes,hook,scene,scene);
+                Start();
+                for(int i=0;i<hz*30;i++) Move();
+                Test(motor.Traversal.Phase==TraversalPhase.Hanging && scene.Feet.Y is >=.25f and <.26f &&
+                    motor.Pose.Carrying==hook && scene.Starts==1,"30 second hang preserves the body and hook");
+                for(int i=0;i<hz/4;i++) Move(new WalkAxes(1,0,0));
+                Test(motor.Traversal.Phase==TraversalPhase.Hanging && scene.Feet.X>.12f,
+                    "sideways control along the lip");
+                for(int i=0;i<hz;i++) Move(new WalkAxes(0,-1,0));
+                Test(motor.Grounded && scene.Feet.Z<-.45f && Near(scene.Feet.Y,0),"back off and drop onto verified ground");
+                Start();
+                for(int i=0;i<hz;i++) Move();
+                float high=scene.Feet.Y;
+                for(int i=0;i<hz*3;i++) high=MathF.Max(high,Move(new WalkAxes(0,0,0,false,i%3==0)).Position.Y);
+                Test(high is >.37f and <.8f && motor.Traversal.Phase==TraversalPhase.Hanging,
+                    "one deliberate hop and no repeated vertical boost on a lip");
+                scene.Clear=_=>true;
+                for(int i=0;i<hz;i++) Move();
+                Test(motor.Grounded && scene.Feet.Y==0,"resume gravity after removing the obstruction");
+
+                Start();
+                for(int i=0;i<hz;i++) Move();
+                scene.FloorAt=p=>new Floor(p.Z>=.48f ? .86f : 0,1);
+                scene.Clear=p=>p.Y>=.25f && (p.Z<=.18f || p.Y>=.85f);
+                string diagnostic=$"{hz} Hz held={hook} feet={scene.Feet} phase={motor.Traversal.Phase} " +
+                    $"pad={Ledge.TryPad(scene,scene.Feet,new Vec(0,0,1),hook,out _,out _,true)} " +
+                    $"route={Ledge.TryLanding(scene,scene.Feet,new Vec(0,0,1),hook,out _,out _,true)}";
+                Move(new WalkAxes(0,1,0,false,true));
+                Test(motor.Traversal.Phase==TraversalPhase.Mantle,"fresh forward jump from hang braces on a real shelf "+diagnostic);
+                for(int i=0;i<hz;i++) Move();
+                Test(motor.Grounded && Near(scene.Feet.Y,.86f) && scene.Feet.Z>.6f,
+                    "mantle out of a hang using the same support and hand limits");
+
+                scene.Clear=_=>true;
+                // A seam misses the central ray. Opposed sole contacts
+                // must agree on a shallow dry surface, not a single point.
+                scene.FloorAt=p=>MathF.Abs(p.X)<.02f && MathF.Abs(p.Z)<.02f ? null : new Floor(0,1);
+                scene.SetBody(true,default);
+                motor.Start(2,default,0);
+                Move();
+                Test(motor.Grounded && scene.Feet==default,"two-sided support across a seam");
+                scene.FloorAt=p=>p.X>.04f ? new Floor(0,1) : null;
+                Move();
+                Test(!motor.Grounded && motor.Traversal.Phase==TraversalPhase.Waiting,
+                    "one isolated ray is not a floor");
+                scene.FloorAt=_=>new Floor(0,1);
+                scene.Clear=p=>p.X>.10f;
+                Test(FootMotor.TrySupport(scene,default,default,out var safe) && safe.X>.1f && safe.X<=.22f,
+                    "shallow penetration resolves to a neighbouring clear pad");
+                scene.Clear=p=>p.X<.25f || p.X>.55f;
+                var air=new Vec(0,.8f,0);
+                Test(!FootMotor.TrySupport(scene,air,new Vec(1,0,0),out _),"never recover through a wall");
+                scene.Clear=_=>true;
+                Test(FootMotor.TrySupport(scene,air,new Vec(1,0,0),out var prior) && prior==new Vec(1,0,0),
+                    "last verified pad remains a local fallback");
+            }
         }
 
         private static void MantleTests()
@@ -469,16 +544,15 @@ namespace HillCrew.Foot.Tests
                     case "wall": scene.Clear=p=>MathF.Abs(p.Z-.35f)>.05f && Clear(p); break;
                     case "stuck": scene.Stuck=true; break;
                 }
-                bool emergency=false;
-                try { Advance(.01f); }
-                catch (InvalidOperationException e) when (e.Message=="Walking surface lost. Returning home.")
-                { emergency=true; }
+                Advance(.01f);
                 if (fault!="")
                 {
-                    Test(emergency && scene.Feet==edge && scene.Starts==1,$"unsafe jump retreat refused: {fault}");
+                    Test(scene.Feet==edge && scene.Starts==1 && motor.Traversal.Phase==TraversalPhase.Hanging &&
+                        motor.Pose.Position==scene.Feet && motor.Pose.Carrying==carrying,
+                        $"unsafe jump retreat refused without recall: {fault}");
                     return;
                 }
-                Test(!emergency && motor.Traversal.Phase==TraversalPhase.Waiting &&
+                Test(motor.Traversal.Phase==TraversalPhase.Waiting &&
                     motor.Traversal.Reason=="Clearance" && !motor.Grounded &&
                     scene.Feet==default && scene.Starts==1 && motor.Pose.Position==scene.Feet &&
                     motor.Travel==default && motor.Pose.SpeedMps==0 && motor.Pose.Carrying==carrying,
@@ -508,10 +582,12 @@ namespace HillCrew.Foot.Tests
             sample.Start(1,default,0);
             sample.Step(.1f,new WalkAxes(0,0,0,false,true),false,stuck,stuck);
             stuck.Stuck=true;
-            bool recovered=false;
-            try { for (int i=0;i<18;i++) sample.Step(.1f,default,false,stuck,stuck); }
-            catch (InvalidOperationException) { recovered=true; }
-            Test(recovered,"controller stuck in air recovers");
+            for (int i=0;i<18;i++) sample.Step(.1f,default,false,stuck,stuck);
+            Test(sample.Traversal.Phase==TraversalPhase.Hanging && sample.Pose.Position==stuck.Feet,
+                "a controller with no descent cannot accumulate velocity or falsify a landing");
+            stuck.Stuck=false;
+            for (int i=0;i<25;i++) sample.Step(.02f,default,false,stuck,stuck);
+            Test(sample.Grounded && Near(stuck.Feet.Y,0),"a released body starts a bounded fall and lands");
             foreach (int fps in new[]{30,60,120})
             {
                 var ground=new Surface();
@@ -739,9 +815,11 @@ namespace HillCrew.Foot.Tests
             world.Fault=true;
             bus.Tick();
             bus.Tick();
-            Test(!world.Active && bus.Count<Intent>()==beforeLoss+1 && bus.Last<Intent>().Kind==ActionKind.ReturnHome,
-                "controller loss cleans and requests home once");
+            Test(!world.Active && bus.Count<Intent>()==beforeLoss,
+                "controller loss releases the body, never the committed on-foot state");
             world.Fault=false;
+            for(int i=0;i<15;i++) bus.Tick();
+            Test(world.Active && bus.Count<Intent>()==beforeLoss,"reacquire local control without a new seat message");
             bus.Emit(Riding);
             bus.Emit(walking);
             bus.Tick();
@@ -750,9 +828,10 @@ namespace HillCrew.Foot.Tests
             bus.Emit(walking);
             world.Clear=_=>false;
             bus.Tick();
-            Test(!world.Active && bus.Count<Intent>()==beforeLoss+2 && bus.Last<Intent>().Kind==ActionKind.ReturnHome,
-                "collision on approval");
+            Test(!world.Active && bus.Count<Intent>()==beforeLoss,"a collision just after approval prevents unsafe spawning");
             world.Clear=_=>true;
+            for(int i=0;i<15;i++) bus.Tick();
+            Test(world.Active && bus.Count<Intent>()==beforeLoss,"resume once the approved landing is clear");
             bus.Emit(Riding);
             bus.Emit(walking);
             bus.Tick();
@@ -778,14 +857,19 @@ namespace HillCrew.Foot.Tests
                 bus.Tick();
                 world.Clear=_=>false;
                 for (int i=0;i<24;i++) bus.Tick(20);
-                Test(world.Active && bus.Count<Intent>()==trip-1,"short loss of clearance waits for recovery");
+                Test(world.Active && bus.Count<Intent>()==0,"short loss of clearance waits for recovery");
                 bus.Tick(20);
-                bus.Emit(walking); // the last state can repeat while waiting for home
-                bus.Tick(20);
-                Test(!world.Active && bus.Count<Intent>()==trip && bus.Last<Intent>().Kind==ActionKind.ReturnHome,
-                    "one recovery request per obstructed trip");
-                Test(bus.Events.OfType<string>().Count(s=>s=="Walking surface lost. Returning home.")==trip,
+                bus.Emit(walking);
+                for (int i=0;i<90;i++) bus.Tick(20);
+                Test(world.Active && bus.Count<Intent>()==0 && bus.Last<LocalPose>().Value.Position==default,
+                    "remain at the last position with the same input and camera on a fully obstructed trip");
+                Test(bus.Events.OfType<string>().Count(s=>s=="Footing blocked. Move to clear ground or use Ctrl+Home.")==trip,
                     "report a repeated loss of clearance once on each trip");
+                world.Clear=_=>true;
+                world.Axes=new WalkAxes(1,0,0);
+                bus.Tick(50);
+                Test(module.Grounded && world.Feet.X>.09f,"control returns when the obstruction clears");
+                world.Axes=default;
             }
         }
 
