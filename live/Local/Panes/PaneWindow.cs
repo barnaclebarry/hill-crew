@@ -12,11 +12,14 @@ internal sealed class PaneWindow
     private static string role;
     private static int position, count=2;
 
-    internal static void Configure(string name,int slot,int total)
+    private static bool convoy;
+
+    internal static void Configure(string name,int slot,int total,bool compactDrive=false)
     {
         role=name;
         position=slot;
         count=total;
+        convoy=compactDrive && total==4;
     }
     private IntPtr handle;
 
@@ -67,7 +70,7 @@ internal sealed class PaneWindow
             !SystemParametersInfoW(GetWorkArea, 0, out Rect work, 0) ||
             !GetWindowRect(handle, out Rect outer) || !GetClientRect(handle, out Rect inner)) return false;
         var bounds = new PaneBounds(work.Left, work.Top, work.Width, work.Height)
-            .Tile(count, position, host, outer.Width - inner.Width, outer.Height - inner.Height);
+            .Tile(count, position, host, outer.Width - inner.Width, outer.Height - inner.Height,convoy);
         return bounds.Width > 0 && Own(handle) &&
             SetWindowPos(handle, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height,
                 NoActivate | NoZOrder | NoOwnerZOrder);

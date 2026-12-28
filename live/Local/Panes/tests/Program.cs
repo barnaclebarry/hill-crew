@@ -79,6 +79,14 @@ namespace HillCrew.Local
                         "one local slot per input owner");
                     var cell=new PaneBounds(10,12,1920,1040).Tile(count,i,i==0,16,39);
                     Check(cell.Width>16 && cell.Height>39,"visible slot");
+                    var large=new PaneBounds(10,12,3840,2080);
+                    var before=large.Tile(count,i,i==0,16,39);
+                    var timed=large.Tile(count,i,i==0,16,39,true);
+                    Check(count==4 ? timed.Width==784 && timed.Height==471 &&
+                        timed.X>=before.X && timed.Y>=before.Y && timed.X+timed.Width<=before.X+before.Width &&
+                        timed.Y+timed.Height<=before.Y+before.Height : timed==before,"timed four-window layout");
+                    var small=new PaneBounds(0,0,1280,680);
+                    Check(small.Tile(count,i,i==0,16,39)==small.Tile(count,i,i==0,16,39,true),"no enlargement");
                     foreach (var old in occupied)
                         Check(old.X+old.Width<=cell.X || cell.X+cell.Width<=old.X ||
                             old.Y+old.Height<=cell.Y || cell.Y+cell.Height<=old.Y,"no overlap");

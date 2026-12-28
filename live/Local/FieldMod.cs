@@ -101,7 +101,8 @@ public sealed class FieldMod : MelonMod
             var roster=new FieldRoster(Guid.ParseExact(id,"N"),name,
                 File.Exists(rosterFile) ? File.ReadAllText(rosterFile).Trim() : null,
                 controls && supervised && !File.Exists(Path.Combine(run,"stop")));
-            PaneWindow.Configure(name,roster.Position,roster.Count);
+            PaneWindow.Configure(name,roster.Position,roster.Count,supervised && controls &&
+                roster.Count==4 && File.Exists(Path.Combine(run,"fleet-drive")));
             panes = new FieldPanes(host, Note, exercise || single);
             if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance, mode == "RescueGround");
             if (controls) VehicleActionTrial.Watch(HarmonyInstance,trace);
