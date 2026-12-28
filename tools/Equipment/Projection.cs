@@ -163,7 +163,7 @@ internal static class Projection
             var gate = All<GameObject>().Single(o => o.name == "HillCrew Gate");
             var cable = All<LineRenderer>().Single();
             Require(All<MeshRenderer>().Length == 2 && body.Children.Single() == gate &&
-                gate.transform.localPosition == new Vector3(-.086f, -.064f, 0), "one hook with one pinned latch");
+                gate.transform.localPosition == new Vector3(-.086f, -.058f, 0), "one hook with one pinned latch");
             Require(body.position == new Vector3(grip.X, grip.Y, grip.Z), "hook left the glove");
             // Measure against the actual uploaded hook transform. Reading the
             // equipment solver again would miss a one-frame stale placement.

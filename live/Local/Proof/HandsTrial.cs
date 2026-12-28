@@ -101,7 +101,7 @@ internal static class HandsTrial
             var gate = Key(keys, "Gate");
             bool gateDrawn = hook && gate != null &&
                 Drawn(Live.Component(gate.gameObject, typeof(MeshRenderer)) as MeshRenderer, camera);
-            float hingeMm = gateDrawn ? Mm(root.TransformPoint(-.086f, -.064f, 0), gate.position) : -1;
+            float hingeMm = gateDrawn ? Mm(root.TransformPoint(-.086f, -.058f, 0), gate.position) : -1;
             float gateDegrees = gateDrawn ? 2 * MathF.Atan2(MathF.Abs(gate.localRotation.z), MathF.Abs(gate.localRotation.w))
                 * (180 / MathF.PI) : -1;
             // Verify the terminal splice against the pin measured on the
