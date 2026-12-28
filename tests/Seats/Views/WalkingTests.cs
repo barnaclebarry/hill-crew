@@ -85,6 +85,9 @@ internal static partial class Spec
             "Eye, wheel, picker and return share one lock and suppress the stale delta");
         Cursor.lockState=CursorLockMode.Confined; // Host 2991 after Q on 26.12.22
         locks=Cursor.Locks;
+        bus.Emit(new RenderView());
+        Check(Cursor.lockState==CursorLockMode.Locked && !Cursor.visible,
+            "Host 2763, restore late confinement in the same frame");
         bus.Emit(Play);
         bus.Emit(Play);
         Check(Cursor.lockState==CursorLockMode.Locked && Cursor.Locks==locks+1 &&

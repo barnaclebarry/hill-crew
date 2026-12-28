@@ -46,10 +46,12 @@ function Test-CursorTrace {
             } else { $hoodRun=0 }
             $blur=!$row.focus -and $row.paused
             if ($eye) {
+                $lateReset=$lastEye -and $row.before.mode -ceq 'Confined' -and
+                    $row.after.repairs -eq ($row.before.repairs+1) -and $row.after.locks -eq ($row.before.locks+1)
                 if ($row.page -cnotin 'Closed','Radial' -or !$row.eye -or !$row.mouse -or
                     $row.reticle -eq $wheel -or !$row.owned -or
                     $row.before.visible -or $row.after.visible -or
-                    $row.before.mode -cne 'Locked' -or $row.after.mode -cne 'Locked') {
+                    ($row.before.mode -cne 'Locked' -and !$lateReset) -or $row.after.mode -cne 'Locked') {
                     throw "$role lost foreground eye capture at frame $($row.frame)."
                 }
                 if ($wheel) {

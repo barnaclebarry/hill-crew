@@ -87,6 +87,9 @@ foreach ($role in 'Host','Guest') {
         {param($r) $r[4].before.locks++},
         {param($r) $r[6].before.locks++;$r[6].after.locks++},
         {param($r) $r[6].before.repairs++;$r[6].after.repairs++},
+        {param($r) $r[6].before.mode='Confined'},
+        {param($r) $r[6].before.mode='Confined';$r[6].after.mode='Confined';$r[6].after.locks++;$r[6].after.repairs++},
+        {param($r) $r[6].before.mode='None';$r[6].after.locks++;$r[6].after.repairs++},
         {param($r) foreach($a in $r[6].before,$r[6].after){$a.locks+=2;$a.repairs+=2}},
         {param($r) $r[4].reticle=$false},
         {param($r) $r[1].owned=$true},
@@ -114,6 +117,14 @@ Write-CursorCase Host {
     foreach($a in $r[5].before,$r[5].after,$r[6].before,$r[6].after){$a.locks++;$a.repairs++}
 }
 if ((Test-CursorTrace -Dir $dir -RequireWheel).Host.repairs -ne 1) { throw 'Missed a native confined reset.' }
+Write-CursorCase Host {
+    param($r)
+    & $open $r
+    $r[6].before.mode='Confined'
+    $r[6].after.locks++
+    $r[6].after.repairs++
+}
+if ((Test-CursorTrace -Dir $dir -RequireWheel).Host.repairs -ne 1) { throw 'Missed a late confined reset.' }
 foreach($mutation in @(
     {param($r) $r[3].reticle=$true},
     {param($r) $r[4].owned=$false},

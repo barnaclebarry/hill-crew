@@ -100,16 +100,7 @@ internal sealed partial class UnitySeatPort
             // transition need not release and reacquire a centered pointer.
             bool relative = capture && !paused && (walk.Grab || input.Radial || input.Focused && input.Picking);
             Grab(relative);
-            // After a window switch the game's idle timer can silently replace
-            // Locked with Confined, even while Q stays closed. Restore that one
-            // hidden lock. A visible cursor or None belongs to the native UI.
-            if (relative && !recoveredWalkLock && cursor != null &&
-                Live.Get(cursorType,"lockState") is Enum mode && mode.ToString()=="Confined" &&
-                Live.Get(cursorType,"visible") is false && Enum.TryParse(mode.GetType(),"Locked",out var locked))
-            {
-                recoveredWalkLock = true;
-                Live.Set(cursorType,"lockState",locked);
-            }
+            if (relative) RecoverWalkLock();
             var origin = new Vector3(eye.X, eye.Y, eye.Z);
             bus.Emit(walk.Heading with { EyeAdvance = walk.Advance(origin, EyeClearance) });
         }
@@ -139,9 +130,23 @@ internal sealed partial class UnitySeatPort
         return found is false ? length : MathF.Max(0, (Live.Get(args[3], "distance") as float? ?? 0) - .025f);
     }
 
+    // Unity may confine the mouse between gameplay input and the camera pass.
+    // Restore one hidden lock per lease, including that late change. A visible
+    // cursor, blur or None belongs to the native UI.
+    private void RecoverWalkLock()
+    {
+        if (recoveredWalkLock || cursor == null ||
+            Live.Get(cursorType,"lockState") is not Enum mode || mode.ToString()!="Confined" ||
+            Live.Get(cursorType,"visible") is not false || Live.Get(application,"isFocused") is not true ||
+            !Enum.TryParse(mode.GetType(),"Locked",out var locked)) return;
+        recoveredWalkLock = true;
+        Live.Set(cursorType,"lockState",locked);
+    }
+
     private void Render(RenderView state)
     {
         if (paused || (!followingWalker && mount == null)) return;
+        if (followingWalker) RecoverWalkLock();
         var camera = Live.Get(cameraType, "main");
         if (!Live.Alive(camera)) return;
         // A late fallback and the game's final Cinemachine callback may both

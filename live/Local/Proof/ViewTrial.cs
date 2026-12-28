@@ -66,7 +66,8 @@ internal static class ViewTrial
             var target = HarmonyLib.AccessTools.Method(owner, method) ??
                 throw new MissingMethodException(owner.Name, method);
             harmony.Patch(target, prefix: new HarmonyLib.HarmonyMethod(typeof(ViewTrial), prefix),
-                postfix: postfix == null ? null : new HarmonyLib.HarmonyMethod(typeof(ViewTrial), postfix));
+                postfix: postfix == null ? null : new HarmonyLib.HarmonyMethod(typeof(ViewTrial), postfix)
+                    { after = new[] { "HillCrew.Camera.AfterManualUpdate" } });
         }
         Watch(typeof(UnityEngine.Cursor), "set_lockState", nameof(CountLock));
         Watch(typeof(UnityEngine.Cursor), "set_visible", nameof(CountShow));
