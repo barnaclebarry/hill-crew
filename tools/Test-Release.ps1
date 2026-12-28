@@ -20,6 +20,10 @@ try {
     if ($files.Count -ne $allowed.Count) { throw 'Incomplete archive.' }
     $build = [Text.Encoding]::UTF8.GetString($files['BUILD.json']) | ConvertFrom-Json
     if ($ExpectedRevision -and $ExpectedRevision -cne $build.sourceRevision) { throw 'Wrong source revision.' }
+    $notes=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../sprint/RELEASE.md')).Replace("`r`n","`n").Trim()
+    if ($build.releaseNotes -cne $notes -or !$notes.StartsWith("### Hill Crew $($build.version) ")) {
+        throw 'The bundle must carry the reviewed player notes for its own version.'
+    }
     $record = $build.recorded
     $expectedEngine = if ($record.pluginVersion -ceq '0.2.2' -and
         $record.pluginSHA256 -ceq '75af480d9782f8935d56f76f66ad818863d430a7d95768cd1ec07ec10b293242') { 26 } else { 34 }

@@ -78,6 +78,9 @@ try {
     $wireVersion = [int]$Matches[1]
     $label = "HillCrew-$($metadata.Version)-alpha-$short"
     $tested=@(Read-CrewCompatibilityFile $root $metadata.SHA256)
+    $notes=[IO.File]::ReadAllText((Join-Path $root 'sprint/RELEASE.md')).Replace("`r`n","`n").Trim()
+    if (!$notes.StartsWith("### Hill Crew $($metadata.Version) ",[StringComparison]::Ordinal) -or
+        $notes.Length -gt 4000 -or $notes.Contains([char]0)) { throw 'Update sprint/RELEASE.md for this version.' }
     $build = [ordered]@{
         release = $label
         version = $metadata.Version
@@ -86,6 +89,7 @@ try {
         targetSteamBuild = '27598189'
         testedGameBuilds = $tested
         compatibilityNotes = Format-CrewCompatibility -Tested $tested
+        releaseNotes = $notes
         platform = 'Windows x64, .NET 6'
         loaderReference = $metadata.Loader
         harmonyReference = $metadata.Harmony

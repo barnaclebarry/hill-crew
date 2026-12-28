@@ -100,6 +100,7 @@ jobs:
           version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' BUILD.json)
           jq -e --arg rev "$GITHUB_SHA" '.sourceRevision == $rev and .offlineAssertions > 0 and .installerProtocol == 1' BUILD.json >/dev/null
           compatibility=$(jq -er '.compatibilityNotes | strings | select(length > 0)' BUILD.json)
+          notes=$(jq -er --arg version "$version" '.releaseNotes | strings | select(startswith("### Hill Crew " + $version + " "))' BUILD.json)
           build="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
           tag="dev-$version-$build"
           title="Hill Crew $version development build $build"
@@ -120,6 +121,7 @@ jobs:
             echo 'A fresh install adds MelonLoader 0.7.3 and the Hill Crew Windows build of JoofOTHFramework 1.2.0. Existing compatible libraries and custom settings are kept. See QUICKSTART.md for setup, controls and rollback.'
             echo
             printf '%s\n\n' "$compatibility"
+            printf '%s\n\n' "$notes"
             echo 'Use the same build on both PCs. Press **E** to get out, board, take a hook or clip it. **B** switches between hood and exterior or first and third person. On foot use **WASD**, **Left Shift** to sprint and **Space** to jump.'
             echo
             echo 'Look for circles near a truck. Take a hook with **E**, walk the rope to a marked tree, stump, anchor or another vehicle, and press **E** once at the clip prompt. Look for the remote and cable length. At the other truck, **E take** offers its own hook. On foot you can scramble up steep banks and use forward plus **Space** at a low ledge. Distance alone never puts you back in a seat.'
