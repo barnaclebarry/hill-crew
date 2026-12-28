@@ -264,9 +264,14 @@ internal static partial class Program
         Settle();
         Assert(Session.Offered?.Kind==ActionKind.Board && Session.UsePrompt.Contains("drive"),
             "a nearby free driver door offers E to board");
+        var cab=Session.Offered.Value.Truck;
+        Assert(Session.SeatStatus(cab)=="Driver P1 away   /   Passenger empty" &&
+            GUI.Text.Any(t=>t=="Driver P1 away"),"driver door distinguishes its away owner from a vacant passenger seat");
         Plain(K.eKey);
         Settle();
         Assert(!seat.SuppressDriving && !Session.FirstPerson && !hooks.Carrying,"plain E boards the offered seat");
+        Assert(Session.SeatStatus(cab)=="Driver P1   /   Passenger empty" &&
+            !GUI.Text.Any(t=>t=="Driver P1 away"),"boarding removes the away marker without losing the seat labels");
         socket.position=position;
         Plain(K.eKey);
         Settle();

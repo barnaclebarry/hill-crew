@@ -114,6 +114,21 @@ internal sealed class UnityOverlay : IDisposable
             p.X<=width-edge && p.Y<=height-edge;
     }
 
+    private bool Door(GameSession session,float width,float height)
+    {
+        if(session.DoorLabel is not { } label) return false;
+        var camera=Live.Get(Live.TypeOf("UnityEngine.Camera"),"main");
+        if(!Project(camera,label.Point,width,height,out var point)) return false;
+        float size=(label.Text.Length*.62f+2)*priorFont;
+        if(size>width || 9*priorFont>height) return false;
+        // Follow the projected handle horizontally and keep the label on
+        // its side of the reticle in the gap between the two HUD panels.
+        float x=Math.Clamp(point.X,size/2,width-size/2);
+        float y=height/2+(point.Y>=height/2 ? -3 : 3)*priorFont;
+        Tile(x,y,size,label.Text,false);
+        return true;
+    }
+
     private void Equipment(GameSession session, float width, float height, float rise)
     {
         var picker = session.Picker;
@@ -222,10 +237,11 @@ internal sealed class UnityOverlay : IDisposable
         }
         float rise = session?.Picker.Page == PickerPage.Radial ? Math.Min(h * .16f, font * 5.5f) : 0;
         if (session!=null) Equipment(session,w,h,rise);
+        bool tag = session!=null && Door(session,w,h);
         if (lines.Count == 0) return;
 
         // Keep a clear band for the reticle or all five wheel tiles, even in a short paired window.
-        float row = font * 1.5f, edge = Math.Min(row, h * .015f), clear = rise + row;
+        float row = font * 1.5f, edge = Math.Min(row, h * .015f), clear = tag ? font*4.5f : rise + row;
         int capacity = (int)((h / 2f - clear - 2 * edge) / row);
         if (capacity <= 0) return;
         int count = Math.Min(lines.Count, 2 * capacity);

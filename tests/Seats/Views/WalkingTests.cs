@@ -248,6 +248,7 @@ internal static partial class Spec
 
     private static void ViewTests()
     {
+        OccupancyTests();
         foreach (int rate in new[] { 30, 60, 120 })
         {
             FollowAdapter(rate);

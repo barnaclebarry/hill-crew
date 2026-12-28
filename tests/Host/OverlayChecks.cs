@@ -38,7 +38,8 @@ namespace UnityEngine
     internal sealed class Camera
     {
         public static readonly Camera main = new();
-        public object WorldToScreenPoint(object _) => new { x = 0f, y = 0f, z = -1f };
+        public bool Door;
+        public object WorldToScreenPoint(object _) => new { x = Screen.width*.4f, y = Screen.height*.5f, z = Door ? 1f : -1f };
     }
 }
 
@@ -56,6 +57,9 @@ namespace HillCrew.Tests
             Live.Set(session, "self", new CrewState(1, Mode.Walking, new Truck(1,1), default, -1, default));
             var picker = session.Picker;
             var hooks = session.Host.Module<HookModule>();
+            var truck = new Truck(1,1);
+            session.Host.Bus.Emit(new TruckView(truck,1,default,0));
+            session.Host.Bus.Emit(new CrewState(1,Mode.Walking,truck,truck,-1,default));
 
             void Draw(IReadOnlyList<string> lines)
             {
@@ -97,6 +101,15 @@ namespace HillCrew.Tests
                     GUI.Boxes.All(b => b.y > Screen.height * .58f || b.y + b.height < Screen.height * .42f),
                     size + " walking HUD keeps all prompts off the reticle");
 
+                Camera.main.Door=true;
+                Live.Set(session,"displayed",new Intent(ActionKind.Board,truck,0));
+                Draw(session.Lines());
+                var caption=GUI.Labels.Single(l=>l.Text=="Driver P1 away");
+                Check(Shown("E   drive") && GUI.Boxes.Where(b=>b!=caption.Box).All(b=>!b.Overlaps(caption.Box)),
+                    size+" door occupancy and boarding prompt stay separate and leave the reticle clear");
+                Camera.main.Door=false;
+                Live.Set(session,"displayed",null);
+
                 Live.Set(session, "Detailed", true);
                 var help = session.Lines().Append("Simulated extra release row").ToArray();
                 Draw(help);
@@ -130,6 +143,31 @@ namespace HillCrew.Tests
                     size + " target distance, count and offscreen hint have space");
                 picker.Close(hooks);
             }
+            var second = new Truck(2,1);
+            var bus = session.Host.Bus;
+            bus.Emit(new TruckView(second,2,default,0));
+            bus.Emit(new CrewState(2,Mode.Walking,second,second,-1,default));
+            var boarding = new Intent(ActionKind.Board,second,1);
+            Live.Set(session,"displayed",boarding);
+            Check(session.UsePrompt=="E   take P2 passenger seat" &&
+                session.SeatStatus(second)=="Driver P2 away   /   Passenger empty",
+                "the prompt does not promise a driver while the owner is on foot");
+            Live.Set(session,"pendingSeat",boarding);
+            Live.Set(session,"seatDeadline",2400L);
+            var request = new Request(bus.Current.Epoch,1,4,boarding);
+            bus.Emit(new Decision(request with { Epoch=0 },false,"old rejection"));
+            bus.Emit(new Decision(request with { Sender=2 },false,"other player"));
+            Check(session.SeatStatus(second).Contains("Passenger switching"),
+                "an old or unrelated rejection cannot clear the current switch");
+            bus.Emit(new Decision(request,false,"not available"));
+            Check(session.SeatStatus(second).Contains("Passenger empty"),"rejection restores the confirmed caption");
+            Live.Set(session,"pendingSeat",boarding);
+            Live.Set(session,"last",2401L);
+            Check(session.SeatStatus(second).Contains("Passenger empty"),"lost replies cannot leave a permanent switch");
+            bus.Emit(new CrewState(3,Mode.Riding,new Truck(3,1),second,1,default));
+            Check(session.Offered==null,"a competing actual occupant removes the stale E prompt");
+            bus.Emit(new TruckLost(second));
+            Check(session.SeatStatus(second)=="","losing the observed truck removes its HUD label");
         }
     }
 }

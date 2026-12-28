@@ -10,8 +10,26 @@ public sealed partial class GameSession
 {
     private readonly List<Intent> offers=new();
     private readonly Dictionary<Truck,int> drivers=new();
+    private Intent? pendingSeat;
+    private long seatDeadline;
+    private DoorTag? nearbyDoor;
     public string TruckLabel(Truck truck) =>
         drivers.TryGetValue(truck,out int id) ? $"P{id}" : $"Truck {truck.NetworkId}";
+    private CabStatus? Cab(Truck truck) => drivers.ContainsKey(truck) ?
+        seats?.Occupancy(truck,last<seatDeadline ? pendingSeat : null) : null;
+    public string SeatStatus(Truck truck) => Cab(truck)?.ToString() ?? "";
+    internal (Vec Point, string Text)? DoorLabel
+    {
+        get
+        {
+            if(!ShowCrosshair || !settings.ShowHints && !Detailed || Picker.Open || hooks.Carrying || hooks.Awaiting ||
+                displayed?.Kind is ActionKind.TakeHook or ActionKind.Clip) return null;
+            var tag=displayed is {Kind:ActionKind.Board} board ?
+                new DoorTag(board.Truck,board.Seat,board.Target.World) : nearbyDoor;
+            if(tag is not DoorTag door || Cab(door.Truck) is not CabStatus cab) return null;
+            return (door.World,cab.Label(door.Seat));
+        }
+    }
     private readonly ContextInput buttons;
     private Vec? feet;
     private bool placementPress,hovering, nextHeld, previousHeld, mouseHeld;
@@ -50,7 +68,26 @@ public sealed partial class GameSession
     private void ConnectContext(CrewBus bus)
     {
         bus.On<TruckView>(v=>drivers[v.Truck]=v.Driver);
-        bus.On<TruckLost>(e=>drivers.Remove(e.Truck));
+        void Lost(Truck truck)
+        {
+            drivers.Remove(truck);
+            if(pendingSeat?.Truck==truck) pendingSeat=null;
+            if(nearbyDoor?.Truck==truck) nearbyDoor=null;
+        }
+        bus.On<TruckLost>(e=>Lost(e.Truck));
+        bus.On<MemberLeft>(e=>Lost(e.Home));
+        bus.On<Intent>(request=>
+        {
+            if(request.Kind is not (ActionKind.Exit or ActionKind.Board or ActionKind.ReturnHome)) return;
+            pendingSeat=request;
+            seatDeadline=last+2400;
+        });
+        bus.On<Decision>(reply=>
+        {
+            // Acceptance alone does not assign a seat. Wait for CrewState.
+            if(!reply.Accepted && reply.Request.Epoch==bus.Current.Epoch &&
+                reply.Request.Sender==world.Me && pendingSeat==reply.Request.Intent) pendingSeat=null;
+        });
         bus.On<StanceChanged>(p=>{if(p.Player==world.Me) SetStance(p.Crouched);});
         bus.On<LocalPose>(p=>
         {
@@ -65,6 +102,11 @@ public sealed partial class GameSession
         });
         bus.On<CrewState>(e=>
         {
+            nextOffer=0;
+            if(displayed is { Kind:ActionKind.Board,Seat:1 } board &&
+                e.Mode==Mode.Riding && e.Current==board.Truck) displayed=null;
+            if(e.Player==world.Me && e.Mode==Mode.Driving && pendingSeat is { Kind:ActionKind.ReturnHome } home &&
+                e.Current==home.Truck) pendingSeat=null;
             if(e.Player!=world.Me || self is CrewState old && old.Mode==e.Mode &&
                old.Current==e.Current && old.Seat==e.Seat) return;
             ClearInteraction();
@@ -87,6 +129,8 @@ public sealed partial class GameSession
         offers.Clear();
         ClearRings();
         placementPress=false;
+        nearbyDoor=null;
+        pendingSeat=null;
         displayed=null;
         feet=null;
         crouched=false;
@@ -133,7 +177,7 @@ public sealed partial class GameSession
     private Intent? LookForUse(CrewState actor, bool force)
     {
         if(actor.Mode!=Mode.Walking) return new Intent(ActionKind.Exit,actor.Current,actor.Seat);
-        if(hooks.Awaiting || Picker.Open) return null;
+        if(hooks.Awaiting || Picker.Open || pendingSeat.HasValue && last<seatDeadline) return null;
         Target? anchor=hooks.Preview is {CanClip:true} line ? line.Target : null;
         if(force || last>=nextOffer || offeredCarry!=hooks.Carrying || offeredAnchor!=anchor)
         {
@@ -141,6 +185,9 @@ public sealed partial class GameSession
             offeredAnchor=anchor;
             offers.Clear();
             nextOffer=last+65;
+            nearbyDoor=hooks.Carrying ? null : seats.NearestDoor();
+            if(nearbyDoor is DoorTag door && feet.HasValue && !InteractionTarget.MarkerClear(
+                InteractionEye(feet.Value),door.World,host.Bus.FindTruck(door.Truck))) nearbyDoor=null;
             if(!hooks.Carrying) seats.CollectDoors(offers);
             hooks.CollectUses(offers);
         }
@@ -380,7 +427,8 @@ public sealed partial class GameSession
             string action=choice.Kind switch
             {
                 ActionKind.Exit => seats.CanExit==false ? "" : "get out",
-                ActionKind.Board => choice.Seat==0 ? "drive" : $"ride with {TruckLabel(choice.Truck)}",
+                ActionKind.Board => choice.Seat==0 ? "drive" : Cab(choice.Truck)?.DriverAway==true ?
+                    $"take {TruckLabel(choice.Truck)} passenger seat" : $"ride with {TruckLabel(choice.Truck)}",
                 ActionKind.TakeHook => $"take {TruckLabel(choice.Truck)} hook {choice.Target.Socket}",
                 ActionKind.Clip => choice.Target.Kind == TargetKind.Vehicle
                     ? $"clip {TruckLabel(choice.Target.Destination)} hook {choice.Target.DestinationSocket}"
