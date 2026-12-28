@@ -61,7 +61,7 @@ public sealed partial class GameSession
         worldRings.Clear();
         ringScan.Clear();
         var origin=feet.Value;
-        var eye=origin with {Y=origin.Y+1.5f};
+        var eye=InteractionEye(origin);
         if (InteractionTarget.Look(out var camera,out _)) eye=camera;
         hooks.CollectMarkers(ringScan);
         // Bound physics queries separately from the number of native anchors.

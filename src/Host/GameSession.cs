@@ -386,7 +386,7 @@ public sealed partial class GameSession : IDisposable
                 if (hint.Length != 0) lines.Add(hint);
                 lines.Add($"{line.RemainingMetres:0.0} m left     {cancel} drop hook");
             }
-            lines.Add($"WASD walk     {sprint} sprint     {jump} jump");
+            lines.Add($"WASD walk     {sprint} sprint     {jump} jump     {Control(LocalButton.Crouch)} {(Crouched ? "stand" : "crouch")}");
             lines.Add($"{menu} winch & tools     {viewKey} {(FirstPerson ? "third person" : "first person")}");
         }
         else
