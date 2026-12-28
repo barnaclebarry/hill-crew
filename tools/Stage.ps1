@@ -11,6 +11,7 @@ $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Parallel/Runner.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Guards.ps1')
 . (Join-Path $root 'live/Evidence/Recordings.ps1')
+. (Join-Path $root 'tools/Parallel/Compatibility.ps1')
 $release = Join-Path $root 'artifacts/release'
 $reports = Join-Path $root 'artifacts/reports'
 foreach ($folder in $release,$reports) { [void][IO.Directory]::CreateDirectory($folder) }
@@ -76,12 +77,15 @@ try {
     if ($wireSource -cnotmatch 'public const byte Version = ([0-9]+);') { throw 'Wire protocol version missing.' }
     $wireVersion = [int]$Matches[1]
     $label = "HillCrew-$($metadata.Version)-alpha-$short"
+    $tested=@(Read-CrewCompatibilityFile $root $metadata.SHA256)
     $build = [ordered]@{
         release = $label
         version = $metadata.Version
         installerProtocol = 1
         sourceRevision = $rev
         targetSteamBuild = '27598189'
+        testedGameBuilds = $tested
+        compatibilityNotes = Format-CrewCompatibility -Tested $tested
         platform = 'Windows x64, .NET 6'
         loaderReference = $metadata.Loader
         harmonyReference = $metadata.Harmony

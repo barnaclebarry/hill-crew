@@ -3,6 +3,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Path,[string]$ExpectedRevision)
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/Parallel/Compatibility.ps1"
 $allowed = 'Mods/HillCrew.dll','UserData/HillCrew.json','QUICKSTART.md','BUILD.json','Install-HillCrew.cmd','SHA256SUMS.txt'
 $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Path).Path)
 try {
@@ -35,6 +36,13 @@ try {
         if ($settings.Controls.$key -cne $defaults[$key]) { throw "Unexpected default binding for $key." }
     }
     if ($build.version -cne '0.5.1' -or $build.wireVersion -ne 8) { throw 'Unexpected multiplayer protocol version.' }
+    $tested=@(Read-CrewCompatibilityFile (Split-Path -Parent $PSScriptRoot) $build.pluginSHA256)
+    if ($build.testedGameBuilds -isnot [array] -or
+        (ConvertTo-Json -InputObject $tested -Compress -Depth 5) -cne
+        (ConvertTo-Json -InputObject $build.testedGameBuilds -Compress -Depth 5) -or
+        (Format-CrewCompatibility -Tested $tested) -cne $build.compatibilityNotes) {
+        throw 'Published compatibility does not match the tested player DLL.'
+    }
     # Validate the guide in this archive. A later section may discuss a different release.
     $guide = [Text.Encoding]::UTF8.GetString($files['QUICKSTART.md']).TrimStart([char]0xFEFF)
     $intro = ($guide -split '(?m)^##[ \t]',2)[0]
