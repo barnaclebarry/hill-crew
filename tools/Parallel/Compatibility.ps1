@@ -79,6 +79,8 @@ function New-CrewTestedBuild {
     $version=$null
     foreach ($report in $Reports) {
         if ($report.status -isnot [string] -or $report.status -cne 'PASS' -or
+            $report.revision -isnot [string] -or $report.revision -cne $Build.sourceRevision -or
+            $report.plugin -isnot [string] -or $report.plugin -ine $Build.pluginSHA256 -or
             $report.steamBuild -isnot [string] -or $report.steamBuild -cne $Build.targetSteamBuild -or
             $report.gameBuild -isnot [string] -or ($null -ne $version -and $report.gameBuild -cne $version)) {
             throw 'Game build changed or was not measured for all field runs.'

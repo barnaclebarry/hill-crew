@@ -40,6 +40,7 @@ $fixtures = [ordered]@{
     Parallel = 'tools/Parallel/Test.ps1'
     Candidate = 'tools/Parallel/Test-Candidate.ps1'
     ReleaseNotes = 'tools/Parallel/Test-ReleaseNotes.ps1'
+    GameBuild = 'tools/Parallel/Test-GameBuild.ps1'
     Recovery = 'tools/Parallel/Test-Recovery.ps1'
     Continuation = 'tools/Parallel/Test-Continuation.ps1'
     Traverse = 'tests/Foot/Test-Traversal.ps1'

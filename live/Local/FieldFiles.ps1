@@ -12,13 +12,16 @@ function Get-FieldGameBuild {
         $path=Join-Path $Directory "$role-player.log"
         $found=$false
         if ([IO.File]::Exists($path)) {
-            foreach ($line in [IO.File]::ReadLines($path)) {
-                if ($line -cmatch '\ABuild:\s+([a-zA-Z0-9][a-zA-Z0-9_.+-]{0,63})\s*\z') {
-                    if ($label -and $label -cne $Matches[1]) { throw 'Different game builds in the same field run.' }
-                    $label=$Matches[1]
-                    $found=$true
+            $reader=[IO.File]::OpenText($path)
+            try {
+                while ($null -ne ($line=$reader.ReadLine())) {
+                    if ($line -cmatch '\ABuild:\s+([a-zA-Z0-9][a-zA-Z0-9_.+-]{0,63})\s*\z') {
+                        if ($label -and $label -cne $Matches[1]) { throw 'Different game builds in the same field run.' }
+                        $label=$Matches[1]
+                        $found=$true
+                    }
                 }
-            }
+            } finally { $reader.Dispose() }
         }
         if (!$found) { $missing=$true }
     }

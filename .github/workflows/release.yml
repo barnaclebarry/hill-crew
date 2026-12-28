@@ -98,6 +98,7 @@ jobs:
           files+=(SHA256SUMS.txt)
           version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' BUILD.json)
           jq -e --arg rev "$GITHUB_SHA" '.sourceRevision == $rev and .offlineAssertions > 0 and .installerProtocol == 1' BUILD.json >/dev/null
+          compatibility=$(jq -er '.compatibilityNotes | strings | select(length > 0)' BUILD.json)
           build="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
           tag="dev-$version-$build"
           title="Hill Crew $version development build $build"
@@ -117,11 +118,12 @@ jobs:
             echo
             echo 'A fresh install adds MelonLoader 0.7.3 and the Hill Crew Windows build of JoofOTHFramework 1.2.0. Existing compatible libraries and custom settings are kept. See QUICKSTART.md for setup, controls and rollback.'
             echo
+            printf '%s\n\n' "$compatibility"
             echo 'Use the same build on both PCs. Press **E** to get out, board, take a hook or clip it. **B** switches between hood and exterior or first and third person. On foot use **WASD**, **Left Shift** to sprint and **Space** to jump.'
             echo
             echo 'Look for circles near a truck. Take a hook with **E**, walk the rope to a marked tree, stump, anchor or another vehicle, and press **E** once at the clip prompt. Look for the remote and cable length. At the other truck, **E take** offers its own hook. On foot you can scramble up steep banks and use forward plus **Space** at a low ledge. Distance alone never puts you back in a seat.'
             echo
-            echo 'Tap **Q** on foot to choose a winch and an attachment point. Hold **Q**, tap **D** and release **Q** for Tools. Watch the remote as you hold **R** to reel or **T** to pay out. Release to stop. Beyond 60 m the motor stops. Come back into range and press again. **X** cancels, drops or detaches. **F9** shows your bindings and version.'
+            echo 'Hold **Q** on foot and choose **W** for Winch or **D** for Tools, then release **Q**. Release at the center to cancel. Watch the remote as you hold **R** to reel or **T** to pay out. Release to stop. Beyond 60 m the motor stops. Come back into range and press again. **X** cancels, drops or detaches. **F9** shows your bindings and version.'
             echo
             echo "Experimental. Hosted checks cover simulations, recorded trips and synthetic installations. See the [verification notes]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/sprint/VERIFICATION.md) for the separate Unity and Steam runs. Check the tested DLL digest and driver roles there. Separate-PC Steam play is still unverified."
             echo
@@ -131,7 +133,8 @@ jobs:
             --title "$title" --prerelease="$pre" --latest=false --notes-file "$RUNNER_TEMP/release.md"
 
           # Validate GitHub's own digests while the upload is still a private draft.
-          gh release view "$tag" --json assets,isDraft,targetCommitish > "$RUNNER_TEMP/draft.json"
+          gh release view "$tag" --json assets,isDraft,targetCommitish,body > "$RUNNER_TEMP/draft.json"
+          jq -e --arg note "$compatibility" '.body | gsub("\r"; "") | contains($note)' "$RUNNER_TEMP/draft.json" >/dev/null
           jq -e --arg rev "$GITHUB_SHA" '.isDraft and .targetCommitish == $rev and (.assets | length == 6)' "$RUNNER_TEMP/draft.json" >/dev/null
           for file in "${files[@]}"; do
             digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
@@ -146,6 +149,7 @@ jobs:
           fi
           gh release edit "$tag" --draft=false --latest="$latest" --prerelease="$pre"
           gh api "repos/$GH_REPO/releases/tags/$tag" > "$RUNNER_TEMP/published.json"
+          jq -e --arg note "$compatibility" '.body | gsub("\r"; "") | contains($note)' "$RUNNER_TEMP/published.json" >/dev/null
           jq -e --argjson pre "$pre" '.immutable and (.draft == false) and .prerelease == $pre and (.assets | length == 6)' "$RUNNER_TEMP/published.json" >/dev/null
           jq -r '"[Published " + .tag_name + "](" + .html_url + ")"' "$RUNNER_TEMP/published.json" >> "$GITHUB_STEP_SUMMARY"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
