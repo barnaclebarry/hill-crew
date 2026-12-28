@@ -13,7 +13,7 @@ public sealed partial class Equipment : IDisposable
     {
         internal readonly HandMotion Motion = new();
         internal HandPose Pose;
-        internal bool Carrying, NearAnchor;
+        internal bool Carrying, NearAnchor, Bracing;
         internal bool? Loose;
         internal Vec? Grip;
         internal Quaternion Rotation;
@@ -203,8 +203,18 @@ public sealed partial class Equipment : IDisposable
             r.Value.Stalled ? Panel.Stalled : r.Value.Slipping ? Panel.Slipping :
             motor == Direction.In ? Panel.In : motor == Direction.Out ? Panel.Out : Panel.Ready;
         a.Pose = a.Motion.Sample(actor with { Carrying = a.Carrying }, pitch, eye, dt,
-            !paused && (ready || releasing), panel, a.Button, motor, releasing, Now, eyeAdvance, a.NearAnchor);
+            !paused && !a.Bracing && (ready || releasing), panel, a.Button, motor, releasing, Now, eyeAdvance, a.NearAnchor);
         return a.Pose;
+    }
+
+    public bool InUse(int player) => actors.TryGetValue(player, out var a) &&
+        (a.Carrying || a.Button != Direction.Neutral || a.Release > Now ||
+            a.Pose.InTravel > 0 || a.Pose.OutTravel > 0 || a.Pose.ReleaseTravel > 0);
+
+    internal void Brace(int player, bool active)
+    {
+        if (active) Get(player).Bracing = true;
+        else if (actors.TryGetValue(player, out var a)) a.Bracing = false;
     }
 
     /// <summary>Save solved contacts separately from Hand.World, which is authoritative for interaction.</summary>

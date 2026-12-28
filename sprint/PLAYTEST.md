@@ -36,10 +36,10 @@ Use x64 PowerShell 7.2 or later at the repository root. Run the relevant offline
 On a prepared development PC, start with `./tools/Test-Candidate.ps1 -RunLab -Json` for CI and the isolated Unity lab. For the supervised release check, run the following once the desktop and disposable profile are free.
 
 ```powershell
-./tools/Test-Candidate.ps1 -RunLab -RunControls -RunRescue -RunRecovery -DistanceM 65 -Json
+./tools/Test-Candidate.ps1 -RunLab -RunControls -RunRescue -RunRecovery -RunTogether -DistanceM 65 -Json
 ```
 
-This adds the cabin route and both driving assignments for controls, portable selection, tree and anchor recovery, hand and Q towing and a 65 m round trip. The suite measures the 60 m motor cutoff on one of those walks. It also compares the walker and the truck on one bank and requires a second ascent carrying the hook. Run longer walks at 250 m and 1 km, focus switching (`-FocusCheck`) and seated tow reference (`-Tow -Driver Host -Baseline`) separately. A stock observation is a comparison point. Record whether the mod met each criterion.
+Both players take turns driving and walking. The release gate includes a shared cabin, both paid repair directions, footsteps, lights, a shove, music, map and ignition checks. It also covers portable selection, tree and anchor recovery, hand and Q towing and a 65 m round trip. The suite measures the 60 m motor cutoff on one of those walks. It also compares the walker and the truck on one bank and requires a second ascent carrying the hook. Run longer walks at 250 m and 1 km, focus switching (`-FocusCheck`) and seated tow reference (`-Tow -Driver Host -Baseline`) separately. A stock observation is a comparison point. Record whether the mod met each criterion.
 
 Use the [solo route](../live/Native/README.md) with `-RequireHook` for all 11 milestones. The historical [engine](../live/Evidence/recorded/Engine.json) and [solo](../live/Evidence/recorded/Solo.json) recordings describe 0.2.2 on game build 27598189. Match binary hashes before attributing a recording to a new release.
 

@@ -16,6 +16,91 @@ namespace HillCrew.Local;
 // Never select a socket, refresh stock candidates, or touch the driver's UI.
 internal static class PickerTrial
 {
+    private static StockTrace observation;
+    private static string lastChoice;
+
+    // Only on the isolated seated Stock route. Never open/close a menu, play
+    // audio or override a selection here. StockExercise supplies the inputs.
+    internal static void WatchStock(HarmonyLib.Harmony harmony, StockTrace trace)
+    {
+        void Watch(string method, string before, string after)
+        {
+            var target = HarmonyLib.AccessTools.DeclaredMethod(typeof(RadialMenu), method)
+                ?? throw new MissingMethodException(nameof(RadialMenu), method);
+            harmony.Patch(target,
+                prefix: before == null ? null : new HarmonyLib.HarmonyMethod(typeof(PickerTrial), before),
+                postfix: after == null ? null : new HarmonyLib.HarmonyMethod(typeof(PickerTrial), after));
+        }
+        Watch(nameof(RadialMenu.OpenRadialMenu), null, nameof(Opened));
+        Watch(nameof(RadialMenu.SelectRadialMenuItem), null, nameof(Selected));
+        Watch(nameof(RadialMenu.CloseRadialMenu), nameof(Closing), nameof(Closed));
+        observation = trace;
+    }
+
+    private static void Opened(RadialMenu __instance) => Observe(__instance, "open");
+    private static void Selected(RadialMenu __instance, bool __0) => Observe(__instance, "select", instant: __0);
+    private static void Closing(RadialMenu __instance, bool __0) => Observe(__instance, "closing", execute: __0);
+    private static void Closed(RadialMenu __instance, bool __0) => Observe(__instance, "closed", execute: __0);
+
+    private static void Observe(RadialMenu menu, string phase, bool? instant = null, bool? execute = null)
+    {
+        var trace = observation;
+        try
+        {
+            if (trace == null || menu == null || !menu.firstTimeRegistered ||
+                Live.Get(trace, "truck") is not uint id || id == 0 ||
+                Live.Get(trace, "thread") is not int thread || thread != Environment.CurrentManagedThreadId) return;
+            var obj = menu.localPlayerVehicleInput?.Object;
+            if (obj == null || !obj.IsValid || !obj.HasInputAuthority || obj.Id.Raw != id ||
+                !Live.Same(obj, menu.localPlayerCarWinchSystem?.Object)) return;
+            var catalog = new (string action, ContextUIRadialMenuItem item)[]
+            {
+                ("Winch", menu.winchMenuItem), ("Tools", menu.toolsMenuItem),
+                ("Ignition", menu.ignitionMenuItem), ("Map", menu.openMapMenuItem),
+                ("Music", menu.musicMenuItem), ("Camera", menu.cameraModeMenuItem),
+                ("Photo", menu.photoModeMenuItem), ("Compendium", menu.compendiumItem)
+            };
+            string Identity(object item)
+            {
+                if (item == null) return "";
+                foreach (var entry in catalog) if (Live.Same(item, entry.item)) return entry.action;
+                return "?";
+            }
+            string selected = Identity(menu.currentlySelectedRadialMenuItem);
+            if (phase == "select" && lastChoice == selected) return;
+            lastChoice = phase == "select" ? selected : null;
+            var active = new List<string>();
+            foreach (var item in Live.Elements(menu.radialMenuItemsTransforms, 16)) active.Add(Identity(item));
+            var items = new List<object>();
+            foreach (var value in Live.Elements(menu.allRadialMenuItemsTransforms, 16))
+            {
+                if (value is not ContextUIRadialMenuItem item || item == null) continue;
+                var p = item.transform.localPosition;
+                var selector = item.selector;
+                var prompt = new List<string>();
+                foreach (var text in Live.Elements(Live.Get(selector, "scrollingTexts"), 4))
+                    if (FieldProof.Asset(Live.Get(text, "text") as string) is { Length: > 0 } label) prompt.Add(label);
+                items.Add(new { action = Identity(item), x = p.x, y = p.y, visible = item.gameObject.activeSelf,
+                    enabled = selector?.interactable, interactable = selector?.IsInteractable(),
+                    disabled = selector?.StyleParentDisabled, icon = FieldProof.Asset(item.icon?.sprite?.name), prompt });
+            }
+            // Observe the installed UI emitters only. A sample of IsPlaying
+            // cannot prove that every short tick was audible.
+            trace.Record("stock wheel", new { phase, instant, execute, selected, items, active,
+                open = menu.isOpen, restricted = menu.tutorialRestrictsMenuToWinch,
+                angle = menu.selectorTransformTargetAngle, x = menu.mouseDirection.x, y = menu.mouseDirection.y,
+                sound = new { toggle = menu.OpenCloseAudioEmitter?.IsPlaying(),
+                    select = menu.SelectAudioEmitter?.IsPlaying(), confirm = menu.ConfirmAudioEmitter?.IsPlaying() } });
+        }
+        catch (ObjectDisposedException) { observation = null; }
+        catch (Exception ex)
+        {
+            observation = null;
+            try { trace?.Record("stock wheel", new { phase, error = ex.GetBaseException().GetType().Name }); }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
     private sealed class Requests
     {
         public int Count;

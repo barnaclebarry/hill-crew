@@ -67,6 +67,7 @@ namespace MelonLoader
 #endif
         public virtual void OnInitializeMelon() {}
         public virtual void OnUpdate() {}
+        public virtual void OnFixedUpdate() {}
         public virtual void OnGUI() {}
         public virtual void OnApplicationQuit() {}
         public virtual void OnDeinitializeMelon() {}
@@ -77,7 +78,7 @@ namespace UnityEngine
 {
     public static class Application { public static bool isFocused = true; }
     public readonly record struct Rect(float x, float y, float width, float height);
-    public static class GUI
+    public static partial class GUI
     {
         public static readonly List<string> Text = new();
         public static Rect Panel { get; private set; }
@@ -214,7 +215,7 @@ namespace Il2CppFusion
     public class NetworkObject
     {
         public PlayerRef InputAuthority = new(1);
-        public bool IsValid = true, HasInputAuthority = true;
+        public bool IsValid = true, HasInputAuthority = true, HasStateAuthority = true;
         public object Id = new { Raw = 10u };
         public NetworkRunner Runner => OverlandNetworkRunner.Instance.NetworkRunner;
         public FusionPlayer Player;
@@ -248,14 +249,21 @@ namespace Il2Cpp
         public bool IsSet(int bit) => (Mask & (1 << bit)) != 0;
         public void Set(int bit, bool value) => Mask = value ? Mask | (1 << bit) : Mask & ~(1 << bit);
     }
+    public sealed class CarIgnition
+    {
+        public NetworkObject Object;
+        public bool IsEngineStarted,IsEngineStarting,EngineStartBlocked;
+    }
     public sealed class Vehicle
     {
+        public CarIgnition Ignition;
         public Transform transform = new() { position = new Vector3(0, .5f, 0) };
         public VehicleInput vehicleInput = new();
         public VehicleWinchSystem winch = new();
         public bool ChildMount { get; set; }
         public int ChildLookups { get; private set; }
-        public object GetComponent(Type type) => !ChildMount && type == typeof(VehicleWinchSystem) ? winch : null;
+        public object GetComponent(Type type) => type==typeof(CarIgnition) ? Ignition :
+            !ChildMount && type == typeof(VehicleWinchSystem) ? winch : null;
         public object GetComponentInChildren(Type type)
         {
             ChildLookups++;
@@ -269,6 +277,8 @@ namespace Il2Cpp
     public sealed class VehicleInput
     {
         public NetworkObject Object;
+        public int Toggles;
+        public void SendIgnitionToggleInput() => ++Toggles;
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         public void Fusion_INetworkRunnerCallbacks_OnInput(NetworkRunner runner, NetworkInput input)
         {

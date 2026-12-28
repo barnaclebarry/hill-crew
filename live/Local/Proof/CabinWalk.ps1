@@ -223,6 +223,24 @@ function Invoke-CabinUse($Dir,$Walker,$Driver,[bool]$Hook) {
     $offer=$stable[$Walker].offer
     if ($offer.prompt -cne $shown[$Walker].offer.prompt -or
         (Get-RescueDistance $offer $shown[$Walker].offer) -gt .2) { throw 'Cabin prompt changed before use.' }
+    $panel=[ordered]@{}
+    if (!$Hook -and $plan.seat -eq 1 -and $Walker -ne $Driver) {
+        if ([IO.File]::Exists("$Dir/repair")) {
+            $panel.repair=Invoke-RepairTrial -Dir $Dir -Walker $Walker -Driver $Driver -Start $stable
+        }
+        if ([IO.File]::Exists("$Dir/ignition")) {
+            $panel.ignition=Invoke-IgnitionTrial -Dir $Dir -Walker $Walker -Driver $Driver
+        }
+        if ([IO.File]::Exists("$Dir/shove")) {
+            $panel.shove=Invoke-PanelTrial -Dir $Dir -Plan $plan
+        }
+        if ($panel.Count) {
+            $shown=Wait-CabinReading $Dir $plan $stable -Offer
+            $stable=Wait-CabinReading $Dir $plan $shown -Offer
+            if ($offer.prompt -cne $stable[$Walker].offer.prompt -or
+                $offer.prompt -cne $shown[$Walker].offer.prompt) { throw 'Cabin offer lost during panel checks.' }
+        }
+    }
     Send-FieldAction $Dir $Walker use
     if ($Hook) {
         $held=Wait-CabinReading $Dir $plan $stable -Held
@@ -238,7 +256,7 @@ function Invoke-CabinUse($Dir,$Walker,$Driver,[bool]$Hook) {
     return [ordered]@{
         walker=$Walker; driver=$Driver; truck=$plan.truck; generation=$plan.generation; seat=$plan.seat
         socket=$plan.socket; steps=$plan.steps; walkM=[math]::Round($plan.metres,2); prompt=$offer.prompt
-        aim=$aim; mode=$end[$Walker].mode; pickupCancelled=$Hook
+        aim=$aim; mode=$end[$Walker].mode; pickupCancelled=$Hook; panel=$panel
     }
 }
 

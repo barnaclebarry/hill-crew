@@ -1,0 +1,222 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HillCrew.Host;
+using HillCrew.Seats;
+using HillCrew.V1;
+using Il2Cpp;
+using UnityEngine;
+using States = Il2CppFunCore.Managers.GameStateManager;
+
+namespace UnityEngine.InputSystem
+{
+    public partial class Keyboard
+    {
+        public Button upArrowKey=new(),downArrowKey=new(),leftArrowKey=new(),rightArrowKey=new(),mKey=new();
+    }
+}
+namespace UnityEngine
+{
+    public static class Resources
+    {
+        public static object[] Wheel=Array.Empty<object>(), Maps=Array.Empty<object>();
+        public static object[] FindObjectsOfTypeAll(Type type) => type==typeof(RadialMenu) ? Wheel :
+            type==typeof(MapView) ? Maps : Array.Empty<object>();
+    }
+}
+namespace Il2CppFunCore.Managers
+{
+    public sealed class GameStateManager
+    {
+        public static bool Initialised()=>true;
+        public static readonly GameStateManager Instance=new();
+        public object Top=new StateGame();
+        public object PeekState()=>Top;
+    }
+}
+namespace Il2Cpp
+{
+    public sealed class StateGame { }
+    public sealed class StatePhotoModeMenu { }
+    public sealed class StateCompendiumMenu { }
+    public sealed class StateMusicMenu { }
+    public sealed class RadialMenu
+    {
+        public class Visual
+        {
+            public object gameObject=new { activeInHierarchy=true,activeSelf=true };
+            public bool enabled=true,interactable=true,blocksRaycasts=true;
+            public bool StyleParentDisabled;
+            public bool IsInteractable()=>interactable && !StyleParentDisabled;
+            public float alpha;
+            public Color color=new(1,1,1,1);
+        }
+        public sealed class Item : Visual
+        {
+            public Visual selector=new(),icon=new();
+            public object transform;
+            public Item(float x,float y) => transform=new { localPosition=new Vector3(x,y,0) };
+        }
+        public sealed class Emitter
+        {
+            public object Event=new();
+            public readonly List<object> Played=new();
+            public void Play(bool skip,object setup) => Played.Add(Event);
+        }
+        public Emitter OpenCloseAudioEmitter=new(),SelectAudioEmitter=new(),ConfirmAudioEmitter=new();
+        public object OpenEventRef=new(),CloseEventRef=new();
+        public Visual canvasGroupToActivate=new(),selectorHighlightImage=new();
+        public int TweenReads;
+        public object canvasGroupFadeTweenId
+        {
+            get { TweenReads++; throw new NullReferenceException("The native optional field is inaccessible."); }
+        }
+        public bool firstTimeRegistered=true,tutorialRestrictsMenuToWinch,isOpen;
+        public bool isActiveAndEnabled=>isOpen;
+        public object gameObject=new { activeInHierarchy=true };
+        public object localPlayerCarWinchSystem,localPlayerVehicleInput;
+        // Deliberately different from the fallback and from list order.
+        public Item photoModeMenuItem=new(-1,1),compendiumItem=new(-1,0),winchMenuItem=new(0,-1),
+            toolsMenuItem=new(0,1),musicMenuItem=new(1,0),openMapMenuItem=new(-1,-1),
+            ignitionMenuItem=new(1,1),cameraModeMenuItem=new(1,-1);
+        public Item[] radialMenuItemsTransforms=>new[] {winchMenuItem,toolsMenuItem,musicMenuItem,
+            photoModeMenuItem,compendiumItem,openMapMenuItem,ignitionMenuItem,cameraModeMenuItem};
+        public int Opens,Closes,Music,Journal,Photo;
+        public void OpenRadialMenu() { Opens++; isOpen=true; }
+        public void CloseRadialMenu(bool perform)
+        {
+            if(perform) throw new Exception("Vehicle must never submit a hovered action.");
+            Closes++; isOpen=false;
+        }
+        public void PerformPhotoModeAction() { Photo++; States.Instance.Top=new StatePhotoModeMenu(); }
+        public void PerformCompendiumAction() { Journal++; States.Instance.Top=new StateCompendiumMenu(); }
+        public void PerformMusicMenuAction() { Music++; States.Instance.Top=new StateMusicMenu(); }
+    }
+}
+
+internal static partial class Program
+{
+    private static void RadialTests()
+    {
+        var home=Local.vehicleBase;
+        var menu=new RadialMenu {localPlayerCarWinchSystem=home.winch,localPlayerVehicleInput=home.vehicleInput};
+        var group=menu.canvasGroupToActivate;
+        var toggle=menu.OpenCloseAudioEmitter;
+        var idle=toggle.Event;
+        var original=menu.musicMenuItem.icon.color;
+        bool Closed() => !Session.Picker.Open && !menu.isOpen && group.alpha==0 && group.blocksRaycasts &&
+            group.interactable && menu.selectorHighlightImage.enabled && toggle.Event==idle &&
+            original==menu.musicMenuItem.icon.color && GameInput.CurrentMap==GameInput.Map.UIWithCameraZoomAndOrbit;
+        void Hold()
+        {
+            K.qKey.isPressed=true; Frame();
+            Assert(Session.StockWheelVisible && group.alpha==1 && !group.blocksRaycasts && !group.interactable &&
+                !menu.isOpen && Session.Picker.Sector==WheelItem.Neutral &&
+                Session.Picker.Order[0]==WheelItem.Tools && Session.Picker.Order[4]==WheelItem.Winch &&
+                GameInput.CurrentMap==GameInput.Map.UIWithCameraZoomAndOrbit,"native canvas borrows visuals and actual order only");
+        }
+        void Release()
+        {
+            K.qKey.isPressed=K.upArrowKey.isPressed=K.rightArrowKey.isPressed=K.leftArrowKey.isPressed=
+                K.downArrowKey.isPressed=K.wKey.isPressed=false;
+            Frame();
+        }
+        Resources.Wheel=new object[]{menu};
+        try
+        {
+            // On both stock routes every local selector had interactable=true,
+            // StyleParentDisabled=true and IsInteractable()=false on open and close.
+            foreach(var item in menu.radialMenuItemsTransforms) item.selector.StyleParentDisabled=true;
+            Hold();
+            Assert(!menu.musicMenuItem.selector.IsInteractable() &&
+                Session.WheelAvailable(WheelItem.Music) && Session.WheelAvailable(WheelItem.Winch) &&
+                Session.WheelAvailable(WheelItem.Camera),"parent canvas style cannot disable the registered wheel");
+            Release();
+            Assert(Closed() && menu.Opens==0 && toggle.Played.Count==0 && menu.TweenReads==0,
+                "the idle panel restores with no stock action, audio mutation or tween access");
+            Hold(); K.rightArrowKey.isPressed=true; Frame();
+            Assert(Session.Picker.Sector==WheelItem.Music && original!=menu.musicMenuItem.icon.color &&
+                menu.SelectAudioEmitter.Played.Count==0,"the stock icon follows input without invoking an emitter");
+            Application.isFocused=false; Release(); Application.isFocused=true; Frame();
+            Assert(Closed() && menu.Music==0,"focus loss cannot send a hovered action");
+            Hold(); K.rightArrowKey.isPressed=true; Frame();
+            K.xKey.isPressed=true; Frame();
+            K.xKey.isPressed=false; Frame();
+            K.rightArrowKey.isPressed=false; Frame(); Release();
+            Assert(Closed() && menu.Music==0 && menu.Opens==0,
+                "a trial that cannot verify the highlight cancels before releasing the direction and Q");
+            Hold(); K.rightArrowKey.isPressed=true; Frame();
+            menu.musicMenuItem.selector.interactable=false;
+            Release();
+            Assert(Closed() && menu.Opens==0,"native availability is rechecked at release");
+            Hold(); K.rightArrowKey.isPressed=true; Frame();
+            menu.musicMenuItem.selector.interactable=true;
+            Release();
+            Assert(Closed() && menu.Music==0,"previously disabled item requires a fresh choice");
+            Hold(); K.rightArrowKey.isPressed=true; Frame();
+            menu.localPlayerVehicleInput=new VehicleInput();
+            Release();
+            Assert(Closed() && menu.Opens==0,"another car cannot inherit the bound wheel");
+            menu.localPlayerVehicleInput=home.vehicleInput;
+            Hold(); K.rightArrowKey.isPressed=true; Frame(); Release();
+            Assert(Closed() && menu.Music==1 && States.Instance.Top is StateMusicMenu,"one release opens the stock music screen");
+            Frame(); States.Instance.Top=new StateGame();
+            Hold(); K.leftArrowKey.isPressed=true; Frame(); Release();
+            Assert(Closed() && menu.Journal==1 && States.Instance.Top is StateCompendiumMenu,"left opens the installed journal");
+            Frame(); States.Instance.Top=new StateGame();
+            Hold(); K.leftArrowKey.isPressed=K.upArrowKey.isPressed=true; Frame(); Release();
+            Assert(Closed() && menu.Photo==1 && States.Instance.Top is StatePhotoModeMenu && menu.Opens==3 &&
+                menu.Closes==3,"diagonal photo hands off exactly once and never submits the parked selection");
+            Frame(); States.Instance.Top=new StateGame();
+            var first=Session.FirstPerson;
+            Hold(); K.rightArrowKey.isPressed=K.downArrowKey.isPressed=true; Frame(); Release(); Frame();
+            Assert(Closed() && Session.FirstPerson!=first && menu.Opens==3,"camera choice targets only the walking view");
+            Plain(K.bKey);
+            Plain(K.cKey);
+            Assert(Session.Crouched,"C accepted on a supported walking surface before the menu opens");
+            Hold(); K.wKey.isPressed=true; Frame(); Release();
+            Assert(Session.Picker.Page==PickerPage.Sockets && group.alpha==0 && Session.Crouched &&
+                Session.InteractionEye(default).Y==1.06f,"W still opens Winch from crouched eyes across the installed order");
+            Plain(K.xKey);
+            Assert(Closed() && Session.Crouched,"leaving the picker preserves the accepted crouch");
+            Plain(K.cKey);
+            for(int i=0;i<12;i++) Frame(); // allow the full .22 s standing clearance sweep
+            Assert(!Session.Crouched,"C remains available after leaving the picker");
+            group.alpha=.3f;
+            K.qKey.isPressed=true; Frame();
+            string Issue() => Live.Get(Live.Get(Session,"installed"),"SurfaceIssue") as string;
+            Assert(!Session.StockWheelVisible && group.alpha==.3f && Session.Picker.Open && Issue()=="fade",
+                "an active stock fade keeps its own canvas and falls back to labels");
+            Release();
+            group.alpha=0;
+            group.interactable=false;
+            K.qKey.isPressed=true; Frame();
+            Assert(!Session.StockWheelVisible && group.alpha==0 && group.blocksRaycasts && !group.interactable &&
+                Issue()=="parent","an unexpected panel state is left untouched");
+            Release();
+            group.interactable=true;
+            menu.musicMenuItem.icon.enabled=false;
+            K.qKey.isPressed=true; Frame();
+            Assert(!Session.StockWheelVisible && group.alpha==0 && group.blocksRaycasts && group.interactable &&
+                menu.selectorHighlightImage.enabled && Issue()=="icon Music",
+                "a missing visual restores the borrowed canvas and identifies the unpainted sector");
+            Release();
+            menu.musicMenuItem.icon.enabled=true;
+            Assert(menu.TweenReads==0 && toggle.Played.Count==0 && menu.SelectAudioEmitter.Played.Count==0 &&
+                menu.ConfirmAudioEmitter.Played.Count==0,"no native optional access, selection or confirmation audio calls");
+            Resources.Wheel=new object[]{menu,menu};
+            K.qKey.isPressed=true; Frame();
+            Assert(!Session.StockWheelVisible && group.alpha==0 && !Session.WheelAvailable(WheelItem.Music),
+                "ambiguous wheel cannot operate either native menu");
+            Release();
+        }
+        finally
+        {
+            States.Instance.Top=new StateGame();
+            Resources.Wheel=Array.Empty<object>();
+            Application.isFocused=true;
+            K.qKey.isPressed=K.upArrowKey.isPressed=K.rightArrowKey.isPressed=K.leftArrowKey.isPressed=
+                K.downArrowKey.isPressed=K.wKey.isPressed=false;
+        }
+    }
+}

@@ -7,18 +7,17 @@ namespace HillCrew.Net;
 
 // Fixed message whitelist. All lengths and reads are bounded before decoding.
 // Do not serialize local references or local monotonic clock values.
-internal static class Wire
+internal static partial class Wire
 {
-    // v8 includes the applied stance and distinguishes deliberate emergency
-    // exits from ordinary door exits. Both ends must agree on the layout.
-    public const byte Version = 8;
+    // v9 adds cabin actions, field tools and short-lived presentation events.
+    public const byte Version = 9;
     public const int MaxBytes = 256;
     internal enum Phase : byte { Challenge, Reply, Ready, Probe, KeepAlive }
     internal readonly record struct Hello(Phase Phase, long Token = 0);
     // A consistency check can retire an exact stroke. It never starts or renews one.
     internal readonly record struct Audit(Control Expected, bool Retired = false);
     // Keep v4 wire numbers stable. The retired prompt occupied tag 2.
-    private enum Tag : byte { Hello, Request, Decision = 3, State, Control, Motor, Cable, Pose, Left, Audit }
+    private enum Tag : byte { Hello, Request, Decision = 3, State, Control, Motor, Cable, Pose, Left, Audit, Activity }
     internal readonly record struct Packet(uint Epoch, long Session, uint Sequence, object Value);
 
     // Portable placement belongs to the local stock tool. Only clipping the
@@ -68,7 +67,7 @@ internal static class Wire
             case Pose p:
                 w.Write((byte)Tag.Pose); w.Write(p.Player); Point(p.Position);
                 w.Write(p.Yaw); w.Write(p.SpeedMps); w.Write(p.Carrying); w.Write(p.Crouched); break;
-            default: throw new ArgumentException("Unsupported network message");
+            default: WriteActivity(w,packet.Value); break;
         }
         if (stream.Length > MaxBytes) throw new ArgumentException("Oversized network message");
         return stream.ToArray();
@@ -108,6 +107,7 @@ internal static class Wire
                 Tag.Motor => new DriveWinch(TruckId(),UInt(),UInt(),(Direction)rd.ReadByte(),0),
                 Tag.Cable => new WinchReadback(TruckId(),UInt(),rd.ReadBoolean(),Float(),Float(),rd.ReadBoolean(),rd.ReadBoolean()),
                 Tag.Pose => new Pose(Int(),Point(),Float(),Float(),rd.ReadBoolean()) { Crouched=rd.ReadBoolean() },
+                Tag.Activity => ReadActivity(rd),
                 _ => null
             };
             if (value == null || rd.BaseStream.Position != bytes.Length || session == 0 || sequence == 0 ||

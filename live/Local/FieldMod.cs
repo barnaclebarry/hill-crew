@@ -65,6 +65,7 @@ public sealed class FieldMod : MelonMod
     {
         if (quitting) return;
         quitting = true;
+        if (stock?.RecordingPush == true) VehicleActionTrial.Stop();
         Note("Leaving private test: " + why);
         Application.Quit();
     }
@@ -84,7 +85,7 @@ public sealed class FieldMod : MelonMod
             FieldSaves.Install(HarmonyInstance);
             Note("Read-only save guard installed for disposable slot 5.");
             var mode = File.ReadAllText(Path.Combine(run, "mode.txt")).Trim();
-            bool single = mode is "Stock" or "StockTools" or "StockGround";
+            bool single = mode is "Stock" or "StockTools" or "StockGround" or "StockPush" or "StockKick";
             controls = mode == "Controls";
             bool rescue = controls || mode is "Rescue" or "FocusedRescue" or "RescueGround";
             // FocusedRescue uses the real foreground guard and input map. The
@@ -95,7 +96,10 @@ public sealed class FieldMod : MelonMod
             if (controls && !supervised) throw new InvalidOperationException("Controls requires a supervised run.");
             panes = new FieldPanes(host, Note, exercise || single);
             if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance, mode == "RescueGround");
+            if (controls) VehicleActionTrial.Watch(HarmonyInstance,trace);
             proof = new FieldProof(id, host, Note, exercise ? null : panes.IsForeground, PartnerFocused, trace, controls);
+            if (controls && supervised && File.Exists(Path.Combine(run,"pair-shove"))) proof.PushDirectory=run;
+            if (controls && supervised && File.Exists(Path.Combine(run,"kit"))) proof.Loadout=new FieldLoadout(run,name);
             map = new FieldMap(host, "R1A1_Valley", Note, single);
             survey = rescue || mode == "Survey";
             running = survey || mode is "Live" or "Verify" or "Exercise";
@@ -105,8 +109,14 @@ public sealed class FieldMod : MelonMod
             if (single)
             {
                 if (!host || !supervised) throw new InvalidOperationException("Stock exercise requires one supervised game.");
+                bool release=mode=="StockPush" && File.Exists(Path.Combine(run,"release-park"));
+                var path=Path.Combine(run,"traction");
+                string pilot=release && File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+                if (pilot!=null && pilot is not ("compare" or "throttle")) throw new InvalidOperationException();
                 trace = new StockTrace(id, FileFor(".stock.ndjson"), HarmonyInstance, mode == "StockGround");
-                stock = new StockExercise(id, trace, row => Write(".stock.json", row), Note, mode == "StockTools");
+                PickerTrial.WatchStock(HarmonyInstance, trace);
+                stock = new StockExercise(id, trace, row => Write(".stock.json", row), Note,
+                    mode == "StockTools", mode is "StockPush" or "StockKick") { KickMethod=mode=="StockKick",ReleasePark=release,Pilot=pilot };
             }
             if (running)
             {
@@ -227,6 +237,12 @@ public sealed class FieldMod : MelonMod
         }
     }
 
+    public override void OnFixedUpdate()
+    {
+        if (active && !quitting && selected && stock?.RecordingPush == true)
+            VehicleActionTrial.Record(Path.GetFileName(run), FileFor(".kick.ndjson"),stock.KickCalls);
+    }
+
     public override void OnApplicationQuit()
     {
         if (active) Note("Game closing. Suppressed writes: " + FieldSaves.Skipped);
@@ -234,6 +250,7 @@ public sealed class FieldMod : MelonMod
         if (controls) TraverseTrial.Stop();
         check?.Dispose();
         stock?.Dispose();
+        VehicleActionTrial.Stop();
         proof?.Dispose();
         trace?.Dispose();
         panes?.Dispose();

@@ -37,6 +37,7 @@ internal sealed class FieldCheck : IDisposable
         this.ground = ground;
         this.log = log;
         command = file;
+        if (controls) RadioTrial.Arm(file);
         motorRange = controls && File.Exists(Path.Combine(Path.GetDirectoryName(file), "motor-range"));
     }
 
@@ -62,6 +63,11 @@ internal sealed class FieldCheck : IDisposable
         var now = Environment.TickCount64;
         try
         {
+            if (RadioTrial.Current is { Busy: true } trial)
+            {
+                if (trial.Step(allowed, log)) next = now + 400;
+                return;
+            }
             if (rear != null && (!allowed || !rear.Open))
             {
                 rear.Dispose();
@@ -97,6 +103,8 @@ internal sealed class FieldCheck : IDisposable
                 {
                     if (confirmingRear && rear?.Valid != true)
                     { Finish("cancelled changed anchor"); return; }
+                    if (action == "repair-use" && !RepairSetup.PermitE(true))
+                    { Finish("cancelled changed repair"); return; }
                     if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
                     key.Press();
                     MotorEdgeQueued = motorKey;
@@ -105,6 +113,7 @@ internal sealed class FieldCheck : IDisposable
                     {
                         "drive" => 1550, "reverse" => 2000, "reel" => 1350, "payout" or "pay" => 850,
                         "jump" => 1350, "sprint" => 465, "stride" => 395,
+                        "push" => 700,
                         "focus-wheel" => 480,
                         _ when action.StartsWith("walk-") => 700,
                         _ when action.StartsWith("step-") => 190,
@@ -123,12 +132,30 @@ internal sealed class FieldCheck : IDisposable
             if (now < next) return;
             next = now + 150;
             if (!File.Exists(command)) return;
-            var stamp = File.GetLastWriteTimeUtc(command);
-            var request = File.ReadAllText(command).Trim();
-            File.Delete(command);
+            DateTime stamp;
+            string request;
+            try
+            {
+                stamp = File.GetLastWriteTimeUtc(command);
+                request = File.ReadAllText(command).Trim();
+                File.Delete(command);
+            }
+            catch (IOException)
+            {
+                // A transient sharing violation on the just-renamed file must
+                // never generate a blank key edge. Retry on the next update,
+                // before pressing anything, with the original age guard.
+                return;
+            }
             var age = DateTime.UtcNow - stamp;
             if (!allowed || age.TotalSeconds < 0 || age.TotalSeconds > 3) { log("check rejected: focus, age or gameplay"); return; }
             if (!exercise && request is not ("exit" or "focus-wheel" or "return")) { log("check rejected: focus test"); return; }
+            if (request is "radio-wheel" or "ignition-wheel")
+            {
+                if (controls && exercise && RadioTrial.Current?.Begin(request == "ignition-wheel") == true) log("check start " + request);
+                else log("check rejected: cabin wheel unavailable");
+                return;
+            }
             if (request is "aim-rear" or "aim-own" && rescue && ground == null && rear == null &&
                 (controls || (request == "aim-rear" &&
                     File.ReadAllText(Path.Combine(Path.GetDirectoryName(command), "mode.txt")).Trim() == "Rescue")))
@@ -143,6 +170,14 @@ internal sealed class FieldCheck : IDisposable
             {
                 action = request;
                 ground.Begin();
+                return;
+            }
+            if (request == "choose-repair" && controls && exercise && rescue)
+            {
+                var button = RepairSetup.Select();
+                if (button == null) { log("check rejected: repair item unavailable"); return; }
+                button.OnSubmit(new BaseEventData(EventSystem.current));
+                log("check choose-repair released");
                 return;
             }
             if (request == "choose-anchor" && rescue && StockExercise.Top<StateSelectTool>() != null)
@@ -164,13 +199,17 @@ internal sealed class FieldCheck : IDisposable
                 "walk-back" or "step-back" => "sKey",
                 "walk-left" or "step-left" => "aKey",
                 "walk-right" or "step-right" => "dKey",
-                "use" when controls => "eKey",
+                "repair-use" when controls && rescue && RepairSetup.PermitE(false) => "eKey",
+                "use" when controls && StockExercise.Top<StateCarRepair>() == null => "eKey",
                 "menu" when controls => "qKey",
                 "focus-wheel" when !exercise => "qKey",
                 "winch-menu" when controls => "wKey",
                 "tools" when controls => "dKey",
                 "view" when controls => "bKey",
                 "crouch" when controls => "cKey",
+                "map" when controls => "mKey",
+                "light" when controls => "lKey",
+                "push" when controls => "hKey",
                 "sprint" or "stride" when controls => "wKey",
                 "jump" when controls => "spaceKey",
                 "next" when controls => "tabKey",
@@ -256,6 +295,7 @@ internal sealed class FieldCheck : IDisposable
 
     public void Dispose()
     {
+        RadioTrial.Disarm();
         rear?.Dispose();
         rear = null;
         if (key != null) Finish("closed");

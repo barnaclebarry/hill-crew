@@ -11,6 +11,8 @@ copied. The publisher checks the final DLL digest again after merge.
 param([Parameter(Mandatory)][string]$Directory)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Parallel/Compatibility.ps1"
+. "$PSScriptRoot/Parallel/Candidate.ps1"
+. "$PSScriptRoot/Parallel/Together.ps1"
 $root=Split-Path -Parent $PSScriptRoot
 $directory=(Resolve-Path -LiteralPath $Directory).Path
 $summary=Get-Content -LiteralPath "$directory/tested-build.json" -Raw|ConvertFrom-Json -AsHashtable
@@ -18,15 +20,21 @@ $logs=@('Field','Climb-Host')
 foreach ($kind in 'TowE','TowQ','Traverse','Controls-Full','Controls-Picker','Drive','Anchor') {
     foreach ($driver in 'Host','Guest') { $logs+="$kind-$driver" }
 }
+$logs+=@('Repair-Host','Repair-Guest')
 $reports=foreach ($route in $logs) {
     $last=Get-Content -LiteralPath "$directory/$route.log" -Tail 1
     $r=$last|ConvertFrom-Json -AsHashtable -Depth 80
     if ($r.loopback -ne $true -or $r.savesAndMods -cne 'unchanged' -or $r.cloudCacheChanges -ne 0 -or
         $r.screenSettingsVerified -ne $true -or $r.seconds -le 0) { throw "Incomplete local checks for $route." }
+    if ($route -cmatch '^(Repair|Controls-Full)-(Host|Guest)$') {
+        $repair=$Matches[1] -ceq 'Repair'
+        $driver=$Matches[2]
+        $null=Get-CrewWorkProof $r $summary.revision $summary.pluginSHA256 $driver -Repair:$repair
+    }
     $r
 }
 $build=@{sourceRevision=$summary.revision;pluginSHA256=$summary.pluginSHA256;targetSteamBuild=$summary.steamBuild}
-$checked=New-CrewTestedBuild -Build $build -Reports $reports -Expected 16
+$checked=New-CrewTestedBuild -Build $build -Reports $reports -Expected 18
 if ($summary.Count -ne $checked.Count) { throw 'Unexpected private attributes.' }
 foreach ($field in $checked.Keys) {
     if ($summary[$field] -cne $checked[$field]) { throw "Mismatched $field." }

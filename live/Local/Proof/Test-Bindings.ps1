@@ -86,7 +86,9 @@ Test-BindingSet UnityEngine.PhysicsModule @(
 Test-BindingSet UnityEngine.CoreModule @(
     'UnityEngine.Camera get_main() get_fieldOfView() set_fieldOfView(Single) get_nearClipPlane() set_nearClipPlane(Single) WorldToScreenPoint(Vector3)'
     'UnityEngine.Transform get_position() set_position(Vector3) get_eulerAngles() set_eulerAngles(Vector3) set_rotation(Quaternion)'
-    'UnityEngine.Transform get_forward() get_right() get_up() InverseTransformPoint(Vector3) InverseTransformDirection(Vector3) IsChildOf(Transform)'
+    'UnityEngine.Transform get_forward() get_right() get_up() TransformPoint(Vector3) InverseTransformPoint(Vector3) InverseTransformDirection(Vector3) IsChildOf(Transform)'
+    'UnityEngine.RectTransform get_rect()'
+    'UnityEngine.Texture get_width() get_height()'
     'UnityEngine.Object FindObjectsOfType(Type) FindObjectsOfType() Destroy(Object)'
     'UnityEngine.Component get_transform() get_gameObject() GetComponentsInChildren(Type,Boolean)'
     'UnityEngine.GameObject .ctor(String) GetComponent(Type) get_layer() get_activeInHierarchy()'
@@ -107,7 +109,7 @@ Test-BindingSet UnityEngine.CoreModule @(
 Test-BindingSet UnityEngine.ScreenCaptureModule 'UnityEngine.ScreenCapture CaptureScreenshot(String)'
 Test-BindingSet UnityEngine.TextRenderingModule 'UnityEngine.TextAnchor MiddleCenter'
 Test-BindingSet UnityEngine.IMGUIModule @(
-    'UnityEngine.GUI get_skin() Box(Rect,String) Label(Rect,String) Label(Rect,String,GUIStyle)'
+    'UnityEngine.GUI get_skin() Box(Rect,String) Label(Rect,String) Label(Rect,String,GUIStyle) BeginGroup(Rect) EndGroup() DrawTexture(Rect,Texture)'
     'UnityEngine.GUISkin get_label()'
     'UnityEngine.GUIStyle .ctor(GUIStyle) set_fontSize(Int32) set_richText(Boolean) set_wordWrap(Boolean) set_alignment(TextAnchor) get_normal()'
     'UnityEngine.GUIStyleState set_textColor(Color)'
@@ -145,6 +147,10 @@ Test-BindingSet Assembly-CSharp @(
     'Il2Cpp.GameInput PushMap(Map,Int32) PopMap(Guid) GetActiveMaps() IsMapActive(Map) get_PlayerInputActions()'
     'Il2Cpp.GameInput/Map Driving UIWithCameraZoomAndOrbit'
     'Il2Cpp.PlayerInputActions get_m_UI_Point()'
+    'Il2Cpp.MapManager get_Instance() get_MapTexture() get_MapWidth() get_FogOfWarManager()'
+    'Il2Cpp.FogOfWarManager WorldToGridPosition(Vector3) ScaleToGridSize(Single) get_FogOfWarTexture()'
+    'Il2Cpp.StateMapScreen get_IsOpen()'
+    'Il2Cpp.MapView get_IsInitialized() get_IsSpawningMap() get_mapRawImage() get_fogOfWarRawImage() WorldToUIPosition(Vector3) UIToWorldPosition(Vector2,Boolean)'
     'Il2Cpp.VehicleWinchSystem get_carRigidbody() get_WinchIsAttached() get_WinchPointsDisabled() get_CarWinchPoints() ToLocal(Rigidbody,Vector3) ToWorld(Rigidbody,Vector3)'
     'Il2Cpp.StateTerrainObjectPlacement get_camera() get_playerCarTransform() get_cursorWithinViewport() get_HasCursorHit() get_CursorWorldPosition() get_candidatePoint() get_consumableItemId() HasObstacleClearance(Vector3)'
 )

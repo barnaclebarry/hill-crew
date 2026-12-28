@@ -4,10 +4,25 @@ using HillCrew.V1;
 
 namespace HillCrew.Hooks;
 
-public enum PortableScreen { Other, Gameplay, Tools, Anchor, OtherPlacement }
+public enum PortableScreen { Other, Gameplay, Tools, Anchor, OtherPlacement, Repair, Jack, Plank, Camp, Bell, Compass }
 
 // A cursor hit is not a validity result. The game draws its own placement preview.
-public readonly record struct PortableView(PortableScreen Screen, uint? ItemId = null, Vec? Cursor = null);
+public readonly record struct PortableView(PortableScreen Screen, uint? ItemId = null, Vec? Cursor = null)
+{
+    public int? Available { get; init; } = null;
+    public bool Placeable => Screen is PortableScreen.Anchor or PortableScreen.Jack or PortableScreen.Plank or PortableScreen.Camp;
+    public string Label => Screen switch
+    {
+        PortableScreen.Anchor => "anchor",
+        PortableScreen.Jack => "jack",
+        PortableScreen.Plank => "plank",
+        PortableScreen.Camp => "camp",
+        PortableScreen.Repair => "repair kit",
+        PortableScreen.Bell => "weather bell",
+        PortableScreen.Compass => "compass",
+        _ => "tool"
+    };
+}
 public readonly record struct PortableStock(int Owner, int Equipped, int Available, uint AnchorId, Vec AnchorWorld);
 
 // A local shortcut to the ordinary tools screen. The game handles item selection,

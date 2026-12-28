@@ -5,7 +5,7 @@ using HillCrew.V1;
 
 namespace HillCrew.Host;
 
-internal sealed class UnityOverlay : IDisposable
+internal sealed partial class UnityOverlay : IDisposable
 {
     private readonly WinchRings rings = new();
     public void Dispose() => rings.Dispose();
@@ -152,17 +152,24 @@ internal sealed class UnityOverlay : IDisposable
         session.BeginRingPaint();
         if (picker.Page == PickerPage.Radial)
         {
-            float length = Math.Min(width * .29f,priorFont * 9f);
+            if(session.StockWheelVisible) return;
+            float length = Math.Min(width * .305f,priorFont * 10f);
             void Sector(float left, float top, WheelItem item, string name)
             {
                 bool active = picker.Sector == item;
-                Tile(left,top,length,active ? "> " + name + " <" : name,active);
+                bool available=session.WheelAvailable(item);
+                Tile(left,top,length,!available ? "- " + name : active ? "> " + name + " <" : name,active && available);
             }
-            Sector(x,y-rise,WheelItem.Winch,"WINCH");
-            Sector(x+length,y,WheelItem.Tools,"TOOLS");
-            Sector(x,y+rise,WheelItem.Release,"RELEASE");
-            Sector(x-length,y,WheelItem.Back,"BACK");
-            Tile(x,y,length*.7f,session.Control(LocalButton.Menu),false);
+            for(int i=0;i<8;i++)
+            {
+                var item=picker.Order[i];
+                int dx=i is 1 or 2 or 3 ? 1 : i is 5 or 6 or 7 ? -1 : 0;
+                int dy=i is 7 or 0 or 1 ? -1 : i is 3 or 4 or 5 ? 1 : 0;
+                Sector(x+dx*(length+1),y+dy*rise,item,item==WheelItem.Compendium ? "JOURNAL" : item.ToString().ToUpperInvariant());
+            }
+            if(picker.Sector is WheelItem.Back or WheelItem.Release)
+                Sector(x,y,picker.Sector,picker.Sector.ToString().ToUpperInvariant());
+            else Tile(x,y,length*.7f,session.Control(LocalButton.Menu),false);
             return;
         }
         if (!session.ShowCrosshair) return;
@@ -231,7 +238,8 @@ internal sealed class UnityOverlay : IDisposable
 
     public void Draw(IReadOnlyList<string> lines, GameSession session = null)
     {
-        if (!Available || lines.Count == 0 && session?.ShowCrosshair != true && session?.EmergencySpot==null) return;
+        if (!Available || lines.Count == 0 && session?.ShowCrosshair != true && session?.EmergencySpot==null &&
+            session?.MapOpen!=true && session?.Picker.Open!=true) return;
         var evt = Live.Get(Live.Get(events, "current"), "type");
         // Unity declares Repaint and repaint with the same value. Enum.ToString can choose either.
         if (evt != null && !string.Equals(evt.ToString(), "Repaint", StringComparison.OrdinalIgnoreCase)) return;
@@ -252,11 +260,12 @@ internal sealed class UnityOverlay : IDisposable
             outline = Centered(font+4, .02f, .02f, .02f);
         }
         float rise = session?.Picker.Page == PickerPage.Radial ? Math.Min(h * .16f, font * 5.5f) : 0;
+        if (session?.MapOpen==true && !session.Picker.Open) DrawMap(session,w,h);
         if (session!=null) Equipment(session,w,h,rise);
         bool tag = session!=null && Door(session,w,h);
         if (lines.Count == 0) return;
 
-        // Keep a clear band for the reticle or all five wheel tiles, even in a short paired window.
+        // Keep a clear band for the reticle or wheel, even in a short paired window.
         float row = font * 1.5f, edge = Math.Min(row, h * .015f), clear = tag ? font*4.5f : rise + row;
         int capacity = (int)((h / 2f - clear - 2 * edge) / row);
         if (capacity <= 0) return;

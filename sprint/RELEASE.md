@@ -1,9 +1,10 @@
-### Hill Crew 0.5.1 • Stay in play
+### Hill Crew 0.6.0 • Work together
 
-* Press **C** to crouch. Your view, body and collision height drop together. Stand when there’s enough headroom.
-* A missed landing, a long climb or getting stuck against a ledge no longer starts a return timer. **Ctrl+Home** still takes you home.
-* The cab shows its occupants. Press **E** to exit normally. At a blocked door, hold **E** for one second when a safe alternate exit appears.
-* Release **Q** at the center to keep walking. Seated bodies stay out of the cabin view, and your on-foot body keeps its full shadow.
-* The recovery hook now has a curved bow, hinged latch, pinned eye and folded pull strap. Rolled truck sockets use the truck’s current orientation.
+* Hold **Q** on foot to open the utility wheel. Aim at an option and release to select it. Return to the center before releasing to cancel.
+* Ride shotgun and press **M** to see a small map without interrupting the driver. Use the music option in **Q** to change what everyone in the cab hears.
+* Hold **H** at the push prompt to rock a truck. Face the panel where you want to push.
+* Use your own repair kit on a friend's damaged vehicle. Choose **Tools** on **Q**, select the kit and press **E** to confirm on the intended vehicle. **X** cancels.
+* Toggle **L** to light the way on foot or from the passenger seat. Your crew can see the beam.
+* Listen for the doors closing and the change in your footsteps as you move between surfaces.
 
-**Refresh your installer.** Download the copy attached to this release before the repository moves to Hill Crew. Both players need the same build.
+**Install the same build on both PCs.** Keep the new installer for future updates under the Hill Crew repository name.

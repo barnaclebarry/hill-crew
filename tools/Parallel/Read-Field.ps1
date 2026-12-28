@@ -16,7 +16,7 @@ When reviewing a non-default length, pass that same DistanceM for the extra cuto
 #>
 [CmdletBinding()]
 param([Alias('Id','Directory')][string]$Candidate, [switch]$Json, [Alias('RunControls')][switch]$Controls,
-    [Alias('RunRecovery')][switch]$Recovery,[ValidateSet(50,65,250,1000)][int]$DistanceM=65)
+    [Alias('RunRecovery')][switch]$Recovery,[Alias('RunTogether')][switch]$Together,[ValidateSet(50,65,250,1000)][int]$DistanceM=65)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'Candidate.ps1')
@@ -154,7 +154,10 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
                 $row.reason = 'build-mismatch'
                 return $row
             }
-            if ($challenge) {
+            if ($Name -cin 'Repair-Host','Repair-Guest') {
+                $proof=Get-CrewWorkProof $data $Summary.revision $Summary.pluginSHA256 $Name.Split('-')[1] -Repair
+                foreach ($k in 'payer','target','repaired','charged') { $row[$k]=$proof[$k] }
+            } elseif ($challenge) {
                 $kind,$driver=$Name.Split('-')
                 if ($kind -cin 'TowQ','TowE') {
                     $proof=Get-CrewTowProof $data $Summary.revision $Summary.pluginSHA256 $driver ($kind -ceq 'TowE')
@@ -173,6 +176,9 @@ function Read-CrewFieldLog($Directory, [string]$Name, $Summary) {
                 }
             } elseif ($control) {
                 $proof = Get-CrewControlProof $data $Summary.revision $Summary.pluginSHA256 $driver $trial
+                if ($workProof -and $trial -ceq 'Full') {
+                    $row.together=Get-CrewWorkProof $data $Summary.revision $Summary.pluginSHA256 $driver
+                }
                 # Only relay the validator's measurements and role names.
                 # Keep the same stopMs convention as the recovery rows.
                 foreach ($key in 'operator','winch','point','handM','pullM','payM') { $row[$key] = $proof.$key }
@@ -208,7 +214,14 @@ $names = 'Field','Drive-Host','Drive-Guest','Anchor-Host','Anchor-Guest'
 $hasControlLogs = $directory -and ($controlNames | Where-Object {
     [IO.File]::Exists((Join-Path $directory.FullName "$_.log"))
 })
-if ($Controls -or $hasControlLogs) {
+$workProof=$Together -or ($directory -and ('Repair-Host','Repair-Guest' | Where-Object {
+    [IO.File]::Exists((Join-Path $directory.FullName "$_.log"))
+}))
+if ($workProof) {
+    . (Join-Path $PSScriptRoot 'Together.ps1')
+    $names+='Repair-Host','Repair-Guest'
+}
+if ($Controls -or $hasControlLogs -or $workProof) {
     . (Join-Path $PSScriptRoot 'Controls.ps1')
     $names += $controlNames
 }
@@ -230,6 +243,8 @@ foreach ($route in $summary.routes.GetEnumerator()) {
     $row = $route.Value
     $detail = if ($row.status -eq 'RECORDED') {
         if ($row.Contains('seconds')) { "$($row.seconds)s" }
+        if ($row.Contains('repaired')) { "$($row.payer) spent 1 kit on $($row.target), repaired $($row.repaired)" }
+        if ($row.Contains('together')) { "map + radio + lamps + ignition, shove $([math]::Round($row.together.shoveNs,1)) Ns" }
         if ($row.Contains('point')) { "$($row.point)  $($row.operator) on $($row.winch) winch  hand $($row.handM)m" }
         if ($row.Contains('jumpM')) {
             "jump $($row.jumpM)m  peer $($row.peerRiseM)m  drift $($row.driftDeg)deg  $($row.frames) captures"

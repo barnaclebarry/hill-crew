@@ -21,6 +21,7 @@ internal static partial class Program
     {
         Decisions();
         ValidateExitAndStance();
+        ActivityChecks();
         PoseTests();
         ManualSelection();
         Solo();

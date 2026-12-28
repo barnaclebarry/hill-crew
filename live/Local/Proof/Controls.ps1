@@ -7,6 +7,9 @@
 . "$PSScriptRoot/PickerTrial.ps1"
 . "$PSScriptRoot/ViewTrial.ps1"
 . "$PSScriptRoot/CabinWalk.ps1"
+. "$PSScriptRoot/CabinGear.ps1"
+. "$PSScriptRoot/RadioTrial.ps1"
+. "$PSScriptRoot/PushTrial.ps1"
 
 function Test-ControlMount($View,[string]$Mode,[bool]$Hood) {
     if (!$View -or $Mode -cnotin 'Driving','Riding' -or $View.mode -cne $Mode -or $View.paused -ne $false -or
@@ -160,8 +163,11 @@ function Measure-PeerMotion($Start,[ValidateSet('Host','Guest')][string]$Walker,
 }
 
 function Request-FieldPortrait([string]$Dir,[ValidateSet('Host','Guest')]$Role,
-    [ValidateSet('Crouch','PartnerCrouch','BFirst','BThird','BeforeQ','QClosed','QSockets','QPoints','Gate','Low','LowHook','LowRemote')]$Stage) {
-    if (![IO.File]::Exists("$Dir/portraits")) { return }
+    [ValidateSet('Crouch','PartnerCrouch','BFirst','BThird','BeforeQ','QClosed','QSockets','QPoints','Gate','Low','LowHook','LowRemote',
+        'Lamp','SeatLamp','PartnerLamp','PartnerSeatLamp','PassengerMap')]$Stage) {
+    $inset=$Stage -ceq 'PassengerMap' -and [IO.File]::Exists("$Dir/map-portrait")
+    if (!$inset -and ![IO.File]::Exists("$Dir/portraits")) { return }
+    if ($inset -and ![IO.File]::Exists("$Dir/live")) { throw 'Missing supervised map capture marker.' }
     if (![IO.File]::Exists("$Dir/watch") -or [IO.File]::Exists("$Dir/stop") -or
         [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls') { throw 'No active supervised portrait run.' }
     $path="$Dir/$Role.character.$Stage.png"
@@ -216,7 +222,7 @@ function Invoke-ControlStance([string]$Dir,[string]$Walker,[string]$Driver) {
     return @{status='PASS';peer=$Driver;lowM=$low[$Walker].exitProbe.ground.height;upM=$up[$Walker].exitProbe.ground.height}
 }
 
-function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[ValidateSet('Host','Guest')]$Driver) {
+function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,[ValidateSet('Host','Guest')]$Driver,[switch]$CabinGear) {
     if ($Walker -eq $Driver) { throw 'Motion requires two distinct actors.' }
     foreach ($side in $Walker,$Driver) {
         if ([IO.File]::Exists("$Dir/$side.motion.ndjson") -or [IO.File]::Exists("$Dir/$side.track")) {
@@ -259,6 +265,10 @@ function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,
     $motion=Measure-CrewMotionTrial -Rows $tracks[$Walker]
     $motion.character=Measure-CrewCharacterTrial -Rows $tracks[$Walker]
     $motion.peer=Measure-PeerMotion $before $Walker $tracks[$Walker] $tracks[$Driver]
+    if ($CabinGear) {
+        $motion.sounds=Measure-CrewSounds $before $after $Walker $Driver
+        $motion.light=Invoke-CrewLamp $Dir $Walker $Driver Walking
+    }
     Send-FieldAction $Dir $Walker view
     $null=Wait-FieldFact $Dir 'follow mode with complete local human' { param($s) Test-ControlWalker $s $Walker $false }
     $follow=Invoke-ViewCheck $Dir $Walker Follow
@@ -276,7 +286,8 @@ function Invoke-ControlMotion([string]$Dir,[ValidateSet('Host','Guest')]$Walker,
 }
 
 function Invoke-FieldControls([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,
-        [ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',[switch]$Portable,[switch]$Own,[switch]$Standing) {
+        [ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',[switch]$Portable,[switch]$Own,[switch]$Standing,
+        [switch]$Navigation,[switch]$CabinGear) {
     if (![IO.File]::Exists("$Dir/mode.txt") -or [IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls' -or
         ![IO.File]::Exists("$Dir/live") -or ![IO.File]::Exists("$Dir/watch") -or
         [IO.File]::Exists("$Dir/stop")) { throw 'An active supervised Controls run is required.' }
@@ -303,7 +314,7 @@ function Invoke-FieldControls([string]$Dir,[ValidateSet('Host','Guest')][string]
             Test-ControlToggle $Dir $walker Driving
             $stage='walk, sprint, landing and orbit'
             $null=Invoke-ControlExit $Dir $walker
-            $report.walk=Invoke-ControlMotion $Dir $walker $Driver
+            $report.walk=Invoke-ControlMotion $Dir $walker $Driver -CabinGear:$CabinGear
             Reset-ControlDriver $Dir $walker $homeTruck
             Save-RescueCheckpoint $Dir 'controls-walk' $report.walk
         }
@@ -335,8 +346,45 @@ function Invoke-FieldControls([string]$Dir,[ValidateSet('Host','Guest')][string]
                 $_.truck -ne $report.truck -or $_.generation -ne $start[$Driver].view.generation
             }).Count) { throw 'Sightline truck changed.' }
             Save-RescueCheckpoint $Dir 'controls-seats' $report.sight
+            if ($CabinGear) {
+                $stage='passenger door sound and flashlight'
+                $entry=Wait-FieldFact $Dir 'paired closing sound at the occupied passenger door' {param($s)
+                    Test-CrewDoor $s $walker $Driver $report.truck 1 $true
+                }
+                $report.doorIn=$entry[$walker].effects.door.id
+                $report.light=Invoke-CrewLamp $Dir $walker $Driver Riding
+            }
+            if ($Navigation) {
+                $stage='passenger wheel and navigation'
+                $report.navigation=Invoke-NavigationTrial -Dir $Dir -Walker $walker -Driver $Driver
+                Save-RescueCheckpoint $Dir 'controls-navigation' $report.navigation
+            }
+            if ($CabinGear) {
+                $stage='radio snapshot on both native decks'
+                $radio=Wait-FieldFact $Dir 'same confirmed radio setting in both seats' {param($s)
+                    Test-CrewStation $s $walker $Driver
+                }
+                Save-RescueCheckpoint $Dir 'controls-radio' $radio
+                $report.radio=[ordered]@{shared=$true;sequence=$radio[$Driver].cabin.sequence; passengerEdit='UNRUN'}
+            }
+            if ([IO.File]::Exists("$Dir/radio")) {
+                $stage='one real passenger Music selection and paired stock readback'
+                $report.radio=Invoke-RadioTrial -Dir $Dir -Walker $walker -Driver $Driver
+            }
+            if ([IO.File]::Exists("$Dir/map-drive")) {
+                $stage='tracking a moving truck in the passenger inset'
+                $report.mapDrive=Invoke-MapDriveTrial -Dir $Dir -Walker $walker -Driver $Driver
+                Save-RescueCheckpoint $Dir 'controls-map-drive' $report.mapDrive
+            }
             $stage='passenger E exit and recovery'
             $null=Invoke-ControlExit $Dir $walker Riding
+            if ($CabinGear) {
+                $left=Wait-FieldFact $Dir 'exit sound and released radio' {param($s)
+                    $s[$walker].cabin.sequence -eq 0 -and !$s[$walker].cabin.truck.Generation -and
+                    $s[$walker].effects.door.id -ne $report.doorIn -and (Test-CrewDoor $s $walker $Driver $report.truck 1 $false)
+                }
+                $report.doorOut=$left[$walker].effects.door.id
+            }
             Reset-ControlDriver $Dir $walker $homeTruck
         }
         if ($Trial -in 'Full','Picker') {

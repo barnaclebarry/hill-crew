@@ -13,6 +13,8 @@ Add -Climb to survey real ledges, or -MotorRange with 65 m to drive the remote t
 -Controls -Driver Host runs the paired 0.4 checks with Guest on foot.
 Use -Trial Walk|Cabin|Picker to rerun a single stage. Picker can exercise
 the walker's -Own truck and -Portable inventory.
+With -Controls -Trial Cabin -Ignition, add -StockIgnition for a distinct
+driver-key control. It cannot establish the walker's Q ignition result.
 -Exercise drives the fixed local route. -FocusCheck waits for a tester to select each window.
 -Rescue -Driver Host -Until Pull uses a walking Guest for a real cable test.
 Add -DirectUse for aimed E pickup and tree or portable clip with R/T/X on foot. Use
@@ -32,6 +34,11 @@ param(
     [Parameter(ParameterSetName='Survey')][switch]$Survey,
     [Parameter(ParameterSetName='Stock',Mandatory)][switch]$Stock,
     [Parameter(ParameterSetName='Stock')][switch]$ToolsOnly,
+    [Parameter(ParameterSetName='Stock')][switch]$Push,
+    [Parameter(ParameterSetName='Stock')][switch]$ReleasePark,
+    [Parameter(ParameterSetName='Stock')][switch]$DrivePulse,
+    [Parameter(ParameterSetName='Stock')][switch]$CompareKick,
+    [Parameter(ParameterSetName='Stock')][switch]$KickMethod,
     [Parameter(ParameterSetName='Stock')][Parameter(ParameterSetName='Rescue')][switch]$InvalidGround,
     [Parameter(ParameterSetName='Route')][switch]$Exercise,
     [Parameter(ParameterSetName='Tow',Mandatory)][switch]$Tow,
@@ -46,6 +53,19 @@ param(
     [Parameter(ParameterSetName='Traverse')][switch]$ParkAtBank,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
     [Parameter(ParameterSetName='Controls')][switch]$Portraits,
+    [Parameter(ParameterSetName='Controls')][switch]$Navigation,
+    [Parameter(ParameterSetName='Controls')][switch]$CaptureMap,
+    [Parameter(ParameterSetName='Controls')][switch]$MapDrive,
+    [Parameter(ParameterSetName='Controls')][switch]$CabinGear,
+    [Parameter(ParameterSetName='Controls')][switch]$Radio,
+    [Parameter(ParameterSetName='Controls')][switch]$Ignition,
+    [Parameter(ParameterSetName='Controls')][switch]$StockIgnition,
+    [Parameter(ParameterSetName='Controls')][switch]$IgnitionDelivery,
+    [Parameter(ParameterSetName='Controls')][switch]$IgnitionAuthority,
+    [Parameter(ParameterSetName='Controls')][switch]$Shove,
+    [Parameter(ParameterSetName='Controls')][switch]$PairShove,
+    [Parameter(ParameterSetName='Controls')][switch]$Repair,
+    [Parameter(ParameterSetName='Controls')][ValidateSet('Repair','Plank','Jack')][string]$Kit,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
     [Parameter(ParameterSetName='Controls')][switch]$Own,
@@ -68,11 +88,50 @@ if ($ParkAtBank -and ($ParkFirst -or $Driver -cne 'Guest' -or $Climb -or $Distan
 }
 if ($Hand -and $Baseline) { throw 'Select either a seated baseline or a physical carry.' }
 $towRoute=if($Baseline){'Baseline'}elseif($Hand){'Hand'}else{'Walker'}
+if ($CompareKick -and !$DrivePulse) { throw 'Use -CompareKick with -Stock -DrivePulse.' }
+if ($DrivePulse) {
+    if ($Push -or $ReleasePark -or $KickMethod -or $ToolsOnly -or $InvalidGround) {
+        throw 'Run -Stock -DrivePulse separately. Add -CompareKick only for the paired throttle control.'
+    }
+    $Push=$true
+    $ReleasePark=$true
+}
+if ($ReleasePark -and !$Push) { throw 'Use -ReleasePark only for -Stock -Push.' }
+if (($KickMethod -or $Push) -and ($ToolsOnly -or $InvalidGround -or ($Push -and $KickMethod))) {
+    throw 'Run -Stock -Push or -Stock -KickMethod as separate solo trials.'
+}
 if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
     throw 'Use -InvalidGround with -Stock or -Rescue -Until Portable.'
 }
 if ($Standing -and $Rescue -and !$DirectUse) { throw 'Use -Standing with -DirectUse for a physical tree recovery.' }
 if ($Standing -and $Controls -and ($Portable -or $Trial -notin 'Full','Picker')) { throw 'Use -Standing with Full or Picker on terrain.' }
+if (($CaptureMap -or $MapDrive) -and !$Navigation) { throw 'Use -Navigation for inset image or motion checks.' }
+if ($MapDrive -and ($Trial -ne 'Cabin' -or $Ignition -or $Repair -or $Shove -or $CabinGear)) {throw 'Use -MapDrive with a parked Navigation Cabin run.'}
+if ($Navigation -and $Trial -notin 'Full','Cabin') { throw 'Use -Navigation with Full or Cabin for a passenger trip.' }
+if ($Kit -and ($Trial -ne 'Cabin' -or (Test-Path -LiteralPath "$PSScriptRoot/inventory.json"))) { throw 'Use a development checkout and -Controls -Trial Cabin for the disposable loadout.' }
+if ($Repair -and (!$Controls -or $Kit -cne 'Repair' -or $Trial -cne 'Cabin' -or $Shove -or $Radio -or
+    $Ignition -or $CabinGear -or $Navigation -or $Portraits -or !(Test-Path -LiteralPath "$PSScriptRoot/../../.git"))) {
+    throw 'Use -Controls -Trial Cabin -Kit Repair -Repair alone in a development checkout.'
+}
+if ($CabinGear -and $Trial -eq 'Picker') { throw 'Use -CabinGear with Full, Walk or Cabin.' }
+if (($Radio -or $Ignition) -and $Trial -notin 'Full','Cabin') { throw 'Use -Radio and -Ignition with Full or Cabin.' }
+if ($IgnitionAuthority -and (!$Ignition -or $StockIgnition -or $IgnitionDelivery)) {
+    throw 'Use -Ignition -IgnitionAuthority separately from the stock parity and input diagnostics.'
+}
+if ($IgnitionDelivery -and (!$Ignition -or $StockIgnition -or $Trial -ne 'Cabin')) {
+    throw 'Use -Controls -Trial Cabin -Ignition -IgnitionDelivery separately from the native I check.'
+}
+if ($StockIgnition -and (!$Ignition -or $Trial -ne 'Cabin')) {
+    throw 'The stock driver control requires -Controls -Trial Cabin -Ignition.'
+}
+if ($PairShove) {
+    if (@($PSBoundParameters.Keys | Where-Object {$_ -cnotin 'Controls','PairShove','Driver','Verbose','ErrorAction'}).Count -or
+        !(Test-Path -LiteralPath "$PSScriptRoot/../../.git")) {
+        throw 'Use -Controls -PairShove -Driver Host or Guest in a development checkout.'
+    }
+    $Trial='Cabin'
+}
+if ($Shove -and $Trial -notin 'Full','Cabin') { throw 'Use -Shove with Full or Cabin.' }
 if (($Own -or $Portable) -and $Trial -notin 'Full','Picker') { throw 'Use -Own or -Portable with Full or Picker.' }
 $carryAnchor=$Rescue -and $DirectUse -and $Until -eq 'Anchor'
 if ($DirectUse -and ($Until -notin 'Clip','Pull','Drive','Anchor' -or $FocusedWalker -or $InvalidGround -or
@@ -195,11 +254,31 @@ try {
         $mode=if ($InvalidGround -and $Stock){'StockGround'}elseif ($InvalidGround){'RescueGround'}
             elseif ($scriptedControls -or $DirectUse){'Controls'}elseif ($FocusedWalker){'FocusedRescue'}elseif ($Rescue){'Rescue'}elseif ($Exercise){'Exercise'}
             elseif ($FocusCheck){'Verify'}elseif ($Survey){'Survey'}
-            elseif ($Stock -and $ToolsOnly){'StockTools'}elseif ($Stock){'Stock'}else{'Live'}
+            elseif ($Stock -and $ToolsOnly){'StockTools'}elseif ($Stock -and $Push){'StockPush'}
+            elseif ($Stock -and $KickMethod){'StockKick'}elseif ($Stock){'Stock'}else{'Live'}
         $mod=Get-LabSha "$base/Host/Mods/HillCrew.dll"
         if ($mod -cne (Get-LabSha "$base/Guest/Mods/HillCrew.dll")) { throw 'The two mod builds differ.' }
         [IO.File]::WriteAllText("$run/mode.txt",$mode)
+        if ($CaptureMap) { [IO.File]::WriteAllText("$run/map-portrait","PassengerMap") }
+        if ($MapDrive) { [IO.File]::WriteAllText("$run/map-drive",$Driver) }
         if ($Portraits) { [IO.File]::WriteAllText("$run/portraits","character") }
+        if ($Radio) { [IO.File]::WriteAllText("$run/radio","passenger") }
+        if ($Ignition) { [IO.File]::WriteAllText("$run/ignition","walker") }
+        if ($IgnitionAuthority) { [IO.File]::WriteAllText("$run/ignition-authority",$Driver) }
+        if ($IgnitionDelivery -or $IgnitionAuthority) { [IO.File]::WriteAllText("$run/ignition-delivery",$Driver) }
+        if ($StockIgnition) { [IO.File]::WriteAllText("$run/stock-ignition",$Driver) }
+        if ($PairShove) { [IO.File]::WriteAllText("$run/pair-shove",$Driver) }
+        if ($Shove) { [IO.File]::WriteAllText("$run/shove","walker") }
+        if ($Kit) {
+            $subject=if ($Driver -eq 'Host') { 'Guest' } else { 'Host' }
+            [IO.File]::WriteAllText("$run/kit","$subject|$Kit")
+            if ($Repair) { [IO.File]::WriteAllText("$run/repair","$(Split-Path -Leaf $run)|$subject") }
+        }
+        if ($ReleasePark) { [IO.File]::WriteAllText("$run/release-park","brake") }
+        if ($DrivePulse) {
+            $pilot=if ($CompareKick) { 'compare' } else { 'throttle' }
+            [IO.File]::WriteAllText("$run/traction",$pilot)
+        }
         if ($Tow) { [IO.File]::WriteAllText("$run/tow.txt",$towRoute) }
         if ($Traverse) { [IO.File]::WriteAllText("$run/traverse",$Driver) }
         if ($MotorRange) { [IO.File]::WriteAllText("$run/motor-range",$Driver) }
@@ -207,7 +286,10 @@ try {
         [IO.File]::WriteAllText("$run/revision.txt",$sha)
         $initial=$null
         if ($Stock) {
-            Write-FieldProgress 'Observing the solo stock winch and tool UI on Emerald Lake' 37
+            if ($DrivePulse) { Write-FieldProgress 'Measuring one solo launch pulse, separate from the native kick reference' 37 }
+            elseif ($KickMethod) { Write-FieldProgress 'Measuring one native CarKicker invocation in a separate solo trial' 37 }
+            elseif ($Push) { Write-FieldProgress 'Recording a single stock push on a stationary solo vehicle' 37 }
+            else { Write-FieldProgress 'Observing the solo stock winch and tool UI on Emerald Lake' 37 }
             $launched.Host=Start-FieldGame $base $run Host
             $observation=Wait-StockRun $run $launched.Host
             $result=[ordered]@{status='OBSERVED'; revision=$sha; plugin=$mod; loopback=$false
@@ -243,9 +325,27 @@ try {
                 $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM -Climb:$Climb -MotorRange:$MotorRange -HookClimb:$HookClimb -ParkFirst:$ParkFirst -ParkAtBank:$ParkAtBank
                 if ($result.traverse.status -cne 'PASS' -or $result.traverse.driver -cne $Driver -or
                     $result.traverse.targetM -ne $DistanceM) { throw 'Missing or incomplete traversal observations.' }
+            } elseif ($PairShove) {
+                Write-FieldProgress 'Checking two simultaneous physical pushes' 100
+                . "$PSScriptRoot/Proof/PairedShoveTrial.ps1"
+                $result.pairShove=Invoke-PairedShove -Dir $run -Driver $Driver
+                if ($result.pairShove.status -cne 'PASS') { throw 'Two independent pushes have not been confirmed.' }
             } elseif ($Controls) {
+                if ($Kit) {
+                    . "$PSScriptRoot/Proof/FieldLoadout.ps1"
+                    $result.fixture=Set-FieldLoadout $run $subject $Driver $Kit
+                    if ($Repair) {
+                        . "$PSScriptRoot/Proof/RepairTrial.ps1"
+                        $result.fixture.target=Set-FieldRepairDamage $run $subject $Driver $result.fixture.after
+                    }
+                }
                 Write-FieldProgress "Checking the $Trial controls route with $Driver driving" 100
-                $result.controls=Invoke-FieldControls $run $Driver $Trial -Portable:$Portable -Own:$Own -Standing:$Standing
+                $result.controls=Invoke-FieldControls $run $Driver $Trial -Portable:$Portable -Own:$Own -Standing:$Standing -Navigation:$Navigation -CabinGear:$CabinGear
+                if ($Repair -and ($result.controls.ride.panel.repair.status -cne 'PASS' -or
+                    $result.controls.ride.panel.repair.truck -ne $result.fixture.target.truck -or
+                    $result.controls.ride.panel.repair.item -ne $result.fixture.after.item)) {
+                    throw 'Missing the requested paired repair and payment.'
+                }
             } elseif ($Rescue) {
                 Write-FieldProgress "Testing a walking recovery with $Driver driving" 100
                 $result.rescue=Invoke-FieldRescue $run $Driver $Until -FocusedWalker:$FocusedWalker -InvalidGround:$InvalidGround -DirectUse:$DirectUse -Standing:$Standing
@@ -279,6 +379,25 @@ try {
             }
             $after=Complete-FieldTrip $run
             if ($result -and !$issue) {
+                if ($DrivePulse) {
+                    # Never enter Read-StockKick or count traction as an isolated kick.
+                    $result.traction=[ordered]@{mode=$pilot;source='Driving.Throttle';kickMeasurement=$false
+                        reviewRequired=$true;limits='Solo low-speed traction only. Review the closed fixed-step trace before use.'}
+                } elseif (($Push -or $KickMethod) -and !$result.stock.issue -and $result.stock.completeTrace) {
+                    . "$PSScriptRoot/Proof/Placement.ps1"
+                    if ($ReleasePark) {
+                        $kickFile=Get-Item -LiteralPath "$run/Host.kick.ndjson"
+                        if ($kickFile.Length -gt 8MB) { throw 'Oversized brake comparison.' }
+                        foreach ($line in [IO.File]::ReadLines($kickFile.FullName)) {
+                            $r=$line | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+                            if ($r.park -cne 'Disengaged' -or $r.parkBit -isnot [bool] -or $r.parkBit -or
+                                ($r.brake -isnot [double] -and $r.brake -isnot [long]) -or [math]::Abs($r.brake) -gt .01) {
+                                throw 'Stock brake changed during the comparison.'
+                            }
+                        }
+                    }
+                    $result.stockPush=Read-StockKick -Path "$run/Host.kick.ndjson" -Run (Split-Path -Leaf $run) -KickMethod:$KickMethod
+                }
                 if ($checkEquipment) {
                     $operator=if ($Tow) { $result.tow.operator } elseif ($Controls) { $result.controls.walker } else { $result.rescue.operator }
                     $handRows=@(Read-HandsTrial -Dir $run -Role $operator)
@@ -289,6 +408,7 @@ try {
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
                     elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
                     elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}
+                    elseif ($IgnitionDelivery){'OBSERVED'}
                     elseif ($Survey -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges

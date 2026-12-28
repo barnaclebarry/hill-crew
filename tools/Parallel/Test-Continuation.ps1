@@ -24,7 +24,7 @@ foreach ($route in 'Field','CI','../Field','Climb-Host.txt','Lab') {
     Assert-Refused { Restore-CrewRoute $state $route $dest }
 }
 foreach ($route in 'Controls-Full-Host','Controls-Picker-Guest','Drive-Guest','Anchor-Host','TowQ-Guest',
-        'TowE-Host','Traverse-Guest','Cutoff-Guest','Climb-Host') {
+        'TowE-Host','Traverse-Guest','Cutoff-Guest','Climb-Host','Repair-Host','Repair-Guest') {
     $file=Join-Path $dir "$route.log"
     [IO.File]::WriteAllText($file,'{"status":"PASS"}')
     [IO.File]::WriteAllText("$dir/$route.ok.tmp",'interrupted')
@@ -42,5 +42,5 @@ foreach ($route in 'Controls-Full-Host','Controls-Picker-Guest','Drive-Guest','A
     Assert-Refused { Restore-CrewRoute $again $route $testRoot }
     $cases+=3
 }
-if ($state.restored.Count -ne 9) { throw 'Continuation count.' }
-"PASS $cases continuation checks across nine route types."
+if ($state.restored.Count -ne 11) { throw 'Continuation count.' }
+"PASS $cases continuation checks across eleven route cases."

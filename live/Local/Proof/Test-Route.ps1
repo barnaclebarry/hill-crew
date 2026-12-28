@@ -6,6 +6,7 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Rescue.ps1"
 . "$PSScriptRoot/StockReference.ps1"
 . "$PSScriptRoot/StockFixtures.ps1"
+. "$PSScriptRoot/FieldLoadout.ps1"
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('crew-route-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($dir)
 function New-TestSide([bool]$Server) {
@@ -699,6 +700,28 @@ try {
         }
     }
     Test-StockFixtures $dir
+    & {
+        $op='OpenRepairingUI'
+        $a=@{local=$true;sent=$false;owner=3;vehicle=503;anchor=8;item=23;loaded=8;remaining=8;index=1;capacity=3;operation=$op}
+        $b=$a.Clone()
+        $b.local=$false
+        $pair=@{Guest=@{kit=$a;me=3;current=503};Host=@{kit=$b;me=2;current=502}}
+        Assert-Route (Test-FieldKit $pair Guest Host $op $false) 'unspent stock recognized'
+        $prior=$a.Clone()
+        $a.sent=$true
+        $a.loaded=$a.remaining=23
+        Assert-Route (!(Test-FieldKit $pair Guest Host $op $true $prior)) 'owner-only update'
+        $b.loaded=$b.remaining=23
+        Assert-Route (Test-FieldKit $pair Guest Host $op $true $prior) 'both native inventories replicated'
+        foreach ($field in 'loaded','remaining','item','vehicle','owner','anchor','sent','local','operation','index','capacity') {
+            $old=$b[$field]
+            $b[$field]=if ($field -in 'sent','local') {$true} else {0}
+            Assert-Route (!(Test-FieldKit $pair Guest Host $op $true $prior)) "mismatched peer $field"
+            $b[$field]=$old
+        }
+        $a.anchor=$b.anchor=12
+        Assert-Route (!(Test-FieldKit $pair Guest Host $op $true $prior)) 'earlier slot did not match'
+    }
     "PASS $count local route and input isolation checks (synthetic)"
 } finally {
     foreach ($name in 'Host.pid','Guest.pid','Host.json','Guest.json','Host.survey.json','Host.stock.json','Host.stock.ndjson',

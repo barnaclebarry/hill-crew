@@ -5,6 +5,9 @@ Run CI and the isolated lab in parallel. Add -RunField only when authorized to
 also start the signed-in pair with disposable slot 5 on a reviewed Windows PC.
 -RunRescue includes the cabin run and adds the tree and portable recoveries
 with both driving assignments, one disposable session at a time.
+-RunTogether includes the control suite with map, lights, footsteps, radio,
+ignition and panel contact during both Full runs. It also adds one paid native
+repair per role. It is required for a new public tested-build record.
 -RunControls includes the cabin run, both E and Q seat assignments, and
 both walkers operating their own winch at an equipped portable anchor.
 -RunRecovery adds both driving assignments for carried E and ranged Q towing
@@ -21,14 +24,16 @@ options and raw logs. Without this switch every route starts fresh.
 #>
 [CmdletBinding()]
 param([switch]$RunLab,[switch]$SinglePlayer,[switch]$RunField,[switch]$RunRescue,[switch]$RunControls,
-      [switch]$RunRecovery,[ValidateSet(50,65,250,1000)][int]$DistanceM=65,
+      [switch]$RunRecovery,[switch]$RunTogether,[ValidateSet(50,65,250,1000)][int]$DistanceM=65,
       [ValidatePattern('\A[a-f0-9]{32}\z')][string]$ResumeFrom,[switch]$Json)
+if ($RunTogether) { $RunControls=$true }
 if ($RunRescue -or $RunControls -or $RunRecovery) { $RunField = $true }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'Parallel/Runner.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Candidate.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Controls.ps1')
+. (Join-Path $PSScriptRoot 'Parallel/Together.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Recovery.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Continuation.ps1')
 . (Join-Path $PSScriptRoot 'Parallel/Compatibility.ps1')
@@ -81,7 +86,7 @@ try {
 
     $phase='Resume requires a local candidate ID and at least one route group'
     if ($ResumeFrom -and !($RunControls -or $RunRecovery -or $RunRescue)) { throw $phase }
-    $scope="$revision|$image|$key|$RunControls|$RunRecovery|$RunRescue|$DistanceM"
+    $scope="$revision|$image|$key|$RunControls|$RunRecovery|$RunRescue|$DistanceM|$RunTogether"
     $continuation=New-CrewContinuation $root $ResumeFrom $scope
     $logs = 'artifacts/candidates/' + [guid]::NewGuid().ToString('N')
     $dir = Join-Path $root $logs
@@ -210,7 +215,11 @@ try {
                 $phase="Cannot restore matched evidence for $name"
                 if (!(Restore-CrewRoute $continuation $name $dir)) {
                     $phase="$name failed on the signed-in pair"
-                    try { & "$root/live/Local/Start.ps1" -Controls -Driver $driver -Trial $trial -Own:$own -Portable:$own -Standing:$standing *> $log }
+                    $work=@{}
+                    if ($RunTogether -and !$own) {
+                        $work=@{Shove=$true;CabinGear=$true;Radio=$true;Navigation=$true;Ignition=$true;IgnitionAuthority=$true}
+                    }
+                    try { & "$root/live/Local/Start.ps1" -Controls -Driver $driver -Trial $trial -Own:$own -Portable:$own -Standing:$standing @work *> $log }
                     catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
                 }
                 $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
@@ -221,6 +230,27 @@ try {
                 $outcomes[$name]=Get-CrewControlProof $field $revision $hash $driver $trial -RequireStance
                 if ($standing -and $field.controls.winch.point -cne 'Standing') { throw 'No independent standing tree.' }
                 $outcomes[$name].point=$field.controls.winch.point
+                if ($RunTogether -and !$own) {
+                    $outcomes[$name].together=Get-CrewWorkProof $field $revision $hash $driver
+                }
+                Save-CrewRoute $continuation $name $dir
+            }
+        }
+        if ($RunTogether) {
+            foreach ($driver in 'Host','Guest') {
+                $name="Repair-$driver"
+                $log=Join-Path $dir "$name.log"
+                $phase="Could not confirm $name or its cleanup"
+                if ((Get-CandidateRevision) -cne $revision) {throw $phase}
+                if (!(Restore-CrewRoute $continuation $name $dir)) {
+                    try { & "$root/live/Local/Start.ps1" -Controls -Driver $driver -Trial Cabin -Kit Repair -Repair *> $log }
+                    catch { $_ | Out-String | Add-Content -LiteralPath $log; throw }
+                }
+                $rows=@(Get-Content -LiteralPath $log | Where-Object { $_ -match '^\{.*\}$' })
+                if ($rows.Count -ne 1 -or (Get-CandidateRevision) -cne $revision) {throw $phase}
+                $field=$rows[0]|ConvertFrom-Json
+                $outcomes[$name]=Get-CrewWorkProof $field $revision $hash $driver -Repair
+                $testedRuns+=$field
                 Save-CrewRoute $continuation $name $dir
             }
         }
@@ -279,6 +309,7 @@ try {
     if ($RunRescue -and $RunRecovery -and $RunControls) {
         $phase='Candidate game version or route count mismatch'
         $complete=if ($DistanceM -eq 65) { 16 } else { 17 }
+        if ($RunTogether) { $complete+=2 }
         $tested=New-CrewTestedBuild -Build $build -Reports $testedRuns -Expected $complete
         [IO.File]::WriteAllText("$dir/tested-build.json",($tested | ConvertTo-Json))
         $result | Add-Member -NotePropertyName testedBuild -NotePropertyValue $tested

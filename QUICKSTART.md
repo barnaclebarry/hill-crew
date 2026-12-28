@@ -1,6 +1,6 @@
-# Hill Crew 0.5.1 alpha
+# Hill Crew 0.6.0 alpha
 
-**Both PCs need the same build.** This guide covers wire protocol **8** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
+**Both PCs need the same build.** This guide covers wire protocol **9** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
 
 ## Install or update on Windows x64
 
@@ -27,11 +27,20 @@ The [two-window developer setup](https://github.com/barnaclebarry/rv-over-the-hi
 | **E** | Stop with a clear door and step out in first person. Aim at your friend's right door to ride or your own left door to drive. Press once at the prompt. Each truck has one passenger seat. |
 | **Hold E** | If a blocked door has a safe alternate exit, hold for one second while the preview stays in place. Releasing the key or losing the preview cancels. |
 | **C** | Crouch and walk under obstacles. Press again to stand when you have room overhead. The collision capsule stays low while crouched. Stand to sprint or jump. |
+| **Q** | Hold to open the wheel on foot or as a passenger. Point and release to choose. Release in the center to close it. In the driver's seat the game's own wheel stays in charge. |
+| **H** | Face a truck on foot with empty hands. Hold when the push prompt appears to shove at the contact point. |
+| **Q → Tools → Repair kit** | Face the damaged truck. Select your kit and check the target. **E** spends your kit on that truck. **X** cancels. |
+| **L** | Toggle a shared flashlight on foot or from the passenger seat. Turn your view to aim the beam. |
+| **M** | Open or close navigation. In the passenger seat the small map leaves the road visible. |
 | **WASD**, **Left Shift**, **Space** | Walk with **WASD**, hold **Left Shift** to sprint or tap **Space** to jump. On a continuous steep bank, keep walking to scramble up. |
 | **W + Space** | Face a low ledge, hold forward and tap jump. You need room overhead and a clear landing. Press **S** during the lift to back down. Carrying a hook reduces your reach. |
 | **B** | Switch between first person and follow on foot. Left-drag to orbit, right-drag to turn and scroll to zoom in follow view. In either seat, toggle hood and exterior. In hood view, move the mouse toward your door (left for the driver, right for the passenger), then look down. Tall grass can hide the ground. |
 | **Ctrl+Home** | Return to your original truck. Walking away alone won't recall you. Release movement keys before driving. |
 | **F9** | Toggle details, current controls, version and input count. |
+
+### Riding shotgun
+
+Use **Q** and choose music to change the selection for everyone in that vehicle. Each player hears their own installed game audio at their own volume. You can leave the passenger map open as the driver steers. The driver keeps control of the truck and the normal driving view.
 
 ## Winch by hand
 
@@ -73,7 +82,8 @@ With the game closed, edit `UserData/HillCrew.json`. Set `ShowHints` to false fo
 {
   "Controls": {
     "Use": "E", "Menu": "Q", "View": "B", "Sprint": "LeftShift",
-    "Jump": "Space", "Reel": "R", "Pay": "T", "Cancel": "X"
+    "Jump": "Space", "Reel": "R", "Pay": "T", "Cancel": "X",
+    "Crouch": "C", "Flashlight": "L", "Map": "M", "Push": "H"
   }
 }
 ```

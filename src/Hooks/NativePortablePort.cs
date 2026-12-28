@@ -45,7 +45,7 @@ public sealed class NativePortablePort : IPortablePort
         return new NativePortablePort(crew, menu, states, gameplay, tools, placement, anchor);
     }
 
-    private object? LocalPlayer(Truck home)
+    internal object? LocalPlayer(Truck home)
     {
         var vehicle = crew.FindTruck(home);
         var player = Live.Get(vehicle, "CachedFusionPlayer");
@@ -59,7 +59,7 @@ public sealed class NativePortablePort : IPortablePort
         return player;
     }
 
-    private object? Top() => Live.Call(states, "Initialised") is true
+    internal object? Top() => Live.Call(states, "Initialised") is true
         ? Live.Call(Live.Get(states, "Instance"), "PeekState") : null;
 
     private static bool Bound(object? menu, object winch, object input) =>
@@ -113,28 +113,58 @@ public sealed class NativePortablePort : IPortablePort
     internal PortableView Observe(Truck home, out object? screen)
     {
         var top = Top();
-        var state = Live.Project(top, anchor);
-        screen = state;
-        if (state != null)
-        {
-            var winch = Live.Get(state, "VehicleWinchSystem");
-            var player = LocalPlayer(home);
-            uint? item = player != null && Live.Same(Live.Get(player, "Object"), Live.Get(winch, "Object"))
-                ? Live.Get(state, "consumableItemId") as uint? : null;
-            Vec? cursor = Live.Get(state, "HasCursorHit") is true &&
-                Live.TryPosition(Live.Get(state, "CursorWorldPosition"), out var hit) ? hit : null;
-            return new PortableView(PortableScreen.Anchor, item, cursor);
-        }
-
+        screen = null;
         if (Live.Project(top, tools) != null) return new PortableView(PortableScreen.Tools);
-        if (Live.Project(top, placement) != null) return new PortableView(PortableScreen.OtherPlacement);
-        return new PortableView(Live.Project(top, gameplay) != null ? PortableScreen.Gameplay : PortableScreen.Other);
+        if (Live.Project(top, gameplay) != null) return new PortableView(PortableScreen.Gameplay);
+        if (top == null) return default;
+        foreach (var (name, kind) in Catalog)
+        {
+            var type = kind == PortableScreen.Anchor ? anchor : Live.TypeOf("Il2Cpp." + name);
+            var state = Live.Project(top, type);
+            if (!Live.Alive(state)) continue;
+            var player = LocalPlayer(home);
+            var owner = Live.Get(player, "Object");
+            bool bound = player != null;
+            bool placeable = new PortableView(kind).Placeable;
+            if (placeable)
+            {
+                // Check the transform installed by the stock state. Do not move
+                // the parked vehicle, substitute a player or override placement rules.
+                var source = Live.Get(state, "playerCarTransform");
+                var vehicle = crew.FindTruck(home);
+                if (kind == PortableScreen.Anchor)
+                    bound &= Live.Same(owner, Live.Get(Live.Get(state, "VehicleWinchSystem"), "Object"));
+                else
+                    bound &= Live.Alive(source) && (Live.Same(source, Live.Get(vehicle, "transform")) ||
+                        Live.Same(source, Live.Get(owner, "transform")));
+            }
+            string field = kind == PortableScreen.Repair ? "repairKitID" : "consumableItemId";
+            uint? item = bound ? Live.Get(state, field) as uint? : null;
+            Vec? cursor = placeable && Live.Get(state, "HasCursorHit") is true &&
+                Live.TryPosition(Live.Get(state, "CursorWorldPosition"), out var hit) ? hit : null;
+            screen = state;
+            return new PortableView(kind, item, cursor);
+        }
+        return new PortableView(Live.Project(top, placement) != null ? PortableScreen.OtherPlacement : PortableScreen.Other);
     }
+
+    // The class identifies the operation. Item IDs always come from the open
+    // state on this particular build and remain scoped to the local actor.
+    private static readonly (string, PortableScreen)[] Catalog =
+    {
+        ("StatePortableWinchAnchorPositioning", PortableScreen.Anchor),
+        ("StatePortableJack", PortableScreen.Jack),
+        ("StatePortablePlank", PortableScreen.Plank),
+        ("StateCampTool", PortableScreen.Camp),
+        ("StateCarRepair", PortableScreen.Repair),
+        ("StateCloudClearingBellTool", PortableScreen.Bell),
+        ("StateMeteoriteCompassTool", PortableScreen.Compass)
+    };
 
     private static bool Count(object? list, uint item, out int matches)
     {
         matches = 0;
-        if (Live.Get(list, "Count") is not int count || count < 0) return false;
+        if (Live.Get(list, "Count") is not int count || count is < 0 or > 512) return false;
         for (int i = 0; i < count; ++i)
         {
             if (Live.Call(list, "get_Item", i) is not uint id) return false;
@@ -143,17 +173,30 @@ public sealed class NativePortablePort : IPortablePort
         return true;
     }
 
+    internal static bool ReadInventory(object? player, uint item, out int equipped, out int available)
+    {
+        equipped = available = 0;
+        var owner = Live.Get(player, "Object");
+        var inventory = Live.Get(player, "CarInventory");
+        return item != 0 && Live.Alive(owner) && Live.Alive(inventory) && Live.Same(owner, Live.Get(inventory, "Object")) &&
+            Count(Live.Call(inventory, "GetEquippedItems"), item, out equipped) &&
+            Count(Live.Call(inventory, "GetAvailableItems"), item, out available);
+    }
+
+    internal bool ReadItem(Truck home, uint item, out PortableStock stock)
+    {
+        stock = default;
+        if (!ReadInventory(LocalPlayer(home), item, out int equipped, out int available)) return false;
+        stock = new PortableStock(crew.Current.Me, equipped, available, 0, default);
+        return true;
+    }
+
     public bool ReadStock(Truck home, uint itemId, out PortableStock stock)
     {
         stock = default;
         var player = LocalPlayer(home);
-        if (player == null) return false;
+        if (!ReadInventory(player, itemId, out int equipped, out int available)) return false;
         var owner = Live.Get(player, "Object");
-        var inventory = Live.Get(player, "CarInventory");
-        if (!Live.Alive(inventory) || !Live.Same(owner, Live.Get(inventory, "Object")) ||
-            !Count(Live.Call(inventory, "GetEquippedItems"), itemId, out int equipped) ||
-            !Count(Live.Call(inventory, "GetAvailableItems"), itemId, out int available)) return false;
-
         var manager = Live.Get(Live.TypeOf("Il2Cpp.MapNetworkManager"), "Instance");
         var registry = Live.Get(manager, "PlayerRefToPortableWinchAnchorNetworkObject");
         object?[] args = { Live.Get(owner, "InputAuthority"), null };

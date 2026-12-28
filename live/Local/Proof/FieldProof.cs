@@ -20,6 +20,9 @@ namespace HillCrew.Local;
 /// <summary>Passive main-thread sample. Observe the game even when Hill Crew is not connected yet.</summary>
 internal sealed class FieldProof : IDisposable
 {
+    private readonly PushTrial pushTrial=new();
+    internal string PushDirectory { get; set; }
+    internal FieldLoadout Loadout { get; set; }
     private readonly bool host, controls;
     private bool scripted;
     internal string Motion { get; private set; }
@@ -147,10 +150,22 @@ internal sealed class FieldProof : IDisposable
         public object picker { get; set; }
         public object rings { get; set; }
         public object exitProbe { get; set; }
+        public object vehicleAction { get; set; }
+        public object effects { get; set; }
+        public object brace { get; set; }
+        public object shove { get; set; }
+        public object pairedShove { get; set; }
+        public object cabin { get; set; }
+        public object navigation { get; set; }
+        public object radio { get; set; }
+        public object ignition { get; set; }
+        public object lamp { get; set; }
+        public object partnerLamp { get; set; }
         public object view { get; set; }
         public object rig { get; set; }
         public object tools { get; set; }
         public object inventory { get; set; }
+        public object kit { get; set; }
         public bool? selectable { get; set; }
     }
 
@@ -337,9 +352,12 @@ internal sealed class FieldProof : IDisposable
 
         var mine = s.cars.Find(c => c.local);
         var other = s.cars.Find(c => !c.local);
-        bool toolUi = trace != null && s.state is nameof(StateSelectTool) or nameof(StatePortableWinchAnchorPositioning);
+        bool toolUi = trace != null && (s.state is nameof(StateSelectTool) or nameof(StatePortableWinchAnchorPositioning) ||
+            controls && s.state is "StateCarRepair" or "StatePortableJack" or "StatePortablePlank" or
+                "StateCampTool" or "StateCloudClearingBellTool" or "StateMeteoriteCompassTool");
         bool selecting = controls && s.state is nameof(StateCarWinchPointSelection) or nameof(StateWorldWinchPointSelection);
-        s.inField = mine != null && (s.state == nameof(StateGame) || toolUi || selecting) && s.area.Length > 0 && s.scene.Length > 0;
+        bool music = controls && s.state == nameof(StateMusicMenu) && RadioTrial.Current?.InMenu == true;
+        s.inField = mine != null && (s.state == nameof(StateGame) || toolUi || selecting || music) && s.area.Length > 0 && s.scene.Length > 0;
         s.both = s.inField && s.cars.Count == 2 && other != null && mine.id != other.id;
         try { ObserveMod(s, runner, mine, other); }
         catch (Exception e) { Report("mod", e); }
@@ -402,6 +420,8 @@ internal sealed class FieldProof : IDisposable
         s.crew = s.both && network?.HasHost == true && Paired?.Invoke(network, new object[] { other.owner }) is true;
         s.hud = Live.Get(Live.Get(mod, "overlay"), "priorFont") is int font && font > 0;
         if (!s.both || crew.Module<WalkerModule>() is not WalkerModule walkers) return;
+        if (controls && scripted && s.crew && Loadout!=null)
+            s.kit=Loadout.Sample(players,runnerId,s.mode=="Driving" && s.state=="StateGame");
         if (trace != null && s.crew)
         {
             ObserveRig(s, active, crew);
@@ -417,7 +437,18 @@ internal sealed class FieldProof : IDisposable
                 p.Object.Id.Raw == state.Home.NetworkId);
             s.view = ViewTrial.Sample(player);
             s.exitProbe = ExitTrial.Sample(active, player);
+            s.vehicleAction = VehicleActionTrial.Sample(active, player);
+            s.effects = FootstepTrial.Sample(active);
+            s.brace = FootstepTrial.Brace(active,state.Player);
+            s.shove = pushTrial.Sample(active);
+            if (PushDirectory!=null) s.pairedShove=PairedShoveTrial.Sample(active);
+            s.cabin = active.CabinReadback();
             s.picker = PickerTrial.Sample(player, active);
+            s.navigation = NavigationTrial.Sample(player,active);
+            s.radio = RadioTrial.Current?.Sample(active);
+            s.ignition = RadioTrial.Current?.Ignition(active,players);
+            s.lamp = NightTrial.Sample(active,state.Player);
+            s.partnerLamp = NightTrial.Sample(active,other.owner);
             s.character = CharacterTrial.Sample(active, state.Player);
             s.rings = ViewTrial.Rings(active);
             if (active.Offered is Intent shown)
@@ -488,6 +519,8 @@ internal sealed class FieldProof : IDisposable
         if (observed == null)
         {
             observed = crew.Bus;
+            if (controls) pushTrial.Watch(observed,records);
+            if (controls && PushDirectory!=null) PairedShoveTrial.Watch(observed,records,PushDirectory);
             rigging.Bind(active, observed, (id, ok, detail) =>
             {
                 results[id] = ok;

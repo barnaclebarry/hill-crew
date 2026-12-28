@@ -152,7 +152,7 @@ internal static partial class Program
         Mod.OnInitializeMelon();
         Mod.OnInitializeMelon();
         Frame(); Frame(); Frame();
-        Assert(Mod.HarmonyInstance.Patches == 1 && Session.Host?.Complete == true, "one loader entry binds five modules and one input callback");
+        Assert(Mod.HarmonyInstance.Patches == 1 && Session.Host?.Complete == true, "one loader entry binds the complete module set and one input callback");
         Assert(GUI.Text.Any(t => t.Contains("Driving")), "HUD sees the real session mode through the callback");
         GUI.Text.Clear();
         Event.current.type = EventType.Layout;
@@ -300,6 +300,8 @@ internal static partial class Program
         Assert(Sample(Local).Buttons.Mask == 18 && Sample(Local).Buttons.Mask == 2 &&
             winch.Releases == 1 && !winch.WinchIsAttached, "one release edge preserves the lights and does not replay");
         Frame();
+        RadialTests();
+        NavigationTests();
         ClipByMenu();
         Tap(K.fKey);
         Assert(Session.Host.Module<SeatModule>().SuppressDriving, "stock Feedback shortcut cannot board");
@@ -336,6 +338,9 @@ internal static partial class Program
         Assert(Mod.HarmonyInstance.Removed == 1 && Mod.HarmonyInstance.Callback == null && GameObject.All.All(o => o.Dead),
             "quit and deinitialize are idempotent");
         passes += HandTests.Run();
+        passes += VehicleActionTests.Run();
+        passes += EffectsTests.Run();
+        passes += CabinTests.Run();
         Console.WriteLine($"PASS {passes} projected loader checks (offline)");
     }
 }

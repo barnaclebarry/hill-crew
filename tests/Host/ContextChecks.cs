@@ -12,7 +12,8 @@ internal static partial class Program
     private static void ContextChecks()
     {
         var stock = CrewSettings.Read(AppContext.BaseDirectory);
-        Check(stock.Controls.Count == 9 && stock.Controls["Use"] == "E" && stock.Controls["Menu"] == "Q" &&
+        Check(stock.Controls.Count == 12 && stock.Controls["Use"] == "E" && stock.Controls["Menu"] == "Q" &&
+            stock.Controls["Push"]=="H" && stock.Controls["Flashlight"]=="L" && stock.Controls["Map"]=="M" &&
             stock.Controls["Crouch"] == "C" && stock.Keys["Clip"] == "Ctrl+C" &&
             stock.Controls["View"] == "B" && stock.Controls["Sprint"] == "LeftShift" &&
             stock.Controls["Jump"] == "Space" && stock.Controls["Reel"] == "R" &&
@@ -33,7 +34,8 @@ internal static partial class Program
         {
             (LocalButton.Use,"eKey"), (LocalButton.Menu,"qKey"), (LocalButton.View,"bKey"),
             (LocalButton.Sprint,"leftShiftKey"), (LocalButton.Jump,"spaceKey"), (LocalButton.Reel,"rKey"),
-            (LocalButton.Pay,"tKey"), (LocalButton.Cancel,"xKey"), (LocalButton.Crouch,"cKey")
+            (LocalButton.Pay,"tKey"), (LocalButton.Cancel,"xKey"), (LocalButton.Crouch,"cKey"),
+            (LocalButton.Push,"hKey"), (LocalButton.Flashlight,"lKey"), (LocalButton.Map,"mKey")
         })
         {
             buttons.Reset();
@@ -79,6 +81,14 @@ internal static partial class Program
         Check(!buttons.Down(LocalButton.Crouch),"remapping crouch frees C");
         Frame("zKey");
         Check(buttons.Press(LocalButton.Crouch),"remapped crouch toggles on a single fresh press");
+        var customKeys=CrewSettings.Parse("{\"Controls\":{\"Crouch\":\"M\",\"Menu\":\"H\",\"Use\":\"L\"}}");
+        buttons=new ContextInput(customKeys);
+        Frame();
+        Frame("hKey","mKey","lKey");
+        Check(buttons.Press(LocalButton.Crouch) && buttons.Press(LocalButton.Use) &&
+            buttons.Press(LocalButton.Menu) && !buttons.Bound(LocalButton.Map) &&
+            !buttons.Bound(LocalButton.Flashlight) && !buttons.Bound(LocalButton.Push),
+            "existing bindings retain priority over all three new defaults");
         Expect<InvalidDataException>(()=>new ContextInput(CrewSettings.Parse(
             "{\"Controls\":{\"Menu\":\"C\",\"Crouch\":\"C\"}}")));
         foreach (var bad in new[]{"null","{\"View\":\"Shift\"}","{\"Use\":\"Ctrl+E\"}",
@@ -121,14 +131,153 @@ internal static partial class Program
         menu.Aim(22,0,null);
         Check(menu.Sector==WheelItem.Tools,"right opens Tools");
         menu.Aim(0,-46,null);
-        Check(menu.Sector==WheelItem.Release,"down selects Release");
+        Check(menu.Sector==WheelItem.Music,"lower diagonal is a distinct eighth sector");
+        menu.Aim(0,0,WheelItem.Release);
+        Check(menu.Sector==WheelItem.Release,"the explicit S shortcut retains Release");
         menu.Aim(0,0,WheelItem.Back);
         Check(menu.Sector==WheelItem.Back,"explicit direction takes priority over drift");
+        Check(menu.Order.Count==8 && menu.Order.Distinct().Count()==8,"all eight actions have unique directions");
+        for(int i=0;i<8;i++)
+        {
+            menu.Begin();
+            menu.Aim(20*MathF.Sin(i*MathF.PI/4),20*MathF.Cos(i*MathF.PI/4),null);
+            Check(menu.Sector==menu.Order[i],"wheel selection agrees with painted "+menu.Order[i]);
+        }
         menu.Close(null);
         menu.Cycle(-1);
         Check(!menu.Open && menu.Index<0 && menu.Point==null && menu.Socket==null,"empty picker stays closed");
         PickerChecks();
         EmergencyChecks();
+        FieldButtons();
+    }
+
+    private sealed class Panel : IVehicleActions
+    {
+        public int Started, Stopped;
+        public bool Down;
+        public bool CanPush { get; set; } = true;
+        public string PushPrompt => "Push P2";
+        public bool ReadyToRepair => false;
+        public string RepairPrompt => "";
+        public bool BeginRepair() => throw new Exception("Unexpected repair");
+        public void CancelRepair() => throw new Exception("Unexpected cancellation");
+        public Truck? IgnitionTruck { get; set; }
+        public void HoldPush(bool down)
+        {
+            if(!down) Stopped++;
+            if(!Down && down) Started++;
+            Down=down;
+        }
+    }
+
+    private static void FieldButtons()
+    {
+        var keys=new HashSet<string>();
+        var panel=new Panel();
+        using var session=new GameSession(new CrewSettings(),new GameWorld(),_=>true,keys.Contains,_=>{},
+            bus=>bus.Register<IVehicleActions>(panel));
+        Live.Set(session,"world",new World(null,1,true,true));
+        Live.Call(session,"Begin",0L,1);
+        var bus=session.Host.Bus;
+        var cab=new Truck(1,1);
+        var other=new Truck(2,1);
+        var driver=new CrewState(1,Mode.Driving,cab,cab,0,default);
+        var lamps=new List<LampAim>();
+        bus.On<LampAim>(lamps.Add);
+        bus.Emit(new TruckView(cab,1,default,0));
+        bus.Emit(new TruckView(other,2,default,0));
+        bus.Emit(driver);
+        Live.Call(session,"Resume");
+        long ms=0;
+        void Frame(params string[] down)
+        {
+            keys.Clear();
+            keys.UnionWith(down);
+            Live.Set(session,"last",ms+=20);
+            Live.Call(session,"BeforeFrame",true);
+            Live.Call(session,"AfterFrame",true);
+        }
+        var camera=UnityEngine.Camera.main;
+        try
+        {
+            camera.transform=new {position=new {x=0f,y=1.55f,z=0f},forward=new {x=0f,y=-3f,z=4f}};
+            Frame(); Frame("lKey","hKey");
+            Check(!panel.Down && lamps.Count==0 && session.PushHint=="","seated driver keeps the original controls");
+            bus.Emit(driver with { Mode=Mode.Walking, Seat=-1 });
+            Frame();
+            Check(session.PushHint=="Hold H   Push P2","the active panel advertises an independent hold");
+            Frame("hKey"); Frame("hKey"); Frame("hKey");
+            Check(panel.Down && panel.Started==1,"holding contributes without duplicate press edges");
+            panel.CanPush=false;
+            Frame("hKey");
+            panel.CanPush=true;
+            Frame("hKey");
+            Check(!panel.Down && panel.Stopped==1,"regaining contact cannot start a held shove");
+            Frame(); Frame("hKey"); Frame("hKey","qKey"); Frame("hKey"); Frame("hKey");
+            Check(!panel.Down && panel.Stopped==2 && !session.Picker.Open,"Q releases exactly one contribution");
+            Frame(); Frame("hKey"); Frame("hKey","eKey");
+            Check(panel.Stopped==3 && !panel.Down,"E preempts the shove for the current interaction");
+            Frame(); Frame("hKey");
+            Live.Call(session,"Pause",false);
+            Frame("hKey");
+            Live.Call(session,"Resume");
+            Frame("hKey");
+            Check(panel.Stopped==4 && !panel.Down,"focus loss stops a held panel and demands a fresh key");
+            Frame(); Frame("lKey"); Frame("lKey");
+            Check(lamps.Count==1 && lamps[0]==new LampAim(true,new Vec(0,-.6f,.8f)),
+                "L turns on once and normalizes the actual camera ray");
+            bus.Emit(new LampState(1,lamps[0],false));
+            for(int i=0;i<9;i++) Frame("lKey");
+            Check(lamps.Count==3 && session.FlashlightOn,"held L maintains aim at ten hertz without retoggling");
+            Frame(); Frame("qKey"); Frame("qKey","lKey"); Frame("lKey"); Frame("lKey");
+            Check(lamps.All(l=>l.On),"L held through Q cannot turn the light off");
+            Frame(); Frame("lKey");
+            Check(!lamps[^1].On,"a fresh L switches off immediately");
+            bus.Emit(new LampState(1,lamps[^1],false));
+            bus.Emit(new LampState(1,lamps[0],false));
+            Check(!session.FlashlightOn,"a late on echo cannot undo a more recent off press");
+            var starts=new List<IgnitionRequest>();
+            bus.On<IgnitionRequest>(starts.Add);
+            var truckEngine=new Il2Cpp.CarIgnition();
+            bus.Track(other,truckEngine);
+            void AimIgnition()
+            {
+                Frame(); Frame("qKey"); Frame("qKey","leftArrowKey","downArrowKey");
+                Check(session.Picker.Sector==WheelItem.Ignition,"diagonal arrows hit the displayed ignition sector");
+            }
+            AimIgnition();
+            Check(session.WheelPrompt.Contains("nearby"),"no default ignition on a distant home car");
+            Frame();
+            panel.IgnitionTruck=other;
+            AimIgnition();
+            Check(session.WheelPrompt.Contains("P2") && session.WheelPrompt.Contains("off"),
+                "a physical panel offers the friend's actual engine status");
+            panel.IgnitionTruck=cab;
+            Frame();
+            panel.IgnitionTruck=other;
+            AimIgnition();
+            truckEngine.IsEngineStarted=true;
+            Frame();
+            Check(starts.Count==0,"changed engine condition or target consumes no ignition press");
+            AimIgnition();
+            Check(session.WheelPrompt.Contains("running"),"a fresh wheel sees the updated engine status");
+            Frame(); Frame();
+            Check(starts.Count==1 && starts[0].Truck==other,"one request targets the displayed panel, never the parked home car");
+            bus.Forget(other);
+            bus.Emit(new TruckView(other,2,default,0));
+            Frame(); Frame("hKey");
+            bus.Emit(driver with { Mode=Mode.Riding, Current=other, Seat=1 });
+            Frame(); Frame("hKey","lKey");
+            Check(!panel.Down && panel.Stopped==5 && lamps[^1].On,"passenger aims independently and cannot keep pushing");
+            Frame(); Frame("qKey"); Frame("qKey","wKey");
+            Check(session.Picker.Sector==WheelItem.Winch && session.WheelPrompt.Contains("Step out"),
+                "passenger cannot operate the parked car using the on-foot winch shortcut");
+            Frame(); Frame();
+            Check(!session.Picker.Open && !session.Paused,"blocked passenger choice returns to the seat");
+            bus.Emit(driver); bus.Emit(driver);
+            Check(!lamps[^1].On && lamps[^2].On,"boarding as driver stows the beam exactly once");
+        }
+        finally { camera.transform=null; }
     }
 
     private static void EmergencyChecks()

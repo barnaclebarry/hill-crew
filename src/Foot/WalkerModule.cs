@@ -135,6 +135,7 @@ namespace HillCrew.Foot
         }
 
         public bool Grounded => bodyOwner.HasValue && motor.Grounded;
+        public ISurfaceProbe Surfaces => port as ISurfaceProbe;
         public TraversalSample Traversal => bodyOwner.HasValue ? motor.Traversal : default;
         public Func<CrewState,Func<Intent?>,bool> PrepareExit { get; set; }
         public Action<string> Notice { get; set; }

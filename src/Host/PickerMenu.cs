@@ -6,7 +6,7 @@ using HillCrew.V1;
 namespace HillCrew.Host;
 
 public enum PickerPage { Closed, Radial, Sockets, Points }
-public enum WheelItem { Winch, Tools, Release, Back, Neutral }
+public enum WheelItem { Winch, Tools, Release, Back, Neutral, Ignition, Map, Music, Camera, Photo, Compendium }
 
 // On foot the game's radial remains bound to the parked home car. The local
 // menu keeps the chosen truck identity through every native endpoint query.
@@ -28,17 +28,29 @@ public sealed class PickerMenu
     private bool chosen, keyboard;
     private float pointerX,pointerY;
     private long refresh;
+    // Directions run clockwise from up. Replace the fallback with the
+    // installed layout only when all eight distinct sectors were observed.
+    private static readonly WheelItem[] fallback = { WheelItem.Winch, WheelItem.Camera, WheelItem.Tools,
+        WheelItem.Music, WheelItem.Map, WheelItem.Ignition, WheelItem.Photo, WheelItem.Compendium };
+    public IReadOnlyList<WheelItem> Order { get; private set; } = fallback;
 
-    public static WheelItem Direction(float x,float y)
+    internal static int Octant(float x,float y)
     {
-        if(!float.IsFinite(x) || !float.IsFinite(y) || x*x+y*y<36) return WheelItem.Neutral;
-        return MathF.Abs(x)>MathF.Abs(y) ? x>0 ? WheelItem.Tools : WheelItem.Back :
-            y>0 ? WheelItem.Winch : WheelItem.Release;
+        if(!float.IsFinite(x) || !float.IsFinite(y) || x*x+y*y<1e-6f) return -1;
+        return (int)MathF.Round(MathF.Atan2(x,y)*(4/MathF.PI)) & 7;
     }
 
-    public void Begin()
+    internal WheelItem Direction(float x,float y)
+    {
+        int sector=Octant(x,y);
+        return sector<0 || x*x+y*y<36 ? WheelItem.Neutral : Order[sector];
+    }
+
+    public void Begin() => Begin(null);
+    internal void Begin(IReadOnlyList<WheelItem> order)
     {
         Page=PickerPage.Radial;
+        Order=order??fallback;
         Sector=WheelItem.Neutral;
         keyboard=false;
         pointerX=pointerY=0;

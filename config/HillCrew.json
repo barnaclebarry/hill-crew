@@ -24,6 +24,9 @@
     "Sprint": "LeftShift",
     "Jump": "Space",
     "Crouch": "C",
+    "Flashlight": "L",
+    "Map": "M",
+    "Push": "H",
     "Reel": "R",
     "Pay": "T",
     "Cancel": "X"

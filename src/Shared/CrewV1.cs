@@ -50,6 +50,52 @@ namespace HillCrew.V1
     // only after its capsule fits, and travels inside the next walking pose.
     public readonly record struct CrouchToggle;
     public readonly record struct StanceChanged(int Player, bool Crouched);
+
+    // Boot contacts query only the supporting surface, in world metres.
+    // Velocity is the velocity of the surface at the foot, not the actor.
+    public enum GroundKind : byte { Unknown, Grass, Dirt, Gravel, Rock, Mud, Sand, Snow, Wood, Metal, ShallowWater }
+    public readonly record struct BootSurface(GroundKind Kind, Vec Velocity, float Depth, Truck Support);
+    public interface ISurfaceProbe { bool TrySurface(Vec boot, out BootSurface surface); }
+
+    // Local input and confirmed presentation are distinct. A snapshot
+    // restores a light silently. Steps and doors are never replayed to joiners.
+    public readonly record struct LampAim(bool On, Vec Direction);
+    public readonly record struct LampState(int Player, LampAim Value, bool Snapshot);
+    public readonly record struct Footstep(GroundKind Kind, Vec World, float Strength, bool Left, bool Landing);
+    public readonly record struct StepHeard(int Player, Footstep Value, uint Sequence);
+    public readonly record struct DoorClosed(int Player, Truck Truck, int Seat, bool Entering, uint Sequence);
+
+    // Contact and direction are in world space. Holding refreshes a single
+    // contribution. A new shove requires release and a fresh press.
+    public readonly record struct Shove(Truck Truck, Vec Contact, Vec Direction, bool Active);
+    public readonly record struct ShoveApplied(int Player, uint Sequence, Shove Value);
+    public readonly record struct ToolUse(Truck Inventory, Truck Target, uint Item, Vec Origin, Vec Contact)
+    {
+        public uint Attempt { get; init; } = 0;
+    }
+    public readonly record struct ToolGrant(int Player, uint Sequence, ToolUse Value);
+    public enum ToolStatus : byte { Rejected, Pending, Applied, Uncertain, Cancelled }
+    public readonly record struct ToolOutcome(int Player, uint Sequence, ToolUse Value,
+        ToolStatus Status, int Quantity, float Damage);
+    public interface IVehicleActions
+    {
+        void HoldPush(bool down);
+        bool CanPush { get; }
+        string PushPrompt { get; }
+        string RepairPrompt { get; }
+        bool ReadyToRepair { get; }
+        bool BeginRepair();
+        void CancelRepair();
+        Truck? IgnitionTruck { get; }
+    }
+    // Read-only sample from the peer simulating this truck. It never drives game fields.
+    public readonly record struct EngineReading(Truck Truck,uint Serial,bool Started,bool Starting);
+    public readonly record struct IgnitionRequest(Truck Truck);
+    public readonly record struct IgnitionAccepted(int Player, uint Sequence, Truck Truck);
+
+    // Radio transmits only a selection of already installed content.
+    public readonly record struct RadioChoice(Truck Truck, int Album, int Track, bool Playing, bool Restart);
+    public readonly record struct RadioState(int Player, uint Sequence, RadioChoice Value, bool Snapshot);
     public readonly record struct CameraTarget(Vec World, float Yaw);
     public readonly record struct SeatPose(Truck Truck, int Seat, Vec World, Vec EulerDegrees);
     public readonly record struct ExitCheck(Truck Truck, int Seat, bool Safe, Vec Ground);

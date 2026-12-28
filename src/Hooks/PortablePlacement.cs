@@ -14,9 +14,9 @@ internal sealed class PortablePlacement
     private readonly PlacementUse use;
     private Truck home;
     private bool held, disabled;
-    private long openingUntil;
+    private long openingUntil, nextQuantity;
     private Observation? observation;
-    private sealed record Observation(uint Item, PortableStock Before, long Until = 0, long Next = 0);
+    private sealed record Observation(PortableView View, PortableStock Before, long Until = 0, long Next = 0);
 
     internal PortablePlacement(ICrew crew, IPortablePort port)
     {
@@ -35,12 +35,13 @@ internal sealed class PortablePlacement
     internal bool Confirm()
     {
         if (port is not NativePortablePort native || Preview is not
-            { Screen: PortableScreen.Anchor, ItemId: uint item, Cursor: Vec } preview ||
-            observation is not { } prior || prior.Item != item || !Read(item, out var stock) ||
+            { Placeable: true, ItemId: uint item, Cursor: Vec } preview ||
+            observation is not { } prior || prior.View.Screen != preview.Screen || prior.View.ItemId != item ||
+            !Read(preview, out var stock) ||
             stock.Available <= 0 || stock.Equipped <= 0 || stock != prior.Before) return false;
         try
         {
-            return native.Observe(home, out var screen) == preview && use.Submit(screen);
+            return native.Observe(home, out var screen) == (preview with { Available = null }) && use.Submit(screen);
         }
         catch (Exception error) { use.Unavailable(error); return false; }
     }
@@ -108,15 +109,26 @@ internal sealed class PortablePlacement
             {
                 object? screen = null;
                 var view = port is NativePortablePort native ? native.Observe(home, out screen) : port.Observe(home);
-                use.Observe(view.ItemId is > 0 ? screen : null);
-                if (view.Screen is PortableScreen.Tools or PortableScreen.Anchor or PortableScreen.OtherPlacement)
+                use.Observe(view.Placeable && view.ItemId is > 0 ? screen : null);
+                if (view.Screen is not (PortableScreen.Gameplay or PortableScreen.Other))
                 {
                     openingUntil = 0;
+                    var previous = Preview;
                     Preview = view;
-                    if (view.Screen == PortableScreen.Anchor && view.ItemId is uint id)
+                    if (!view.Placeable && view.ItemId is > 0 && port is NativePortablePort)
                     {
-                        if (observation?.Item != id && Read(id, out var before))
-                            observation = new Observation(id, before);
+                        if (previous?.Screen != view.Screen || previous.Value.ItemId != view.ItemId || frame.NowMs >= nextQuantity)
+                        {
+                            if (Read(view, out var stock)) Preview = view with { Available = stock.Available };
+                            nextQuantity = frame.NowMs + 200;
+                        }
+                        else Preview = previous;
+                    }
+                    if (view.Placeable && view.ItemId is > 0)
+                    {
+                        if (observation?.View.ItemId != view.ItemId || observation.View.Screen != view.Screen)
+                            observation = Read(view, out var before) ? new Observation(view, before) : null;
+                        Preview = view with { Available = observation?.Before.Available };
                         return;
                     }
                 }
@@ -134,10 +146,16 @@ internal sealed class PortablePlacement
         catch (Exception error) { Disable(error); }
     }
 
-    private bool Read(uint item, out PortableStock stock)
+    private bool Read(PortableView view, out PortableStock stock)
     {
         stock = default;
-        try { return port.ReadStock(home, item, out stock) && stock.Owner == crew.Current.Me; }
+        if (view.ItemId is not uint item) return false;
+        try
+        {
+            bool read = view.Screen == PortableScreen.Anchor ? port.ReadStock(home, item, out stock) :
+                port is NativePortablePort native && native.ReadItem(home, item, out stock);
+            return read && stock.Owner == crew.Current.Me;
+        }
         catch (Exception)
         {
             // An optional readback must never interfere with the native placement screen.
@@ -150,11 +168,14 @@ internal sealed class PortablePlacement
         if (prior.Next > now) return;
         if (prior.Until == 0) prior = prior with { Until = now + ObservationMs };
         observation = now < prior.Until ? prior with { Next = now + 100 } : null;
-        if (!Read(prior.Item, out var after) || after == prior.Before) return;
+        if (!Read(prior.View, out var after) || after == prior.Before) return;
         // Report observations only. Replication can deliver the inventory and the
         // anchor in either order, and closing the screen can also mean cancellation.
-        crew.Report("Hooks", $"Portable winches available {after.Available} of {after.Equipped}. " +
-            (after.AnchorId == 0 ? "No registered anchor." : $"Registered anchor {after.AnchorId}."));
+        string quantity = $"{after.Available} of {after.Equipped}";
+        crew.Report("Hooks", prior.View.Screen == PortableScreen.Anchor
+            ? $"Portable winches available {quantity}. " +
+                (after.AnchorId == 0 ? "No registered anchor." : $"Registered anchor {after.AnchorId}.")
+            : $"Available {prior.View.Label} items {quantity}.");
         if (observation != null) observation = observation with { Before = after };
     }
 }

@@ -7,6 +7,15 @@ using HillCrew.Local;
 using HillCrew.V1;
 using UnityEngine;
 
+namespace Il2Cpp
+{
+    internal sealed class CarIgnition
+    {
+        public bool IsEngineStarted { get; set; }
+        public bool IsEngineStarting { get; set; }
+    }
+}
+
 // Capture only the rectangles and strings sent by the production overlay.
 namespace UnityEngine
 {
@@ -38,6 +47,7 @@ namespace UnityEngine
     internal sealed class Camera
     {
         public static readonly Camera main = new();
+        public object transform;
         public bool Door;
         public object WorldToScreenPoint(object _) => new { x = Screen.width*.4f, y = Screen.height*.5f, z = Door ? 1f : -1f };
     }
@@ -122,9 +132,9 @@ namespace HillCrew.Tests
                 Draw(session.Lines());
                 var unique = GUI.Boxes.Distinct().ToArray();
                 Check(Fits(GUI.Labels.Single(l => l.Text == "> RELEASE <")) && GUI.Boxes.Count == unique.Length + 1 &&
-                    unique.Length >= 6 && unique.SelectMany((box,i) => unique.Skip(i+1)
+                    unique.Length >= 10 && unique.SelectMany((box,i) => unique.Skip(i+1)
                     .Select(other => box.Overlaps(other))).All(overlap => !overlap),
-                    size + " Q menu has five separate tiles clear of instructions");
+                    size + " Q has eight separate choices and a center clear of instructions");
 
                 picker.BeginSockets(hooks);
                 ((List<HookSocket>)picker.Sockets).Add(new HookSocket(new Truck(uint.MaxValue, 1), 123, default, 30));

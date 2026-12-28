@@ -236,3 +236,332 @@ function Invoke-PortableTrial([string]$Dir,$Plan,$Survey,[switch]$InvalidGround,
         Save-RescueCheckpoint $Dir 'placed' $result
     }
 }
+
+# Read-only proposal from a dedicated, stopped stock trial. No report is loaded
+# by the mod. Review the trajectory and pin any accepted cap in source separately.
+function Read-StockKick([string]$Path,[string]$Run,[switch]$KickMethod) {
+    $file=Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($file.Length -le 0 -or $file.Length -gt 8MB) { throw 'Missing or oversized stock kick trace.' }
+    $rows=@(Get-Content -LiteralPath $Path | ForEach-Object { ConvertFrom-Json -InputObject $_ -AsHashtable -ErrorAction Stop })
+    Measure-StockKick $rows $Run -KickMethod:$KickMethod
+}
+
+function Measure-StockKick([object[]]$Rows,[string]$Run,[switch]$KickMethod) {
+    if ($Run -cnotmatch '^[0-9a-f]{32}$' -or $Rows.Count -lt 40 -or $Rows.Count -gt 2400) { throw 'Invalid stock kick trace.' }
+    function Test-KickNumber($n) { ($n -is [int] -or $n -is [long] -or $n -is [double]) -and [double]::IsFinite($n) }
+    function Get-KickMagnitude($v) { [Math]::Sqrt($v.x*$v.x+$v.y*$v.y+$v.z*$v.z) }
+    $base=$Rows[0]
+    $edge=$down=$bit=$invoked=-1
+    $prev=$null
+    foreach ($s in $Rows) {
+        if (($s.calls -isnot [int] -and $s.calls -isnot [long]) -or $s.calls -notin 0,1 -or
+            (!$prev -and $s.calls) -or ($prev -and $s.calls -lt $prev.calls) -or (!$KickMethod -and $s.calls)) {
+            throw 'Mixed or repeated method and keyboard measurements.'
+        }
+        if ($KickMethod) {
+            if ($s.held -or $s.bit -or $s.confirmed -ne $false -or $s.performed -ne $false) {
+                throw 'A driving action contaminated the isolated method.'
+            }
+            if ($prev -and !$prev.calls -and $s.calls) { $invoked=$s.sequence-1 }
+        }
+        foreach ($key in 'owner','truck','sequence','tick','support') {
+            if (($s[$key] -isnot [int] -and $s[$key] -isnot [long]) -or $s[$key] -lt 0 -or $s[$key] -gt [uint32]::MaxValue) {
+                throw "Invalid stock $key."
+            }
+        }
+        foreach ($key in 'time','step','last','up','meanUp','mass','strength','scale','cooldown','maxSpeed','throttle','steering') {
+            if (!(Test-KickNumber $s[$key])) { throw "Non-numeric $key in stock kick trace." }
+        }
+        foreach ($vec in 'linear','angular','position','forward','right','roof') {
+            foreach ($axis in 'x','y','z') {
+                if (!(Test-KickNumber $s[$vec][$axis])) { throw "Missing stock $vec.$axis." }
+            }
+        }
+        foreach ($flag in 'driving','dynamicBody','authority','held','bit','cable') {
+            if ($s[$flag] -isnot [bool]) { throw "Non-boolean stock $flag." }
+        }
+        foreach ($fixed in 'owner','truck','step','mass','strength','scale','cooldown','maxSpeed') {
+            if ($s[$fixed] -ne $base[$fixed] -or $s[$fixed] -le 0) { throw "Stock profile changed at $fixed." }
+        }
+        if ($s.run -cne $Run -or !$s.authority -or !$s.dynamicBody -or !$s.driving -or $s.cable -or
+            $s.step -gt .05 -or [Math]::Abs($s.throttle) -gt .01 -or [Math]::Abs($s.steering) -gt .01) {
+            throw 'Not a neutral owner-only control.'
+        }
+        if ($null -ne $prev) {
+            if ($s.sequence -ne $prev.sequence+1 -or $s.tick -lt $prev.tick -or
+                [Math]::Abs($s.time-$prev.time-$s.step) -gt .0001) { throw 'Discontinuous physics samples.' }
+            if ($s.held -and !$prev.held) {
+                if ($down -ge 0) { throw 'Repeated stock press.' }
+                $down=$s.sequence-1
+            }
+            if ($s.bit -and !$prev.bit) {
+                if ($bit -ge 0) { throw 'Repeated CarKick bit.' }
+                $bit=$s.sequence-1
+            }
+            if ($s.last -ne $prev.last) {
+                if ($edge -ge 0 -or $s.last -le $prev.last) { throw 'Repeated or invalid native kick.' }
+                $edge=$s.sequence-1
+            }
+        } elseif ($s.sequence -ne 1 -or $s.held -or $s.bit) { throw 'Start released.' }
+        $prev=$s
+    }
+    if ($edge -lt 0 -or $prev.held -or $prev.bit -or $Rows[$edge].time-$base.time -lt .6 -or
+        $prev.time-$Rows[$edge].time -lt 1.2) { throw 'Missing isolated stock reaction.' }
+    if ($KickMethod) {
+        if ($invoked -lt 0 -or $prev.calls -ne 1 -or [Math]::Abs($invoked-$edge) -gt 1) {
+            throw 'No single matching CarKicker call.'
+        }
+    } elseif ($down -lt 0 -or $bit -lt 0 -or
+        [Math]::Abs($Rows[$edge].time-$Rows[$down].time) -gt .3 -or
+        [Math]::Abs($Rows[$edge].time-$Rows[$bit].time) -gt .3) { throw 'Missing isolated stock input or reaction.' }
+    $rest=0.0
+    $peak=0.0
+    $sample=$null
+    $travel=0.0
+    $rotation=0.0
+    for ($i=1;$i -lt $Rows.Count;$i++) {
+        $r=$Rows[$i]
+        $v=$r.linear
+        $p=$Rows[$i-1].linear
+        $dv=@{x=($v.x-$p.x);y=($v.y-$p.y);z=($v.z-$p.z)}
+        $speed=Get-KickMagnitude $v
+        $change=Get-KickMagnitude $dv
+        $spin=Get-KickMagnitude $r.angular
+        $fromEdge=$r.time-$Rows[$edge].time
+        if (($fromEdge -ge -.6 -and $i -lt $edge-2) -or $prev.time-$r.time -le .6) {
+            if ($speed -gt .1 -or $spin -gt .1 -or $r.support -lt 3 -or $r.up -lt .97 -or
+                $r.meanUp -lt .98 -or $r.meanUp -lt $r.up-.00001 -or $r.meanUp -gt 1.00001 -or $r.roof.y -lt .98) {
+                throw 'Expected a supported, stationary control on a gentle slope before and after PushCar.'
+            }
+            $rest=[Math]::Max($rest,$change)
+        }
+        if ([Math]::Abs($i-$edge) -le 2 -and $change -gt $peak) {
+            $peak=$change
+            $sample=$dv
+        }
+        if ($fromEdge -ge 0) {
+            $rotation=[Math]::Max($rotation,$spin)
+            $a=$r.position
+            $b=$Rows[$edge-3].position
+            $travel=[Math]::Max($travel,(Get-KickMagnitude @{x=($a.x-$b.x);y=($a.y-$b.y);z=($a.z-$b.z)}))
+        }
+    }
+    if (!$sample -or $peak -le 3*$rest -or $travel -le 0 -or ![double]::IsFinite($peak+$travel)) {
+        throw 'Stock velocity change is indistinguishable from background motion.'
+    }
+    $source=if($KickMethod){'CarKicker.Kick'}else{'Driving.PushCar'}
+    [ordered]@{status='MEASURED';source=$source;reviewRequired=$true;samples=$Rows.Count;edge=$edge+1;
+        mass=$base.mass;strength=$base.strength;scale=$base.scale;cooldown=$base.cooldown;maxSpeed=$base.maxSpeed;
+        delta=$sample;peakMps=$peak;noiseMps=$rest;maxImpulseNs=$base.mass*($peak-$rest);
+        maxTravelM=$travel;maxSpinRadS=$rotation}
+}
+
+# Quantify which reference points are in range. An enabled state or a cursor
+# alone establishes neither a successful placement nor a repair.
+function Get-VehicleSeparation($A,$B) {
+    $d=0.0
+    foreach ($axis in 'x','y','z') {
+        foreach ($v in $A,$B) {
+            if ($null -eq $v -or !($v[$axis] -is [double] -or $v[$axis] -is [long] -or $v[$axis] -is [int]) -or
+                ![double]::IsFinite($v[$axis])) { throw 'Missing measured world point.' }
+        }
+        $delta=[double]$A[$axis]-$B[$axis]
+        $d+=$delta*$delta
+    }
+    [Math]::Sqrt($d)
+}
+
+function Measure-RepairReach($Pair,[ValidateSet('Host','Guest')][string]$Actor) {
+    $other=if ($Actor -ceq 'Host') { 'Guest' } else { 'Host' }
+    $a=$Pair[$Actor].vehicleAction
+    $b=$Pair[$other].vehicleAction
+    if ($null -eq $a -or $null -eq $b -or $a.actor.player -ne $a.owner -or
+        $a.tool -cne 'Repair' -or !($a.repairRange -gt 0) -or ![double]::IsFinite($a.repairRange) -or
+        $a.canRepair -isnot [bool]) { throw 'Missing native repair state or walker.' }
+    $match=@($a.buttons | Where-Object { $_.target -eq $b.owner -and $_.truck -eq $b.truck })
+    $enabled=if ($match.Count -eq 1 -and $match[0].active -is [bool] -and $match[0].enabled -is [bool]) {
+        $match[0].active -and $match[0].enabled
+    }
+    $homeGap=Get-VehicleSeparation $a.car $b.car
+    $walk=Get-VehicleSeparation $a.actor.feet $b.car
+    [ordered]@{range=$a.repairRange;homeToTargetM=$homeGap;walkerToTargetM=$walk;
+        homeOutside=($homeGap -gt $a.repairRange);walkerInside=($walk -le $a.repairRange);
+        stockButtons=$match.Count;stockEnabled=$enabled;shortcut=$a.canRepair}
+}
+
+function Measure-PlacementReach($Event) {
+    $d=$Event.data
+    $height=$Event.action -ceq 'PlacementHeight'
+    if ((!$height -and $Event.action -cne 'PlacementDistance') -or $d.accepted -isnot [bool] -or
+        $d.actor.player -ne $Event.owner -or $d.item -le 0) { throw 'Missing native placement check.' }
+    $source=Get-VehicleSeparation $d.source $d.point
+    $feet=Get-VehicleSeparation $d.actor.feet $d.point
+    $limit=$d.distance
+    if ($height) {
+        $source=[Math]::Abs([double]$d.source.y-$d.point.y)
+        $feet=[Math]::Abs([double]$d.actor.feet.y-$d.point.y)
+        $limit=$d.height
+    }
+    if (!($limit -gt 0) -or ![double]::IsFinite($limit)) { throw 'Unknown native placement limit.' }
+    [ordered]@{check=$Event.action;item=$d.item;limit=$limit;sourceM=$source;walkerM=$feet;
+        sourceOutside=($source -gt $limit);walkerInside=($feet -le $limit);stockAccepted=$d.accepted}
+}
+
+# Supply two paired snapshots around ONE attempt with the repair menu
+# already open, plus complete role-keyed StockTrace events for the session.
+function Measure-PairedRepair($Before,$After,[ValidateSet('Host','Guest')][string]$Actor,$Events) {
+    function Test-Count($n) {
+        ($n -is [int] -or $n -is [long]) -and $n -ge 0 -and $n -le [uint32]::MaxValue
+    }
+    function Test-Reading($n) {
+        ($n -is [double] -or $n -is [int] -or $n -is [long]) -and [double]::IsFinite($n) -and $n -ge 0
+    }
+    function Get-Slots($list) {
+        if ($list -isnot [array]) { throw 'No inventory sample.' }
+        $slots=@{}
+        foreach ($entry in $list) {
+            $key=[string]$entry.id
+            if (!(Test-Count $entry.id) -or $entry.id -le 0 -or $slots.Contains($key) -or
+                !(Test-Count $entry.available) -or !(Test-Count $entry.equipped) -or
+                $entry.available -gt $entry.equipped) { throw 'Invalid inventory.' }
+            $slots[$key]=$entry
+        }
+        return $slots
+    }
+    $other=if ($Actor -ceq 'Host') { 'Guest' } else { 'Host' }
+    $a=$Before[$Actor].vehicleAction
+    $b=$Before[$other].vehicleAction
+    $end=$After[$Actor].vehicleAction
+    $target=$After[$other].vehicleAction
+    $r=$end.receipt
+    $reach=Measure-RepairReach $Before $Actor
+    if (!$reach.stockEnabled -or !$reach.shortcut -or !(Test-Count $a.actor.player) -or
+        !(Test-Reading $a.repairRange) -or !(Test-Count $a.quantity) -or $Before[$Actor].mode -cne 'Walking' -or
+        $Before[$Actor].state -cne 'StateCarRepair' -or $After[$Actor].mode -cne 'Walking' -or
+        $Before.Host.pid -eq $Before.Guest.pid -or $a.owner -eq $b.owner -or $a.truck -eq $b.truck -or
+        $Before.Host.run -cnotmatch '^[0-9a-f]{32}$') { throw 'No distinct walker and enabled target.' }
+    foreach ($id in $a.item,$r.item,$r.actor,$r.home,$r.target,$r.homeGeneration,$r.targetGeneration,$r.attempt,$r.sequence) {
+        if (!(Test-Count $id) -or $id -le 0) { throw 'Incomplete repair receipt.' }
+    }
+    if ($r.status -cne 'Applied' -or $a.item -ne $r.item -or $r.actor -ne $a.owner -or
+        $a.truck -ne $r.home -or $b.truck -ne $r.target -or $a.generation -ne $r.homeGeneration -or
+        $b.generation -ne $r.targetGeneration -or ($a.receipt -and $a.receipt.attempt -ge $r.attempt) -or
+        !(Test-Reading $r.damage) -or !(Test-Count $r.quantity) -or
+        (Get-VehicleSeparation $a.actor.eye $r.eye) -gt .1 -or
+        (Get-VehicleSeparation $r.eye $r.contact) -gt $reach.range -or
+        (Get-VehicleSeparation $a.actor.feet $r.contact) -gt 3.5 -or
+        (Get-VehicleSeparation $r.contact $b.car) -gt 6) { throw 'Repair scope or origin changed.' }
+    $stock=@()
+    foreach ($side in 'Host','Guest') {
+        $start=$Before[$side]
+        $finish=$After[$side]
+        $v=$start.vehicleAction
+        $w=$finish.vehicleAction
+        foreach ($sample in $start,$finish) {
+            $car=$sample.vehicleAction
+            foreach ($id in $sample.me,$sample.pid,$car.owner,$car.truck,$car.generation) {
+                if (!(Test-Count $id) -or $id -le 0) { throw 'Unknown role or vehicle.' }
+            }
+            if ($sample.run -cne $Before.Host.run -or $sample.pid -ne $start.pid -or
+                $sample.crew -isnot [bool] -or !$sample.crew -or $sample.both -isnot [bool] -or !$sample.both -or
+                $sample.me -ne $car.owner -or $car.owner -ne $v.owner -or $car.truck -ne $v.truck -or
+                $car.generation -ne $v.generation -or !(Test-Reading $car.damage) -or
+                ($sample.atMs -isnot [long] -and $sample.atMs -isnot [int])) { throw 'Changed paired scene.' }
+        }
+        if ($finish.atMs -le $start.atMs) { throw 'Missing ordered paired observations.' }
+        $beforeItems=Get-Slots $v.inventory
+        $afterItems=Get-Slots $w.inventory
+        $kit=$beforeItems[[string]$r.item]
+        if ($side -ceq $Actor -and (!$kit -or $kit.available -le 0 -or $kit.available -ne $a.quantity -or
+            $kit.available-1 -ne $r.quantity -or
+            $v.damage -ne $w.damage)) { throw 'Wrong payer or repaired the actor.' }
+        if ($beforeItems.Count -ne $afterItems.Count) { throw 'Inventory slot set changed.' }
+        foreach ($key in $beforeItems.Keys) {
+            $delta=[int]($side -ceq $Actor -and $key -ceq [string]$r.item)
+            if (!$afterItems.Contains($key) -or $beforeItems[$key].equipped -ne $afterItems[$key].equipped -or
+                $beforeItems[$key].available-$afterItems[$key].available -ne $delta) {
+                throw 'Expected one exclusive kit decrement.'
+            }
+        }
+        $sequence=0
+        $lastStamp=0
+        foreach ($row in $Events[$side]) {
+            $sequence++
+            if (!(Test-Count $row.pid) -or !(Test-Count $row.sequence) -or
+                ($row.atMs -isnot [int] -and $row.atMs -isnot [long]) -or $row.atMs -lt $lastStamp -or
+                $row.run -cne $start.run -or $row.pid -ne $start.pid -or $row.sequence -ne $sequence -or
+                $row.action -cin 'vehicle probe unavailable','observer fault') { throw 'Broken stock action trace.' }
+            $lastStamp=$row.atMs
+            if ($row.atMs -lt $start.atMs -or $row.atMs -gt $finish.atMs) { continue }
+            if (!(Test-Count $row.owner) -or !(Test-Count $row.truck) -or
+                $row.owner -ne $v.owner -or $row.truck -ne $v.truck) { throw 'Stock action owner changed.' }
+            $stock+=$row
+        }
+        if (!$sequence) { throw 'Missing side of stock trace.' }
+    }
+    if ($target.damage -ge $b.damage -or [Math]::Abs($r.damage-$target.damage) -gt .001) { throw 'Missing shared target health change.' }
+    # A stock repair need not call the standalone inventory and request
+    # wrappers. Accept that path only with a positive native application on
+    # authority plus a matching HealedByOther notification in each window.
+    # Never complete a partial request trace with this alternate evidence.
+    $requests=@($stock | Where-Object { $_.action -cin 'AskForItemConsumption','RepairRequested' })
+    $direct=$requests.Count -eq 0
+    $required=if ($direct) {'RepairButton'} else {'RepairButton','AskForItemConsumption','RepairRequested'}
+    foreach ($name in $required) {
+        $single=@($stock | Where-Object action -CEQ $name)
+        if ($single.Count -ne 1 -or $single[0].owner -ne $a.owner) { throw "Missing or repeated $name." }
+        $d=$single[0].data
+        if ($name -ceq 'RepairButton') {
+            $click=$single[0].sequence
+            $press=$single[0]
+            if (!(Test-Count $d.truck) -or !(Test-Count $d.item) -or !(Test-Count $d.target)) {
+                throw 'Missing native repair identity.'
+            }
+        } elseif ($single[0].sequence -le $click) { throw 'Charge or request predates the button.' }
+        if ($name -ceq 'AskForItemConsumption' -and (!(Test-Count $d.item) -or !(Test-Count $d.player))) {
+            throw 'Missing native charge identity.'
+        }
+        if (($name -ceq 'RepairButton' -and ($d.item -ne $r.item -or $d.target -ne $b.owner -or $d.truck -ne $b.truck)) -or
+            ($name -ceq 'AskForItemConsumption' -and ($d.item -ne $r.item -or $d.player -ne $a.owner))) {
+            throw 'Wrong native button or charged player.'
+        }
+    }
+    $seen=@{}
+    foreach ($event in $stock | Where-Object { $_.action -cin 'RepairRequested','RepairApplied','RepairChanged' }) {
+        $d=$event.data
+        if (!(Test-Count $d.actor) -or !(Test-Count $d.target) -or $d.reason -cne 'HealedByOther' -or $d.actor -ne $a.owner -or $d.target -ne $b.owner -or
+            ($event.action -cne 'RepairRequested' -and (!(Test-Count $d.truck) -or $d.truck -ne $b.truck))) { throw 'Unrelated health action.' }
+        $key="$($event.action)-$($event.owner)"
+        if ($seen.Contains($key)) { throw 'Repeated native health transaction.' }
+        $seen[$key]=$true
+    }
+    if (!$seen.Contains("RepairChanged-$($b.owner)")) { throw 'Missing native target health notification.' }
+    if ($direct) {
+        $applied=@($stock | Where-Object action -CEQ 'RepairApplied')
+        $changed=@($stock | Where-Object action -CEQ 'RepairChanged')
+        if ($applied.Count -ne 1 -or $applied[0].owner -ne $Before.Host.me -or $changed.Count -ne 2 -or
+            $applied[0].atMs -lt $press.atMs -or ($Actor -ceq 'Host' -and $applied[0].sequence -le $click) -or
+            !(Test-Reading $applied[0].data.amount) -or $applied[0].data.amount+.001 -lt $b.damage-$target.damage -or
+            !(Test-Reading $press.data.range) -or $press.data.range -ne $reach.range) {
+            throw 'Missing a single authoritative application after the repair button.'
+        }
+        foreach ($side in 'Host','Guest') {
+            $note=@($changed | Where-Object owner -eq $Before[$side].me)
+            if ($note.Count -ne 1 -or $note[0].atMs -lt $applied[0].atMs -or
+                ($side -ceq 'Host' -and $note[0].sequence -le $applied[0].sequence) -or
+                !(Test-Reading $note[0].data.damage) -or [Math]::Abs($note[0].data.damage-$target.damage) -gt .001) {
+                throw 'Missing the ordered, measured paired repair notifications.'
+            }
+            foreach ($sample in $Before[$side],$After[$side]) {
+                if ($sample.vehicleAction.authority -isnot [bool] -or $sample.vehicleAction.authority -ne ($side -ceq 'Host') -or
+                    $sample.server -isnot [bool] -or $sample.server -ne ($side -ceq 'Host') -or
+                    !(Test-Count $sample.tools.charges) -or $sample.tools.charges -ne 0) {
+                    throw 'Unknown repair authority or an unobserved separate charge.'
+                }
+            }
+        }
+    }
+    [ordered]@{status='PASS';actor=$a.owner;target=$b.owner;truck=$b.truck;item=$r.item;
+        path=if ($direct) {'AppliedAndReplicated'} else {'RequestedAndCharged'}
+        charged=1;damageBefore=$b.damage;damageAfter=$target.damage;reach=$reach}
+}
