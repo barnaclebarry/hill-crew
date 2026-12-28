@@ -103,11 +103,14 @@ internal static class TrailPilot
                     string output=Path.Combine(dir,$"{driver}.road-{survey}-{road.Width}{extra}.bin");
                     using var writer=new BinaryWriter(new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None));
                     road.Write(writer);
-                },atlas=>
+                },(atlas,surfaces)=>
                 {
+                    if(surfaces.Length!=atlas.Probes) throw new InvalidDataException();
                     string output=Path.Combine(dir,$"{driver}.approach.bin");
                     using var writer=new BinaryWriter(new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None));
                     atlas.Write(writer);
+                    using var mask=new FileStream(Path.ChangeExtension(output,"mask"),FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                    mask.Write(surfaces,0,surfaces.Length);
                 });
             }
             string scope=full ? "finish|" : "";

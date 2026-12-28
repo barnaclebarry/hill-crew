@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using HillCrew.Foot;
 using HillCrew.Host;
 using HillCrew.V1;
@@ -19,7 +20,12 @@ internal sealed class TrailCourse
     private readonly Vector3[] points;
     private readonly WalkerModule walker;
     private readonly Action<int,TrailRoad> report;
-    private readonly Action<TrailAtlas> archive;
+    private readonly Action<TrailAtlas,byte[]> archive;
+    // Same order as the relative survey. Keep the rejection type separate
+    // from the original readings so a miss never becomes a surface.
+    private enum Surface : byte { Clear, Missing, RigidBody, Steep, Water, Blocked }
+    private readonly List<byte> surfaces=new();
+    private readonly int[] counts=new int[6];
     private readonly int mask;
     private Vector3 origin,ahead,right,goal,aim;
     private TrailRoad road;
@@ -41,7 +47,7 @@ internal sealed class TrailCourse
     private static float Gap(Vector3 a,Vector3 b)=>Flat(a-b).magnitude;
 
     internal TrailCourse(WalkerModule port,Rigidbody body,uint id,bool full=false,Action<int,TrailRoad> report=null,
-        Action<TrailAtlas> archive=null)
+        Action<TrailAtlas,byte[]> archive=null)
     {
         walker=port;
         this.report=report;
@@ -127,22 +133,33 @@ internal sealed class TrailCourse
     // At most 65 cells per update. Dynamic objects and steep or water-covered
     // ground remain blocked. The first column can see the driver's own bumper.
     private TrailRoad.Tile Probe(float along,float across)
+        => Probe(along,across,out _);
+
+    private TrailRoad.Tile Probe(float along,float across,out Surface surface)
     {
         probes++;
         Vector3 p=origin+ahead*along+right*across;
         p.y=MathF.Max(origin.y,goal.y)+55;
+        surface=Surface.Missing;
         if (!Physics.Raycast(p,Vector3.down,out var hit,MathF.Abs(goal.y-origin.y)+110,mask,
-            QueryTriggerInteraction.Ignore) || hit.rigidbody!=null || hit.collider==null) return default;
+            QueryTriggerInteraction.Ignore)) return default;
+        if (hit.rigidbody!=null) {surface=Surface.RigidBody;return default;}
+        if (hit.collider==null) return default;
         var q=hit.point;
-        if (hit.normal.y<.805f) return new(q.y,hit.normal.y);
-        if (walker.TryWaterSurface(new Vec(q.x,q.y,q.z),out float y) && y-q.y>.08f ||
-            Physics.CheckSphere(q+Vector3.up*1.38f,.94f,mask,QueryTriggerInteraction.Ignore)) return default;
+        if (hit.normal.y<.805f) {surface=Surface.Steep;return new(q.y,hit.normal.y);}
+        if (walker.TryWaterSurface(new Vec(q.x,q.y,q.z),out float y) && y-q.y>.08f)
+        {surface=Surface.Water;return default;}
+        if (Physics.CheckSphere(q+Vector3.up*1.38f,.94f,mask,QueryTriggerInteraction.Ignore))
+        {surface=Surface.Blocked;return default;}
+        surface=Surface.Clear;
         return new(q.y,hit.normal.y);
     }
 
     private TrailRoad.Tile RelativeProbe(float along,float across)
     {
-        var tile=Probe(along,across);
+        var tile=Probe(along,across,out var surface);
+        counts[(int)surface]++;
+        if(archive!=null) surfaces.Add((byte)surface);
         return tile.Up==0 ? default : new(tile.Y-origin.y,tile.Up);
     }
 
@@ -215,10 +232,13 @@ internal sealed class TrailCourse
             else atlas.Sample(RelativeProbe);
             if(atlas.Done)
             {
-                archive?.Invoke(atlas);
+                archive?.Invoke(atlas,surfaces.ToArray());
                 firstSurvey=new {reason=atlas.Reason,plans=atlas.Plans,frames=atlas.Frames,
                     probes=atlas.Probes,expanded=atlas.Expanded,failed=atlas.FailedEdges,
-                    flank=atlas.Flank,metres=atlas.Length,points=atlas.Points,turnsBack=atlas.TurnsBack};
+                    flank=atlas.Flank,metres=atlas.Length,points=atlas.Points,turnsBack=atlas.TurnsBack,
+                    absent=counts[(int)Surface.Missing],body=counts[(int)Surface.RigidBody],
+                    steep=counts[(int)Surface.Steep],wet=counts[(int)Surface.Water],
+                    blocked=counts[(int)Surface.Blocked],clear=counts[(int)Surface.Clear]};
                 // A late-loading map or a blocked search falls back to the
                 // original rolling scans at the parked truck. No steering
                 // from incomplete geometry or extra time for the attempt.
