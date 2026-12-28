@@ -270,7 +270,10 @@ function Invoke-FieldExercise([string]$Dir) {
     $step=Get-RescueStep $from $toward $walking.Guest.yaw
     Send-FieldAction $Dir Guest $step
     $walk=Wait-FieldFact $Dir 'replicated walking motion' { param($s)
-        (Test-FieldActor $s Walking) -and (Get-FieldDistanceM $from (Get-FieldPerson $s.Host $s.Guest.me)) -gt 1
+        # The remote pose can cross 1 m while the paired local snapshot still reads 0.99 m.
+        (Test-FieldActor $s Walking) -and
+            (Get-FieldDistanceM $from (Get-FieldPerson $s.Host $s.Guest.me)) -gt 1 -and
+            (Get-FieldDistanceM $from (Get-FieldPerson $s.Guest $s.Guest.me)) -gt 1
     }
     $distance=Get-FieldDistanceM $from (Get-FieldPerson $walk.Guest $walk.Guest.me)
     Send-FieldAction $Dir Guest board
