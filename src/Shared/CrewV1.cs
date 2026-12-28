@@ -33,6 +33,10 @@ namespace HillCrew.V1
     public readonly record struct TruckView(Truck Truck, int Driver, Vec Position, float SpeedMps);
     public readonly record struct TruckLost(Truck Truck);
     public readonly record struct Hand(int Player, Vec World);
+    // Local requests are edges. Accepted stance is set by the movement controller
+    // only after its capsule fits, and travels inside the next walking pose.
+    public readonly record struct CrouchToggle;
+    public readonly record struct StanceChanged(int Player, bool Crouched);
     public readonly record struct CameraTarget(Vec World, float Yaw);
     public readonly record struct SeatPose(Truck Truck, int Seat, Vec World, Vec EulerDegrees);
     public readonly record struct ExitCheck(Truck Truck, int Seat, bool Safe, Vec Ground);
@@ -53,7 +57,10 @@ namespace HillCrew.V1
     public readonly record struct Control(Truck Truck, uint Cable, uint Grant, int Operator);
     public readonly record struct DriveWinch(Truck Truck, uint Cable, uint Grant, Direction Direction,
         long ExpiresLocalMs);
-    public readonly record struct Pose(int Player, Vec Position, float Yaw, float SpeedMps, bool Carrying);
+    public readonly record struct Pose(int Player, Vec Position, float Yaw, float SpeedMps, bool Carrying)
+    {
+        public bool Crouched { get; init; } = false;
+    }
     public readonly record struct LocalPose(Pose Value);
     public readonly record struct RemotePose(Pose Value);
     public readonly record struct WinchReadback(Truck Truck, uint Cable, bool Attached, float LengthM,
