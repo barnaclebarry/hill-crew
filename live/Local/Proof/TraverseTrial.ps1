@@ -249,14 +249,16 @@ function Measure-TraverseParking($Initial,$Before,$After,[string]$Walker) {
     return $south
 }
 
-function Invoke-TraverseParking([string]$Dir,[string]$Walker) {
+function Invoke-TraverseParking([string]$Dir,[string]$Walker,[switch]$AtBank) {
+    if ($AtBank -and $Walker -cne 'Host') { throw 'Only the Host can park at the bank.' }
     $initial=Wait-FieldFact $Dir 'original parked drivers' { param($s)
         (Test-FieldSpawn $s) -and (Test-FieldParked $s) -and !(Get-FieldControlIssue $s)
     }
     Save-RescueCheckpoint $Dir 'traverse-park-origin' $initial
     $pair=$initial
     $elapsed=[Diagnostics.Stopwatch]::StartNew()
-    for ($i=1;$i -le 7 -and $elapsed.Elapsed.TotalSeconds -lt 65;$i++) {
+    $limit=if ($AtBank) { 5 } else { 7 }
+    for ($i=1;$i -le $limit -and $elapsed.Elapsed.TotalSeconds -lt 65;$i++) {
         $before=$pair
         $afterMs=[math]::Max([long]$before.Host.atMs,[long]$before.Guest.atMs)+2000
         Send-FieldAction $Dir $Walker reverse
@@ -266,26 +268,47 @@ function Invoke-TraverseParking([string]$Dir,[string]$Walker) {
         } 15
         Save-RescueCheckpoint $Dir "traverse-park-$i" $pair
         $south=Measure-TraverseParking $initial $before $pair $Walker
-        if ($south -ge 32) {
-            return @{pair=$pair; cabin=($initial.Guest.cars | Where-Object owner -eq $initial.Guest.me)
-                report=[ordered]@{pulses=$i;southM=[math]::Round($south,2);settledMs=$window.last-$window.since}}
+        $cabin=$initial.Guest.cars | Where-Object owner -eq $initial.Guest.me
+        if ($AtBank) {
+            # A sixth pulse ran into the bank. Check the measured fifth stop
+            # against both the Host origin and the stationary Guest's row.
+            if ($i -lt 5) { continue }
+            foreach ($role in 'Host','Guest') {
+                $truck=$pair[$role].cars | Where-Object id -eq $initial.Host.current
+                $origin=$initial[$role].cars | Where-Object id -eq $initial.Host.current
+                if ($origin.z-$truck.z -lt 22 -or $origin.z-$truck.z -gt 25 -or
+                    $cabin.x-$truck.x -lt 3.2 -or $cabin.x-$truck.x -gt 6.8 -or
+                    $cabin.z-$truck.z -lt 22.2 -or $cabin.z-$truck.z -gt 25.8) {
+                    throw 'Fifth stop outside the surveyed bank.'
+                }
+            }
+        } elseif ($south -lt 32) {
+            continue
         }
+        $report=[ordered]@{pulses=$i;southM=[math]::Round($south,2);settledMs=$window.last-$window.since}
+        if ($AtBank) { $report.atBank=$true }
+        return @{pair=$pair;cabin=$cabin;report=$report}
     }
     throw 'Could not park south of the cabin within the setup budget.'
 }
 
 function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][string]$Driver,
-        [ValidateSet(50,65,250,1000)][int]$DistanceM=50,[switch]$Climb,[switch]$MotorRange,[switch]$HookClimb,[switch]$ParkFirst) {
+        [ValidateSet(50,65,250,1000)][int]$DistanceM=50,[switch]$Climb,[switch]$MotorRange,[switch]$HookClimb,
+        [switch]$ParkFirst,[switch]$ParkAtBank) {
     if ($HookClimb -and !$Climb) { throw 'Hook climb requires a completed climb and truck comparison.' }
     if ($MotorRange -and ($DistanceM -ne 65 -or $Climb)) { throw 'Test the operator range on a separate 65 m walk.' }
     if ($ParkFirst -and ($DistanceM -ne 1000 -or $Climb)) { throw 'Parking requires a separate kilometre walk.' }
+    if ($ParkAtBank -and ($ParkFirst -or $Driver -cne 'Guest' -or $Climb -or $DistanceM -ne 1000)) {
+        throw 'Bank parking requires a separate kilometre walk with Guest driving.'
+    }
+    $prepark=$ParkFirst -or $ParkAtBank
     $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
     $file="$Dir/$walker.traverse"
     if ([IO.File]::ReadAllText("$Dir/mode.txt").Trim() -cne 'Controls' -or
         [IO.File]::ReadAllText("$Dir/traverse").Trim() -cne $Driver -or
         ![IO.File]::Exists("$Dir/live") -or ![IO.File]::Exists("$Dir/watch") -or
         [IO.File]::Exists("$Dir/stop") -or [IO.File]::Exists($file) -or [IO.File]::Exists("$file.resume") -or
-        [IO.File]::Exists("$file.park") -or ($ParkFirst -and
+        [IO.File]::Exists("$file.park") -or ($prepark -and
             ([IO.File]::Exists("$Dir/traverse-park-origin.json") -or [IO.File]::Exists("$Dir/traverse-start.json")))) {
         throw 'A fresh supervised traversal is required.'
     }
@@ -294,9 +317,9 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
     $time=[Diagnostics.Stopwatch]::StartNew()
     $stage='exit'
     try {
-        if ($ParkFirst) {
+        if ($prepark) {
             $stage='parking'
-            $parking=Invoke-TraverseParking $Dir $walker
+            $parking=Invoke-TraverseParking $Dir $walker -AtBank:$ParkAtBank
             $stage='exit'
         }
         $start=Invoke-ControlExit $Dir $walker
@@ -326,6 +349,7 @@ function Invoke-CrewTraverseTrial([string]$Dir,[ValidateSet('Host','Guest')][str
             # The original row only locates the valley. New-TraverseScore
             # and the local walking controller both use the parked truck.
             $hint=[string]::Format([cultureinfo]::InvariantCulture,'{0} {1}',$parking.cabin.x,$parking.cabin.z)
+            if ($ParkAtBank) { $hint+=' bank' }
             [IO.File]::WriteAllText("$file.park",$hint)
         }
         [IO.File]::WriteAllText("$file.tmp","$DistanceM")

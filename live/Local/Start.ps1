@@ -8,6 +8,7 @@ skip the tree and exercise the placed anchor from the rear socket.
 -Tow -Driver Host runs the vehicle to vehicle check. Add -Baseline for seated stock selection.
 -Traverse -DistanceM 50 tests the walking player with the other player seated.
 -Traverse -DistanceM 1000 -ParkFirst parks south of the cabin before the walker exits.
+-Traverse -Driver Guest -DistanceM 1000 -ParkAtBank uses the Host's fifth stop before the bank.
 Add -Climb to survey real ledges, or -MotorRange with 65 m to drive the remote through its limit.
 -Controls -Driver Host runs the paired 0.4 checks with Guest on foot.
 Use -Trial Walk|Cabin|Picker to rerun a single stage. Picker can exercise
@@ -42,6 +43,7 @@ param(
     [Parameter(ParameterSetName='Traverse')][switch]$HookClimb,
     [Parameter(ParameterSetName='Traverse')][switch]$MotorRange,
     [Parameter(ParameterSetName='Traverse')][switch]$ParkFirst,
+    [Parameter(ParameterSetName='Traverse')][switch]$ParkAtBank,
     [Parameter(ParameterSetName='Controls',Mandatory)][switch]$Controls,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
@@ -60,6 +62,9 @@ $ErrorActionPreference='Stop'
 if ($HookClimb -and !$Climb) { throw 'Repeat an ascent with a hook using -Traverse -Climb -HookClimb.' }
 if ($MotorRange -and ($Climb -or $DistanceM -ne 65)) { throw 'Use -MotorRange on a separate -Traverse -DistanceM 65 run.' }
 if ($ParkFirst -and ($Climb -or $DistanceM -ne 1000)) { throw 'Use -ParkFirst only on the unladen kilometre walk.' }
+if ($ParkAtBank -and ($ParkFirst -or $Driver -cne 'Guest' -or $Climb -or $DistanceM -ne 1000)) {
+    throw 'Use -ParkAtBank only with -Traverse -Driver Guest -DistanceM 1000 and no other parking option.'
+}
 if ($Hand -and $Baseline) { throw 'Select either a seated baseline or a physical carry.' }
 $towRoute=if($Baseline){'Baseline'}elseif($Hand){'Hand'}else{'Walker'}
 if ($InvalidGround -and ($ToolsOnly -or ($Rescue -and $Until -ne 'Portable'))) {
@@ -233,7 +238,7 @@ try {
             } elseif ($Traverse) {
                 Write-FieldProgress "Testing walking at $DistanceM metres with $Driver driving" 100
                 if ($MotorRange -or $Climb) { $null=Invoke-FieldSurvey $run }
-                $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM -Climb:$Climb -MotorRange:$MotorRange -HookClimb:$HookClimb -ParkFirst:$ParkFirst
+                $result.traverse=Invoke-CrewTraverseTrial $run $Driver -DistanceM $DistanceM -Climb:$Climb -MotorRange:$MotorRange -HookClimb:$HookClimb -ParkFirst:$ParkFirst -ParkAtBank:$ParkAtBank
                 if ($result.traverse.status -cne 'PASS' -or $result.traverse.driver -cne $Driver -or
                     $result.traverse.targetM -ne $DistanceM) { throw 'Missing or incomplete traversal observations.' }
             } elseif ($Controls) {

@@ -49,7 +49,11 @@ Verify the real route with `./live/Local/Start.ps1 -Traverse -Driver Host -Dista
 
 The opt-in variant `./live/Local/Start.ps1 -Traverse -Driver Host -DistanceM 1000 -ParkFirst` starts south of the cabin. The future walker uses at most seven stock reverse inputs before the first E. Both clients must measure 32–50 m southward and agree that both trucks have settled. The original row locates previously walked bends for the search. All ground and capsule checks run again. The walk, parked-truck reference and return trail start only after exit. The drive earns no distance credit and the original time budget still applies.
 
-Review `traverse-park-origin.json`, each numbered parking checkpoint and the native input readbacks before `traverse-start.json`. The verdict reports setup under `traverse.parking`. A failed setup or blocked route cannot establish a kilometre walk.
+Alternatively, run `./live/Local/Start.ps1 -Traverse -Driver Guest -DistanceM 1000 -ParkAtBank`. The Host reverses five times and exits only if both clients independently measure 22–25 m south from the Host spawn, agree on the position west of the Guest and meet the same rest checks. The Host's previous fifth stop was 23.38 m south. A sixth reverse gained just 2 cm. The Guest stays in place until the Host reaches the full distance on foot.
+
+From that fifth stop, the furthest point of an earlier grounded walk would have been 1,000.02 m away, short of the 1,000.35 m turnaround trigger. Five of ten earlier northern survey endpoints project to 1,006–1,010 m. The guide therefore searches west of the Guest's reverse lane and toward the last northern shelf. These projections only guide the search. The trial still requires actual walking, independent vehicle movement, return to the parked truck and recovery.
+
+Review `traverse-park-origin.json`, each numbered parking checkpoint and the native input readbacks before `traverse-start.json`. The verdict reports setup under `traverse.parking` with `atBank` true for the five-stop variant. A failed setup or blocked route cannot establish a kilometre walk.
 
 For a closed kilometre run, group nonempty `body.survey` records in `traverse.ndjson` by `id`. The last completed search is available for one second. `end` distinguishes reaching a planning target, exhausting the frontier, and hitting an edge or time cap. `rejected` counts the first failed check per attempted edge. `History` means a previous obstruction was avoided. `TryFloor` means the ground query returned no usable result.
 

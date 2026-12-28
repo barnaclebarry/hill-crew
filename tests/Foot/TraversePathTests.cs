@@ -40,6 +40,14 @@ public static partial class Program
         Test(WalkCorridor("closedFlank",-1.77237f,1000),"the hidden side of a broken pass still blocks the walk");
         Test(WalkCorridor("parked",-3,1000),"walk a full kilometre from the new parking place and return to its door");
         Test(WalkCorridor("parkShort",-3,1000),"a long winding walk still short of a kilometre earns no pass");
+        Test(WalkCorridor("parkBank",1.68f,1000),"walk through the surveyed west opening and back to the bank");
+        Test(WalkCorridor("bankCut",1.68f,1000),"a closed last lip cannot earn a kilometre");
+        var bank=new TraversePath();
+        foreach (string hint in new[] { "4.47 23.52","4.47 35 bank","-4 23 bank","4 23 Bank","NaN 23 bank","4 21 bank" })
+            Test(!bank.ParkFirst(default,hint,true),"invalid fifth-stop reference "+hint);
+        Test(!bank.ParkFirst(default,"4.47 23.52 bank") && bank.ParkFirst(default,"4.47 23.52 bank",true) &&
+            !bank.ParkFirst(default,"4.47 23.52 bank",true) && !bank.Active && bank.Arrivals==0,
+            "the fifth stop is for the Host walker only and cannot award a waypoint");
         var parking=new TraversePath();
         foreach (string hint in new[] { "NaN 35","2 Infinity","17 35","2 18","2 53","2 35 extra","" })
             Test(!parking.ParkFirst(default,hint),"invalid parking reference "+hint);
@@ -122,7 +130,9 @@ public static partial class Program
         bool flank=scene is "flank" or "closedFlank";
         bool parked=scene is "parked" or "parkShort";
         if (parked && !path.ParkFirst(default,"-2 35")) return false;
-        bool enclosed=scene is "closed" or "sealed" or "noExit" or "border" or "ravine" or "eastCut" or "closedFlank" or "parkShort";
+        bool bank=scene is "parkBank" or "bankCut";
+        if (bank && !path.ParkFirst(default,"4.47 23.52 bank",true)) return false;
+        bool enclosed=scene is "closed" or "sealed" or "noExit" or "border" or "ravine" or "eastCut" or "closedFlank" or "parkShort" or "bankCut";
         var trail=new List<Vec> { p };
         // Start on a tip with no acceptable 5 m or 2.5 m grid link. A
         // previously walked 41-degree ramp leads back to a narrow turn.
@@ -161,6 +171,11 @@ public static partial class Program
             },
             Clear=q=>scene switch
             {
+                // The lip at cabin Z +952 is 975.52 m from the Host's row.
+                // Only the west opening and the original return trail are usable.
+                _ when bank => q.Z>0 && q.Z<986 && MathF.Abs(q.X+MathF.Min(210,.46f*MathF.Max(0,q.Z-40)))<11 &&
+                    (MathF.Abs(q.Z-975.52f)>.45f || scene=="parkBank" && MathF.Abs(q.X+213.53f)<3.65f) &&
+                    (MathF.Abs(q.X-4.47f)>1.5f || MathF.Abs(q.Z-(outward ? 23.52f : 16.39f))>2.5f),
                 // All coordinates are relative to the final parked truck.
                 // The short course ends above 950 m but never at 1000 m.
                 _ when parked => q.Z>0 && q.Z<(scene=="parked" ? 985 : 967) &&
@@ -267,7 +282,7 @@ public static partial class Program
             if (ms-progressAt>19000)
                 return enclosed && outward && path.Samples>0 &&
                     (!(shelf || flank) || best>=700 && path.Arrivals>0) &&
-                    (!parked || best>=950 && path.Arrivals>0);
+                    (!(parked || bank) || best>=950 && path.Arrivals>0);
             if (outward)
             {
                 if (Gap(trail[^1],p)>=1.4f) trail.Add(p);

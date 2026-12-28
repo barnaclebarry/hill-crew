@@ -40,6 +40,7 @@ internal sealed class TraversePath
     public int Arrivals => arrivals.Count;
     private Vec start,origin,spur;
     private Vec? cabin;
+    private bool atBank;
     private float spurGap;
     private float sin,cos,firstRange,target,bestGap;
     private Node farthest;
@@ -161,14 +162,17 @@ internal sealed class TraversePath
 
     // Hint for the supervised kilometre starting south of the cabin.
     // Never supply a walking position, a floor or a scored distance.
-    internal bool ParkFirst(Vec parked,string hint)
+    internal bool ParkFirst(Vec parked,string hint,bool allowBank=false)
     {
         var fields=hint.Split(' ');
-        if (Active || cabin.HasValue || fields.Length!=2 ||
+        bool bank=allowBank && fields.Length==3 && fields[2]=="bank";
+        if (Active || cabin.HasValue || (!bank && fields.Length!=2) ||
             !float.TryParse(fields[0],NumberStyles.Float,CultureInfo.InvariantCulture,out float x) ||
-            !float.TryParse(fields[1],NumberStyles.Float,CultureInfo.InvariantCulture,out float z) ||
-            !(MathF.Abs(x-parked.X)<=16 && z-parked.Z is >=31 and <=51)) return false;
+            !float.TryParse(fields[1],NumberStyles.Float,CultureInfo.InvariantCulture,out float z)) return false;
+        if (bank ? !(x-parked.X is >=3 and <=7 && z-parked.Z is >=22 and <=26)
+                 : !(MathF.Abs(x-parked.X)<=16 && z-parked.Z is >=31 and <=51)) return false;
         cabin=new Vec(x,0,z);
+        atBank=bank;
         return true;
     }
 
@@ -189,7 +193,14 @@ internal sealed class TraversePath
         var a=Valley[i-1];
         var b=Valley[i];
         float u=Math.Clamp((z-a.z)/(b.z-a.z),0,1);
-        return MathF.Abs(q.X-row.X-(a.x+u*(b.x-a.x)));
+        float axis=a.x+u*(b.x-a.x);
+        if (atBank)
+        {
+            // Stay west of the Guest's reverse lane on the way home.
+            // The surveyed northern shelf bends west beside the last lip.
+            axis-=3*Math.Clamp((20-z)/14,0,1)+4*Math.Clamp((z-934)/18,0,1);
+        }
+        return MathF.Abs(q.X-row.X-axis);
     }
 
     private void Begin(Vec home,Vec p,float yaw,int goal,long now)

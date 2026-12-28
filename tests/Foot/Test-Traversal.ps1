@@ -58,7 +58,7 @@ function New-RollbackPair([int]$At,[double]$Speed=0) {
 
 # Reverse is a real, separate driving action. Repeated or unsettled views
 # cannot move the parking baseline or start the walking score.
-function New-ParkingPair([int]$At,[double]$South) {
+function New-ParkingPair([int]$At,[double]$South,[switch]$AtBank) {
     $p=New-RollbackPair $At
     foreach ($s in $p.Values) {
         $s.traversal=$null
@@ -69,34 +69,58 @@ function New-ParkingPair([int]$At,[double]$South) {
         foreach ($c in $s.cars) {
             $c.stock=@{brake=0;facing=@{x=0;y=0;z=1}}
             $c.steering=$c.throttle=0
-            if ($c.id -eq 123) { $c.z=-$South }
+            if ($AtBank) {
+                if ($c.id -eq 124) { $c.x=-4.47; $c.z=-.142-$South }
+            } elseif ($c.id -eq 123) { $c.z=-$South }
         }
         foreach ($a in $s.people) {
             $a.mesh=$a.supported=$a.drawnLayer=$a.visible=$a.seated=$true
             $a.carrying=$false
-            if ($a.owner -eq 2) { $a.z=-$South }
+            if ($AtBank) {
+                if ($a.owner -eq 1) { $a.x=-4.47; $a.z=-.142-$South }
+            } elseif ($a.owner -eq 2) { $a.z=-$South }
         }
     }
     return $p
 }
 & {
-    $state=@{reverses=0;time=0;logged=0}
+    $state=@{reverses=0;time=0;logged=0;walker='Guest'}
     function Wait-FieldFact($Dir,$Name,$Accept,$Timeout) {
         for ($i=0;$i -lt 35;$i++) {
             $state.time+=200
-            $s=New-ParkingPair $state.time (7.13*$state.reverses)
+            $s=if ($state.walker -eq 'Guest') { New-ParkingPair $state.time (7.13*$state.reverses) }
+               else { New-ParkingPair $state.time $state.south[$state.reverses] -AtBank }
             if (& $Accept $s) { return $s }
         }
         throw "Synthetic timeout $Name."
     }
     function Send-FieldAction($Dir,$Role,$Action) {
-        if ($Role -ne 'Guest' -or $Action -ne 'reverse') { throw 'Unexpected input during parking.' }
+        if ($Role -ne $state.walker -or $Action -ne 'reverse') { throw 'Unexpected input during parking.' }
         $state.reverses++
     }
     function Save-RescueCheckpoint($Dir,$Name,$Pair) { $state.logged++ }
     $parking=Invoke-TraverseParking 'fixture' Guest
     if ($state.reverses -ne 5 -or $state.logged -ne 6 -or $parking.report.southM -ne 35.65 -or
         $parking.report.settledMs -lt 1200 -or $parking.cabin.z -ne 0) { throw 'Incorrect measured parking.' }
+    # Replay the five measured southward displacements. The sixth stock
+    # reverse moved only 2 cm and must never be requested for this route.
+    foreach ($end in 23.383,21,26) {
+        $state=@{reverses=0;time=0;logged=0;walker='Host';south=@(0,8.45,13.67,17.76,20.906,$end)}
+        try {
+            $parking=Invoke-TraverseParking 'fixture' Host -AtBank
+            if ($end -ne 23.383 -or !$parking.report.atBank -or $parking.report.southM -ne 23.38 -or
+                $parking.report.settledMs -lt 1200 -or $parking.cabin.z -ne 0) { throw 'Incorrect measured bank stop.' }
+        } catch {
+            if ($end -eq 23.383 -or $_.Exception.Message -notmatch 'southbound parking|outside the surveyed bank') { throw }
+        }
+        if ($state.reverses -ne 5 -or $state.logged -ne 6) { throw 'Wrong number of bank stops.' }
+    }
+}
+foreach ($bad in @(@{Driver='Host'},@{DistanceM=250},@{Climb=$true},@{ParkFirst=$true})) {
+    $options=@{Driver='Guest';DistanceM=1000;ParkAtBank=$true}
+    foreach ($key in $bad.Keys) { $options[$key]=$bad[$key] }
+    try { Invoke-CrewTraverseTrial 'fixture' @options; throw 'Accepted an invalid bank option.' }
+    catch { if ($_.Exception.Message -notmatch 'Bank parking requires') { throw } }
 }
 $initial=New-ParkingPair 0 0
 foreach ($fault in 'push','brake','shift','turn','gap','split','invalid') {

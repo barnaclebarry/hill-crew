@@ -91,7 +91,7 @@ internal static class TraverseTrial
                     var at=truck.transform.position;
                     if (goal!=1000 || climb || hint.Length>64 ||
                         (DateTime.UtcNow-hint.LastWriteTimeUtc).TotalSeconds is < -1 or > 4 ||
-                        !run.Guide.ParkFirst(new Vec(at.x,at.y,at.z),File.ReadAllText(hint.FullName)))
+                        !run.Guide.ParkFirst(new Vec(at.x,at.y,at.z),File.ReadAllText(hint.FullName),driver=="Guest"))
                     { run.Abort("Parking"); return; }
                 }
                 if (climb) run.BeginSurvey(goal,session,walker,truck);
