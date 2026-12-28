@@ -21,13 +21,15 @@ public sealed class SeatModule : IModule
     private ISeatVisual? visual;
     private UnitySeatPort? runtime;
     private long nextTripCheck;
-    private bool disposed, recovering;
+    private bool disposed, recovering, brakeWarning;
+    private sealed record Departure(CrewState Source, Func<Intent?> Recheck, long Start, Intent? Submitted = null);
+    private Departure? departure;
     private Vec? feet;
     private int nextRange;
 
     public SeatLayout Layout { get; init; } = Standard;
     public bool? CanExit { get; private set; }
-    public bool SuppressDriving => !disposed && bus != null && Local(out var s) && s.Mode != Mode.Driving;
+    public bool SuppressDriving => !disposed && bus != null && Local(out var s) && (s.Mode != Mode.Driving || departure != null);
     private bool Local(out CrewState s) => actors.TryGetValue(bus.Current.Me, out s);
     private void Log(string reason) => bus.Report("Seats", reason);
 
@@ -105,6 +107,8 @@ public sealed class SeatModule : IModule
         actors[state.Player] = state;
         if (state.Player != bus.Current.Me || !changed) return;
 
+        departure = null;
+        brakeWarning = false;
         CanExit = null;
         nextRange = 0;
         feet = state.Mode == Mode.Walking ? state.Position : null;
@@ -149,11 +153,18 @@ public sealed class SeatModule : IModule
         foreach (var key in tracked)
             if (bus.FindTruck(key) == null) ForgetTruck(key);
 
-        if (runtime != null && !recovering && controls?.HasLease == true &&
+        if (departure != null) AdvanceExit(frame.NowMs);
+        if (runtime != null && departure == null && !recovering && controls?.HasLease == true &&
             frame.NowMs >= nextTripCheck && Local(out var local))
         {
             nextTripCheck = frame.NowMs + 250;
-            try { runtime.CheckTrip(local); }
+            try
+            {
+                bool pending = !runtime.CheckTrip(local);
+                if (pending != brakeWarning)
+                    Log(pending ? "Home brake unconfirmed. Keeping driving input locked." : "Home brake confirmed.");
+                brakeWarning = pending;
+            }
             catch (Exception e) { Recover(e.GetBaseException().Message); }
         }
 
@@ -177,14 +188,69 @@ public sealed class SeatModule : IModule
     {
         var req = result.Request;
         if (req.Epoch != bus.Current.Epoch) return;
-        if (req.Sender == bus.Current.Me && !result.Accepted &&
+        if (req.Sender == bus.Current.Me && !result.Accepted && departure?.Submitted == req.Intent)
+            CancelExit(result.Reason);
+        else if (req.Sender == bus.Current.Me && !result.Accepted &&
             req.Intent.Kind == ActionKind.Board)
             Log(result.Reason);
     }
 
+    // Preflight only a local driver's truck. A passenger already has a
+    // committed home lease and must never apply the occupied truck's brake.
+    public bool PrepareExit(CrewState state, Func<Intent?> fresh)
+    {
+        if (disposed || recovering || departure != null || !Local(out var self) ||
+            self.Player != state.Player || self.Current != state.Current || self.Home != state.Home ||
+            self.Mode != state.Mode || self.Seat != state.Seat || !Stopped(self)) return false;
+        if (self.Mode == Mode.Riding || controls == null)
+        {
+            if (fresh() is not Intent request) return false;
+            bus.Emit(request);
+            return true;
+        }
+        if (self.Mode != Mode.Driving || !controls.Prepare(self.Home)) return false;
+        long now = bus.Current.NowMs;
+        departure = new Departure(self, fresh, now);
+        return AdvanceExit(now);
+    }
+
+    private bool Stopped(CrewState s) =>
+        trucks.TryGetValue(s.Current,out var truck) && MathF.Abs(truck.SpeedMps) <= .35f &&
+        (s.Mode == Mode.Driving ? truck.Driver == s.Player && s.Home == s.Current : s.Mode == Mode.Riding);
+
+    private bool AdvanceExit(long now)
+    {
+        var plan = departure!;
+        if (plan.Submitted != null)
+        {
+            if (now - plan.Start > 2400) return CancelExit("No seat reply. Try again.");
+            return true;
+        }
+        try
+        {
+            if (!Stopped(plan.Source)) return CancelExit("Truck started moving.");
+            if (now - plan.Start > 1000) return CancelExit("Parking brake not confirmed. Try again.");
+            if (!controls!.Confirmed()) return true;
+            if (plan.Recheck() is not Intent request) return CancelExit("Exit no longer clear.");
+            departure = plan with { Submitted = request, Start = now };
+            Log($"Brake confirmed after {now-plan.Start} ms, speed={trucks[plan.Source.Home].SpeedMps:F3} m/s.");
+            bus.Emit(request);
+            return true;
+        }
+        catch (Exception e) { return CancelExit(e.GetBaseException().Message); }
+    }
+
+    private bool CancelExit(string reason)
+    {
+        departure = null;
+        controls?.Restore();
+        Log("Stayed in driver seat. " + reason);
+        return false;
+    }
+
     private void Press(Input input)
     {
-        if (!input.Held || recovering || !Local(out var s)) return;
+        if (!input.Held || recovering || departure != null || !Local(out var s)) return;
         if (input.Kind == ActionKind.Board && s.Mode != Mode.Riding) Board(s);
     }
 
@@ -251,7 +317,18 @@ public sealed class SeatModule : IModule
         if (!float.IsFinite(target.SpeedMps) || MathF.Abs(target.SpeedMps) > Parked)
         { Log("Wait for the nearest truck to stop."); return; }
         if (best != self.Home && !FreeSeat(target)) { Log("Passenger seat unavailable."); return; }
-        bus.Emit(new Intent(ActionKind.Board, best, best == self.Home ? 0 : 1));
+        var request = new Intent(ActionKind.Board, best, best == self.Home ? 0 : 1);
+        if (!driving) { bus.Emit(request); return; }
+        // The adjacent passenger camera probe can depart a driver seat too.
+        // Do not bypass park confirmation or reuse a moving door.
+        PrepareExit(self, () =>
+        {
+            if (!trucks.TryGetValue(best,out var other) || !trucks.TryGetValue(self.Home,out var own) ||
+                !FreeSeat(other) || !(MathF.Abs(other.SpeedMps)<=Parked) ||
+                Distance(own.Position,other.Position)>5 || !Transform(other,out var position,out var rotation) ||
+                Distance(own.Position,World(position,rotation,Layout.RightDoor))>Layout.Reach) return null;
+            return request;
+        });
     }
 
     private bool FreeSeat(TruckView v)
@@ -270,6 +347,7 @@ public sealed class SeatModule : IModule
         actors.Remove(truck.Driver);
         if (bus.Current.Me == truck.Driver)
         {
+            departure = null;
             controls?.Restore();
             recovering = false;
             CanExit = null;
@@ -289,6 +367,7 @@ public sealed class SeatModule : IModule
 
     private void Clear()
     {
+        departure = null;
         controls?.Restore();
         actors.Clear();
         trucks.Clear();

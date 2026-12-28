@@ -119,6 +119,17 @@ namespace HillCrew.Foot.Tests
             world.Clear=_=>true;
             bus.Emit(new Input(ActionKind.Exit,false));
             Test(bus.Count<Intent>()==0,"release ignored");
+            Func<Intent?> held=null;
+            module.PrepareExit=(source,fresh)=>{ held=fresh; return true; };
+            bus.Emit(new Input(ActionKind.Exit,true));
+            Test(held!=null && bus.Count<Intent>()==0,"No request before acquiring controls");
+            world.Clear=_=>false;
+            Test(held()==null && bus.Count<Intent>()==0,"Door closed while parking");
+            world.Clear=_=>true;
+            module.Suspend();
+            Test(held()==null,"A menu or pause invalidates pending seat input");
+            module.Resume();
+            module.PrepareExit=null;
             bus.Emit(new Input(ActionKind.Exit,true));
             var check=bus.Last<ExitCheck>();
             var intent=bus.Last<Intent>();

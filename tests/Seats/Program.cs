@@ -25,6 +25,7 @@ internal static partial class Spec
         Requests();
         LifeCycle();
         Projection();
+        ParkingGate();
         Console.WriteLine($"Seats offline PASS ({checks} checks)");
     }
 

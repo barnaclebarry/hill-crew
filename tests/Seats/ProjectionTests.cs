@@ -46,11 +46,19 @@ namespace Il2Cpp
         public enum Brake { Disengaged, AutoHandbrake, Engaged, ExternallyEngaged, Unknown }
         public Brake handbrakeState { get; set; } = Brake.AutoHandbrake;
         public bool Fail;
+        public bool Delay;
+        public bool Requested;
+        public void SimulationTick()
+        {
+            if (Requested) handbrakeState = Brake.ExternallyEngaged;
+            Requested = false;
+        }
         public int Parks;
         private void EngageExternalHandbrake()
         {
             Parks++;
-            if (!Fail) handbrakeState = Brake.ExternallyEngaged;
+            if (!Fail) Requested = true;
+            if (!Delay) SimulationTick();
         }
     }
 
@@ -99,6 +107,117 @@ namespace Il2Cpp
 
 internal static partial class Spec
 {
+    // Readback model only. The incident log established the error order and
+    // count. These tick offsets deliberately vary, they are not a stock trace.
+    private static void ParkingGate()
+    {
+        foreach (var id in new[]{1,2})
+        foreach (int hz in new[]{30,60,120})
+        {
+            using var bus = new CrewBus(new(3,id,id==1,0,1f/hz));
+            var truck = new Vehicle();
+            var actor = id == 1 ? Driver : Drive;
+            var home = id == 1 ? Truck1 : Truck2;
+            var braking = truck.CachedFusionPlayer.vehicleInput;
+            var camera = truck.CachedFusionPlayer.cameraFollowUpdater;
+            CameraFollowUpdater.ActiveCameraUpdater = camera;
+            var original = camera.parent;
+            using var seats = new SeatModule();
+            seats.Bind(bus);
+            bus.Track(actor.Home,truck);
+            bus.Emit(home);
+            bus.Emit(actor);
+            int requests=0;
+            var sent = new List<Intent>();
+            bus.On<Intent>(sent.Add);
+            Intent? Exit() { requests++; return new Intent(ActionKind.Exit, actor.Home); }
+            var step = 1000/hz;
+            void Tick(int ms) => bus.Advance(bus.Current with {NowMs=bus.Current.NowMs+ms});
+            bool Clean() => GameInput.Maps.Count==0 && camera.parent==original && !seats.SuppressDriving;
+            braking.Delay=true;
+            for(int n=1;n<=73;n++)
+            {
+                var initial = n%2==0 ? VehicleInput.Brake.AutoHandbrake : VehicleInput.Brake.Disengaged;
+                braking.handbrakeState=initial;
+                int before=braking.Parks;
+                Check(seats.PrepareExit(actor,Exit) && !seats.PrepareExit(actor,Exit),
+                    "Start one native request per press even under repeated input");
+                for(int i=0;i<=n%7;i++) Tick(step);
+                Check(requests==n-1 && sent.Count==n-1 && GameInput.Maps.Count==1 &&
+                    camera.parent==original && braking.Parks==before+1 && seats.SuppressDriving,
+                    $"pending brake neither commits nor drives, P{id} {hz}Hz #{n}");
+                braking.SimulationTick();
+                Tick(step);
+                Check(requests==n && sent.Count==n && sent.Last().Kind==ActionKind.Exit,
+                    "Only a positive readback unlocks a fresh exit check");
+                if(n%3==0)
+                    bus.Emit(new Decision(new Request(3,id,(uint)n,sent.Last()),false,"Blocked"));
+                else
+                {
+                    bus.Emit(actor with { Mode=Mode.Walking, Seat=-1 });
+                    Check(camera.parent!=original && GameInput.Maps.Count==1 && braking.Parks==before+1,
+                        "Reuse preflight lease once on acceptance");
+                    bus.Emit(actor);
+                }
+                Check(Clean() && initial==braking.handbrakeState, "Original camera, brake and input on denial or reboard");
+            }
+            braking.handbrakeState=VehicleInput.Brake.Disengaged;
+            braking.Fail=true;
+            for(int n=1;n<=73;n++)
+            {
+                int before=braking.Parks;
+                seats.PrepareExit(actor,Exit);
+                Tick(1250);
+                Check(Clean() && requests==73 && sent.Count==73 && braking.Parks==before+1 &&
+                    braking.handbrakeState==VehicleInput.Brake.Disengaged,
+                    "Refused brake rolls back once and permits another attempt");
+            }
+            foreach(var secured in new[]{VehicleInput.Brake.Engaged,VehicleInput.Brake.ExternallyEngaged})
+            {
+                braking.handbrakeState=secured;
+                int before=braking.Parks;
+                seats.PrepareExit(actor,Exit);
+                Check(sent.Last().Kind==ActionKind.Exit && braking.Parks==before && GameInput.Maps.Count==1,
+                    "Already secured truck keeps stock brake mode");
+                bus.Emit(new Decision(new Request(3,id,80,sent.Last()),false,"No safe exit"));
+                Check(Clean() && braking.handbrakeState==secured, "Denied exit restores an already-secure lease");
+            }
+            Check(sent.Count==75 && requests==75,"Both manual and external states released a checked request");
+            int baseline=sent.Count;
+            braking.handbrakeState=VehicleInput.Brake.Disengaged;
+            braking.Fail=false;
+            seats.PrepareExit(actor,Exit);
+            bus.Emit(home with {SpeedMps=-.37f});
+            braking.SimulationTick();
+            Tick(step);
+            Check(Clean() && sent.Count==baseline && !seats.PrepareExit(actor,Exit),
+                "Motion before or during readback prevents exit");
+            bus.Emit(home);
+            braking.Delay=false;
+            seats.PrepareExit(actor,()=>null);
+            Check(Clean() && sent.Count==baseline,"Door closed during preflight");
+            seats.PrepareExit(actor,Exit);
+            Tick(2700);
+            Check(Clean() && sent.Count==baseline+1 && sent.All(i=>i.Kind==ActionKind.Exit),
+                "Missing reply releases preflight without ReturnHome");
+            var other = id==1 ? Truck2 : Truck1;
+            var passenger = actor with { Mode=Mode.Riding, Current=other.Truck, Seat=1 };
+            var target = new Vehicle();
+            bus.Track(other.Truck,target);
+            bus.Emit(other);
+            bus.Emit(passenger);
+            bus.Emit(home with {SpeedMps=4});
+            int parks=braking.Parks;
+            Check(seats.PrepareExit(passenger,()=>new Intent(ActionKind.Exit,other.Truck,1)) &&
+                sent.Count==baseline+2 && sent.Last().Truck==other.Truck &&
+                target.CachedFusionPlayer.vehicleInput.Parks==0 && braking.Parks==parks,
+                "Passenger can leave a stopped truck while home truck is towed, with no brake write");
+            bus.Emit(actor);
+            Check(Clean(),"Passenger lease released once");
+            CameraFollowUpdater.ActiveCameraUpdater=null;
+        }
+    }
+
     private static void Projection()
     {
         ViewTests();
@@ -170,11 +289,11 @@ internal static partial class Spec
         bus.Emit(Walk);
         Check(requests.Count == 2 && GameInput.Maps.Count == 1 && brakes.Parks == 2, "Reject unknown brake mode");
         bus.Emit(Drive);
-        brakes.handbrakeState = VehicleInput.Brake.Engaged;
+        brakes.handbrakeState = VehicleInput.Brake.Disengaged;
         brakes.Fail = true;
         bus.Emit(Ride);
         Check(requests.Count == 3 && GameInput.Maps.Count == 1 && camera.parent == savedCamera &&
-            brakes.handbrakeState == VehicleInput.Brake.Engaged, "Unconfirmed brake rolls back the native map");
+            brakes.handbrakeState == VehicleInput.Brake.Disengaged, "Unconfirmed brake rolls back the native map");
         bus.Emit(Drive);
         brakes.Fail = false;
         bus.Emit(Ride with { Home = T1, Current = T2 });
@@ -201,8 +320,13 @@ internal static partial class Spec
         brakes.Fail = true;
         brakes.handbrakeState = VehicleInput.Brake.Disengaged;
         bus.Advance(bus.Current with { NowMs = 1000 });
-        Check(requests.Count == 7 && GameInput.Maps.Count == 1 && brakes.handbrakeState == VehicleInput.Brake.Engaged,
-            "Losing the parking brake during travel cancels the ride when re-engagement fails");
+        Check(requests.Count == 6 && GameInput.Maps.Count == 2 && camera.parent==target.transform,
+            "A failed repark leaves the committed passenger in control");
+        bus.Emit(Walk);
+        bus.Emit(Truck2 with { SpeedMps = 3.4f });
+        for (int n=1;n<=73;n++) bus.Advance(bus.Current with { NowMs = 1000+n*250 });
+        Check(requests.Count == 6 && GameInput.Maps.Count==2 && module.SuppressDriving &&
+            camera.parent == GameObject.Last?.transform, "Moving home truck does not pull the walker home");
         brakes.Fail = false;
         bus.Emit(Drive);
         bus.Emit(Ride);

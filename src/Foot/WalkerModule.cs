@@ -105,6 +105,8 @@ namespace HillCrew.Foot
 
         public bool Grounded => bodyOwner.HasValue && motor.Grounded;
         public TraversalSample Traversal => bodyOwner.HasValue ? motor.Traversal : default;
+        public Func<CrewState,Func<Intent?>,bool> PrepareExit { get; set; }
+        public Action<string> Notice { get; set; }
         public Action<HumanRig,float,float,float> SetFooting { get; set; }
         public Action<HumanRig,FootingSample> SetContacts { get; set; }
         public Action<HumanRig,Pose> PrepareEquipment { get; set; }
@@ -261,6 +263,12 @@ namespace HillCrew.Foot
             return result;
         }
 
+        private void Notify(string reason)
+        {
+            crew.Report("Foot",reason);
+            Notice?.Invoke(reason);
+        }
+
         private void Handle(Input action)
         {
             if (!action.Held || suspended || crew.Current.NowMs < pendingUntil ||
@@ -268,13 +276,26 @@ namespace HillCrew.Foot
             var self=actor.State;
             if (action.Kind == ActionKind.Exit && self.Mode != Mode.Walking)
             {
-                var check = Check(actor);
-                if (check.Safe)
+                if (!Check(actor).Safe)
                 {
-                    pendingUntil=crew.Current.NowMs+1200;
-                    crew.Emit(new Intent(ActionKind.Exit, self.Current, self.Seat, new Target(0, TargetKind.None, check.Ground)));
+                    Notify("Stop the truck and leave a clear door or rear exit.");
+                    return;
                 }
-                else crew.Report("Foot", "Stop the truck and leave a clear door or rear exit.");
+
+                // The brake can take several simulation ticks. A menu, a
+                // different vehicle or a blocked door invalidates this press.
+                Intent? Fresh()
+                {
+                    if (suspended || !actors.TryGetValue(crew.Current.Me,out var current) || current!=actor ||
+                        current.State.Mode!=self.Mode || current.State.Home!=self.Home ||
+                        current.State.Current!=self.Current || current.State.Seat!=self.Seat) return null;
+                    var check=Check(actor);
+                    if (!check.Safe) return null;
+                    pendingUntil=crew.Current.NowMs+1200;
+                    return new Intent(ActionKind.Exit,self.Current,self.Seat,new Target(0,TargetKind.None,check.Ground));
+                }
+                if (PrepareExit!=null) PrepareExit(self,Fresh);
+                else if (Fresh() is Intent request) crew.Emit(request);
             }
             else if (action.Kind == ActionKind.ReturnHome && self.Mode != Mode.Driving && trucks.ContainsKey(self.Home))
             {

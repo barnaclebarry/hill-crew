@@ -27,7 +27,8 @@ public interface ISeatPort
 
 /// <summary>
 /// Lease a single map and the original camera and brake across the entire trip away from home.
-/// No request or denial touches the port. The caller supplies only authoritative states.
+/// A driver can reserve the input map before the seat request. A denied
+/// reservation restores the exact map and brake without moving the camera.
 /// </summary>
 public sealed class SeatControls : IDisposable
 {
@@ -49,6 +50,32 @@ public sealed class SeatControls : IDisposable
     public Truck Following { get; private set; }
     public bool HasLease => savedCamera != null;
 
+    internal bool Prepare(Truck truck)
+    {
+        if (disposed || HasLease || truck.Generation == 0) return false;
+        try
+        {
+            home = truck;
+            savedBrake = port.ReadBrake(home);
+            savedCamera = port.CaptureCamera() ?? throw new InvalidOperationException("No camera target");
+            token = port.PushOrbitMap();
+            if (token == Guid.Empty) throw new InvalidOperationException("Missing input map token");
+            port.Park(home);
+            return true;
+        }
+        catch (Exception e)
+        {
+            report("Could not secure home truck. " + e.GetBaseException().Message);
+            Restore();
+            return false;
+        }
+    }
+
+    // Only the native adapter can defer engagement to a simulation tick.
+    // Synchronous seat ports either complete Park or throw.
+    internal bool Confirmed() => HasLease &&
+        (port is not UnitySeatPort native || native.Confirmed(home));
+
     public bool Apply(CrewState state)
     {
         if (disposed) return false;
@@ -67,15 +94,9 @@ public sealed class SeatControls : IDisposable
         if (state.Mode == Mode && (Mode == Mode.Walking || Following == state.Current)) return true;
         try
         {
-            if (!HasLease)
-            {
-                home = state.Home;
-                savedBrake = port.ReadBrake(home);
-                savedCamera = port.CaptureCamera() ?? throw new InvalidOperationException("No camera target");
-                token = port.PushOrbitMap();
-                if (token == Guid.Empty) throw new InvalidOperationException("Missing input map token");
-                port.Park(home);
-            }
+            if (!HasLease && !Prepare(state.Home)) return false;
+            if (Mode == Mode.Driving && !Confirmed())
+                throw new InvalidOperationException("Home parking brake not confirmed");
 
             if (state.Mode == Mode.Riding)
             {
@@ -118,7 +139,8 @@ public sealed class SeatControls : IDisposable
 
     public bool Restore()
     {
-        (port as UnitySeatPort)?.EndViews();
+        // An uncommitted reservation never changed the driving view.
+        if (Mode != Mode.Driving || savedCamera == null) (port as UnitySeatPort)?.EndViews();
         if (savedCamera == null) return true;
         // Release local state first. A map callback can synchronously trigger another reset.
         var camera = savedCamera;
