@@ -4,7 +4,7 @@
 param(
     [Parameter(Mandatory,Position=0)][ValidateSet('Start','Status','Ready','Verify')][string]$Action,
     [Parameter(Mandatory)][string]$Wave,
-    [string]$Plan, [string]$Base, [string]$Lane, [string]$Reviewed,
+    [string]$Plan, [string]$Base, [string]$Foundation, [string]$Lane, [string]$Reviewed,
     [ValidateSet('Pass','Fail')][string]$Verdict, [string]$Test, [string]$Log,
     [switch]$Diff
 )
@@ -89,13 +89,13 @@ function Assert-Clean($Dir) {
     if (Invoke-LocalGit $Dir status --porcelain=v1 --untracked-files=all) { throw "Dirty checkout at $Dir." }
 }
 function Assert-CurrentBase {
-    if ($Base -cne (Invoke-LocalGit $root rev-parse --verify 'refs/remotes/origin/master^{commit}')) {
+    if ($masterPin -cne (Invoke-LocalGit $root rev-parse --verify 'refs/remotes/origin/master^{commit}')) {
         throw 'The local origin/master moved. Review a fresh base before continuing.'
     }
 }
 function Start-Lanes {
-    if ($root -ne $origin -or $Base -cne $upstream -or (Invoke-LocalGit $root rev-parse HEAD) -cne $Base) {
-        throw 'Start requires the original coordinator at the exact pinned origin/master commit.'
+    if ($root -ne $origin -or $masterPin -cne $upstream -or (Invoke-LocalGit $root rev-parse HEAD) -cne $Base) {
+        throw 'Start requires the original coordinator at the exact pinned origin/master commit or explicit foundation.'
     }
     Assert-Clean $root
     $worktrees = (Invoke-LocalGit $root worktree list --porcelain -z).Split([char]0)
@@ -134,7 +134,7 @@ function Start-Lanes {
     Write-PrivateFile $complete $Base
     foreach ($row in $rows) {
         $prompt = @"
-Work in $($row.Dir) on $($row.Branch) from origin/master $Base. Read AGENTS.md.
+Work in $($row.Dir) on $($row.Branch) from $Base with origin/master pinned to $masterPin. Read AGENTS.md.
 Own only $($row.Paths -join ', '). $($row.Task)
 Commit small checkpoints locally. Run focused tests. Review the full diff and record a nonempty log under artifacts/.
 From this checkout, substitute the reviewed full SHA, command and log below. Use Fail if tests fail.
@@ -157,12 +157,23 @@ $board = Get-Board $root
 $manifest = Join-Path $board 'wave.json'
 if ($Action -eq 'Start') {
     if (!$Plan -or $Base -cne $upstream) { throw 'Supply -Plan and the full local origin/master SHA in -Base.' }
+    $masterPin=$Base
+    if ($Foundation) {
+        if ($Foundation -cnotmatch '\A[0-9a-f]{40}\z' -or
+            $Foundation -cne (Invoke-LocalGit $root rev-parse --verify 'HEAD^{commit}')) {
+            throw 'Supply the full checked-out coordinator SHA as the foundation.'
+        }
+        $null=Invoke-LocalGit $root merge-base --is-ancestor $masterPin $Foundation
+        $Base=$Foundation
+    }
     $origin = $root
     $spec = @(Get-Json (Resolve-Path -LiteralPath $Plan).Path)
     $rows = @(Get-Lanes $spec)
-    $definition = [ordered]@{origin=$origin;base=$Base;lanes=$spec} | ConvertTo-Json -Depth 8
+    $metadata = [ordered]@{origin=$origin;base=$Base;lanes=$spec}
+    if ($Base -cne $masterPin) { $metadata.masterPin=$masterPin }
+    $definition = $metadata | ConvertTo-Json -Depth 8
     [void][IO.Directory]::CreateDirectory($board)
-}
+} elseif ($Foundation) { throw 'Supply -Foundation only when starting a wave.' }
 if (!(Test-Path -LiteralPath $board -PathType Container)) { throw "Unknown wave $Wave." }
 $wait = [Diagnostics.Stopwatch]::StartNew()
 do {
@@ -185,6 +196,8 @@ try {
     $saved = Get-Json $manifest
     $origin = $saved.origin
     $Base = $saved.base
+    $masterPin = if ($saved.PSObject.Properties['masterPin']) { $saved.masterPin } else { $Base }
+    if ($masterPin -cne $Base) { $null=Invoke-LocalGit $root merge-base --is-ancestor $masterPin $Base }
     $rows = @(Get-Lanes $saved.lanes)
     if ($Lane) { $rows = @($rows | Where-Object Lane -CEQ $Lane) }
     if (!$rows.Count) { throw "No lane named $Lane." }

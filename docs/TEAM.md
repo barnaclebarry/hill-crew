@@ -24,6 +24,10 @@ The existing `Fixtures` job calls `./tools/Team/Test.ps1`. It allocates the chec
 
 ## Keep integration moving
 
+If a signed-in check is waiting for the desktop, keep its exact candidate in a detached worktree. Start the next local wave from a clean, reviewed coordinator commit that descends from the last fetched master. Use `./tools/Team/Wave.ps1 Start -Wave next -Plan path/to/next.json -Base (git rev-parse origin/master) -Foundation (git rev-parse HEAD)`. The optional foundation separates each lane's changes from inherited work. The tool still rejects a changed master, unrelated history, a moving local head and a dirty checkout. Without that option the starting commit must match master exactly.
+
+Keep dependent work local. After the preceding PR lands, fetch master, create a new branch from it and apply only the reviewed next-release commits. Recheck the combined diff and run CI on the rebased candidate. If the DLL digest changed, repeat the live checks. Publish in release order. A local foundation never grants merge or release approval.
+
 | Owner | Start immediately | Handoff |
 |---|---|---|
 | Coordinator | Pin the base, shared contracts, validation targets and release branch | Integrate reviewed checkpoints, supervise the single Steam trial and follow the PR through publication |

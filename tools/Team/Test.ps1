@@ -195,7 +195,25 @@ try {
     }
     Set-FixturePlan ($six + $a)
     Assert-Refused { Start-Fixture extra } '2 to 6'
+    Set-FixturePlan @($a,$b)
+    Invoke-FixtureGit switch -q -c work/predecessor
+    $foundation=Add-FixtureCommit 'src/Shared/contract.cs' 'reviewed'
+    Assert-Refused { Start-Fixture wronghead } 'exact pinned'
+    Assert-Refused { & $cmd Start -Wave wronghead -Plan $plan -Base $base -Foundation $first } 'full checked-out'
+    Assert-Refused { & $cmd Start -Wave wronghead -Plan $plan -Base $base -Foundation $foundation.Substring(0,8) } 'full checked-out'
+    $staged=@(& $cmd Start -Wave staged -Plan $plan -Base $base -Foundation $foundation)
+    Assert-Case ($staged.Count -eq 2 -and (& $cmd Status -Wave staged -Lane two).State -eq 'Empty') 'shared files precede lane ownership'
+    Push-Location $staged[0].Dir
+    try {
+        $stacked=Add-FixtureCommit 'src/One/change.cs' 'next'
+        New-FixtureLog
+        $null=& $cmd Ready -Wave staged -Lane one -Reviewed $stacked -Verdict Pass -Test smoke -Log artifacts/check.log
+    } finally { Pop-Location }
+    $checked=& $cmd Verify -Wave staged -Lane one
+    Assert-Case ($checked.Base -eq $foundation -and $checked.Sha -eq $stacked) 'review only changes above the foundation'
     Invoke-FixtureGit update-ref refs/remotes/origin/master $first
+    Assert-Case ((& $cmd Status -Wave staged -Lane one).State -eq 'StaleBase') 'master drift invalidates a local foundation'
+    Assert-Refused { & $cmd Start -Wave unrelated -Plan $plan -Base $first -Foundation $foundation } 'merge-base failed'
     Assert-Case ((& $cmd Status -Wave demo -Lane one).State -eq 'StaleBase') 'origin/master advanced'
     Assert-Refused { & $cmd Verify -Wave demo -Lane one } 'Unverified'
     'PASS {0} synthetic team checks in {1:n2}s' -f $script:passed,$watch.Elapsed.TotalSeconds

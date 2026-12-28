@@ -32,7 +32,7 @@ function Get-Changes($Row) {
     $outside = @(foreach ($file in $files) {
         if (!($Row.Paths | Where-Object { Test-Under $file $_ })) { $file }
     })
-    $state = if ($upstream -cne $Base) { 'StaleBase' }
+    $state = if ($upstream -cne $masterPin) { 'StaleBase' }
         elseif ($outside.Count) { 'OutOfScope' }
         elseif ($dirty) { 'Dirty' }
         elseif (!$committed) { 'Empty' }
