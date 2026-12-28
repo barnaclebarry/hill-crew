@@ -1,20 +1,163 @@
 # Hill Crew 0.5.0 alpha verification
 
-Use both copies of *over the hill* on Steam build `27598189` for Windows x64. We tested MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). Both players need the same Hill Crew build and protocol **7**. See the [controls](../QUICKSTART.md), [installation](../README.md) and [local pair](../live/Local/README.md).
+We ran two copies of *over the hill* on Steam build `27598189` for Windows x64. We tested MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). Both players need the same Hill Crew build and protocol **7**. See the [controls](../QUICKSTART.md), [installation](../README.md) and [local pair](../live/Local/README.md).
+
+| Area | Result |
+|---|---|
+| Two real windows | All 16 required signed-in routes on Emerald Lake passed, including both driving assignments. |
+| Pulling and releasing | Four truck-to-truck pulls and eight pulls on trees, a stump or portable anchors. Both clients recorded the releases. |
+| Walking | A walker climbed a bank where the test truck stalled. Guest walked 250.41 m from the truck. Host reached 1,000.43 m on a separate trip. Both trips ended with a walk back to the door. |
+| Camera and controls | Both seats looked down the vehicle and at the ground. We also switched windows and tested each player at the remote. |
+| Other PCs | A Steam invitation between two accounts, internet latency and late join still need a separate [playtest](PLAYTEST.md). |
 
 ## Match the build to the tests
 
-**Local validation in progress. The public stable installer still serves the previous release.**
+The tested player DLL has SHA-256 `933f5a80c83ce202f556eca13254a6a879b2860d6374cc359fcf6883acc3b9df`. Compare `pluginSHA256` in the published `BUILD.json` with this value. The ZIP also contains documentation and the Git revision. Its checksum changes when GitHub packages the squash merge. The hosted job has no Steam profile. Its `liveGame` field stays `UNRUN` even when this separate local record covers the same DLL.
 
-The tested DLL has SHA-256 `30ebfc8e7771a945afb334f1b164034b07805ab4efad987fadf0034d21b58b93`. Compare `pluginSHA256` in the published `BUILD.json` with this value. The ZIP also contains documentation and the Git revision. Its checksum changes when GitHub packages the squash merge. The hosted job has no Steam profile. Its `liveGame` field stays `UNRUN` even when this separate local record covers the same DLL.
+## Tests on the player build
 
-## What the game did on its own
+The rendered single-client Unity lab at `d7a75e7c11` passed 3 boot and 34 engine checks in 210.08 seconds. The lab used the real renderer on a private virtual display. We also tested two real game windows sharing one signed-in Windows PC. They connected over loopback on Emerald Lake. We used disposable slot 5 and checked the saves, normal mods, Steam Cloud cache and screen settings after each run.
+
+At `d7a75e7c11`, local CI passed 5,262 offline assertions, 29 test scripts, 24 extended two-player simulations and 128 Windows installer checks. Two isolated Unity clients passed 6 startup, 68 engine and 120 linked checks in 211.1 s.
+
+All 16 sessions in the required suite used the same player DLL and test revision. Each reported unchanged saves and mods, zero Steam Cloud cache changes and verified screen settings. They took 40 min 39 s in total, including 25 min 59 s to get both trucks ready. These times exclude retries and the isolated lab.
+
+We later extended the route and installer tests without changing the player DLL. At `20e5018d53` and `6892560e0e`, both offline runs passed 5,299 assertions, 29 test scripts, 24 simulated trips and 135 installer checks.
+
+Seven more signed-in sessions used the identical player DLL (1 at `20e5018d53`, 4 at `d7a75e7c11`, 2 at `6892560e0e`). They covered the 250 m and 1 km walks, E clips to portable anchors with the roles reversed and three real window focus tests. These sessions added 24 min 19 s. All 23 accepted sessions had a clean local save, mod, configuration and Cloud cache comparison. Display settings matched after both clients closed. These checks did not inspect Steam’s remote storage.
+
+The signed-in checks used ordinary game controls delivered inside each Unity client. The driver of each vehicle remained under native physics. The test helper read the camera, input maps, character, inventory, rigid bodies and native cable. It did not move the vehicle to meet a waypoint. The optional window tests also switched foreground windows in Windows. The separate pair of Unity clients in the lab used scripted scenarios. The [procedures](../live/Local/Proof/README.md) explain how to run the tests separately.
+
+The first session covered both seats, hook pickup, cancellation and the manual return. The passenger boarded directly and had no steering input. The host measured 5.49 m during the shared ride and 3.20 m when the second player drove.
+
+### Moving and changing seats
+
+The two controls runs checked E once at the driver's door and once at the passenger’s door on the other truck, with the roles reversed on the second run. Each prompt matched the resulting seat. The seated checks used parked trucks. Nearby trees can obscure the view.
+
+With Guest and then Host walking, jump height was 0.870 m and 0.871 m. The observers saw rises of 0.827 m and 0.795 m. The movement checks measured no yaw drift at 0.1° precision. Both players exercised first person, follow, hood and exterior views. All four parked-seat checks looked 172° along the occupied side. At 134° toward that door and 83° down, all four rays hit the ground.
+
+The two full controls routes sampled the skinned character 185 times. Across eight baked poses, the largest distances between the boot and glove reference points and their nearest mesh vertices were about 0.2 mm and 5.3 mm respectively. These are sampled rig measurements.
+
+We checked 2,529 frames across 30 captures. The frames were consecutive within each capture. All 151 frames in the last 450 ms of the six E aims for hooks and doors stayed within 0.028° of their targets against the [0.5° limit](../live/Local/Proof/ViewTrial.ps1).
+
+During the two walking direction changes we recorded 583 camera callbacks. Each run lasted 5.25 seconds. With no mouse input, the body turned up to 178.08° from its starting heading while the camera kept its yaw and pitch. The largest change in camera position between callbacks was 7.48 cm relative to the parked truck. These samples do not cover every transition or the feel of zoom and dragging.
+
+### Climbing the same bank
+
+The walker climbed **4.32 m** over 4.81 horizontal metres and came back down on foot. The average incline was 41.9°. The steepest ground sample on the survey line was 46.4°. A separate clearance probe rejected a 1.11 m obstruction.
+
+After a 39.26 m approach, the starter truck stalled for **2.10 s** at full throttle. We measured both front tyres on the bank across 23 samples. They reached 2.52 m and 3.22 m along the line at the final sample. The axle centre stopped 0.94 m to one side and 1.93 m short of the walker. The truck pitched up 42.2° and angled 25.8° across the line. This result applies to that approach and vehicle.
+
+The walker then took the hook from socket 3 and gained **2.37 m** on a route angled 23° from the first one. The steepest surface sample was 47.8°. The loose line reached 6.07 m of a 10 m allowance. The walker cancelled with X at the top. The game made no native attachment on this climb.
+
+### Truck-to-truck towing
+
+| Method | Driver | Operator | Source → destination socket | Reeled in | Paid out | Gap closed |
+|---|---|---|---:|---:|---:|---:|
+| E carry | Host | Guest | 4 → 3 | 0.473 m | 0.602 m | 0.417 m |
+| E carry | Guest | Host | 3 → 4 | 0.451 m | 0.588 m | 0.396 m |
+| Q menu | Host | Guest | 4 → 3 | 0.459 m | 0.616 m | 0.405 m |
+| Q menu | Guest | Host | 3 → 4 | 0.455 m | 0.574 m | 0.400 m |
+
+Measurements use the source vehicle’s native winch and the distance between the two moving attachment points. The maximum idle drift was 0.24 mm. The largest difference between clients in the change of socket separation was 0.59 mm. Both clients observed each release for at least 14 samples.
+
+Each source truck made one native connection. Across 760 attached observations, the largest distance between the predicted moving mount and the reported endpoint was 17.9 mm. Against the [seated comparison](#stock-comparison), reel travel differed by up to 12.8 mm, payout by 42.0 mm and the change in separation by 12.6 mm. Peak tension differed by up to 7,055 game units. We verified the same mounts and native operation. Force and timing varied.
+
+Both clients reported a fully cleared line within 352 ms of X. The stock and Hill Crew readings sometimes changed on adjacent samples. In both Guest-driver tests, the Host still showed the prior attachment for one sample after the game released the source. In the reverse Q tow the far end cleared one sample after the source. Both clients continuously reported a clear line for at least 2.20 s after release in each run. These intervals measure sampled state.
+
+### What the circles meant
+
+In the two E tows the selected pickups were 1.062 m and 0.930 m from the hand. We saw the white guide at 1.985 m and 2.214 m with no clip offer. After moving closer, the operator aimed at a gold ring and clipped at 0.791 m and 0.887 m. The last sampled gold circles before each clip matched the submitted sockets. On the second pickup one frame in the sampled trace still showed the old gold marker after acceptance. It offered no further pickup. The first sample without it was 100 ms after the decision. [Use](../src/Host/Interaction.cs) rechecks the target when E is pressed.
+
+In both Q tows, the selected source was outside the set of drawn rings. The chooser let the operator confirm by label and direction. The selected gold destinations were 3.56 m and 3.86 m from the hand, beyond E reach.
+
+### Trees, stumps and portable anchors
+
+| Method | Target | Winch owner | Operator | Reeled in | Paid out | Truck moved toward target | Slowest stop |
+|---|---|---|---|---:|---:|---:|---:|
+| Q | Standing tree | Host | Guest | 0.509 m | 0.630 m | 0.252 m | 194 ms |
+| Q | Standing tree | Guest | Host | 0.563 m | 0.588 m | 0.520 m | 217 ms |
+| Q Tools + Q | Portable | Guest | Guest | 0.493 m | 0.476 m | 0.473 m | 250 ms |
+| Q Tools + Q | Portable | Host | Host | 0.530 m | 0.588 m | 0.495 m | 130 ms |
+| E carry | Standing tree | Host | Guest | 0.521 m | 0.644 m | 0.257 m | 180 ms |
+| E carry | Stump | Guest | Host | 0.717 m | 0.588 m | 0.272 m | 223 ms |
+| Anchor check | Portable | Host | Guest | 0.522 m | 0.588 m | 0.477 m | 134 ms |
+| Anchor check | Portable | Guest | Host | 0.558 m | 0.588 m | 0.539 m | 201 ms |
+
+The two E pickups and clips had a painted circle with a matching target, socket and prompt. At the tree and stump, the operator was 1.09 m and 1.14 m from the clip point. Each operator boarded with Ctrl+J after detaching and rode 5.50 m and 8.18 m respectively. Both Q tree selections were beyond hand reach at 5.53 m and 8.36 m. Both portable placement checks covered cancellation, confirmed placement and an unavailable second charge.
+
+The stop column takes the slower of reel and payout on the truck’s controlling client, measured from that client’s motor command ending. The maximum was 250 ms against the 400 ms limit. Maximum idle drift was 0.22 mm. Both clients recorded at least 12 detached samples per run.
+
+In two additional runs, each walker opened Tools on their own truck, placed a portable anchor and took the other truck’s hook to it with E. The two clips matched the placed anchor IDs at hand distances of 0.61 m and 0.81 m. With Host and then Guest driving, the native winch reeled in 0.529 m and 0.565 m and paid out 0.616 m and 0.560 m. The trucks moved 0.484 m and 0.546 m toward their anchors. The slowest stop took 183 ms.
+
+We checked six placements on the same player DLL. In each, cancel kept the operator’s charge. Placing the anchor spent it. Attaching and releasing the cable cost no further charge. The other player kept theirs. Both games still registered the anchor after X. Each run attached once. Across 4,758 inventory readings we saw one change from one charge to zero per operator. The first zero followed the consumption event by 23–123 ms. Each new anchor was present in both games before the clip. Replacing the anchor remains untested.
+
+The Tools trials used the game’s interface. The Q tests opened Tools on foot, submitted the anchor option, aimed the preview and confirmed it with E. The two shortcut checks in the table used Ctrl+P, native confirmation and Ctrl+C. The reports cover the UI actions without a physical mouse click on the menu item.
+
+### Hands, remote and rope
+
+We recorded 4,387 operator samples across four tows, four controls runs and two E recoveries. The loose line sagged by up to 0.421 m. We saw a line at the swivel in all 297 carrying samples, with no measurable gap. The hook passed the screen position check in 292 samples.
+
+In all 843 samples recorded as fully raised, the point between the two motor buttons stayed at least 2% inside the screen edges. All 259 of those with button travel also passed the projection and renderer checks. Of these, 232 recorded a held command, with 130 IN, 80 OUT and 22 two-finger releases. The remaining 27 caught the buttons pressing, returning or lifting. Each control travelled 4 mm, including the rear trigger. During holds, the largest distance between tracked fingertip and button reference points was 0.15 mm. This measurement does not establish clearance between the visible surfaces. A press can span several samples. Both motor directions and stowing were observed in all ten runs.
+
+We compared equipment on both screens within each run. For each gear sample that passed the observer’s screen check, we took the earliest unused operator sample in sequence with the same person, tool, truck and generation. We allowed up to 125 ms between readings and 0.40 m between reported positions of the same hip. This matched 233 of 239 hooks and 382 of 382 remotes. Six hook samples had no separate match in order. When we also required the operator’s screen check to pass, we matched 231 hooks and 379 remotes. The totals exclude 16 hooks outside the observer’s screen margin and periods without a camera observation. These measurements use the view before the last camera update.
+
+We separately reviewed a photograph of IN, OUT and X in each of these ten sessions and both extra E placement sessions. All 36 showed the thumb on the intended control. The housing hides the index finger on the rear trigger. Its largest measured gap on release in the main suite was 0.13 mm. Branches crossed the sleeve in the standing-tree screenshot. Earlier development runs showed that they can obscure the remote.
+
+A second check followed six carries from the main suite and the two extra hand clips to a placed anchor. In the main suite, 292 of 297 operator hook samples and 239 of 255 measurable peer samples passed the screen check. Across all eight carries we measured all 13 points of the loose line in 449 operator samples and 255 peer samples. No measured point rose above the straight segment between the pins. The grip and swivel stayed aligned. We found no sampled overlap between a loose line and a stock attachment. The two extra carries to portable anchors took place outside the other player’s camera view, so they add no peer line measurements. Six direct clips had 97–129 ms between the last observed loose line and first stock attachment. The two other carries ended in cancellation before the player used Q.
+
+### Walking away and coming back
+
+The two walkers reached 65.38 m and 65.43 m from home. The other truck drove 8.53 m and 7.14 m while they stayed out. Both walked back before using Ctrl+Home. In a separate part of the second trip, the Host walker controlled the Host truck's own cable. The operator went from 59.517 m to 60.057 m. Both peers observed neutral while the button was held. Coming back into range with the key still down did not resume pulling. The owner measured 0.535 m of movement on a fresh press.
+
+The mod sent its neutral command 769 ms before the first R release. The drum first reported Still 124 ms after neutral on Host and 202 ms after neutral on Guest. On Host the observed cable shortened by another 112 mm after the first reading beyond 60 m. The truck owner and the observer counted 99 and 99 neutral samples. The drum stayed still for all 9 samples of T held outside the radius. The operator held R for another 843 ms inside the boundary, then released and pressed it again. These checks used a slack cable. We checked tension separately at closer range.
+
+An extra diagnostic assumed the native pull flag would clear in the very first stationary sample. It failed once on Guest. At 202 ms after neutral, the drum was stationary at 6.367 m with no operator, but the flag was still set. It was clear 97 ms later. All 103 Host and 102 Guest observations from the first stationary reading until the fresh press held the same line length. The [release check](../live/Local/Proof/TowTrial.ps1) requires both flags off, no operator, no drum motion and stable length starting at 450 ms after neutral. Both clients passed. The [replay](../tests/Hooks/Test-MotorRange.ps1) reproduces the delayed input and rejects a variant that remains set through 451 ms.
+
+| Walker | Distance from home | Other truck moved | On foot at door | Observer samples in view during drive | Largest interval |
+|---|---:|---:|---:|---:|---:|
+| Guest | 65.38 m | 8.53 m | 1.27 m | 62/62 | 127 ms |
+| Host | 65.43 m | 7.14 m | 1.27 m | 54/54 | 120 ms |
+| Guest | 250.41 m | 8.10 m | 1.27 m | 61/61 | 116 ms |
+| Host | 1,000.43 m | 7.25 m | 1.28 m | 53/53 | 131 ms |
+
+The door column is the horizontal distance from the exit position before pressing Ctrl+Home. Each walker stayed on foot through the trip, with no accepted seat transition between checkpoints. Both games recorded the deliberate return to driving after the walk. The observation count requires the rendered figure and its hip in the observer’s frame during the drive. It cannot establish whether foliage, terrain or distance hid the character. The last column shows the longest gap in the two clients’ sampled views during each walk.
+
+The 250 m and 1 km figures measure straight-line separation in the horizontal plane. With turns, the walkers covered about 566 m and 2,356 m respectively, including the return trips. The kilometre route first reached its target after 222 seconds. The other player observed the hip within 91 mm of the reported position at the far stop. Across 5,947 first-person samples on these two trips, the camera reported a clear view. This checks camera collision. Foliage can still obscure the view. The largest moving difference between the two clients’ reported hip positions was 2.14 m.
+
+The [kilometre test](../live/Local/Proof/README.md#recovery-routes) used five ordinary reverse inputs to move the Host truck 23.35 m before E. Both games observed the stop. The walk began there, with no credit for driving. We recorded 4,741 grounded walking samples. All 63 observations in the last 25 m through the first confirmed arrival showed a supported walker. The two games agreed on the final hip position to within a millimetre. The return shortcut came 287 ms after arrival. Both players were seated and the Host was back in hood view within 382 ms of arrival.
+
+### Switching windows
+
+We selected Guest and then Host in the real Windows pair. Each window received E to get out and Ctrl+Home to return. The inactive client stayed connected while paused. In separate trials we gave the Host walker, then the Guest walker, focus for a recovery on the other player’s truck. They reeled in 0.720 m and 0.576 m and paid out 0.616 m and 0.602 m respectively. The winch truck’s owner reported neutral within 202 ms of receiving the stop. Across both games, the longest observed interval from key-up to a still drum with no operator was 349 ms. Both games saw both releases. The focused recovery used Ctrl+E, Ctrl+G, Ctrl+C, the bracket keys and Ctrl+X. The separate pickup and clip runs used plain E. We tested keyboard events inside the game with the actual foreground window switched. These sessions cannot establish the timing of two independent keyboards.
+
+Across the two pulls, the game’s walking camera map was on top and enabled in all 593 walking samples. The other client relayed controls in all 601 background samples. All 755 readings across both games from pickup through release met the control checks. The [loaded pull test](../live/Local/Proof/Load.ps1) requires both the native map and the input label to agree throughout the measured stroke.
+
+The separate diagnostic that expects the input label to match the mode on every sample flagged the Host’s initial exit. The earlier input poll still said Driving while the game’s map was already `UIWithCameraZoomAndOrbit` and active. The label matched 84 ms later. During this transition both games retained two actors, but each omitted the walker from one visual sample. The entries returned after 84 ms on Host and 102 ms on Guest. The Guest-led test had no such discrepancy. We could not determine from these samples how many displayed frames the transition took.
+
+## Character and capture review
+
+The [original Trail rig](../art/Character/README.md) uses 55 transforms, 18,558 vertices and 26,248 triangles. The new full-size figure and first-person gloves share their material palette. The third-person capture showed the stitched back patch, boot silhouette and elbow patches above and through the grass. In first person the glove held the hook shank. The thumb moved over the two motor buttons. The rig recorded separate index-finger movement on release.
+
+In two 5.25 s follow-camera checks the Guest and Host recorded 307 and 276 camera callbacks respectively. The median interval was 16 ms for both, with 95th percentiles of 31 and 32 ms. Some adjacent timestamps repeated. These counts cannot establish displayed frame rate or GPU cost. The walking and sprint segments measured about 2.15 and 5.40 m/s, matching the speeds set in 0.4.0. The field captures cover a limited set of poses and vehicle interiors. Earlier captures at a standing pine showed branches across the cable and remote. Nearby vegetation can obscure them.
+
+A boot can slide briefly when starting or stopping. In the [level-ground replay](../tests/Foot/Measure-BootContacts.ps1) at 60 Hz, the largest horizontal travel with a sole at ground height was 31 cm when starting to walk and 33 cm when starting a sprint. Stopping after three seconds produced 6 cm and 9 cm respectively. The same measure stayed below 1 mm during steady strides. These are rig estimates. The game traces recorded ankle separation and cannot measure the individual sole positions.
+
+We compared CPU work in a separate .NET 6 Release benchmark of 0.4.0 and 0.5.0. Five warmed processes per build alternated versions. A walk update took a median 9,461 and 22,581 thread cycles respectively. A grip update with 13 points of rope took 10,265 and 26,741. Both versions allocated zero managed bytes in those loops. In the separate drawing test with simulated transforms, the median allocation per walking actor fell from 41,560 bytes to zero. The new skeleton takes more work to pose. The simulation excludes the Unity renderer, actual engine transforms, physics and GPU time.
+
+## Repeat the checks
+
+Use the [team procedure](../docs/TEAM.md) on a clean reviewed revision. The offline command is `./tools/Invoke-CI.ps1`. The complete local command is `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -Json`. Run the [focus and long-distance checks](../live/Local/Proof/README.md#recovery-routes) separately. Keep game files, captures, logs and saves private.
+
+**Coverage limit.** The loopback pair tests two real game clients and two moving vehicles. A second PC, Steam invitations between two accounts, a late join over the internet, other maps and every vehicle or equipment combination remain unverified. Both stock menus offered four moving truck sockets, two standing trees and two stumps at the starting location. They exposed no other fixed scenery point there. Generic fixed points have offline tests only. Only points the game exposes and the mod can resolve unambiguously are offered.
+
+## Stock comparison
 
 In two seated reference runs at `bc5153afac`, both starter trucks were active on Emerald Lake. With Host and Guest taking turns on the stock winch, the owning vehicle reported 0.468 m and 0.463 m of reel travel. Both runs paid out 0.616 m. The trucks closed by 0.414 m and 0.408 m under tension. The idle comparison changed by less than a millimetre. Both clients saw at least 16 detached observations. These are reference measurements for the [tow comparison](../live/Local/Proof/README.md#recovery-routes).
 
 The new interaction layer identifies both live truck mounts and asks the game to attach. Native attachment, tension, vehicle motion and placement inventory stay with the game. The carried rope animates a loose end without applying a force. Screen-facing rings, gloves, character motion and the remote are Hill Crew presentation.
 
-## Regressions from development
+## Regression evidence
 
 - An unsupported object near a native truck socket could leave the operator with a visible choice that the owner refused. The [vehicle tests](../tests/Hooks/VehicleTargets.cs) reproduce it for both drivers, withdraw ambiguous points and bring them back after the obstruction clears.
 - The walker could be in reach of a socket almost 81° to the side while the ring lay outside the frame. [Control tests](../tests/Runtime/CrewControls.cs) put the target behind the eye, at the edge, outside the image and back in view. The same projection now governs the ring and E. Q retains its separate cycling path.
@@ -22,27 +165,68 @@ The new interaction layer identifies both live truck mounts and asks the game to
 - The supervised distance test took a 27-second detour without gaining radius. [Navigation tests](../tests/Foot/TraversePathTests.cs) exercise a 120 m inward turn and repeated replanning from a standstill. Only new measured waypoints on an outward route count as motion. Arrival still depends on actual separation from the home truck.
 - In two development runs, the walker still saw a loose hook for two samples after the truck reported a stock cable. The projected rope now reads its source on every draw. A busy menu alone leaves the hook in hand. The [runtime replay](../tests/Hooks/RuntimeTests.cs) checks delayed crew messages, a cached aim point and a reverted attachment. The [live scorer](../live/Local/Proof/HandsTrial.ps1) checks the independent stock flag for the right truck and generation.
 
-## Tests on the player build
+### When a jump gets stuck
 
-The rendered single-client Unity lab at `e79b4d10e0` passed 3 boot and 34 engine checks in 150.69 seconds. The lab used the real renderer on a private virtual display. The remaining game trials used two signed-in game windows on one Windows PC, connected over loopback on Emerald Lake. We used disposable slot 5 and checked the saves, normal mods, Steam Cloud cache and screen settings after each run.
+In a development kilometre walk the player reached 977 m, caught the toe of the capsule on a descending jump and hung about 26 cm above dry ground. After half a second without a safe move the game pair accepted an automatic return to the truck. Both clients stayed connected. We rejected the run. The cause was a blocked landing. There was no distance trigger.
 
-At `30bf424cc0` the local offline suite passed 5,162 assertions, 24 extended linked trips and 29 script fixtures. The separate isolated pair passed 6 boot, 68 engine and 120 linked checks in 97.1 seconds. The Windows installer at `7de9d9268d` passed 128 checks. That change affects the installer and its test only.
+The [movement code](../src/Foot/FootMotor.cs) now tries the original takeoff point when a descending jump catches an edge. It uses the same controller and checks the whole capsule along the route. The takeoff must still be supported and clear, within 3 m, and the controller must actually reach it. A blocked or unsafe retreat retains emergency recovery. A missing or changed surface, water, an occupied takeoff, an intervening wall, an immobile controller and excessive distance each have a [negative test](../tests/Foot/MotionTests.cs). The positive replay covers 30, 60 and 120 Hz, empty-handed and carrying.
 
-The first signed-in pair boarded and shared one truck for 5.60 m. The second driver travelled 3.20 m. In the first hill run, a walker climbed 4.30 m up a measured 46.4° bank and returned on foot. The truck stopped 1.384 m across the measured line. That misses the 1.35 m limit, so the comparison was rejected.
+We added a low obstacle to the [Unity jump test](../live/Engine/PeopleEngine.cs). The centre floor ray misses its leading edge. With the earlier player DLL the jump failed 283 mm above the ground and emitted a home request. With exactly the same Unity fixture, the new DLL recorded 450 ms of blocked samples there, then regained stable footing at takeoff with the same controller. Only the player DLL changed between those two isolated runs. The free jump reached 870 mm and the low-beam jump reached 326 mm.
 
-The earlier 250 m round trip and two full hill comparisons used a development DLL without the final fix for the loose line. Keep using the current stable release until this candidate has its own complete signed-in checks.
+### Follow camera replay
 
-## Character and capture review
+In two isolated client pairs, Unity's sphere cast shortened the camera arm to 0.745 m against a wall. The first step in the clear measured 1.653 m. The arm returned to 4.25 m in 30 simulated steps. These trials use a Unity collider and a scripted pose. The [camera tests](../tests/Seats/Views/WalkingTests.cs) also drive the production adapter with a simulated mouse and an explicit frame clock at 30, 60 and 120 Hz. We added 18 checks for left and right drag across the yaw wrap, wheel zoom, wall contact and reapplying the view when another callback overwrites it. In a separate negative replay we hid the frame clock on the second callback. The camera advanced twice and the new test failed at 30 Hz. The real game measurements above cover direction changes without mouse input.
 
-The [original Trail rig](../art/Character/README.md) uses 55 transforms, 18,558 vertices and 26,248 triangles. The new full-size figure and first-person gloves share their material palette. The third-person capture showed the stitched back patch, boot silhouette and elbow patches above and through the grass. In first person the glove held the hook shank. The remote showed a moving thumb over the two motor buttons and a separate index movement on release.
+### Checking the shape of the carried rope
 
-In a development comparison with the same walking role as 0.4.0, the camera callback ran 316 times over 5.25 s versus 314 on the prior release. The 95th percentile interval was 31 ms for both. Callbacks cannot establish displayed frame rate or GPU cost. The field captures and skin samples cover a limited set of poses. They cannot establish continuous foot planting or a perfect fit to every interior. Close branches can obscure the cable and remote, especially beside a standing pine.
+The first full pass at `3e8ddfb107` measured the gap at the bumper and at the hook. Both pins were connected. A later close-up on the same player DLL showed a tight loop standing above the rear bumper as the glove reached forward. A downward probe for ground could hit the truck, and the previous test ignored the shape between the pins.
 
-## Repeat the checks
+We reproduced the fold with a short [pickup fixture](../tests/Runtime/HandTests.cs) at the observed 9.6 m remaining on a 10 m drum. In this model the first point inside the span rose from 0.544 m to 0.998 m. Those heights describe the fixture. The field photo does not measure the height of the tailgate. The [renderer](../src/Hooks/HookRenderer.cs) now ignores hits on rigid bodies, and the [loose cable](../src/Hands/CableDrape.cs) discards stale ground above its pins and limits upward movement. This is a visual change before attachment. The game still controls the attached cable.
 
-Use the [team procedure](../docs/TEAM.md) on a clean reviewed revision. The offline command is `./tools/Invoke-CI.ps1`. The complete local command is `./tools/Test-Candidate.ps1 -RunLab -RunRescue -RunControls -RunRecovery -Json`. Run the [focus and long-distance checks](../live/Local/Proof/README.md#recovery-routes) separately. Keep game files, captures, logs and saves private.
+On `d7a75e7c11` the [observer](../live/Local/Proof/HandsTrial.cs) read the 13 actual positions on the rendered line. For each interior point it compared the height to the straight line between the pins at that index. We reject a peak above 2 mm. The [offline checks](../tests/Runtime/Test-Hands.ps1) also reject a folded line with good pins and an offscreen hook. We repeated the complete release tests with this check.
 
-**Coverage limit.** The loopback pair tests two real game clients and two moving vehicles. A second PC, Steam invitations between two accounts, a late join over the internet, other maps and every vehicle or equipment combination remain unverified. Only points the game exposes and the mod can resolve unambiguously are offered.
+The repeat at the rear of the Guest truck showed the short hanging span at reach and in the settled grip. All 72 operator samples over 6.8 seconds recorded 0 mm of upward rise and no measurable endpoint gap. The largest sag was 0.355 m. At attachment we saw no loose line over the stock cable. The walker stayed outside the parked driver’s frame throughout this carry.
+
+### Which tests we repeated
+
+The following observations are from development. We updated the test driver before repeating the scenarios on the release build.
+
+- Two approaches left the axle centre 1.384 m and 1.484 m to the side of the measured line. We rejected both against the 1.35 m limit. A later approach qualified, but the truck rolled back between the stop and the second exit. The route now steers from measured front tyre contact, compensates for steering lag and waits for both games to report continuous rest. In another comparison the truck slowed from 4.74 to 1.46 m/s within 91 ms and then stopped nearly 17 m before the bank. On the corrected player build a truck approaching at 3.74 m/s also stopped 18 m short. Neither failure counts as a hill comparison. The same driver completed the bend on the next attempt.
+- One guest keyboard was unavailable before the first carry. Another route stopped on the first camera sample at the driver's door. All nine samples after the exit offered the correct seat. No boarding press was sent. The trace retained the exception type, so we could not distinguish an unavailable mouse from a rejected mouse event.
+- The automated walker tried to release sprint and R in the same Unity input update. A keyboard event replaced the earlier release. The motor still stopped. Both clients then showed 7.07 seconds of unchanged cable length. The run did not demonstrate return across the boundary. The [test driver](../live/Local/FieldCheck.cs) now gives R and T transitions separate frames and verifies key-up. The [range regression](../tests/Hooks/Test-MotorRange.ps1) rejects a missing key-up and a release seen only at shutdown.
+- Two portable runs caught a one-frame transition into the stock Tools screen before input paused. The old checker labelled these rows as mixed equipment. The [hands fixtures](../tests/Runtime/Test-Hands.ps1) require an empty hand, the wheel closing, the game's Tools action, a Plant press and release on the same tick, and the following paused Tools view for the same player and truck. Both replays isolated one transition each. It contributes no hand or stow samples. We rejected 39 invalid variants and ran fresh checks for the release.
+- In a reverse Q tow, the three adjoining host frames spanning the first exit took 467 ms. The middle frame had changed to Walking but had no hand pose yet. The next frame had the matching pose. The tow moved, but the 350 ms observation limit disqualified that run.
+- During the extra E carry to a placed anchor the game lost focus after a Q preview closed. Both forward pulses arrived while the walker was paused. We found 14 forward input samples and no movement in that interval. The walker’s starting position was within 6 mm of a successful approach. We kept the same path and arrival checks. The next trial confirmed the E clip and reel, then lost focus during payout. The walker test now reports a lost gameplay map separately from a blocked path. A pre-pulse replay sent no movement while paused.
+- A reverse portable Q run failed the [release check](../live/Local/Proof/Load.ps1). The other client recorded the source truck’s release bit once, 292 ms after X and between two clear readings. The cable remained disabled and still at 5.233 m with no active operator. We saw one accepted X and a single native detach. The pulse was consistent with delayed input replication. The [replay](../live/Local/Proof/Test-Route.ps1) rejects a detached row with this bit set. We retained that test and made a fresh attempt.
+- In the first reverse E run after placement, the live checker rejected the pickup. Both saved traces had exactly one accepted pickup followed by one clip, with one charge spent and one stock attachment. The original check passed when we replayed those traces. We could not identify the failed condition at the time, so that run remains excluded. The [checker](../live/Local/Proof/PickerTrial.ps1) now reports the observer and failed condition separately. The [tests](../tests/Hooks/PickerTrial.Tests.ps1) cover a missing pickup or clip, duplicates inside and outside the time window, two ordered events in one millisecond and mismatched sockets or positions. A fresh reverse run passed with the same player DLL.
+- A Q tow with the Host driving reeled in and paid out. Both trucks reported 3.550 m of cable at rest after payout. The Host stopped producing samples before both clients could meet the 1.1 s hold check. The Guest repeated a simulation tick, then lost the crew view. We could not determine why the Host stopped updating. There was no X command, so this attempt proves neither the required hold nor release. We retained the timeout and repeated the route.
+- In the first focused trials the Host walker paused for one sample before pickup, after a gap longer than 400 ms. Both games kept the same foreground selection. In both roles the input label still said Driving in one sample after the player stepped out. When we repeated the approach the Host showed the same mismatch 3 ms after accepting the exit. The next sample 94 ms later showed both rigs and the walking camera map. Both players completed their pulls, but the earlier observations did not record the native foreground map. We excluded these attempts from the seven supplemental sessions. The [recorder](../live/Local/Proof/FieldProof.cs) now reads the native top map and orbit state independently of the input label. The [input regression](../live/Local/Proof/Test-Route.ps1) replays a pause, lost relay, stale input label, covered map or disabled orbit during a loaded pull in each role. Even one bad sample fails the check.
+
+The supervised runner now checks both keyboards and the first exit offers before it starts. The first walking aim can wait up to 800 ms for a mouse. A held button, loss of an acquired mouse or an input failure stops the capture. The [view fixtures](../tests/Seats/Views/Test-ViewTrial.ps1) exercise startup, acquisition, button and expiry checks. Replaying the recorded door position with a simulated mouse sent one ordinary delta at 799 ms and none on timeout. The replay runs without a game or desktop input.
+
+### Choosing a route to 1 km
+
+In development the long-distance guide reached 967.7 m and 987.6 m, then ran out of room. In the first attempt on the corrected player, the walker reached 978.0 m and backed up twice. A probe found no floor ahead, but all 2,891 walking observations had floor, clearance and physical support. The two clients recorded only the initial exit. That run did not complete the round trip.
+
+At `ed2204a0f9`, we searched for other ways out from the cabin. The [test guide](../live/Local/Proof/TraversePath.cs) checked the last 60 m at intervals of 15 cm even when the survey began much earlier. The [synthetic regressions](../tests/Foot/TraversePathTests.cs) cover an open fork, a sealed fork and a narrow barrier. The first attempt to bypass the northern pocket travelled about 1.2 km including turns and detours, but reached only 243.0 m of separation from the truck. In the last 19 seconds the guide issued no walking input while looking for an exit. The character stayed on clear, supported ground. A recent rejected probe labelled the failure `Wall`. The test stopped on lack of progress. It provides no evidence of a collision or distance recall.
+
+At `5220a4074c`, when its first search produced a short spur, the guide also checked the northern opening. It used a 2.5 m grid approaching the fork and kept all collision, distance and timing limits. The kilometre test sends walking controls through the regular motor. Only the route selection changed. Short walks and the comparison climb use separate guidance. The walker covered about 1,108 m along the route but reached only 908.3 m from home. Two retreats failed to find an exit. The last rejected probe was a clearance check. We could not infer the cause of the stall from that label. We excluded the run.
+
+At `2bd8ce438f` we turned northwest earlier, around 615 m from home. This reached a high ridge. We traced 1,278 m of walking but only 788.3 m of separation. All 3,092 samples showed the walker on the ground. The guide backed up four times and then stopped. We excluded this run too.
+
+At `7d986919cd` the eastern search gave us eight directional reports per plan. We traced another 1,451 m of walking. The player reached 910.0 m of separation with no recall in 3,664 grounded samples. In the last 19 seconds the player was backing out of a tight spot. The last rejected probe reported a wall. Each of the last ten searches exhausted its 4,200-edge budget while it still had routes left to explore. The survey found a connected point at 987.6 m. We credit only the distance actually walked and excluded this attempt.
+
+We also tried parking before the walk using ordinary reverse controls. In the Guest truck’s lane the four stops were 7.20, 14.47, 18.28 and 18.29 m south of the start. The final attempt advanced only 4 mm. Both clients agreed that the vehicle had barely moved. The [parking test](../live/Local/Proof/TraverseTrial.ps1) stopped before exit, with no walking credit.
+
+In the Host truck’s lane the fifth stop put the vehicle 23.38 m south of its original position. The sixth reverse advanced only 2 cm. Neither parking attempt qualified for the initial 32 m setup. For the next attempt we used the measured fifth stop as a separate departure point. The [test](../tests/Foot/README.md) verifies each stop in both games before the walker can get out. The 1 km target and return check both start from the new parked truck. The approach earns no walking distance.
+
+On the first five-stop run, the Host walked 1,199 m along the trail and reached 1,000.39 m from the truck. Guest drove 7.24 m during the hold. After 938 m walking back, Guest's game reported loss of focus and paused. The walker was still on foot 222 m from the truck. The paired test stopped immediately. We excluded the incomplete run.
+
+### Windows installation and simulated disconnects
+
+A separate Windows PowerShell 5.1 replay started with the previous 0.4.0 release DLL. It covered an update, an interrupted copy, a locked mod, restoring the backup and disabling and re-enabling the loader. The loader and Wheel Tuning survived those tests. The [Windows installer fixture](../tools/Test-Installer.ps1) now repeats the update with a synthetic 0.4.0 assembly. It requires a no-write refusal when the MelonLoader proxy is disabled, an exact backup on retry, preserved custom settings and an unchanged second install after restoring Wheel Tuning. The new proxy check reads the file structure without loading code. It cannot determine whether an arbitrary custom loader works in the game.
+
+The extended [linked harness](../tests/Linked/Program.cs) at `d7a75e7c11` ran 1,024 simulated trips, 512 per driver. The starting seeds were 303015, 304559, 748221 and 241226 with 128 trips per driver per seed. Across 336 simulated two-way message blackouts and 1,049,749 stress assertions, the longest delay to stop was 400 ms. We repeated 9,112 messages and dropped 9,713 of 49,232 walking poses. All four seeds reproduced the earlier counters at `7de9d9268d`. The roster stayed connected while the tests interrupted traffic. They measured recovery after message loss. Steam logout and internet reconnect were outside the test. To reproduce the run, build `tests/Linked/Linked.Tests.csproj` in Release, then run `dotnet tests/Linked/bin/Release/net6.0/Linked.Tests.dll --stress 128 <seed>` once for each seed.
 
 ---
 
