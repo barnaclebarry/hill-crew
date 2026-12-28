@@ -135,8 +135,14 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place,[swit
                 $sim.aimed=$true
             }
             'cancel-tools' { $sim.screen='None' }
+            'winch-menu' {
+                if ($sim.stage -ne 'Closed') { throw 'Winch selection outside the wheel.' }
+                $sim.stage='Sockets'
+                $sim.correct=$false
+            }
             menu {
-                $sim.stage=if ($sim.stage -eq 'Closed') { 'Sockets' } else { 'Closed' }
+                if ($sim.stage -eq 'Closed') { throw 'A neutral Q tap cannot enter the picker.' }
+                $sim.stage='Closed'
                 $sim.correct=$false
             }
             next { $sim.correct=!$sim.correct }
@@ -278,7 +284,7 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place,[swit
         $plan.home=10+$people[$Operator]
         $report=Start-CarryAnchor $folder $plan $survey $first
         Assert-Picker (($sim.keys -join ',') -ceq
-            'tools,choose-anchor,cancel-tools,tools,choose-anchor,aim-rear,use,tools,cancel-tools,menu,next,use,next,menu' -and
+            'tools,choose-anchor,cancel-tools,tools,choose-anchor,aim-rear,use,tools,cancel-tools,winch-menu,next,use,next,menu' -and
             $sim.issued -eq 0 -and $sim.spent -eq 1 -and $report.preview -ceq 'cancelled' -and
             $plan.anchor -eq 42 -and (Get-RescueDistance $plan.end $choice.end) -eq 0 -and
             (Get-RescueDistance $plan.end $plan.basePoint) -gt .2) 'bind the registered eyelet, not its base'
@@ -344,7 +350,7 @@ function Test-PickerScript([string]$Operator,[string]$Vehicle,[bool]$Place,[swit
     }
     $report=Invoke-PickerRoute -Dir $folder -Walker $Operator -Driver $Vehicle -Portable:$Place
     $expected=if ($Place) { "tools,choose-anchor,cancel-tools,tools,choose-anchor,$aim,use,tools,cancel-tools," } else { '' }
-    $expected+='menu,next,use,next,menu,menu,next,use,next,use,reel,pay,drop'
+    $expected+='winch-menu,next,use,next,menu,winch-menu,next,use,next,use,reel,pay,drop'
     Assert-Picker (($sim.keys -join ',') -ceq $expected) 'exact scripted key sequence'
     Assert-Picker ($report.status -ceq 'PASS' -and $report.sequence -eq 8 -and $report.truck -eq $vehicleId -and
         $report.loadedWinch.detached -and $report.loadedWinch.reel.activeSamples -eq 2 -and

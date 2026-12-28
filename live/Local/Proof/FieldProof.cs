@@ -345,7 +345,7 @@ internal sealed class FieldProof : IDisposable
         if (mod == null || !mod.Registered || Session?.GetValue(mod) is not GameSession active
             || active.Solo || !Live.Same(active.Runner, runner)) return;
         active.SetLocalWindows(foreground, companion);
-        active.Scripted = scripted;
+        active.Scripted = scripted && !ViewTrial.WatchingCursor;
         s.samples = active.Samples;
         s.motor = active.MotorBound;
         s.inputMap = Asset(active.InputMap?.Invoke());

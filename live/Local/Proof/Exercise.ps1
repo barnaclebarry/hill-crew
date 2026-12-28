@@ -117,6 +117,8 @@ function Invoke-FieldFocus([string]$Dir) {
         $null=Wait-FieldFact $Dir "$role exit with other driver seated" {
             param($s) Test-FieldSelection $s $role $true
         }
+        # Observe a sustained handoff on both sides of the camera update.
+        Start-Sleep -Milliseconds 650
         Send-FieldAction $Dir $role return
         $end=Wait-FieldFact $Dir "$role return and controls" {
             param($s) Test-FieldSelection $s $role $false

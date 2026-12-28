@@ -91,6 +91,7 @@ public sealed class FieldMod : MelonMod
             // pair exercises the same fixed walker keys without patching Active.
             exercise = controls || mode is "Rescue" or "Exercise" or "RescueGround";
             supervised = File.Exists(Path.Combine(run, "watch"));
+            if (mode == "Verify" && supervised) ViewTrial.WatchCursor(HarmonyInstance);
             if (controls && !supervised) throw new InvalidOperationException("Controls requires a supervised run.");
             panes = new FieldPanes(host, Note, exercise || single);
             if (rescue) trace = new StockTrace(id, FileFor(".rescue.ndjson"), HarmonyInstance, mode == "RescueGround");
@@ -169,6 +170,7 @@ public sealed class FieldMod : MelonMod
                 if (selected && stock == null)
                 {
                     Write(".json", proof.Sample(panes.Focused, check != null));
+                    if (ViewTrial.CursorFrames() is string frames) File.AppendAllText(FileFor(".cursor.ndjson"), frames);
                     if (tracking && proof.Motion != null) File.AppendAllText(FileFor(".motion.ndjson"), proof.Motion + "\n");
                     if (survey && proof.Both && File.Exists(Path.Combine(run, "survey")))
                     {

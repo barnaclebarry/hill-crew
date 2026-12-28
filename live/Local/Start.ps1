@@ -93,9 +93,9 @@ $checkEquipment=$carryAnchor -or ($Tow -and !$Baseline) -or ($DirectUse -and $Un
     ($Controls -and $Trial -in 'Full','Picker')
 if ($checkEquipment) { . "$PSScriptRoot/Proof/HandsTrial.ps1" }
 if ($Traverse) { . "$PSScriptRoot/Proof/TraverseTrial.ps1" }
-if ($DirectUse -or $Tow -or $HookClimb) {
+if ($DirectUse -or $Tow -or $HookClimb -or $FocusCheck) {
     . "$PSScriptRoot/Proof/ViewTrial.ps1"
-    . "$PSScriptRoot/Proof/CarryUse.ps1"
+    if (!$FocusCheck) { . "$PSScriptRoot/Proof/CarryUse.ps1" }
 }
 
 function Write-FieldProgress([string]$Line,[int]$Percent) {
@@ -255,6 +255,7 @@ try {
                 $result.survey=Get-SurveySummary (Invoke-FieldSurvey $run)
             } elseif ($FocusCheck) {
                 $result.switches=Invoke-FieldFocus $run
+                $result.cursor=Test-CursorTrace -Dir $run
             } elseif (!$Check) {
                 while (!${ProgressState}?['Cancelled'] -and !$launched.Host.HasExited -and !$launched.Guest.HasExited -and
                        ![IO.File]::Exists("$run/stop")) {
