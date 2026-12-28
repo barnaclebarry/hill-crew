@@ -7,6 +7,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $repository = 'barnaclebarry/rv-over-the-hill-yet'
+$repositoryId = 1512193808
 $loaderUrl = 'https://github.com/LavaGang/MelonLoader/releases/download/v0.7.3/MelonLoader.x64.zip'
 $loaderHash = '5b2b2f3d1cd42b59ec886c5bdc2663edae87a0097a4f4a8f58c0965a99dda416'
 $frameworkUrl = "https://github.com/$repository/releases/download/joof-1.2.0-hc2/JoofOTHFramework-1.2.0-hc2.zip"
@@ -78,8 +79,25 @@ function Select-HillGame {
     } finally { $dialog.Dispose() }
 }
 
+function Read-HillRepository {
+    $url = "https://api.github.com/repositories/$repositoryId"
+    try {
+        return Invoke-RestMethod -Uri $url -Headers @{Accept='application/vnd.github+json';'Cache-Control'='no-cache'} -UserAgent 'HillCrew-Installer/1' -TimeoutSec 45
+    } catch { throw 'Could not verify the Hill Crew repository on GitHub. Please retry later.' }
+}
+
+function Resolve-HillRepository($Metadata) {
+    if (($Metadata.id -isnot [int] -and $Metadata.id -isnot [long]) -or $Metadata.id -ne $repositoryId -or
+        $Metadata.full_name -isnot [string] -or
+        $Metadata.full_name -cnotin @('barnaclebarry/rv-over-the-hill-yet','barnaclebarry/hill-crew') -or
+        $Metadata.private -isnot [bool] -or $Metadata.private) {
+        throw 'GitHub did not return the official public Hill Crew repository.'
+    }
+    return $Metadata.full_name
+}
+
 function Get-HillRelease {
-    $url = "https://api.github.com/repos/$repository/releases/latest"
+    $url = "https://api.github.com/repositories/$repositoryId/releases/latest"
     try {
         return Invoke-RestMethod -Uri $url -Headers @{Accept='application/vnd.github+json';'Cache-Control'='no-cache'} -UserAgent 'HillCrew-Installer/1' -TimeoutSec 45
     } catch { throw "Could not check GitHub Releases. Check your connection and try again. https://github.com/$repository/releases/latest" }
@@ -88,11 +106,15 @@ function Get-HillRelease {
 function Get-HillAsset($Release) {
     $tag = [string]$Release.tag_name
     $name = 'HillCrew-win-x64.zip'
-    if ($Release.draft -ne $false -or $Release.prerelease -ne $false -or $tag -cnotmatch '^v\d+\.\d+\.\d+-build\.\d+\.\d+$') {
+    if ($Release.draft -isnot [bool] -or $Release.draft -or $Release.prerelease -isnot [bool] -or $Release.prerelease -or
+        $Release.immutable -isnot [bool] -or !$Release.immutable -or
+        $tag -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+-build\.[0-9]+\.[0-9]+\z' -or
+        $Release.html_url -isnot [string] -or $Release.html_url -cne "https://github.com/$repository/releases/tag/$tag") {
         throw 'Expected a published master build. Please use the current installer from GitHub Releases.'
     }
     $assets = @($Release.assets | Where-Object { $_.name -ceq $name })
     if ($assets.Count -ne 1 -or $assets[0].state -cne 'uploaded' -or
+        $assets[0].browser_download_url -isnot [string] -or
         $assets[0].browser_download_url -cne "https://github.com/$repository/releases/download/$tag/$name" -or
         $assets[0].digest -cnotmatch '^sha256:[a-f0-9]{64}$' -or
         $assets[0].size -le 0 -or $assets[0].size -gt 8MB) {
@@ -378,6 +400,9 @@ function Install-HillCrew {
     $root = Select-HillGame
     Write-Host "Installing the latest Hill Crew alpha in $root"
     Write-Host 'Your game stays closed. Live multiplayer is experimental. Use a separate save.'
+    # Resolve once and keep the same canonical name for both downloads.
+    $repository = Resolve-HillRepository (Read-HillRepository)
+    $frameworkUrl = "https://github.com/$repository/releases/download/joof-1.2.0-hc2/JoofOTHFramework-1.2.0-hc2.zip"
     $release = Get-HillRelease
     $asset = Get-HillAsset $release
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('HillCrew-' + [guid]::NewGuid().ToString('N'))

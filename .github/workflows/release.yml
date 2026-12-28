@@ -71,7 +71,8 @@ jobs:
       tag: ${{ steps.release.outputs.tag }}
       latest: ${{ steps.release.outputs.latest }}
     if: >-
-      github.repository == 'barnaclebarry/rv-over-the-hill-yet' &&
+      github.event.repository.id == 1512193808 &&
+      (github.repository == 'barnaclebarry/rv-over-the-hill-yet' || github.repository == 'barnaclebarry/hill-crew') &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref_type == 'branch'
     runs-on: ubuntu-24.04
@@ -113,7 +114,7 @@ jobs:
             if [[ "$pre" == true ]]; then
               echo '**Development prerelease.** The installer always retrieves the latest master build. Use the ZIP for manual tests of this exact revision.'
             else
-              echo '**Windows x64.** Close the game, download [Install-HillCrew.cmd](https://github.com/barnaclebarry/rv-over-the-hill-yet/releases/latest/download/Install-HillCrew.cmd) and double-click it on each PC. Keep the file to update later.'
+              echo "**Windows x64.** Close the game, download [Install-HillCrew.cmd](https://github.com/$GH_REPO/releases/latest/download/Install-HillCrew.cmd) and double-click it on each PC. Keep the file to update later."
             fi
             echo
             echo 'A fresh install adds MelonLoader 0.7.3 and the Hill Crew Windows build of JoofOTHFramework 1.2.0. Existing compatible libraries and custom settings are kept. See QUICKSTART.md for setup, controls and rollback.'
