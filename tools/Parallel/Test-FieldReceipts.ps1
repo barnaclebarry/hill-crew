@@ -69,6 +69,67 @@ function Reject-Change($File,[scriptblock]$Edit) {
     Write-Receipt $File $bad
     try { Deny-Receipt @($last) } finally { [IO.File]::WriteAllText($File,$prior) }
 }
+# Closed feature groups may use a different observer revision. Bind both
+# the fresh and restored reports back to the original clean game exits.
+$group=Join-Path $root 'features'
+[void][IO.Directory]::CreateDirectory($group)
+$g=@{scope='local-pair';game=$proof.gameBuild;status='PASS';revision='f'*40;plugin=$proof.pluginSHA256
+    live=@('Impact-Guest');rechecked=@('Impact-Host');cases=@()}
+foreach ($driver in 'Host','Guest') {
+    $id=Write-Trip ''
+    [IO.File]::WriteAllText("$runs/$id/revision.txt",$g.revision)
+    $v=[IO.File]::ReadAllText("$runs/$id/verdict.json")|ConvertFrom-Json -AsHashtable
+    $v.revision=$g.revision
+    Write-Receipt "$runs/$id/verdict.json" $v
+    $record=@{case='Impact';driver=$driver;seconds=60;runId=$id}
+    $g.cases+=$record
+    $label="Impact-$driver"
+    Write-Receipt "$group/$label.json" $record
+    [IO.File]::WriteAllLines("$group/$label.log",@('depart',([IO.File]::ReadAllText("$runs/$id/verdict.json"))))
+    $digest=(Get-FileHash "$group/$label.log").Hash
+    [IO.File]::WriteAllText("$group/$label.ok","feature-v1|$($g.revision)|$($g.plugin)|$label|$digest")
+}
+Write-Receipt "$group/summary.json" $g
+$options=@{Directory=$dir;RunsDirectory=$runs;CaseDirectory=@($group);Run=@($last)}
+$ok=& $read @options
+if ($ok.status -cne 'PASS' -or $ok.clients -ne 44 -or $ok.extra -ne 3 -or $ok.seconds -ne 1260 -or
+    ($ok|ConvertTo-Json -Compress) -match 'Impact|features|[a-f0-9]{32}') {throw 'Unexpected group summary.'}
+$checks++
+function Deny-Group([scriptblock]$Change) {
+    $bad=$options.Clone()
+    $summary=[IO.File]::ReadAllText("$group/summary.json")|ConvertFrom-Json -AsHashtable
+    & $Change
+    Write-Receipt "$group/summary.json" $summary
+    try { $null=& $read @bad } catch { $script:checks++;return }
+    finally { Write-Receipt "$group/summary.json" $g }
+    throw 'Invalid field case folder was accepted.'
+}
+foreach ($change in @(
+    {$bad.Run=@($id)},
+    {$bad.CaseDirectory=@($group,$group)},
+    {$summary.plugin='c'*64},
+    {$summary.game='different'},
+    {$summary.revision=$proof.revision},
+    {$summary.scope='course'},
+    {$summary.status='OBSERVED'},
+    {$summary.cases[0].runId=$id},
+    {$summary.cases[1].driver='Host'},
+    {$summary.cases[0].seconds++},
+    {$summary.live=@()},
+    {$summary.rechecked=@('Impact-Guest')},
+    {$summary.cases[0].case='../outside'}
+)) { Deny-Group $change }
+foreach ($name in 'Impact-Guest.log','Impact-Guest.ok','Impact-Guest.json') {
+    $file="$group/$name"
+    $before=[IO.File]::ReadAllText($file)
+    [IO.File]::WriteAllText($file,'{}')
+    try { Deny-Group {} } finally { [IO.File]::WriteAllText($file,$before) }
+}
+foreach ($flag in 'invalid-close.txt','close-timeout.json') {
+    $marker="$runs/$id/$flag"
+    [IO.File]::WriteAllText($marker,'excluded')
+    try { Deny-Group {} } finally { [IO.File]::Delete($marker) }
+}
 $first="$runs/$($ids[0])"
 foreach ($key in 'originalProfileFilesChanged','disposableChanges','newProfileFiles','metadataChanged',
     'modChanges','configChanges','cloudCacheChanges') {
