@@ -69,3 +69,75 @@ internal sealed class TrailForecast
 
     internal object Summary()=>new {complete=Complete,flank,probes,frames,legs=rows};
 }
+
+// Read-only survey on a measured Crawl approach. The final bends go first,
+// so a stopped attempt can still expose the far shore. The in-game pilot
+// has no reader for these observations. Distant tiles can change on arrival.
+internal sealed class TrailStripSurvey
+{
+    private const int Half=32, Columns=Half*2+1, Limit=16384;
+    internal readonly record struct Surface(TrailForecast.Surface Kind,float Height,float Up);
+    private readonly uint trail;
+    private int cursor,frame=-1,probes;
+    private float span;
+    private Surface[] cells;
+    internal int Leg {get;private set;}
+    internal TrailStripSurvey(uint trail,int legs)
+    {
+        if(trail==0 || legs is <1 or >47) throw new ArgumentOutOfRangeException();
+        this.trail=trail;
+        Leg=legs;
+    }
+
+    // Six casts at most, never alongside the existing near-gate forecast.
+    // Skip long frames. A partial strip is never written as a complete leg.
+    internal byte[] Sample(int now,float dt,float remaining,float speed,float distance,
+        Func<float,float,Surface> read)
+    {
+        if(Leg==0 || now<=frame || dt is not (>0 and <=.05f) ||
+            !(remaining>110) || speed is not (>=.5f and <=14)) return null;
+        frame=now;
+        if(cells==null)
+        {
+            if(distance is not (>=12 and <=150)) throw new ArgumentOutOfRangeException();
+            int count=(1+(int)MathF.Ceiling(distance/3.5f))*Columns;
+            if(probes+count>Limit) {Leg=0;return null;}
+            cells=new Surface[count];
+            span=distance;
+        }
+        if(distance!=span) throw new InvalidOperationException();
+        for(int i=0;i<6 && cursor<cells.Length;i++)
+        {
+            float u=(cursor/Columns)/(float)(cells.Length/Columns-1);
+            float side=(cursor%Columns-Half)*TrailRoad.Spacing;
+            var s=read(u,side);
+            probes++;
+            if(s.Kind is TrailForecast.Surface.Clear or TrailForecast.Surface.Steep)
+            {
+                if(!float.IsFinite(s.Height) || s.Up is not (>=-1.001f and <=1.001f) ||
+                    (s.Kind==TrailForecast.Surface.Clear)!=(s.Up>=.805f))
+                    s=new(TrailForecast.Surface.Missing,0,0);
+            }
+            else s=new(s.Kind,0,0);
+            cells[cursor++]=s;
+        }
+        if(cursor!=cells.Length) return null;
+        using var stream=new System.IO.MemoryStream(24+9*cells.Length);
+        using var output=new System.IO.BinaryWriter(stream);
+        output.Write(0x31584348); // HCX1. All heights relative to the preceding gate.
+        output.Write(trail);
+        output.Write(Leg--);
+        output.Write(span);
+        output.Write(TrailRoad.Spacing);
+        output.Write(cells.Length/Columns);
+        foreach(var sample in cells)
+        {
+            output.Write((byte)sample.Kind);
+            output.Write(sample.Height);
+            output.Write(sample.Up);
+        }
+        cells=null;
+        cursor=0;
+        return stream.ToArray();
+    }
+}

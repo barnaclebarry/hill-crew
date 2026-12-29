@@ -4,7 +4,7 @@ Start with a question the game can answer. For example, when a player cancels pl
 
 ## Check the release package
 
-Use `./tools/Test-FieldReceipts.ps1 -Directory artifacts/candidates/<id>` to recheck a finished baseline without relaunching a game. It compares all 18 final route reports with their original local verdicts. It checks distinct trip IDs, builds, exits, the display and the changes recorded for saves, slot 5, installed mods and Steam Cloud. Append `-Run $first,$second` with extra trip IDs for the same plugin and game. That adds aggregate client counts and times. Inspect each route’s feature measurements separately. Keep the original closed trip folders on the test PC until review is complete.
+Use `./tools/Test-FieldReceipts.ps1 -Directory artifacts/candidates/<id>` to recheck a finished baseline without relaunching a game. It compares all 18 final route reports with their original local verdicts. It checks distinct trip IDs, builds, exits, the display and the changes recorded for saves, slot 5, installed mods and Steam Cloud. For a completed group from `Test-FieldCases.ps1`, append `-CaseDirectory $slopeFolder,$impactFolder` using the directories under `artifacts/field-cases`. Combine this with `-Run $first,$second` for stand-alone trip IDs. Each group must end with a fresh pass. The reader checks both fresh and restored logs against the group receipts and original game records. Each trip counts once across the baseline, groups and stand-alone runs. The game and plugin must match even when observer code has changed. Inspect each route’s feature measurements separately. Keep the original closed trip folders on the test PC until review is complete.
 
 After reviewing the signed-in trips, run `./tools/Record-TestedBuild.ps1 -Directory artifacts/candidates/<id>` and commit the small build record. Use `./tools/Test-Candidate.ps1 -RunLab -RequireTestedPair -Json` on the proposed release commit. This checks that the packaged DLL matches a reviewed local pair on the target Steam build. Plain `-RunLab` also works on a new build before the first signed-in run.
 
@@ -164,6 +164,43 @@ For vehicle-dependent cases, use `./live/Local/Start.ps1` with the flags below i
 2. To inspect a spare, pass `-Controls -Driver Host -Garage owned:<item-id>` using its observed game ID. No purchase or profile change is part of this test.
 3. With a confirmed rear row, use `-Controls -Fleet 4 -FleetDrive`. When testing a spare, include the same `-Garage owned:<item-id>` again. For an eligible pickup, use `-Controls -Driver Host -Garage bed -Terrain Bed`. Record unavailable equipment separately.
 4. Compare client frame timing and mod payload traffic with `./tools/Measure-SessionCost.ps1 -Run <closed-run-id>`. The figures cover the connected interval. They do not isolate the cost of the mod from the game.
+
+## 0.9.0 · Separate rider force, injury and exposure
+
+Keep the roof load, bank comparison, ejection and wet swim as separate checks. For the loaded roof and wet swim use `./tools/Test-FieldCases.ps1 -Case LoadedRoof,WetSwim -Run`. Reverse the roles on the same plugin. Keep straight Impact separate with `-Case Impact -Driver Host`. The Guest's straight approach is blocked by a tree and lacks a verified braking lane. Leave that case pending until there is a surveyed approach. Use `-Case BankStop -Driver Host -Run` for the marked sudden stop. A rider simply jumping clear proves no impact.
+
+For the four-way weight comparison start from a clean, fixed revision. Each launch needs the signed-in desktop exclusively. Run this command once with each of **Empty**, **Center**, **Uphill** and **Downhill**.
+
+```powershell
+./live/Local/Start.ps1 -Controls -Driver Host -Terrain Roof -RiderLoad -BankLoad Empty
+```
+
+Keep the four closed run IDs, the full revision and the SHA-256 of the player DLL. Use them to replay both clients’ wheel and body readings without starting the game. The result reports the roll difference in degrees from the center to the uphill position. It cannot issue a new live receipt.
+
+```powershell
+./tools/Read-BankLoad.ps1 -Empty $empty -Center $center -Uphill $uphill -Downhill $downhill -Revision $sha -Plugin $dll
+```
+
+Compare roll and left-to-right wheel loads at matched stations. The bank already loads one side of the empty truck. Compare the change with the same truck under a centered rider. A force applied in the correct direction alone cannot establish the suspension response. Standing and hanging require separate evidence.
+
+Run `./tools/Test-FieldCases.ps1 -Case GripLoad,GripHang -Driver Host -Run` for the two kinds of hand contact. The first keeps both boots planted and checks the driver’s door load through a short drive. The second starts with a stationary truck, a dry launch point and a reachable roof edge. Inspect the private first-person frame. Both gloves should curl over the edge. Check the paired hand and boot readings alongside the owner’s wheel loads and confirm release back onto the ground. This second check measures a parked hang. The moving roof test measures a standing rider.
+
+For an independent two-rider comparison, launch `./live/Local/Start.ps1 -Controls -Fleet 3 -FleetHang -FleetThird` on the opposing edges. Repeat with `-FleetStack` in place of `-FleetThird` for two separate grips on the uphill side. The second launch point is measured again under the first rider’s load. Require the grounded approach, both observed takeoffs at reachable lips (9–49 cm), supported palms, full individual forces and two separate releases. Compare the empty, single, double and released readings. Add `-FleetCreep` only to a supported Host drive for a separate moving check.
+
+After closing all three windows, `./tools/Read-FleetHang.ps1 -Run $id -Revision $sourceSha` reruns the measurement against the original motion tracks in seconds. It keeps the original result beside the new measurement. A stopped trip still needs a fresh live pass. `./live/Local/Proof/Test-FleetHang.ps1` exercises the measured hop limits and short second-rider input window offline, including rejected changes of rider, truck and contact.
+
+`./live/Local/Start.ps1 -Controls -Fleet 4 -FleetWeather` lets all four owners step out using E at rest. It compares four wear channels on four body areas for every person from each of the four clients. The report counts matching observations and nonzero channels separately, so a clean coat never counts as proof of mud or snow. Once the trip has closed, run `./tools/Measure-SessionCost.ps1 -Run $id`. This route brackets frame intervals and Hill Crew payload bytes only while the four unseated models and their coatings are present. Timing includes the rest of the game and recorder. It measures the observed PC under load and cannot isolate GPU work or attribute a frame to one material.
+
+### Distinguish wheel spray from rain
+
+Run `./live/Local/Start.ps1 -Controls -WeatherCase Auto` as a separate trip. Both games read the weather twice while the drivers are parked. To reproduce just one condition, replace `Auto` with `Rain` or `Spray`. If the weather does not match, the route returns `UNRUN`. The nearby surface survey can suggest where to walk next. A sampled surface is evidence of terrain only.
+
+* **Rain** keeps both trucks parked. Compare the separate rises for each person in `weather.rain.actors`, then inspect the damp and wet views. Confirm the coat changes while visible from the other game.
+* **Spray** puts a crouching observer beside a measured wheel path in dry weather. Check that a stock plume reaches a visible body area, the material changes there, and the other client renders the same update. A pass beside the truck, a particle count or a ray blocked by bodywork is inconclusive.
+
+A coat at 255/255 before entering the water leaves no room to test an increase. The wetting trial stops at camp for that case. Keep the weather and character unchanged. Use the rain comparison when it is raining, then repeat `WetSwim` under a clear sky.
+
+Read the actual paired material state and inspect the private renders. Wet swimming can show water coverage and washing. To claim an observed spray or snowfall, also require that specific event and the receiving character’s response.
 
 ## Handoff to the next worker
 

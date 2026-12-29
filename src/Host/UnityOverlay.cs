@@ -289,6 +289,21 @@ internal sealed partial class UnityOverlay : IDisposable
         // On the smallest panes keep the heading and the F9 reference when both panels are full.
         if (count < lines.Count && session?.Detailed == true)
             lines = lines.Take(1).Concat(lines.TakeLast(count - 1)).ToArray();
+        // Reserve the stock compass and tilt gauges. Use the same middle gap
+        // with or without a door label so aiming at a handle does not shift the panel.
+        if (session?.Picker.Open != true)
+        {
+            float gap = Math.Max(h * .10f, font * 4.5f);
+            int lower = (int)((h * .30f - gap - edge) / row);
+            int upper = (int)((h * .38f - gap - edge) / row);
+            if (lower >= 0 && count <= lower + upper)
+            {
+                int top = count <= lower ? 0 : count <= upper ? count : count - lower;
+                if (top > 0) Panel(0, top, h * .12f);
+                if (top < count) Panel(top, count - top, h * .80f - (count - top) * row - edge);
+                return;
+            }
+        }
         if (above > 0) Panel(0, above, edge);
         float bottomHeight = (count - above) * row + edge;
         float preferred = Math.Max(h * .62f, h * .82f - bottomHeight);

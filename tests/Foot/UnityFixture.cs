@@ -18,13 +18,28 @@ namespace UnityEngine
     public readonly record struct Vector2(float x,float y);
     public readonly record struct Quaternion(float x,float y,float z,float w);
     public readonly record struct Color(float r,float g,float b,float a);
-    public readonly record struct RaycastHit(Vector3 point, Vector3 normal,object rigidbody,object collider=null);
+    public readonly record struct RaycastHit(Vector3 point, Vector3 normal,object rigidbody,object collider=null)
+    {
+        public float distance { get; init; } = 0;
+    }
     public static class LayerMask
     {
         public static int NameToLayer(string name) => name=="Water" ? 4 : -1;
     }
     public static partial class Physics
     {
+        public static Vector3 gravity=new(0,-9.81f,0);
+        public static Func<Vector3,float,Vector3,float,RaycastHit?> Sweep;
+        public static bool SphereCast(Vector3 from,float radius,Vector3 axis,out RaycastHit hit,
+            float distance,int mask,QueryTriggerInteraction triggers)
+        {
+            // The shared view fixture also uses sphere casts with a camera mask.
+            if (Sweep!=null && (triggers!=QueryTriggerInteraction.Ignore || (mask & 21)!=1))
+                throw new ArgumentException();
+            var sample=Sweep?.Invoke(from,radius,axis,distance);
+            hit=sample.GetValueOrDefault();
+            return sample.HasValue;
+        }
         public static float Depth;
         public static Func<float> GroundHeight = () => 0;
         public static float? WallZ;
@@ -83,14 +98,19 @@ namespace UnityEngine
     {
         public FilterMode filterMode=FilterMode.Bilinear;
         public readonly Color[,] Palette;
-        public bool Applied;
+        public bool Applied, Released;
         public Texture2D(int width,int height,TextureFormat format,bool mipmap)
         {
             if(format!=TextureFormat.RGBA32 || mipmap) throw new ArgumentException();
             Palette=new Color[width,height];
         }
         public void SetPixel(int x,int y,Color c) => Palette[x,y]=c;
-        public void Apply(bool mips,bool release) => Applied=release && !mips;
+        public void Apply(bool mips,bool release)
+        {
+            if (Released) throw new InvalidOperationException("Texture no longer readable");
+            Applied=!mips;
+            Released=release;
+        }
     }
     public struct BoneWeight
     {
@@ -241,6 +261,7 @@ namespace HillCrew.Foot.Tests
         {
             public Vector3 position = new(2,-1,4);
             public Quaternion rotation = new(0,.70710678f,0,.70710678f);
+            public Vector3 angularVelocity = new(0,1,0);
             public Vector3 GetPointVelocity(Vector3 at) => new(2,0,position.x-at.x);
         }
 

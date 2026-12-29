@@ -15,6 +15,7 @@ public static partial class Program
     {
         var prototype=new TrailMesh(new HumanRig(0).Jacket);
         var palette=prototype.Palette.ToArray();
+        var dyes=new WeatherDyes(prototype);
         int vertices=0,triangles=0,blended=0;
         var bound=new bool[Count];
         foreach(var section in prototype.Skins)
@@ -33,15 +34,24 @@ public static partial class Program
             }
             Test(finite && consistent,"normalized finite bind data, sorted two-bone influences and palette indices");
             bool surface=section.Faces.Count%3==0;
+            var part=(Garment)Array.IndexOf(prototype.Skins,section);
             for(int i=0;i<section.Faces.Count;i+=3)
             {
                 var a=section.Data[section.Faces[i]];
                 var b=section.Data[section.Faces[i+1]];
                 var c=section.Data[section.Faces[i+2]];
                 surface &= a.Dye==b.Dye && a.Dye==c.Dye &&
+                    dyes.Tile(part,a)==dyes.Tile(part,b) && dyes.Tile(part,a)==dyes.Tile(part,c) &&
                     Vector3.Cross(b.P-a.P,c.P-a.P).LengthSquared()>1e-20f;
             }
-            Test(surface,"triangles have area and constant atlas UVs");
+            Test(surface,"triangles have area and remain within one surface and dye tile");
+            Test(section.Data.All(v=>
+            {
+                var uv=dyes.Uv(part,v);
+                int x=(int)(uv.X*16), y=(int)(uv.Y*16);
+                return x is >=0 and <16 && y is >=0 and <16 && y/2*8+x/2==dyes.Tile(part,v) &&
+                    dyes.Color(dyes.Tile(part,v),(x&1)+2*(y&1),palette[0],default)==palette[v.Dye];
+            }),"clean garment retains each original swatch and a stable texel");
         }
         Test(vertices is >8000 and <22000 && triangles is >12000 and <30000 && blended>1600 &&
             Count<64 && palette.Length<=256,$"character budget {vertices} vertices, {triangles} faces, {blended} blends");
@@ -67,6 +77,60 @@ public static partial class Program
                 for(int j=0;j<a.Count;j++) equivalent &= a[j]==b[j];
             }
             Test(equivalent,$"shared mesh and individual palette for jacket {player}");
+        }
+    }
+
+    private static void DyeChecks()
+    {
+        using var view=new UnityHumanView();
+        var actor=new HumanRig(16);
+        var pattern=new WeatherDyes(new TrailMesh(actor.Jacket));
+        actor.Walk(new Pose(16,default,0,0,false),.02f);
+        view.Draw(actor);
+        var root=Object3D.All.Single(o=>!o.Dead && o.Name=="HillCrew.Human.16");
+        var parts=root.transform.Children.SelectMany(t=>t.Components.OfType<SkinRenderer>()).ToList();
+        var atlas=parts[0].sharedMaterial.mainTexture;
+        var clean=(UnityEngine.Color[,])atlas.Palette.Clone();
+        Test(!atlas.Released && pattern.Count<=64,"one writable 16x16 palette per character");
+        var dirt=new AreaWear(253,32,0,83);
+        var snow=new AreaWear(0,0,230,16);
+        var sand=new AreaWear(0,221,0,22);
+        foreach(var next in new[]{new Wear(dirt,default,default,default),new Wear(default,sand,default,default),
+            new Wear(default,default,snow,default),new Wear(default,default,default,dirt),default})
+        {
+            actor.Coating=next;
+            view.Draw(actor);
+            view.SetEyeView(actor.Player,true);
+            view.Draw(actor);
+            bool right=true;
+            int changed=0;
+            for(int tile=0;tile<pattern.Count;tile++)
+            for(int corner=0;corner<4;corner++)
+            {
+                int x=tile%8*2+(corner&1), y=tile/8*2+(corner/2);
+                var delta=atlas.Palette[x,y]!=clean[x,y];
+                if(delta) changed++;
+                right &= delta==(pattern.Layer(tile,next)!=default);
+            }
+            Test(right && (next==default?changed==0:changed>0) &&
+                parts.All(p=>ReferenceEquals(atlas,p.sharedMaterial.mainTexture)),
+                "only the selected region changes, eyes stay clear and washing can recover the exact clean palette");
+        }
+
+        // Both isolated passenger rigs must show the actor's accepted
+        // coating, including when they were created after the stain.
+        var gloves=new Wear(default,dirt,snow,default);
+        actor.Coating=gloves;
+        view.Draw(actor);
+        foreach(bool right in new[]{false,true})
+        {
+            using var sleeve=new UnityHumanView.LampSleeve(actor.Jacket,right);
+            var name=right?"HillCrew.PassengerBrake":"HillCrew.PassengerLamp";
+            sleeve.Draw(actor,new Link(Vector3.Zero,Quaternion.Identity),gloves);
+            var arm=Object3D.All.Single(o=>!o.Dead && o.Name==name);
+            var panel=arm.transform.Children.SelectMany(t=>t.Components.OfType<SkinRenderer>()).First().sharedMaterial.mainTexture;
+            Test(panel.Palette.Cast<UnityEngine.Color>().SequenceEqual(atlas.Palette.Cast<UnityEngine.Color>()),
+                "passenger arm matches the outside coat and glove");
         }
     }
 
@@ -292,8 +356,43 @@ public static partial class Program
         Test(coast.Immersion==0 && coast.LampDock==0 && !coast.OnLedge,"normal footing and grip return on shore");
     }
 
+    private static void MassChecks()
+    {
+        var rig=new HumanRig(1);
+        Test(!rig.TryMassCenter(out _,out _),"no mass before first pose");
+        Test(BodyMass.Nodes.Length==15 && BodyMass.Nodes.Distinct().Count()==15 &&
+            BodyMass.Kilograms.All(k=>k>0) && Near(BodyMass.Kilograms.Sum(),80),
+            "one shared 80 kg model for support and release");
+        var support=new RideContact(T1,default,new(0,1,0));
+        float previous=0;
+        foreach(float x in new[]{-1f,1f})
+        {
+            var rider=new HumanRig(1);
+            var grip=new GripContact(T1,GripPart.RoofRack,default,new(x,0,0));
+            var feet=new Vec(321+x*1.35f,22,546);
+            rider.SetGrip(grip,feet with {X=321+x,Y=23.77f},new(x,0,0),default);
+            rider.Walk(new Pose(1,feet,-90*x,0,false){Grip=grip,Hanging=true},.02f,default,true);
+            bool ready=rider.TryMassCenter(out var c,out var kg);
+            var first=Vector3.Zero;
+            for(int i=0;i<BodyMass.Nodes.Length;i++)
+                first+=(rider.Joints[(int)BodyMass.Nodes[i]].P-V(c))*BodyMass.Kilograms[i];
+            Test(ready && Near(kg,80) && first.Length()<.005f && (c.X-321)*x>1,
+                $"body centre balances all joint moments, residual {first.Length():F4} kg m");
+            if(x>0) Test(Near(c.X-321,previous),"outboard moment mirrors across the vehicle");
+            previous=321-c.X;
+        }
+        rig.SetDeck(support,new(0,1,0),default);
+        rig.Walk(new Pose(1,default,180,0,false){BedSeated=true,Crouched=true,Support=support},.02f);
+        Test(rig.TryMassCenter(out var seated,out _) && seated.Y is >.15f and <.55f,
+            "bed rider carries weight below the upright hips");
+        rig.Sit(new(T1,1,default,default),.02f);
+        Test(!rig.TryMassCenter(out _,out var hidden) && hidden==0,"no extra cabin load");
+    }
+
     private static void HoldChecks()
     {
+        RoofEdgeChecks();
+        BankedEdgeChecks();
         var hold=new GripContact(T1,GripPart.RoofRack,new(0,1.86f,.26f),new(0,0,-1));
         var pose=new Pose(1,default,0,0,false){Grip=hold,Hanging=true};
         var marker=new Vec(0,1.77f,.34f);
@@ -375,6 +474,167 @@ public static partial class Program
         rig.SetGrip(hold,marker,new(float.NaN,0,0),default);
         rig.Walk(pose,1/60f,default,true);
         Test(rig.GripWeight==0,"invalid rail normal cannot create a dangling pose");
+    }
+
+    // The signed left-side survey found a 1.968 m bare edge, with the
+    // truck banked ~10 degrees. Model a solid top 27 mm above each grip
+    // center. A passing rail test alone permits fists inside that solid.
+    private static void RoofEdgeChecks()
+    {
+        var mesh=new TrailMesh(new HumanRig(1).Jacket);
+        var edge=new GripContact(T1,GripPart.RoofEdge,new(-.78f,1.88f,-1.41f),new(-1,0,0));
+        var pose=new Pose(1,default,0,0,false){Grip=edge,Hanging=true};
+        var point=new Vector3(0,1.77f,.34f);
+        const float climb=1.968f-1.77f;
+        foreach(int rate in new[]{30,60,120})
+        foreach(float tilt in new[]{-10f,0f,10f})
+        {
+            float dt=1f/rate;
+            var panel=new Link(point,Turn(tilt));
+            var outward=Game(Vector3.Transform(-Vector3.UnitZ,panel.Q));
+            var actor=new HumanRig(1);
+            actor.Walk(new Pose(1,new(0,-climb,0),0,0,false),dt);
+            float worst=0,minFloor=1,minEye=1;
+            for(int i=0;i<=rate/4;i++)
+            {
+                actor.SetGrip(edge,Game(point),outward,default);
+                actor.Walk(pose,dt,default,true);
+                if (i==(int)MathF.Ceiling(.08f*rate)-1)
+                    Test(Vector3.Distance(V(actor.LeftPalm.World),point-.17f*Vector3.UnitX)<.001f &&
+                        Vector3.Distance(V(actor.RightPalm.World),point+.17f*Vector3.UnitX)<.001f,
+                        $"remote hands catch by 80 ms without a pre-grip packet at {rate} Hz");
+                foreach(var v in mesh.Skins[(int)Garment.Gloves].Data)
+                {
+                    Vector3 LinkAt(Joint j)=>actor.Joints[(int)j].Point(v.P-Bind[(int)j]);
+                    var p=Vector3.Lerp(LinkAt(v.W.A),LinkAt(v.W.B),v.W.Blend);
+                    var q=panel.Local(p);
+                    // Validate the upper 12 cm of solid rim. Extending an
+                    // outward-banked face down to boot height would slice
+                    // through the standing capsule and preclude any offer.
+                    worst=MathF.Max(worst,MathF.Min(q.Z,MathF.Min(.027f-q.Y,.093f+q.Y)));
+                    minEye=MathF.Min(minEye,Vector3.Distance(p,new(0,1.55f,0)));
+                }
+            }
+            foreach(var boot in new[]{actor.LeftBoot,actor.RightBoot})
+            {
+                var p=V(boot.World);
+                minFloor=MathF.Min(minFloor,p.Y+climb-MathF.Abs(p.Z)*MathF.Tan(11*Rad));
+            }
+            Test(actor.Hanging && actor.GripWeight==1 && minFloor>climb && minEye>.10f,
+                $"raised soles and clear lens at {rate}Hz, {tilt} degrees");
+            // Allow soft glove compression up to half a 12 mm pad.
+            Test(worst<.006f,$"outer leather over solid rim {rate}Hz {tilt} degrees: {worst*1000:F1} mm");
+            foreach(int side in new[]{-1,1})
+            {
+                var hand=V((side<0?actor.LeftPalm:actor.RightPalm).World);
+                bool wrapped=Vector3.Distance(hand,point+Vector3.UnitX*(side*.17f))<.001f;
+                for(int finger=0;finger<5;finger++)
+                {
+                    var joint=actor.Joints[(int)Digit(side,finger)+2];
+                    var end=panel.Local(joint.Point(0,-Lengths(finger).Z,0));
+                    wrapped &= finger==0 ? end.Z<0 : end.Y is >.027f and <.045f && end.Z>.025f;
+                }
+                Test(wrapped,$"thumb outside, four pads above cap, planted palm {rate}Hz {tilt} degrees");
+            }
+            for(int i=1;i<=rate/4;i++)
+                actor.Walk(new Pose(1,new(0,-MathF.Min(climb,4.905f*i*i*dt*dt),0),0,0,false),dt,default,true);
+            Test(!actor.Hanging && actor.GripWeight==0,"both hands uncurl on release");
+        }
+    }
+
+    // Test the render envelope independently of the motor. In play the
+    // capsule still has to clear the whole path before we see any grip.
+    private static void BankedEdgeChecks()
+    {
+        var mesh=new TrailMesh(new HumanRig(1).Jacket);
+        var edge=new GripContact(T1,GripPart.RoofEdge,new(-.78f,1.88f,-1.41f),new(-1,0,0));
+        foreach(float bank in new[]{.176f,.226f,.25f,.30f})
+        foreach(float stand in bank>.29f ? new[]{.74f} :
+            bank>.24f ? new[]{.69f,.70f,.71f,.72f,.73f,.74f} :
+            bank>.2f ? new[]{.61f,.62f,.63f,.64f,.65f,.66f,.67f,.68f} :
+            new[]{.34f,.40f,.46f,.51f,.58f,.61f})
+        foreach(int hz in new[]{30,60,120})
+        {
+            float t=Math.Clamp((stand-.40f)/.21f,0,1);
+            float height=1.77f-.06f*t*t*(3-2*t)-.55f*MathF.Max(0,stand-.68f), dt=1f/hz;
+            var local=new HumanRig(1);
+            var peer=new HumanRig(2);
+            var pair=new[]{local,peer};
+            var free=new Pose(1,default,0,0,false);
+            local.Walk(free,dt);
+            peer.Walk(free,dt);
+            var target=new Vector3(0,height,stand);
+            local.ReachForEdge(new(edge,Game(target),new(0,bank,-MathF.Sqrt(1-bank*bank)),default),.92f);
+            local.Walk(free,dt,default,true);
+            Test(!local.Hanging && local.GripWeight==0 && V(local.RightPalm.World).Z<stand-.01f,
+                "preparation cannot latch to the rim");
+            bool bake=stand>=.58f && (hz==60 || bank>.2f && stand==.61f || bank>.29f);
+            float miss=0,closest=1,clearance=1,leather=0;
+            bool lengths=true,framed=true,wrapped=true,feetFree=true;
+            for(int i=0;i<hz*2;i++)
+            {
+                float age=dt*i, yaw=MathF.Max(0,age-.25f)*32;
+                // Start at one of the surveyed tilts. Then swing,
+                // accelerate and brake with both hands still carrying load.
+                float tilt=age<.25f ? bank : bank*MathF.Cos((age-.25f)*5);
+                var basePose=new Link(new Vector3(age*2,0,age),Turn(yaw:yaw));
+                var panel=new Link(basePose.Point(target),Turn(MathF.Asin(tilt)/Rad,yaw));
+                var normal=Game(Vector3.Transform(-Vector3.UnitZ,panel.Q));
+                var speed=Game(Vector3.Transform(new Vector3(4*MathF.Sin(5*age),0,5*MathF.Sin(3*age)),basePose.Q));
+                var eye=new Link(basePose.Point(0,1.55f,0),Turn(-MathF.Atan2(height-1.55f,stand)/Rad,yaw));
+                foreach(var rig in pair)
+                {
+                    rig.SetGrip(edge,Game(panel.P),normal,speed);
+                    rig.Walk(new Pose(rig.Player,Game(basePose.P),yaw,0,false){Grip=edge,Hanging=true},dt,default,true);
+                    if(rig==peer && (i+1)*dt<.08f) continue;
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        var palm=V((s<0?rig.LeftPalm:rig.RightPalm).World);
+                        var wrist=rig.Joints[(int)Side(s,Joint.WristL,Joint.WristR)].P;
+                        var elbow=rig.Joints[(int)Side(s,Joint.ElbowL,Joint.ElbowR)].P;
+                        var shoulder=rig.Joints[(int)Side(s,Joint.ShoulderL,Joint.ShoulderR)].P;
+                        lengths &= Near(Vector3.Distance(shoulder,elbow),.302f) && Near(Vector3.Distance(elbow,wrist),.288f);
+                        miss=MathF.Max(miss,Vector3.Distance(palm,panel.Point(s*.17f,0,0)));
+                        if(rig.GripWeight>.999f)
+                        {
+                            var sole=basePose.Local(V((s<0 ? rig.LeftBoot : rig.RightBoot).World));
+                            feetFree &= sole.Y is >=.10f and <=.35f && -sole.Z is >=.10f and <=.48f;
+                            for(int finger=0;finger<5;finger++)
+                            {
+                                var joint=rig.Joints[(int)Digit(s,finger)+2];
+                                var end=panel.Local(joint.Point(0,-Lengths(finger).Z,0));
+                                wrapped &= finger==0 ? end.Z<0 : end.Y is >.027f and <.045f && end.Z>.025f;
+                            }
+                        }
+                        var seen=eye.Local(palm);
+                        framed &= seen.Z>.1f && MathF.Abs(seen.X)<seen.Z*.67f && MathF.Abs(seen.Y)<seen.Z*.67f;
+                    }
+                    // Use the actual skinned clothing, including the raised
+                    // backs of the collar and the knees during the tuck.
+                    if(!bake || i*dt>.22f && i%(hz/5)!=0) continue;
+                    if(bank>.2f) foreach(var v in mesh.Skins[(int)Garment.Gloves].Data)
+                    {
+                        Vector3 At(Joint j)=>rig.Joints[(int)j].Point(v.P-Bind[(int)j]);
+                        var q=panel.Local(Vector3.Lerp(At(v.W.A),At(v.W.B),v.W.Blend));
+                        leather=MathF.Max(leather,MathF.Min(q.Z,MathF.Min(.027f-q.Y,.093f+q.Y)));
+                    }
+                    foreach(var v in mesh.Skins[(int)Garment.Body].Data)
+                    {
+                        Vector3 At(Joint j)=>rig.Joints[(int)j].Point(v.P-Bind[(int)j]);
+                        var w=Vector3.Lerp(At(v.W.A),At(v.W.B),v.W.Blend);
+                        closest=MathF.Min(closest,Vector3.Distance(eye.P,w));
+                        clearance=MathF.Min(clearance,-panel.Local(w).Z);
+                    }
+                }
+            }
+            Test(lengths && framed && miss<.001f,$"wide rim {stand} m at {hz} Hz, miss {miss*1000:F2} mm");
+            Test(wrapped && feetFree,$"fingers {wrapped} and raised soles {feetFree} at {stand} m / {hz} Hz");
+            if(bake)
+                Test(closest is >.075f and <1 && clearance is >0 and <1 && leather<.006f,
+                    $"lens {closest*1000:F1} mm, wall {clearance*1000:F1} mm, glove {leather*1000:F1} mm");
+            for(int i=0;i<hz/4;i++) local.Walk(free,dt,default,true);
+            Test(!local.Hanging && local.GripWeight==0,"wide edge releases to the free pose");
+        }
     }
 
     private static void BedChecks()
@@ -771,12 +1031,14 @@ public static partial class Program
     private static void CharacterChecks()
     {
         MeshChecks();
+        DyeChecks();
         VisibilityChecks();
         StrideChecks();
         MountChecks();
         CrouchChecks();
         PanelChecks();
         DeckChecks();
+        MassChecks();
         HoldChecks();
         BedChecks();
         SwimChecks();

@@ -101,15 +101,33 @@ internal static partial class Program
         var available=handle;
         session.GripTarget=()=>available;
         session.CanSitOnBed=()=>true;
+        void StationaryHud(string activity,string control)
+        {
+            var lines=session.Lines();
+            Assert(lines.Any(l=>l.Contains(" /   "+activity+" ") && l.Contains("F9 help")) &&
+                lines.Any(l=>l.Contains(control)) && lines.Any(l=>l.Contains("person")) &&
+                !lines.Any(l=>l.Contains("WASD walk") || l.Contains("nearby door or hook")),
+                activity+" shows the current action, camera and help without idle walking instructions");
+        }
         Step(); Step("zKey"); Step("zKey");
         Assert(grips.Count==2 && grips.All(g=>g.Held) && session.GripPrompt.Contains("roll bar"),
             "Z asks for the measured grip each frame with no E shortcut");
+        Assert(session.Lines().Any(l=>l.Contains("WASD walk")),"a pending grip keeps walking hints");
         bus.Emit(new LocalPose(new Pose(1,default,0,0,false){Grip=handle}));
         available=default;
         Step("zKey");
         Assert(grips[^1].Held && session.GripPrompt.Contains("Release Z") && session.BedPrompt=="",
             "existing grip enables release even after the approach offer disappears");
-        bus.Emit(new GripReleased(1,handle,default));
+        StationaryHud("Holding on","Release Z");
+        var roof=handle with {Part=GripPart.RoofEdge};
+        bus.Emit(new LocalPose(new Pose(1,default,0,0,false){Grip=roof,Hanging=true}));
+        StationaryHud("Hanging","Release Z");
+        Live.Set(session,"displayed",new Intent(ActionKind.Board,truck,1));
+        Assert(session.Lines().Contains("E   ride with P2"),"an actual boarding offer survives the grip heading");
+        Live.Set(session,"displayed",null);
+        bus.Emit(new GripReleased(1,roof,default));
+        Assert(session.Lines().Any(l=>l.Contains("WASD walk")) &&
+            session.Lines().Any(l=>l.Contains("nearby door or hook")),"letting go restores idle prompts");
         available=handle;
         Step("zKey"); Step("zKey");
         Assert(grips.Count==4 && !grips[^1].Held,"a lost grip cannot reattach from a stale key");
@@ -122,6 +140,7 @@ internal static partial class Program
         bus.Emit(new LocalPose(new Pose(1,default,0,0,false){BedSeated=true}));
         session.CanSitOnBed=()=>false;
         Assert(session.BedPrompt.Contains("stand"),"a seated rider still has stand after moving off the original point");
+        StationaryHud("Seated in truck bed","J   stand up");
         Step("jKey"); Step(); Step("jKey"); Step();
         Assert(toggles==3,"only fresh stand requests are sent");
         bus.Emit(me);

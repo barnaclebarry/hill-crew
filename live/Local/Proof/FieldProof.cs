@@ -18,9 +18,10 @@ using UnityEngine.SceneManagement;
 namespace HillCrew.Local;
 
 /// <summary>Passive main-thread sample. Observe the game even when Hill Crew is not connected yet.</summary>
-internal sealed class FieldProof : IDisposable
+internal sealed partial class FieldProof : IDisposable
 {
     internal readonly SessionCost Cost=new();
+    internal bool FourWalking { get; set; }
     private readonly PushTrial pushTrial=new();
     internal string PushDirectory { get; set; }
     internal FieldLoadout Loadout { get; set; }
@@ -98,6 +99,7 @@ internal sealed class FieldProof : IDisposable
         public float z { get; init; }
         public bool mesh { get; set; }
         public bool hiddenInSeat { get; set; }
+        public Wear? coating { get; set; }
         public bool visible { get; set; }
         public bool outsideFrame { get; set; }
         public bool drawnLayer { get; set; }
@@ -167,9 +169,17 @@ internal sealed class FieldProof : IDisposable
         public object capacity { get; set; }
         public object brake { get; set; }
         public object roof { get; set; }
+        public object sprayLane { get; set; }
         public object bed { get; set; }
         public object grip { get; set; }
         public object riderPose { get; set; }
+        public object riderLoad { get; set; }
+        public object bankLoad { get; set; }
+        public object impact { get; set; }
+        public object joints { get; set; }
+        public object exposure { get; set; }
+        public object partnerExposure { get; set; }
+        public object terrainPhoto { get; set; }
         public object swim { get; set; }
         public object swimmer { get; set; }
         public object partnerSwimmer { get; set; }
@@ -222,7 +232,7 @@ internal sealed class FieldProof : IDisposable
         return null;
     }
 
-    public string Sample(bool focused, bool verify)
+    public string Sample(bool focused, bool verify,bool tracking)
     {
         scripted = verify;
         Motion = null;
@@ -246,9 +256,18 @@ internal sealed class FieldProof : IDisposable
         ReturnedToMenu = played && s.state == nameof(StateMainMenu);
         InField = s.inField;
         Both = s.both;
-        if (controls && scripted) Cost.Sample(s.crew && !s.paused,s.expected,s.messagesSent,s.bytesSent,s.batchesSent);
+        if (TerrainPhotos!=null && controls && scripted && s.both && s.crew && !s.paused &&
+            s.expected==2 && s.state==nameof(StateGame)) s.terrainPhoto=ObserveTerrainPhoto(s,tracking);
+        // Restrict the optional four-walker measurement to active, dressed
+        // bodies on every peer. The ordinary drive still measures the whole trip.
+        if (controls && scripted) Cost.Sample(s.crew && !s.paused && (!FourWalking ||
+            s.expected==4 && s.mode=="Walking" && s.state=="StateGame" && s.people.Count==4 &&
+            s.people.TrueForAll(p=>!p.seated && p.mesh && p.coating.HasValue)),
+            s.expected,s.messagesSent,s.bytesSent,s.batchesSent);
         if (controls)
-            Motion = JsonSerializer.Serialize(new {s.run,s.pid,s.me,s.atMs,s.tick,s.state,s.mode,s.crew,s.both,s.paused,s.motion,s.people,s.character,s.roof,s.swim,s.bed,s.grip,s.riderPose});
+            Motion = JsonSerializer.Serialize(new {s.run,s.pid,s.me,s.atMs,s.tick,s.state,s.mode,s.crew,s.both,s.paused,
+                s.motion,s.people,s.character,s.roof,s.swim,s.bed,s.grip,s.riderPose,s.riderLoad,s.impact,s.joints,
+                s.exposure,s.partnerExposure,s.terrainPhoto});
         if (trace!=null && GripBindings!=null && (s.crew || s.state==nameof(StateFeedbackMenu)))
             GripBindings.Observe(trace,s.mode,s.grip,s.state,s.paused,s.atMs);
         if (trace != null && s.crew)
@@ -497,12 +516,26 @@ internal sealed class FieldProof : IDisposable
             if (PushDirectory!=null) s.pairedShove=PairedShoveTrial.Sample(active);
             s.cabin = active.CabinReadback();
             s.roof = RoofTrial.Sample(active,player);
+            if (SprayLane.Current!=null && !s.paused && s.expected==2)
+                s.sprayLane=SprayLane.Current.Read(active);
             s.bed = BedTrial.Sample(active,player);
             s.grip = GripTrial.Sample(active,player);
             s.riderPose = RiderPoseTrial.Sample(active,state.Player);
+            if (RiderLoadTrial.Enabled) s.riderLoad=RiderLoadTrial.Sample(active,player);
+            if (BankLoadTrial.Enabled) s.bankLoad=BankLoadTrial.Sample(active,player);
+            if (ImpactTrial.Enabled)
+            {
+                s.impact=ImpactTrial.Sample(active,player);
+                if (s.impact!=null) s.joints=RagdollFrames.Sample(active,ImpactTrial.Rider);
+            }
             s.swim = SwimTrial.Sample(active,player);
             s.swimmer = SwimFrames.Sample(active,state.Player);
             s.partnerSwimmer = SwimFrames.Sample(active,other.owner);
+            if (ExposureTrial.Enabled)
+            {
+                s.exposure=ExposureTrial.Sample(active,state.Player);
+                s.partnerExposure=ExposureTrial.Sample(active,other.owner);
+            }
             s.picker = PickerTrial.Sample(player, active);
             s.navigation = NavigationTrial.Sample(player,active);
             s.radio = RadioTrial.Current?.Sample(active);
@@ -541,6 +574,7 @@ internal sealed class FieldProof : IDisposable
             var person = new Person { owner = car.owner, seated = human.Seated, carrying = human.Carrying,
                 crouched = human.Crouched, stance = human.Crouch,
                 x = hip.X, y = hip.Y, z = hip.Z };
+            if (FourWalking && Live.Get(human,"Coating") is Wear layers) person.coating=layers;
             s.people.Add(person);
             if (Live.Get(Live.Get(Live.Get(walkers, "port"), "view"), "models") is not System.Collections.IDictionary models ||
                 Live.Get(models[car.owner], "Bones") is not object[] pieces || pieces.Length != 55 ||
@@ -582,6 +616,8 @@ internal sealed class FieldProof : IDisposable
             observed = crew.Bus;
             if (controls) RoofTrial.Watch(observed,records);
             if (controls) GripTrial.Watch(observed,records);
+            if (RiderLoadTrial.Enabled) RiderLoadTrial.Watch(observed,records);
+            if (ImpactTrial.Enabled) ImpactTrial.Watch(observed,records);
             if (controls) pushTrial.Watch(observed,records);
             if (controls && PushDirectory!=null) PairedShoveTrial.Watch(observed,records,PushDirectory);
             rigging.Bind(active, observed, (id, ok, detail) =>

@@ -24,6 +24,7 @@ internal static partial class Program
         ActivityChecks();
         OutsideTests();
         RiderTests();
+        FallTests();
         PoseTests();
         ManualSelection();
         Solo();

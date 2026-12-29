@@ -48,6 +48,8 @@ internal static class RoofTrial
     internal static void Configure(string directory)
     {
         ModeName=null;
+        ExposureWitness.Enabled=File.Exists(Path.Combine(directory,"exposure")) &&
+            File.ReadAllText(Path.Combine(directory,"exposure"))=="observe";
         SwimTrial.FarEnabled=false;
         var path=Path.Combine(directory,"terrain");
         if (!File.Exists(path) || !File.Exists(Path.Combine(directory,"watch")) ||
@@ -76,6 +78,7 @@ internal static class RoofTrial
     {
         if (ModeName==null) return;
         watched=bus;
+        ExposureWitness.Watch(bus,records);
         Reset();
         records.Add(bus.On<SupportMotion>(m=>{ if (m.Player==bus.Current.Me) { movement=m; motions++; } }));
         records.Add(bus.On<SupportReleased>(r=>{ if (r.Player==bus.Current.Me) { release=r; releases++; } }));
@@ -434,6 +437,7 @@ internal static class RoofTrial
                 presentationFrame=ModeName=="Roof" && !r.Local ? presented.frame : Time.frameCount,
                 nextSupport=ModeName=="Roof" && !r.Local ? queuedDeck.NetworkId : contact.Truck.NetworkId,
                 driver=r.Driver, truck=r.Carrier.NetworkId, generation=r.Carrier.Generation,
+                spray=SprayTrial.Read(r,car),
                 center=At(body.position), speed=body.linearVelocity.magnitude,
                 ahead=Vector3.Dot(body.linearVelocity,body.rotation*Vector3.forward),
                 root=At(r.Feet), hip=At(r.Hip),

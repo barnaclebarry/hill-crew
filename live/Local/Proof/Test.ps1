@@ -2,6 +2,7 @@
 # Exercise the snapshot comparer with generated, non-player data and no game process.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+& "$PSScriptRoot/Test-FieldRecovery.ps1"
 . "$PSScriptRoot/../FieldFiles.ps1"
 # A client ephemeral socket reused the proposed host port after setup on
 # 2026-12-26. Occupy the first choice and verify the retry and release.

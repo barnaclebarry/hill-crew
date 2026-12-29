@@ -221,6 +221,8 @@ public sealed partial class NetworkModule
         switch (value)
         {
             case Pose p: authority!.Walk(sender,p); break;
+            case FallStart or FallSample or FallRecovery: authority!.Fall(sender,value); break;
+            case Wear or WheelSpray:
             case LampAim or Footstep or Shove or ToolUse or IgnitionRequest or RadioChoice or TrailSignal or BrakeHold:
                 authority!.Activity(sender,value,now);
                 break;

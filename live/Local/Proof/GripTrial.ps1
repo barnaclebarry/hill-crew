@@ -284,4 +284,7 @@ function Test-GripTrialFixtures {
         }
     }
     "Grip receipt PASS ($count role-swapped synthetic cases)"
+    . "$PSScriptRoot/Test-GripLoad.ps1"
+    Test-GripLoadFixtures
+    & "$PSScriptRoot/Test-GripHang.ps1"
 }

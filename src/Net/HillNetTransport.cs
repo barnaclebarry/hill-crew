@@ -22,7 +22,7 @@ public sealed partial class HillNetTransport : INetworkTransport, IDisposable
         public string Data { get; set; } = "";
     }
 
-    private readonly record struct Incoming(object Runner, object Sender, string Body, byte[]? Part = null, bool HostOnly = false);
+    private readonly record struct Incoming(object Runner, object Sender, string Body, byte[]? Part = null, bool? FromHost = null);
     private readonly Queue<Incoming> commands = new(), poses = new();
     private readonly Dictionary<int,object> players = new();
     private readonly Func<object> runner;
@@ -264,7 +264,8 @@ public sealed partial class HillNetTransport : INetworkTransport, IDisposable
                     peer = leader;
                 }
                 if (!players.TryGetValue(peer,out var player)) continue;
-                if (message.HostOnly && (peer!=leader || local==leader)) continue;
+                if (message.FromHost is bool downstream &&
+                    (downstream ? peer!=leader || local==leader : peer==leader || local!=leader)) continue;
                 if (message.Part!=null && !CanGroup(peer,player)) continue;
                 if (message.Part!=null) GroupedReceived++;
                 packet = message.Part ?? Convert.FromBase64String(message.Body);

@@ -260,7 +260,11 @@ function Start-ViewCheck {
     $rear=$RearSlot -and $Step -cin 'Side','Ground','Return' -and $Scene -ceq 'Parked' -and
         (($Role -ceq 'Guest' -and $RearSlot.Seat -eq 2) -or ($Role -ceq 'Fourth' -and $RearSlot.Seat -eq 3))
     if ($RearSlot -and !$rear) { throw 'Invalid rear inspection role or step.' }
-    if (($rear -or $Role -in 'Third','Fourth') -and
+    $hang=$Role -ceq 'Third' -and !$RearSlot -and $Step -ceq 'Aim' -and $Scene -ceq 'Parked' -and
+        [IO.File]::Exists("$Run/fleet-hang") -and ![IO.File]::Exists("$Run/fleet-drive") -and
+        [IO.File]::ReadAllText("$Run/fleet") -ceq '3' -and [IO.File]::ReadAllText("$Run/load") -ceq 'observe' -and
+        [IO.File]::ReadAllText("$Run/fleet-hang") -cin 'Parked','Stack'
+    if (!$hang -and ($rear -or $Role -in 'Third','Fourth') -and
         ((!$rear -and ($Role -cnotin 'Third','Fourth' -or $Step -cne 'Aim')) -or
         ![IO.File]::Exists("$Run/fleet-drive") -or
         [IO.File]::ReadAllText("$Run/fleet").Trim() -cne '4' -or

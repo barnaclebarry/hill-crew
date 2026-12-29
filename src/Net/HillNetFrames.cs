@@ -21,7 +21,10 @@ public sealed partial class HillNetTransport
         EngineReading or LampAim { On:true } or LampState { Value.On:true, Snapshot:false };
 
     private static bool HostRelay(object value) => value is
-        BrakeState { Player: >0, Value: { Held:true, Seat: >=1 and <=3, Sequence: >0, Truck.Generation: >0 } };
+        BrakeState { Player: >0, Value: { Held:true, Seat: >=1 and <=3, Sequence: >0, Truck.Generation: >0 } } or
+        WearState { Snapshot:false } or SpraySeen or FallSample { Step: >0 };
+
+    private static bool ClientReport(object value) => value is Wear or WheelSpray;
 
     private bool CanGroup(int peer,object player) => grouped && Supports(peer,player,Presentation) &&
         Supports(peer,player,Commands) && Supports(peer,player,Poses);
@@ -41,6 +44,8 @@ public sealed partial class HillNetTransport
         private readonly (BrakeState State,long At)[] brakes = new (BrakeState,long)[3];
         internal int RelayDelay(object value,long now)
         {
+            if (value is WearState or SpraySeen) return IntervalMs;
+            if (value is FallSample) return 50; // remote solver corrections only
             if (value is CrewState or MemberLeft) Array.Clear(brakes);
             if (value is not BrakeState b) return 0;
             if (!HostRelay(value)) { Array.Clear(brakes); return 0; }
@@ -74,7 +79,8 @@ public sealed partial class HillNetTransport
             }
             bool host=leader==local && peer!=leader;
             bool relay=host && HostRelay(packet.Value);
-            if (!relay && !Observation(packet.Value))
+            bool report=leader!=local && peer==leader && ClientReport(packet.Value);
+            if (!relay && !report && !Observation(packet.Value))
             {
                 if (q!=null)
                 {
@@ -102,7 +108,11 @@ public sealed partial class HillNetTransport
             int extra=1+bytes.Length-Prefix;
             if (q.Size+extra>Wire.MaxBytes || q.Parts.Count==MaxParts) Flush(peer,q,now);
             if (q.Size+extra>Wire.MaxBytes) { Send(peer,bytes,pose); return; }
-            q.Due=Math.Min(q.Due,now+delay);
+            // Wheel emissions arrive in a single producer tick. Send with
+            // the first pump so a moving target still intersects the spray
+            // and arrival times stay close to the 250ms sampling cadence.
+            bool thisTick=report || packet.Value is SpraySeen;
+            q.Due=Math.Min(q.Due,thisTick ? now : now+delay);
             q.Parts.Add((bytes,pose,packet.Value is BrakeState ? now : null));
             q.Size+=extra;
             q.HasPose|=pose;
@@ -169,7 +179,7 @@ public sealed partial class HillNetTransport
 
     private void Unpack(object? source,object? sender,Envelope? data)
     {
-        if (!grouped || source==null || sender==null || !TryUnpack(data,out var parts,out bool fromHost)) return;
+        if (!grouped || source==null || sender==null || !TryUnpack(data,out var parts,out var fromHost)) return;
         lock (gate)
         {
             if (disposed) return;
@@ -181,9 +191,9 @@ public sealed partial class HillNetTransport
     internal static bool TryUnpack(Envelope? data,out (byte[] Bytes,bool Pose)[] result)
         => TryUnpack(data,out result,out _);
 
-    private static bool TryUnpack(Envelope? data,out (byte[] Bytes,bool Pose)[] result,out bool fromHost)
+    private static bool TryUnpack(Envelope? data,out (byte[] Bytes,bool Pose)[] result,out bool? fromHost)
     {
-        fromHost=false;
+        fromHost=null;
         result=Array.Empty<(byte[],bool)>();
         if (data?.Data is not {Length:>0 and <=344}) return false;
         byte[] bytes;
@@ -207,8 +217,10 @@ public sealed partial class HillNetTransport
             if (!Wire.TryDecode(record,out var packet) || packet.Sequence<=sequence) return false;
             if (!Observation(packet.Value))
             {
-                if (!HostRelay(packet.Value)) return false;
-                fromHost=true;
+                bool relay=HostRelay(packet.Value);
+                if (!relay && !ClientReport(packet.Value)) return false;
+                if (fromHost is bool side && side!=relay) return false;
+                fromHost=relay;
             }
             sequence=packet.Sequence;
             parts[i]=(record,packet.Value is Pose);

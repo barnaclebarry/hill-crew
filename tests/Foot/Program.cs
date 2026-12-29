@@ -249,6 +249,8 @@ namespace HillCrew.Foot.Tests
             GroundTests();
             SwimTests();
             ExteriorTests();
+            ImpactTests();
+            LoadTransferTests();
             ExitTests();
             EscapeTests();
             WalkTests();
@@ -258,6 +260,7 @@ namespace HillCrew.Foot.Tests
             SurfaceProbeTests();
             RigTests();
             AnimationTests();
+            StandingTests();
             PlayerTests();
             RecoveryWarningTests();
             RemoteTests();

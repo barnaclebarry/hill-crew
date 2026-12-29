@@ -20,6 +20,6 @@
     <Reference Include="Il2CppInterop.Runtime" HintPath="$(LoaderDir)/Il2CppInterop.Runtime.dll" Private="false" />
     <Reference Include="Il2CppNanoSockets" HintPath="$(Interop)/Il2CppNanoSockets.dll" Private="false" />
     <Reference Include="Il2CppInterop.Common" HintPath="$(LoaderDir)/Il2CppInterop.Common.dll" Private="false" />
-    <Reference Include="$(Interop)/Il2CppFusion*.dll;$(Interop)/Assembly-CSharp.dll;$(Interop)/Il2CppFunselektor.FunCore.Runtime.dll;$(Interop)/Il2Cppmscorlib.dll;$(Interop)/UnityEngine.CoreModule.dll;$(Interop)/UnityEngine.PhysicsModule.dll;$(Interop)/Unity.InputSystem.dll;$(Interop)/Il2CppSystem*.dll;$(Interop)/UnityEngine.InputLegacyModule.dll;$(Interop)/UnityEngine.UIModule.dll;$(Interop)/UnityEngine.UI.dll;$(Interop)/UnityEngine.TextRenderingModule.dll;$(Interop)/UnityEngine.ScreenCaptureModule.dll" Private="false" />
+    <Reference Include="$(Interop)/Il2CppGameAnalyticsSDK.dll;$(Interop)/Il2CppFusion*.dll;$(Interop)/Assembly-CSharp.dll;$(Interop)/Il2CppFunselektor.FunCore.Runtime.dll;$(Interop)/Il2Cppmscorlib.dll;$(Interop)/UnityEngine.CoreModule.dll;$(Interop)/UnityEngine.PhysicsModule.dll;$(Interop)/Unity.InputSystem.dll;$(Interop)/Il2CppSystem*.dll;$(Interop)/UnityEngine.InputLegacyModule.dll;$(Interop)/UnityEngine.UIModule.dll;$(Interop)/UnityEngine.UI.dll;$(Interop)/UnityEngine.TextRenderingModule.dll;$(Interop)/UnityEngine.ScreenCaptureModule.dll" Private="false" />
   </ItemGroup>
 </Project>

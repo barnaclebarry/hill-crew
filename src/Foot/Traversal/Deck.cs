@@ -72,7 +72,7 @@ public sealed partial class UnityFootPort
         }
     }
 
-    private bool ReadBody(Truck key,object expected,out FrameOfBody frame)
+    private bool ReadBody(Truck key,object expected,out FrameOfBody frame,bool requireUpright=true)
     {
         frame=default;
         if (Tracked==null || !Tracked.ContainsKey(key)) return false;
@@ -86,7 +86,9 @@ public sealed partial class UnityFootPort
         var rotation=new Quaternion(xyz.X,xyz.Y,xyz.Z,w);
         if (rotation.LengthSquared() is not (>=.99f and <=1.01f)) return false;
         rotation=Quaternion.Normalize(rotation);
-        if (Vector3.Transform(Vector3.UnitY,rotation).Y<.5f) return false;
+        // Impact sampling may follow a previously verified point through a roll.
+        // Floor and force callers still need an upright truck.
+        if (requireUpright && Vector3.Transform(Vector3.UnitY,rotation).Y<.5f) return false;
         frame=new(key,body,origin,rotation);
         return true;
     }

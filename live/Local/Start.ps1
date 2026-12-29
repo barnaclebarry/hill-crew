@@ -6,6 +6,15 @@ targets and equipment from the parked drivers. -Stock runs a single private
 game with Hill Crew disabled for a stock trace. Add -ToolsOnly to
 skip the tree and exercise the placed anchor from the rear socket.
 -Tow -Driver Host runs the vehicle to vehicle check. Add -Baseline for seated stock selection.
+-Controls -WeatherCase Auto observes stock weather with two parked drivers.
+Rain runs two stationary exits and compares wet clothing from both clients.
+Dry skies allow the bounded spray route below. Specify Rain or Spray instead
+of Auto to request only that case. Incompatible conditions return UNRUN.
+-Controls -Terrain Roof -Driver Host -Exposure -Spray allows one short right approach
+with both drivers seated if the surveyed dry strip is clear, then a separate
+straight drive past a stationary Guest clear of the right side, then the stock parking brake.
+Requires visible native rear-wheel particles and a clear contact observed in both clothing
+palettes. Dry geometry alone cannot pass.
 -Traverse -DistanceM 50 tests the walking player with the other player seated.
 -Traverse -DistanceM 1000 -ParkFirst parks south of the cabin before the walker exits.
 -Traverse -Driver Guest -DistanceM 1000 -ParkAtBank uses the Host's fifth stop before the bank.
@@ -80,7 +89,15 @@ param(
     [Parameter(ParameterSetName='Controls')][switch]$Ignition,
     [Parameter(ParameterSetName='Controls')][switch]$Grip,
     [Parameter(ParameterSetName='Controls')][switch]$GripMove,
+    [Parameter(ParameterSetName='Controls')][switch]$GripHang,
     [Parameter(ParameterSetName='Controls')][switch]$BrakeDrive,
+    [Parameter(ParameterSetName='Controls')][switch]$RiderLoad,
+    [Parameter(ParameterSetName='Controls')][ValidateSet('Empty','Center','Uphill','Downhill',IgnoreCase=$false)][string]$BankLoad,
+    [Parameter(ParameterSetName='Controls')][switch]$Impact,
+    [Parameter(ParameterSetName='Controls')][switch]$BankStop,
+    [Parameter(ParameterSetName='Controls')][switch]$Exposure,
+    [Parameter(ParameterSetName='Controls')][switch]$Spray,
+    [Parameter(ParameterSetName='Controls')][ValidateSet('Auto','Rain','Spray',IgnoreCase=$false)][string]$WeatherCase,
     [Parameter(ParameterSetName='Controls')][switch]$StockIgnition,
     [Parameter(ParameterSetName='Controls')][switch]$IgnitionDelivery,
     [Parameter(ParameterSetName='Controls')][switch]$IgnitionAuthority,
@@ -90,6 +107,11 @@ param(
     [Parameter(ParameterSetName='Controls')][ValidateSet('Repair','Plank','Jack')][string]$Kit,
     [Parameter(ParameterSetName='Controls')][ValidateSet(3,4)][int]$Fleet,
     [Parameter(ParameterSetName='Controls')][switch]$FleetDrive,
+    [Parameter(ParameterSetName='Controls')][switch]$FleetWeather,
+    [Parameter(ParameterSetName='Controls')][switch]$FleetHang,
+    [Parameter(ParameterSetName='Controls')][switch]$FleetStack,
+    [Parameter(ParameterSetName='Controls')][switch]$FleetCreep,
+    [Parameter(ParameterSetName='Controls')][switch]$FleetThird,
     [Parameter(ParameterSetName='Controls')][ValidatePattern('^(survey|bed|owned:[1-9][0-9]{0,9})$')][string]$Garage,
     [Parameter(ParameterSetName='Controls')][ValidateSet('Full','Walk','Cabin','Picker')][string]$Trial='Full',
     [Parameter(ParameterSetName='Controls')][switch]$Portable,
@@ -171,14 +193,50 @@ if ($Repair -and (!$Controls -or $Kit -cne 'Repair' -or $Trial -cne 'Cabin' -or 
 if ($CabinGear -and $Trial -eq 'Picker') { throw 'Use -CabinGear with Full, Walk or Cabin.' }
 if ($Brake -and ($Terrain -or $Trial -notin 'Full','Cabin')) { throw 'Use the brake check during a cabin trip.' }
 if ($Grip -and ($Terrain -or $Trial -notin 'Full','Cabin')) { throw 'Use the grip check during a cabin trip.' }
+if ($PSBoundParameters.ContainsKey('GripHang')) {
+    $extra=@($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Driver','Trial','GripHang','Verbose','ErrorAction' })
+    if (!$Controls -or !$GripHang -or $Driver -cne 'Host' -or $Trial -cne 'Cabin' -or $extra.Count -or
+        (Test-Path -LiteralPath "$PSScriptRoot/inventory.json") -or !(Test-Path -LiteralPath "$PSScriptRoot/../../.git")) {
+        throw 'Use -Controls -Trial Cabin -Driver Host -GripHang alone in a development checkout.'
+    }
+    $RiderLoad=$true
+}
 if ($GripMove -or $BrakeDrive) {
     $required=if ($GripMove) { 'Grip','GripMove' } else { 'Brake','BrakeDrive' }
     $allowed=@('Controls','Trial','Driver','Verbose','ErrorAction')+$required
+    if ($GripMove) { $allowed+='RiderLoad' }
     if ($Trial -cne 'Cabin' -or ($GripMove -and !$Grip) -or ($BrakeDrive -and !$Brake) -or
         @($PSBoundParameters.Keys|Where-Object {$_ -cnotin $allowed}).Count) {
         throw 'Use a dedicated -Controls -Trial Cabin trip with -Brake -BrakeDrive or -Grip -GripMove.'
     }
 }
+if ($PSBoundParameters.ContainsKey('BankLoad')) {
+    $extra=@($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Terrain','Driver','RiderLoad','BankLoad','Verbose','ErrorAction' })
+    if (!$Controls -or !$RiderLoad -or $Terrain -cne 'Roof' -or $Driver -cne 'Host' -or $extra.Count -or
+        (Test-Path -LiteralPath "$PSScriptRoot/inventory.json") -or !(Test-Path -LiteralPath "$PSScriptRoot/../../.git")) {
+        throw 'Use -Controls -Driver Host -Terrain Roof -RiderLoad -BankLoad alone in a development checkout.'
+    }
+}
+if ($BankStop -and (!$Impact -or $Driver -cne 'Host' -or $Terrain -cne 'Roof')) { throw 'BankStop requires -Impact -Terrain Roof -Driver Host.' }
+if ($WeatherCase) {
+    . "$PSScriptRoot/Proof/WeatherCase.ps1"
+    Assert-WeatherOptions $PSBoundParameters ((Test-Path -LiteralPath "$PSScriptRoot/../../.git") -and
+        !(Test-Path -LiteralPath "$PSScriptRoot/inventory.json"))
+    $Terrain='Roof'
+    $Exposure=$true
+}
+if ($Exposure -and $Terrain -cnotin 'Roof','Swim') { throw 'Use -Exposure with -Controls -Terrain Roof or Swim.' }
+if ($Spray) {
+    . "$PSScriptRoot/Proof/SprayTrial.ps1"
+    Assert-SprayOptions $PSBoundParameters ((Test-Path -LiteralPath "$PSScriptRoot/../../.git") -and
+        !(Test-Path -LiteralPath "$PSScriptRoot/inventory.json"))
+}
+if ($Impact) { $RiderLoad=$true }
+if ($GripMove -and $RiderLoad -and ($Driver -cne 'Host' -or !$Controls -or !$Grip -or
+    (Test-Path -LiteralPath "$PSScriptRoot/inventory.json") -or !(Test-Path -LiteralPath "$PSScriptRoot/../../.git"))) {
+    throw 'Use -Controls -Trial Cabin -Driver Host -Grip -GripMove -RiderLoad alone in a development checkout.'
+}
+if ($RiderLoad -and !$GripMove -and !$GripHang -and $Terrain -cne 'Roof') { throw 'Use the load or impact check with -Terrain Roof.' }
 if ($TrailFinish -or $TrailCrawl) {
     . "$PSScriptRoot/Proof/TrailOptions.ps1"
     Assert-TrailFinishOptions $PSBoundParameters ((Test-Path -LiteralPath "$PSScriptRoot/../../.git") -and
@@ -240,6 +298,19 @@ if ($Terrain -eq 'Bed') {
         throw 'Use -Controls -Driver Host -Garage bed -Terrain Bed alone in a development checkout.'
     }
 }
+if ($PSBoundParameters.ContainsKey('FleetHang') -or $PSBoundParameters.ContainsKey('FleetStack') -or
+    $PSBoundParameters.ContainsKey('FleetCreep') -or $PSBoundParameters.ContainsKey('FleetThird')) {
+    if (!$Controls -or !$FleetHang -or $Fleet -ne 3 -or !(Test-Path -LiteralPath "$PSScriptRoot/../../.git") -or
+        ($FleetThird -and ($FleetStack -or $FleetCreep)) -or
+        @($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Fleet','FleetHang','FleetStack','FleetCreep','FleetThird','Verbose','ErrorAction' }).Count) {
+        throw 'Use -Controls -Fleet 3 -FleetHang in a development checkout. Use -FleetThird only for the parked opposing-grip trial.'
+    }
+}
+if ($PSBoundParameters.ContainsKey('FleetWeather') -and
+    (!$Controls -or !$FleetWeather -or $Fleet -ne 4 -or !(Test-Path -LiteralPath "$PSScriptRoot/../../.git") -or
+     @($PSBoundParameters.Keys | Where-Object { $_ -cnotin 'Controls','Fleet','FleetWeather','Verbose','ErrorAction' }).Count)) {
+    throw 'Use -Controls -Fleet 4 -FleetWeather alone in a development checkout.'
+}
 if ($FleetDrive -and ($Fleet -ne 4 -or $Garage -eq 'survey')) {
     throw 'Use -Controls -Fleet 4 -FleetDrive with the current vehicle or an owned garage selection.'
 }
@@ -254,7 +325,7 @@ if ($Garage) {
     if ($Garage.StartsWith('owned:') -and [long]$Garage.Substring(6) -gt [uint32]::MaxValue) {throw 'Invalid garage item ID.'}
 }
 if ($Fleet) {
-    $extras=@($PSBoundParameters.Keys | Where-Object {$_ -cnotin 'Controls','Fleet','FleetDrive','Garage','Verbose','ErrorAction'})
+    $extras=@($PSBoundParameters.Keys | Where-Object {$_ -cnotin 'Controls','Fleet','FleetDrive','FleetWeather','FleetHang','FleetStack','FleetCreep','FleetThird','Garage','Verbose','ErrorAction'})
     if (!$Controls -or $extras.Count -or (Test-Path -LiteralPath "$PSScriptRoot/inventory.json")) {
         throw 'Use only -Controls -Fleet 3 or -Controls -Fleet 4 in a development checkout.'
     }
@@ -265,7 +336,8 @@ $scriptedControls=$Controls -or $Traverse -or $Tow
 if ($Exercise -or $scriptedControls -or $FocusCheck -or $Survey -or $Rescue) { . "$PSScriptRoot/Proof/Exercise.ps1" }
 if ($Exercise -or $Rescue -or $scriptedControls) { . "$PSScriptRoot/Proof/Rescue.ps1" }
 if ($scriptedControls -or $carryAnchor) { . "$PSScriptRoot/Proof/Controls.ps1" }
-if ($Terrain) { . "$PSScriptRoot/Proof/RoofTrial.ps1" }
+if ($Terrain -or $GripHang -or $FleetHang -or ($GripMove -and $RiderLoad)) { . "$PSScriptRoot/Proof/RoofTrial.ps1" }
+if ($GripHang -or $FleetHang) { . "$PSScriptRoot/Proof/GripHang.ps1" }
 if ($Tow -or $MotorRange) { . "$PSScriptRoot/Proof/TowTrial.ps1" }
 $checkEquipment=$carryAnchor -or ($Tow -and !$Baseline) -or ($DirectUse -and $Until -in 'Drive','Pull') -or
     ($Controls -and !$Fleet -and !$garageOnly -and !$Terrain -and $Trial -in 'Full','Picker')
@@ -411,6 +483,10 @@ try {
             }
             [IO.File]::WriteAllText("$run/fleet","$Fleet")
             if ($FleetDrive) { [IO.File]::WriteAllText("$run/fleet-drive","Host") }
+            if ($FleetWeather) { [IO.File]::WriteAllText("$run/fleet-weather","4") }
+            if ($FleetHang) { [IO.File]::WriteAllText("$run/fleet-hang",$(if ($FleetStack) {'Stack'} else {'Parked'})) }
+            if ($FleetCreep) { [IO.File]::WriteAllText("$run/fleet-creep","Host") }
+            if ($FleetThird) { [IO.File]::WriteAllText("$run/fleet-third","Third") }
         }
         if ($Portraits) { [IO.File]::WriteAllText("$run/portraits","character") }
         if ($TrailDrive) { [IO.File]::WriteAllText("$run/traildrive",$Driver) }
@@ -420,7 +496,15 @@ try {
         if ($Brake -or $FleetDrive) { [IO.File]::WriteAllText("$run/brake","observe") }
         if ($Grip) { [IO.File]::WriteAllText("$run/grip","door") }
         if ($GripMove) { [IO.File]::WriteAllText("$run/grip-move",$Driver) }
+        if ($GripHang) { [IO.File]::WriteAllText("$run/grip-hang",$Driver) }
         if ($BrakeDrive) { [IO.File]::WriteAllText("$run/brake-drive",$Driver) }
+        if ($RiderLoad -or $FleetHang) { [IO.File]::WriteAllText("$run/load","observe") }
+        if ($BankLoad) { [IO.File]::WriteAllText("$run/bank-load",$BankLoad) }
+        if ($Impact) { [IO.File]::WriteAllText("$run/impact","brake") }
+        if ($BankStop) { [IO.File]::WriteAllText("$run/bank-stop",'south') }
+        if ($Exposure) { [IO.File]::WriteAllText("$run/exposure",'observe') }
+        if ($WeatherCase) { [IO.File]::WriteAllText("$run/weather-case",$WeatherCase) }
+        if ($Spray) { [IO.File]::WriteAllText("$run/spray",'Host') }
         if ($Terrain) { [IO.File]::WriteAllText("$run/terrain",$Terrain) }
         if ($FarBank) { [IO.File]::WriteAllText("$run/far-bank",$Driver) }
         if ($SwimWitness) { [IO.File]::WriteAllText("$run/swim-witness",$Driver) }
@@ -476,10 +560,20 @@ try {
                 . "$PSScriptRoot/Proof/GarageSurvey.ps1"
                 $result.garageRoster=Wait-GarageRoster $run $result.garage $launched
             }
+            if ($FleetWeather) {
+                . "$PSScriptRoot/Proof/FleetWeather.ps1"
+                $result.fleetWeather=Invoke-FleetWeather $run $launched $roles
+                if ($result.fleetWeather.status -cne 'PASS') {throw 'No four-way weather comparison.'}
+            }
             if ($FleetDrive) {
                 . "$PSScriptRoot/Proof/FleetDrive.ps1"
                 $result.ride=Invoke-FleetDrive -Dir $run -Children $launched
                 if ($result.ride.status -cnotin 'PASS','UNAVAILABLE') {throw 'No verified four-person drive.'}
+            }
+            if ($FleetHang) {
+                . "$PSScriptRoot/Proof/FleetHang.ps1"
+                $result.fleetHang=Invoke-FleetHang -Dir $run -Children $launched -Stack:$FleetStack -Creep:$FleetCreep -ThirdDriver:$FleetThird
+                if ($result.fleetHang.status -cne 'PASS') { throw 'No matched three-person high grips.' }
             }
         } else {
             Write-FieldProgress 'Launching Host and Guest' 37
@@ -521,6 +615,19 @@ try {
                 Write-FieldProgress "Checking the swimmer from shore with $Driver watching" 100
                 $result.swimWitness=Invoke-SwimWitness $run $Driver
                 if ($result.swimWitness.status -cne 'PASS') { throw 'Missing swimmer portrait.' }
+            } elseif ($GripHang) {
+                Write-FieldProgress 'Checking an elevated two-hand hold and release' 100
+                $result.gripHang=Invoke-GripHang $run $Driver
+                if ($result.gripHang.status -cne 'PASS') {throw 'No paired overhead hold.'}
+            } elseif ($WeatherCase) {
+                Write-FieldProgress "Reading stock weather for $WeatherCase" 100
+                $result.weather=Invoke-WeatherCase $run $WeatherCase
+                if ($result.weather.status -cnotin 'PASS','UNRUN') {throw 'Missing weather result.'}
+            } elseif ($Spray) {
+                Write-FieldProgress 'Checking a single wheel plume against the two real clothing palettes' 100
+                $result.spray=Invoke-CrewTerrainTrial $run $Driver $Terrain -Spray
+                if ($result.spray.status -cne 'PASS' -or $result.spray.trial -cne 'Spray' -or
+                    $result.spray.movement.status -cne 'PASS') { throw 'No paired wheel-spray result.' }
             } elseif ($Terrain) {
                 Write-FieldProgress "Checking terrain $Terrain with $Driver driving" 100
                 $result.terrain=Invoke-CrewTerrainTrial $run $Driver $Terrain -FarBank:$FarBank
@@ -626,9 +733,10 @@ try {
                     }
                 }
                 $result.status=if ($Stock -and ($result.stock.issue -or !$result.stock.completeTrace)){'BLOCKED'}
+                    elseif ($WeatherCase -and $result.weather.status -cne 'PASS'){'UNRUN'}
                     elseif ($InvalidGround -and $Stock -and $result.stock.equipment -cne 'REFUSED'){'UNRUN'}
                     elseif ($InvalidGround -and $Rescue -and $result.rescue.portable.rejectedTerrain -cne 'PASS'){'UNRUN'}
-                    elseif ($garageOnly -or ($Fleet -and (!$FleetDrive -or $result.ride.status -cne 'PASS')) -or $IgnitionDelivery -or $Survey -or $Terrain -ceq 'Survey' -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
+                    elseif ($garageOnly -or ($Fleet -and !$FleetHang -and !$FleetWeather -and (!$FleetDrive -or $result.ride.status -cne 'PASS')) -or $IgnitionDelivery -or $Survey -or $Terrain -ceq 'Survey' -or $Stock -or ($Tow -and $Baseline)){'OBSERVED'}elseif ($Exercise -or $FocusCheck -or $Check -or $Rescue -or $scriptedControls){'PASS'}else{'CLOSED'}
                 $result.exitCodes=$exits
                 $result.savesAndMods='unchanged'
                 $result.cloudCacheChanges=$after.cloudCacheChanges
@@ -641,7 +749,7 @@ try {
                 $result.runId=Split-Path -Leaf $run
                 $summary=$result | ConvertTo-Json -Depth 12 -Compress
                 [IO.File]::WriteAllText("$run/verdict.json",$summary)
-                if (!$deployed -and !$SwimWitness -and $Terrain -cin 'Roof','Swim' -and $result.status -ceq 'PASS') {
+                if (!$deployed -and !$WeatherCase -and !$SwimWitness -and $Terrain -cin 'Roof','Swim' -and $result.status -ceq 'PASS') {
                     Write-Host "Replay the closed terrain visuals with ./tools/Measure-TerrainVisuals.ps1 -Run $(Split-Path -Leaf $run)"
                 }
                 Write-Output $summary

@@ -83,6 +83,16 @@ internal sealed partial class RadioTrial
     private string binding;
     private int menus, changes;
     private int incomplete;
+    private SongTrace selection;
+
+    private static TrialShuffle? InspectShuffle()
+    {
+        var deck=InGameMusicManager.Instance;
+        var order=deck.shuffledTracks;
+        if (order==null) return null;
+        return TrialShuffle.Inspect(order.Count,deck.shuffledTrackIx,i=>order[i]);
+    }
+
     private static TrialStation ReadDeck() => InspectDeck() is { Valid:true } station
         ? station : throw new WheelFailure("unsettled stock deck");
 
@@ -106,6 +116,7 @@ internal sealed partial class RadioTrial
                 Unsubscribe();
                 bus = active.Host.Bus;
                 session = active;
+                selection = null;
                 receipts = 0;
                 last = default;
                 if (radio) listeners.Add(bus.On<RadioState>(item => { last = item; receipts++; }));
@@ -132,13 +143,14 @@ internal sealed partial class RadioTrial
             var choice = last.Value;
             var position=InspectDeck();
             if (position is not { Valid:true } current)
-                return new {error=nameof(WheelFailure),partial=position,incomplete};
+                return new {error=nameof(WheelFailure),partial=position,incomplete,selection,
+                    menus,binding,performed,changes,cancelled,returned,busy=Busy};
             return new
             {
                 deck=current, receipts, sequenceSeen=last.Sequence, player=last.Player, snapshot=last.Snapshot,
                 truck=choice.Truck.NetworkId, incarnation=choice.Truck.Generation, album=choice.Album,
                 track=choice.Track, playing=choice.Playing, restart=choice.Restart,
-                menus, binding, performed, changes, cancelled, returned, incomplete, busy=Busy
+                menus, binding, performed, changes, cancelled, returned, incomplete, busy=Busy, selection
             };
         }
         catch (Exception ex) { return new {error=ex.GetBaseException().GetType().Name}; }
@@ -310,6 +322,9 @@ internal sealed partial class RadioTrial
             (failure == null ? "released" : "cancelled " + failure + " at " + route.Current));
         route.Dispose();
         route = null;
+        // The final invalid frame can fall between two journal samples.
+        if (failure!=null && !engineAction && screenRole==null && selection!=null)
+            log("radio selection " + System.Text.Json.JsonSerializer.Serialize(selection));
         return true;
     }
 
@@ -464,6 +479,7 @@ internal sealed partial class RadioTrial
         if (!Music(menu) || !session.Paused || binding == null || initial.count < 2 || ReadDeck() != initial)
             throw new InvalidOperationException();
         var choose = new UnityKey(keyboard,binding);
+        selection=new SongTrace(initial,Environment.TickCount64,InspectShuffle);
         Press(choose);
         do { yield return "song press"; } while (!choose.Down);
         performed = Music(menu) && song.enabled && song.WasPerformedThisFrame();
@@ -476,7 +492,7 @@ internal sealed partial class RadioTrial
             if (!Music(menu) || !session.Paused) throw new WheelFailure("music menu lost");
             bool changing=menu.isChangingSongs;
             bool settled;
-            try { settled=observed.Read(changing ? null : InspectDeck(),changing,Environment.TickCount64); }
+            try { settled=selection.Read(observed,changing ? null : InspectDeck(),changing,Environment.TickCount64); }
             catch (InvalidOperationException ex) { throw new WheelFailure(ex.Message); }
             incomplete=observed.Incomplete;
             if (settled && input.m_MusicMenu_Cancel.enabled) break;

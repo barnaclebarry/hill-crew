@@ -46,4 +46,63 @@ foreach ($n in 3,4) {
     $after.Host.cars[1].kinematic=$true
     Assert-Fleet (!(Measure-FieldFleet $after $names)) 'no authoritative dynamics'
 }
+. "$PSScriptRoot/FleetWeather.ps1"
+& {
+    $roles=@('Host','Guest','Third','Fourth')
+    $plan=@{roles=$roles;initial=(New-Readings $roles 100);outside=@()}
+    $rows=New-Readings $roles 115
+    $now=102340L
+    foreach ($r in $roles) {
+        $v=$rows[$r]
+        $v.view=$plan.initial[$r].view=@{truck=$v.current;seat=0;generation=8}
+        $v.offer=@{truck=$v.current;generation=8;prompt='E get out';kind='Exit'}
+        foreach ($c in $v.cars) {$c.speed=.01; $c.cable=@{id=0;generation=8;attached=$false}}
+        Assert-Fleet (Test-WeatherExit $v) 'exit from known truck'
+        foreach ($bad in @({$o.kind='Board'},{$o.generation++},{$o.truck++},{$o.prompt='E repair'})) {
+            $o=$v.offer.Clone()
+            & $bad
+            $copy=$v.Clone(); $copy.offer=$o
+            Assert-Fleet (!(Test-WeatherExit $copy)) "bad exit $bad"
+        }
+    }
+    Assert-Fleet (Test-WeatherViews $plan $rows $now) 'four in their own trucks'
+    foreach ($r in $roles) {
+        $plan.outside+=$r
+        $v=$rows[$r];$v.mode='Walking'
+        foreach ($s in $roles) {
+            $a=$rows[$s].people.Where({$_.owner -eq $v.me})[0]
+            $a.seated=$false; $a.hiddenInSeat=$false; $a.mesh=$true
+            $a.coating=@{}
+            foreach ($part in 'Boots','Hands','Coat','Skin') {
+                $a.coating[$part]=@{Mud=$a.owner;Sand=0;Snow=0;Wetness=0}
+            }
+        }
+        Assert-Fleet (Test-WeatherViews $plan $rows $now) "after normal exit $r"
+    }
+    $good=Compare-WeatherViews $plan $rows
+    Assert-Fleet ($good.channels -eq 256 -and !$good.different -and $good.nonzeroOwnerChannels -eq 16) 'all surfaces'
+    $json=$rows|ConvertTo-Json -Depth 20
+    foreach ($r in $roles) {
+        foreach ($bad in @(
+            {$v.paused=$true},{$v.crew=$false},{$v.expected--},{$v.tick=99},{$v.atMs=$now+1},
+            {$v.atMs-=901},{$v.pid++},{$v.view.generation++},{$v.cars[0].speed=.2},{$v.cars[0].x+=.26},
+            {$v.cars[1].cable.attached=$true},{$v.people[2].seated=$true},{$v.people[0].mesh=$false},
+            {$v.people[0].coating=$null},{$v.people[2].owner=3},{$v.cars[0].owner=3},{$v.mode='Driving'}
+        )) {
+            $test=$json|ConvertFrom-Json -AsHashtable; $v=$test[$r]
+            & $bad
+            Assert-Fleet (!(Test-WeatherViews $plan $test $now)) "bad walking reader $r $bad"
+        }
+        $test=$json|ConvertFrom-Json -AsHashtable
+        $test[$r].people[0].coating.Boots.Snow=1
+        $delta=Compare-WeatherViews $plan $test
+        Assert-Fleet ($delta.different -eq $(if ($r -ceq 'Host') {3} else {1})) 'misreported snow'
+        foreach ($bogus in -1,256,3.5,'0',$null) {
+            $test[$r].people[3].coating.Hands.Mud=$bogus
+            $failed=$false
+            try {$null=Compare-WeatherViews $plan $test} catch {$failed=$true}
+            Assert-Fleet $failed 'invalid hand color'
+        }
+    }
+}
 "PASS $checks local fleet checks"

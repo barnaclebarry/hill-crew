@@ -127,14 +127,82 @@ namespace HillCrew.V1
     // The server resolves the local point against the current rigid body.
     // Release velocity is a local observation and never supplied by a peer.
     public readonly record struct RideContact(Truck Truck, Vec LocalPoint, Vec LocalNormal);
-    public enum GripPart : byte { None, Door, Bumper, Ladder, RollBar, RoofRack }
+    public enum GripPart : byte { None, Door, Bumper, Ladder, RollBar, RoofRack, RoofEdge=6 }
     public readonly record struct GripContact(Truck Truck, GripPart Part, Vec LocalPoint, Vec LocalNormal);
+    // Distances from the two hands to the feet. Both endpoints derive the
+    // same placement from the live face, never from a rider-supplied offset.
+    public readonly record struct RoofHang(float Outward, float Drop)
+    {
+        // The roof hop uses up to three quarters of the ordinary jump
+        // speed (4.2 m/s at 18 m/s²). Named handles retain their reach.
+        public static bool Reachable(GripPart part,float rise) =>
+            rise>=.09f && rise<=(part==GripPart.RoofEdge ? .49f : .32f);
+
+        public static RoofHang At(GripPart part, float normalY)
+        {
+            if (part!=GripPart.RoofEdge || !(normalY>0)) return new(.34f,1.77f);
+            // The lower sphere is 1.355 m below the grip at the top.
+            // Allow another 10 cm of leg extension during takeoff. At a
+            // measured 0.226 tilt the first clear central stand was 67 cm
+            // from the lip. The entire capsule must still clear the climb.
+            float t=Math.Min(.30f,normalY);
+            float outward=Math.Min(.74f,.04f+(.30f+1.455f*t)/MathF.Sqrt(1-t*t));
+            // Draw the shoulders up as the rider leans back to keep the
+            // palms over the lip without extending the length of the arms.
+            float w=Math.Clamp((outward-.40f)/.21f,0,1);
+            // A second rider rolling the truck can move the uphill side
+            // another 6 cm under the knees. Pull up by at most 33 mm.
+            return new(outward,1.77f-.06f*w*w*(3-2*w)-.55f*MathF.Max(0,outward-.68f));
+        }
+
+        // Reject a roll that consumes even the last 2 cm of room with
+        // the hips fully drawn in. Use the actual face, not the capped
+        // pose angle. This is in addition to the swept solid checks.
+        public bool ClearsPanel(float normalY)
+        {
+            if (!(MathF.Abs(normalY)<.65f)) return false;
+            if (normalY<=0) return true;
+            const float radius=.30f, footLift=.115f; // UnityFootPort.CanStand
+            return Outward*MathF.Sqrt(1-normalY*normalY)-(Drop-radius-footLift)*normalY>=radius+.02f;
+        }
+    }
     public readonly record struct GripHold(bool Held);
     public readonly record struct BedToggle;
     public readonly record struct GripReleased(int Player, GripContact Contact, Vec Velocity);
     public readonly record struct SupportMotion(int Player, RideContact Contact, Vec World, Vec Velocity, Vec Delta);
     public readonly record struct SupportReleased(int Player, RideContact Contact, Vec Velocity, bool Jumped);
     public enum WaterMotion : byte { Dry, Wading, Swimming }
+    // Local measurements only. The peer simulating the truck resolves the
+    // contact and load independently. No sender chooses an impulse or mass.
+    public readonly record struct RiderWeight(int Player, Truck Truck, Vec Contact, Vec Velocity,
+        Vec Center, float Kilograms, float Fraction, float Newtons, Vec EffectivePoint);
+    public readonly record struct RiderOff(int Player, Truck Truck, Vec Contact, Vec Velocity);
+
+    // The rider integrates its joints at fixed steps. Every remote copy starts
+    // from the same contact and receives bounded root samples until recovery.
+    public enum FallCause : byte { None, Brake, Impact, Rollover, Bump }
+    public readonly record struct FallStart(int Player, uint Id, Truck Truck, FallCause Cause,
+        Vec Feet, float Yaw, Vec Contact, Vec Velocity, Vec AngularVelocity);
+    public readonly record struct FallSample(int Player, uint Id, uint Step, Vec Pelvis,
+        Vec Velocity, Vec Up, Vec Forward, float MaxSpeed, bool Supported);
+    public readonly record struct FallRecovery(int Player, uint Id, uint Step, Vec Feet,
+        float Yaw, bool Crouched)
+    {
+        // A rider can land back on a now-stationary bed or roof.
+        public RideContact Support { get; init; } = default;
+        public bool Swimming { get; init; } = false;
+        public float SurfaceY { get; init; } = 0;
+    }
+    public readonly record struct FallDeclined(int Player, uint Id, Vec LastAccepted);
+
+    // Visual only. Blend per surface and body area. Late joiners get current
+    // amounts, never a replay of already expired spray.
+    public readonly record struct AreaWear(byte Mud, byte Sand, byte Snow, byte Wetness);
+    public readonly record struct Wear(AreaWear Boots, AreaWear Hands, AreaWear Coat, AreaWear Skin);
+    public readonly record struct WearState(int Player, Wear Value, bool Snapshot);
+    public readonly record struct WheelSpray(Truck Truck, int Wheel, GroundKind Kind, Vec Origin,
+        Vec Velocity, float Strength);
+    public readonly record struct SpraySeen(int Player, WheelSpray Value, uint Sequence);
     public readonly record struct Pose(int Player, Vec Position, float Yaw, float SpeedMps, bool Carrying)
     {
         public bool Crouched { get; init; } = false;

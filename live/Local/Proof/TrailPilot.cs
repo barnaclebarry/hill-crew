@@ -21,8 +21,11 @@ internal static class TrailPilot
     private static object keyboard;
     private static string permit,driver,reason="";
     private static int held,edges;
-    private static bool stopping,released,full,crawl;
+    private static bool stopping,released,full,crawl,skipStrips;
     private static long start;
+    private static TrailSurfaces terrain;
+    private static string terrainDir;
+    private static bool skipTerrain;
     private static Truck truck,riderHome;
     internal static object Sample()=>course==null && !stopping ? null :
         new { held,edges,released,reason,course=course?.Sample() };
@@ -148,8 +151,71 @@ internal static class TrailPilot
                 if ((held&~mask&(1<<i))!=0) {keys[i].Release();held^=1<<i;edges++;return;}
             for(int i=0;i<keys.Length;i++)
                 if ((mask&~held&(1<<i))!=0) {keys[i].Press();held^=1<<i;edges++;return;}
+            // Only after satisfying every input edge. Missing terrain,
+            // storage or a failed optional observation never affects play.
+            if(crawl && !skipTerrain)
+            {
+                try
+                {
+                    terrainDir=dir;
+                    terrain??=new();
+                    if(terrain.Begin(time)) ReadSurfaces(car,session.Host.Bus);
+                    skipTerrain=terrain.Full;
+                }
+                catch(Exception) {skipTerrain=true;}
+            }
+            if(crawl && !skipStrips)
+            {
+                try
+                {
+                    if(course.SurveySides(out int leg) is byte[] rows)
+                    {
+                        using var stream=new FileStream(Path.Combine(dir,$"{driver}.strip-{leg}.bin"),
+                            FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                        stream.Write(rows);
+                    }
+                }
+                catch(Exception) {skipStrips=true;}
+            }
         }
         catch(Exception e) {Fail(e.GetBaseException().GetType().Name);}
+    }
+
+    // No new ground probe or particle access. Sample the stock wheels and
+    // copy only existing, driver-bound observations from the weather module.
+    private static void ReadSurfaces(VehicleBase car,ICrew bus)
+    {
+        static TrailSurfaces.Point World(Vec v)=>new(v.X,v.Y,v.Z);
+        var position=car.cachedRigidbody.position;
+        int index=-1;
+        foreach(var wheel in Live.Elements(Live.Get(car,"wheelState"),8))
+        {
+            ++index;
+            var hit=Live.Get(wheel,"wheelContact");
+            if(Live.Get(wheel,"enabled") is not true || Live.Get(wheel,"grounded") is not true ||
+                Live.Get(Live.Get(wheel,"suspensionState"),"wheelLoad") is not float load ||
+                Live.Get(hit,"effectiveRadius") is not float radius || radius is not (>0 and <3) ||
+                Live.Get(wheel,"angularVelocity") is not float spin ||
+                !Live.TryPosition(Live.Get(hit,"point"),out var site) ||
+                !Live.TryPosition(Live.Get(hit,"normal"),out var n) || World(n).Square is not (>.9f and <1.1f))
+                continue;
+            string label=Live.Get(Live.Get(Live.Get(wheel,"groundMaterial"),"Config"),"Label")?.ToString();
+            terrain.Mark(new(position.x,position.y,position.z),new(index,label,World(site),n.Y,load,
+                MathF.Abs(radius*spin)));
+        }
+        var weather=(bus as IServiceProvider)?.GetService(typeof(HillCrew.Effects.FieldWeather));
+        if(Live.Get(weather,"SpraySent") is not int sent ||
+            Live.Get(Live.Get(weather,"port"),"LastEmissions") is not Array slots) return;
+        terrain.Sent(sent);
+        for(int i=0;i<Math.Min(8,slots.Length);i++)
+        {
+            var slot=slots.GetValue(i);
+            if(Live.Get(slot,"Value") is not WheelSpray s || s.Truck!=truck || s.Wheel!=i ||
+                Live.Get(slot,"Contact") is not Vec at || Live.Get(slot,"Seed") is not uint seed ||
+                Live.Get(slot,"Age") is not float age || Live.Get(slot,"RimSpeed") is not float rim) continue;
+            terrain.Observe(new(i,s.Kind.ToString(),Live.Get(slot,"Source")?.ToString(),
+                World(at),World(s.Origin),World(s.Velocity),rim,s.Strength,age,seed));
+        }
     }
 
     private static void Fail(string issue) {reason=issue;Stop();}
@@ -169,5 +235,14 @@ internal static class TrailPilot
             foreach(var key in keys) if (!key.Up) {reason="Held";return;}
         }
         released=true;
+        if(crawl && terrain!=null)
+        {
+            try
+            {
+                terrain.Save(terrainDir,Environment.GetEnvironmentVariable("HILL_FIELD_RUN"),driver,
+                    course.Id,truck.NetworkId,truck.Generation,released);
+            }
+            catch(Exception) {}
+        }
     }
 }

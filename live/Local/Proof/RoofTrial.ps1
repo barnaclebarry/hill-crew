@@ -1,6 +1,11 @@
 #Requires -Version 7.2
 # Dot-source after Controls and CabinWalk. Measure-* never drives a game.
 . "$PSScriptRoot/SwimTrial.ps1"
+. "$PSScriptRoot/RiderLoadTrial.ps1"
+. "$PSScriptRoot/MovingLoad.ps1"
+. "$PSScriptRoot/BankLoad.ps1"
+. "$PSScriptRoot/ExposureTrial.ps1"
+. "$PSScriptRoot/ImpactTrial.ps1"
 . "$PSScriptRoot/BedTrial.ps1"
 
 function Test-TerrainNumber($Value) {
@@ -243,6 +248,26 @@ function Get-TerrainAscent($Roof,[int]$Stuck) {
     @{key=$key;x=$dir.x;z=$dir.z;method=$guide.via}
 }
 
+# Short diagonal alignment taps move about 11 cm each. Count them
+# separately so a measured hood landing still has room to reach the roof.
+function Use-RoofAttempt($Budget,[string]$Key) {
+    if ($Key -ceq 'roof-align') {
+        if ($Budget.align -ge 8) {return $false}
+        $Budget.align++
+    } else {
+        if ($Budget.climb -ge 10) {return $false}
+        $Budget.climb++
+    }
+    return $true
+}
+
+function Set-RoofApproach($Plan,$Route,[bool]$Bed) {
+    # The front corner is physical on every roof route, even when this
+    # trip will not measure suspension loads. Keep the stock goal.
+    $Plan.goal=$Route.start
+    $Plan.mantleAisle=!$Bed
+}
+
 function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair,[switch]$Bed) {
     $plot=$Pair[$Walker].roof.survey
     if (!$plot.route -or !(Test-TerrainNumber $plot.top)) { throw 'No verified route onto this truck from the ground.' }
@@ -252,16 +277,18 @@ function Enter-TerrainRoof($Dir,$Walker,$Driver,$Pair,[switch]$Bed) {
     # Reuse the measured aisle approach, without touching the winch.
     $plan=New-CabinPlan $Pair $Walker $Driver $true
     if (!$plan) { throw 'No clear front approach for the selected truck.' }
-    $plan.goal=$route.start
+    Set-RoofApproach $plan $route ([bool]$Bed)
     $Pair=Move-CabinWalker $Dir $plan $Pair
     $from=$Pair[$Walker].roof
     if (!$from.ground -or $from.attached -or $from.measured) { throw 'Require a genuine ground approach.' }
     $stuck=0
     $actions=@()
     $resets=0
-    for ($i=0;$i -lt 10;$i++) {
+    $budget=@{align=0;climb=0}
+    for ($i=0;$i -lt 18;$i++) {
         $before=$Pair[$Walker].roof
         $go=Get-TerrainAscent $before $stuck
+        if (!(Use-RoofAttempt $budget $go.key)) {break}
         $heading=[math]::Atan2($go.x,$go.z)*180/[math]::PI
         if ($go.key -ceq 'roof-vault' -or (Get-ViewDelta $Pair[$Walker].view.worldYaw $heading) -gt 2) {
             Set-TerrainHeading $Dir $Walker $before.root $go.x $go.z
@@ -329,7 +356,7 @@ function Invoke-TerrainRide($Dir,$Walker,$Driver) {
 }
 
 function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driver,
-    [ValidateSet('Survey','Swim','Roof','Bed')]$Terrain,[switch]$FarBank) {
+    [ValidateSet('Survey','Swim','Roof','Bed')]$Terrain,[switch]$FarBank,[switch]$Spray) {
     $ErrorActionPreference='Stop'
     if ([IO.File]::Exists("$Dir/far-bank") -ne [bool]$FarBank -or
         ($FarBank -and ($Terrain -cne 'Swim' -or [IO.File]::ReadAllText("$Dir/far-bank") -cne $Driver))) {
@@ -341,7 +368,18 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
         throw 'Requires the selected supervised terrain trial.'
     }
     $walker=if ($Driver -ceq 'Host') { 'Guest' } else { 'Host' }
+    $bank=Get-BankLoadCase $Dir $Driver $Terrain
+    $impact=[IO.File]::Exists("$Dir/impact")
+    if ($impact -and ($Terrain -cne 'Roof' -or ![IO.File]::Exists("$Dir/load") -or
+        [IO.File]::ReadAllText("$Dir/impact") -cne 'brake')) { throw 'Missing the supervised load and brake selection.' }
     $report=[ordered]@{status='UNRUN';trial=$Terrain;walker=$walker;driver=$Driver;movement='UNRUN'}
+    if ([IO.File]::Exists("$Dir/spray") -ne [bool]$Spray) {throw 'Wrong spray selection.'}
+    if ($Spray) {
+        if ($Driver -cne 'Host' -or $Terrain -cne 'Roof' -or $impact -or $bank -or
+            [IO.File]::Exists("$Dir/load") -or [IO.File]::ReadAllText("$Dir/spray") -cne 'Host' -or
+            [IO.File]::ReadAllText("$Dir/exposure") -cne 'observe') {throw 'Wrong spray configuration.'}
+        $report.trial='Spray'
+    }
     $stage='initial conditions'
     try {
         $start=Wait-FieldFact $Dir 'parked original drivers' { param($s)
@@ -349,6 +387,10 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
         }
         $report.home=$start[$walker].current
         $report.truck=$start[$Driver].current
+        if ($Spray) {
+            $stage='park on verified loose ground with both drivers seated'
+            $report.approach=Enter-SprayLane $Dir $start
+        }
         $bed=$Terrain -ceq 'Bed'
         if ($bed) {
             $stage='owned pickup and supported bed floor'
@@ -369,9 +411,32 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
             if (!$initial[$walker].swim.bound -or !$initial[$Driver].swim.bound) { throw 'Water registry unavailable.' }
         }
         if ($Terrain -ne 'Survey') {
-            if ($Terrain -cin 'Roof','Bed') {
+            if ($Spray) {
+                $stage='clear dry stance beside the right wheel path'
+                Enter-SprayStation $Dir $initial
+            } elseif ($Terrain -cin 'Roof','Bed') {
                 $stage='approach and mantle'
-                $report.ascent=Enter-TerrainRoof $Dir $walker $Driver $initial -Bed:$bed
+                $weigh=[IO.File]::Exists("$Dir/load")
+                if ($weigh) { $empty=Read-RiderLoadWindow $Dir $walker $Driver $false }
+                if ($bank -ceq 'Empty') {
+                    $null=Measure-RiderLoadWindow $empty Empty
+                    $loaded=$empty
+                } else {
+                    $report.ascent=Enter-TerrainRoof $Dir $walker $Driver $initial -Bed:$bed
+                    if ($bank) { $report.stance=Set-BankLoadStance $Dir $bank }
+                }
+                if ($weigh -and $bank -cne 'Empty') {
+                    $stage='exterior load and wheel reaction'
+                    $loaded=Read-RiderLoadWindow $Dir $walker $Driver $true
+                    $report.riderLoad=Test-RiderLoadRoute $empty $loaded
+                }
+            }
+            $compare=$Terrain -ceq 'Swim' -and [IO.File]::Exists("$Dir/exposure")
+            if ($compare) {
+                $stage='exterior before swimming'
+                $heading=$initial[$walker].view.worldYaw
+                $initial=Show-ExposureWear $Dir $walker $Driver Before $heading
+                Assert-WetSwimStart $initial $walker $Driver
             }
             if ($FarBank) {
                 $stage='opposite bank survey'
@@ -389,12 +454,27 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
                     $stream.Dispose()
                 }
                 Start-Sleep -Milliseconds 430
-                if ($Terrain -ceq 'Roof') { Invoke-TerrainRide $Dir $walker $Driver }
+                if ($Spray) {
+                    $stage='straight pass beside a stationary walker and verified parking brake'
+                    Invoke-SprayPulse $Dir
+                } elseif ($bank) {
+                    $stage='single monitored reverse and settled four-wheel stop'
+                    $report.bankStop=Invoke-BankLoadDrive $Dir $bank $loaded
+                }
+                elseif ($impact) {
+                    $stage='stock deceleration and rider release'
+                    $report.impact=Invoke-CrewImpactTrial $Dir $walker $Driver
+                }
+                elseif ($Terrain -ceq 'Roof') { Invoke-TerrainRide $Dir $walker $Driver }
                 elseif ($bed) { Invoke-TerrainBed $Dir $walker $Driver }
                 else { $report.route=Invoke-TerrainSwim $Dir $walker $Driver $initial -FarBank:$FarBank }
                 Start-Sleep -Milliseconds 440
             } finally {
                 foreach ($path in $opened) { [IO.File]::Delete($path) }
+            }
+            if ($compare) {
+                $stage='exterior after swimming'
+                $null=Show-ExposureWear $Dir $walker $Driver After $heading
             }
             $stage='paired measurements'
             $field=if ($bed) {'roof'} else {$Terrain.ToLowerInvariant()}
@@ -408,14 +488,39 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
                     $first.$field.home -ne $report.home -or $first.$field.truck -ne $report.truck -or
                     $first.$field.generation -ne $start[$Driver].view.generation) { throw 'Wrong terrain recording.' }
             }
-            if ($Terrain -cin 'Roof','Bed') {
-                $report.movement=if ($bed) { Measure-CrewBedTrial $tracks[$walker] $tracks[$Driver] }
-                    else { Measure-CrewRoofTrial $tracks[$walker] $tracks[$Driver] }
+            if ($Spray) {
+                $stage='paired wheel plume and accepted garment change'
+                $report.exposure=Measure-CrewExposure $tracks.Guest $tracks.Host Roof
+                $report.movement=Measure-SprayPilot $tracks.Guest $tracks.Host $report.exposure
+                Send-FieldAction $Dir Host view
+            } elseif ($bank) {
+                $stage='measured cross-slope load and stopped contact'
+                $report.movement=(Measure-BankLoadPass $tracks $bank).result
+                if ($bank -cne 'Empty') { Send-FieldAction $Dir $Driver view }
+            }
+            elseif ($bed) { $report.movement=Measure-CrewBedTrial $tracks[$walker] $tracks[$Driver] }
+            elseif ($Terrain -ceq 'Roof') {
+                if ($weigh) {
+                    $stage='moving owner load and release'
+                    $report.movingLoad=Measure-LoadedMotion $tracks $walker $Driver $loaded
+                }
+                if ($impact) {
+                    $stage='jointed release and recovery'
+                    $report.joints=Measure-CrewJointPair $tracks $walker $Driver
+                    if ($report.impact.authority -cne $report.movingLoad.authority -or
+                        $report.joints[$walker].id -ne $report.impact.id) {throw 'Mismatched rider impact evidence.'}
+                    $report.movement=[ordered]@{status='PASS';cause=$report.impact.cause;fall=$report.impact.id;
+                        samples=$report.movingLoad.samples;travelM=$report.movingLoad.travelM}
+                } else { $report.movement=Measure-CrewRoofTrial $tracks[$walker] $tracks[$Driver] }
                 Send-FieldAction $Dir $Driver view
             } elseif ($FarBank) {
                 $report.movement=Measure-FarBank $tracks[$walker] $tracks[$Driver] $report.water $report.route.pause
                 $report.route.crossed=$report.movement.status -ceq 'PASS'
             } else { $report.movement=Measure-CrewSwimTrial $tracks[$walker] $tracks[$Driver] }
+            if (!$Spray -and [IO.File]::Exists("$Dir/exposure")) {
+                $stage='paired exterior materials'
+                $report.exposure=Measure-CrewExposure $tracks[$walker] $tracks[$Driver] $Terrain
+            }
         }
         $stage='restore original drivers'
         Reset-ControlDriver $Dir $walker $report.home
@@ -443,6 +548,21 @@ function Test-CrewTerrainFixtures {
     Set-StrictMode -Version Latest
     $ErrorActionPreference='Stop'
     $checks=0
+    # Observed front approach. Three trim taps, a miss against the
+    # bumper, four more trims, a real vault and a step reached the hood.
+    $budget=@{align=0;climb=0}
+    foreach ($key in (@('roof-align')*3+@('vault')+@('roof-align')*4+@('roof-vault','step-forward'))) {
+        if (!(Use-RoofAttempt $budget $key)) {throw 'Stopped on the hood.'}
+    }
+    if ($budget.align -ne 7 -or $budget.climb -ne 3 -or !(Use-RoofAttempt $budget 'roof-align') -or
+        (Use-RoofAttempt $budget 'roof-align')) {throw 'Unbounded diagonal approach.'}
+    foreach ($i in 1..7) {
+        if (!(Use-RoofAttempt $budget 'step-forward')) {throw 'Lost a roof step.'}
+    }
+    if ((Use-RoofAttempt $budget 'vault') -or (Use-RoofAttempt $budget 'step-forward')) {
+        throw 'Allowed an eleventh climb attempt.'
+    }
+    $checks+=4
     # Regress a missed vault and a stationary catch at the same bumper.
     $road=@{local=$true;ground=$true;measured=$false;attached=$false;caught=$false;truck=5;generation=6;rider=7;root=@{x=0;y=0;z=0}}
     $slide=$road.Clone()
@@ -617,6 +737,7 @@ function Test-CrewTerrainFixtures {
             }
         }
     }
+    $checks+=Test-CrewExposureFixtures
     . "$PSScriptRoot/Test-FarBank.ps1"
     foreach ($role in 1,2) {$checks+=Test-FarBankFixtures $role}
     Write-Host "Terrain acceptance PASS ($checks role-swapped synthetic cases)"

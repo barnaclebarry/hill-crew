@@ -125,7 +125,7 @@ internal static partial class Program
             Drain(new(){old,oldLight,solo});
             HillNet.Grouping=true;
             Check(errors.Count==0,"no adapter failures during presentation checks");
-            if (server) { RateTest(bridge,runner,remote); CabinPressure(bridge,runner); }
+            if (server) { RateTest(bridge,runner,remote); WeatherPressure(bridge,runner); CabinPressure(bridge,runner); }
         }
     }
 

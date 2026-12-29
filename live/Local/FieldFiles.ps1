@@ -79,6 +79,14 @@ function Get-FreeFieldPort {
     }
     throw 'Could not reserve a private local game port. Retry when a port is available.'
 }
+function Save-FieldRecoverySource([string]$Directory,[string]$Backup) {
+    Assert-LabPath "$Backup/before.json"
+    Set-LabFile "$Directory/cleanup-source.json" (@{
+        run=Split-Path -Leaf $Directory
+        screen=Get-LabSha "$Directory/screen.json"
+        inventory=Get-LabSha "$Backup/before.json"
+    }|ConvertTo-Json -Compress)
+}
 function New-FieldTrip([string]$Base) {
     Assert-LabClosed
     if (!(Get-Process -Name 'steam' -ErrorAction SilentlyContinue)) { throw 'Open Steam with your game account, then retry.' }
@@ -97,6 +105,7 @@ function New-FieldTrip([string]$Base) {
     $screen=Get-FieldScreen
     if (!$screen.Count) { throw 'Unable to preserve the existing screen settings.' }
     $screen | ConvertTo-Json -Compress | Set-Content -LiteralPath "$run/screen.json"
+    Save-FieldRecoverySource $run (Get-LabRun "$env:LOCALAPPDATA/HillCrew/Lab/native" $saved.run)
     Get-FreeFieldPort | Set-Content -LiteralPath "$run/port.txt"
     $saved.run | Set-Content -LiteralPath "$run/live"
     return $run
@@ -183,6 +192,17 @@ function Close-FieldGames([string]$Directory,[System.Collections.IDictionary]$Ch
     foreach ($role in $Children.Keys) {
         if ($codes.Contains($role)) { continue }
         if (!$Children[$role].WaitForExit(45000)) {
+            if ($Children.Count -ge 2) {
+                # These are the launcher's original child IDs. No exit codes
+                # can be inferred when the supervisor loses a process handle.
+                $ids=@{}
+                foreach ($key in $Children.Keys) { $ids[$key]=$Children[$key].Id }
+                Set-LabFile "$Directory/close-timeout.json" (@{
+                    run=Split-Path -Leaf $Directory
+                    atMs=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                    clients=$ids
+                }|ConvertTo-Json -Compress)
+            }
             throw 'Close the remaining game window normally, then check the private run log.'
         }
         $codes[$role]=$Children[$role].ExitCode
@@ -203,6 +223,24 @@ function Assert-FieldExit($Codes,[switch]$Pair) {
     }
 }
 
+function Assert-FieldInventory($Status) {
+    # Raw Status is a deserialized snapshot. Null, a string or a missing
+    # counter cannot prove a clean close even if PowerShell treats it as zero.
+    if ($null -eq $Status -or $Status.armed -isnot [bool] -or $Status.armed) {
+        throw 'Field session still armed or missing its closing inventory.'
+    }
+    foreach ($key in 'modChanges','configChanges','metadataChanged','originalProfileFilesChanged',
+              'newProfileFiles','disposableChanges','cloudCacheChanges') {
+        $value=$Status.$key
+        if (($value -isnot [int] -and $value -isnot [long]) -or $value -ne 0) {
+            throw "Field inventory check failed for $key. Inspect the private backup before another run."
+        }
+    }
+    if ($Status.screenSettingsVerified -isnot [bool] -or !$Status.screenSettingsVerified) {
+        throw 'Display settings differ after cleanup. Check the private screen snapshot before another run.'
+    }
+}
+
 function Complete-FieldTrip([string]$Directory) {
     # WaitForExit can return slightly before the game's entry disappears from
     # the system process list. Never touch shared settings while a game is open.
@@ -217,9 +255,6 @@ function Complete-FieldTrip([string]$Directory) {
     $status|Add-Member -NotePropertyName resolutionRestored -NotePropertyValue $screen.writes
     $status|Add-Member -NotePropertyName screenSettingsVerified -NotePropertyValue $screen.verified
     $status | ConvertTo-Json -Compress | Set-Content -LiteralPath "$Directory/after.json"
-    if ($status.modChanges -or $status.configChanges -or $status.metadataChanged -or $status.originalProfileFilesChanged -or $status.newProfileFiles -or $status.disposableChanges) {
-        throw 'Save or mod difference after this trial. Inspect the private backup before another run.'
-    }
-    if (!$screen.verified) { throw 'Display settings differ after cleanup. Check the private screen snapshot before another run.' }
+    Assert-FieldInventory $status
     return $status
 }

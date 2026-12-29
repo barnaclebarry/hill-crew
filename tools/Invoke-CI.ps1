@@ -31,6 +31,7 @@ $fixtures = [ordered]@{
     SessionCost    = 'live/Local/Proof/Test-SessionCost.ps1'
     WheelScreens   = 'live/Local/Proof/Test-WheelScreens.ps1'
     FleetDrive     = 'live/Local/Proof/Test-FleetDrive.ps1'
+    FleetExit      = 'live/Local/Proof/Test-FleetDeparture.ps1'
     PassengerBrake = 'live/Local/Proof/Test-PassengerBrake.ps1'
     FieldCases     = 'tools/Parallel/Test-FieldCases.ps1'
     BankPath       = 'live/Local/Proof/Test-BankPath.ps1'

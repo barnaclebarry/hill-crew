@@ -34,6 +34,7 @@ internal sealed partial class CrewAuthority
     {
         if (now < time) return;
         time = now;
+        RefreshContacts();
         ExpireActivities();
         foreach (var pair in strokes.ToArray())
             if (time >= pair.Value.until || !InRange(pair.Value.control.Operator,pair.Key)) Revoke(pair.Key);
@@ -109,6 +110,7 @@ internal sealed partial class CrewAuthority
         foreach (var pickup in carries.Values) send(player,new Decision(pickup,true,""));
         foreach (var pose in poses.Values) send(player,pose with { Carrying=carries.ContainsKey(pose.Player) });
         ActivitySnapshot(player);
+        SnapshotFalls(player);
     }
 
     private void Set(CrewState state)
@@ -131,6 +133,7 @@ internal sealed partial class CrewAuthority
         if (!members.Remove(player, out var member)) return;
         var truck = member.Home;
         ClearActivities(player, truck);
+        ForgetOutdoor(player);
         ClearAssignments(player);
         DropTruck(truck);
         Revoke(truck);
@@ -149,6 +152,8 @@ internal sealed partial class CrewAuthority
 
     private void ClearAssignments(int player)
     {
+        contacts.Remove(player);
+        falling.Remove(player);
         travel.Remove(player);
         carriedSpeed.Remove(player);
         swimBudget.Remove(player);
@@ -187,6 +192,9 @@ internal sealed partial class CrewAuthority
         var key = i.Truck;
         if (!members.TryGetValue(player, out var m) || !trucks.TryGetValue(key, out var truck))
             return Reject("Unknown player or truck");
+        if (falling.ContainsKey(player) && i.Kind is not (ActionKind.ReturnHome or ActionKind.CancelHook or
+                ActionKind.Stop or ActionKind.Revoke))
+            return Reject("Wait until you land");
         int driver = truck.Driver;
         bool owner = driver == player;
         bool parked = Math.Abs(truck.SpeedMps) <= ParkedMps;

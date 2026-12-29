@@ -44,6 +44,11 @@ public sealed partial class Equipment : IDisposable
         this.bus = bus;
         observers.Add(bus.On<Reset>(_ => Clear()));
         observers.Add(bus.On<Frame>(Sweep));
+        observers.Add(bus.On<FallStart>(fall =>
+        {
+            if (actors.TryGetValue(fall.Player,out var actor)) actor.Stop();
+            Hide(fall.Player);
+        }));
         observers.Add(bus.On<MemberLeft>(m => { seated.Remove(m.Player); Remove(m.Player); }));
         observers.Add(bus.On<CrewState>(s =>
         {

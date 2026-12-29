@@ -107,6 +107,7 @@ Test-BindingSet UnityEngine.CoreModule @(
     'UnityEngine.Color .ctor(Single,Single,Single,Single)'
     'UnityEngine.Screen get_width() get_height()'
 )
+Test-BindingSet Il2CppGameAnalyticsSDK 'Il2CppGameAnalyticsSDK.Wrapper.GA_Wrapper configureLegacyWritablePath() gameAnalytics_configureWritablePath(String) SetEnabledEventSubmission(Boolean)'
 Test-BindingSet UnityEngine.ScreenCaptureModule 'UnityEngine.ScreenCapture CaptureScreenshot(String)'
 Test-BindingSet UnityEngine.TextRenderingModule 'UnityEngine.TextAnchor MiddleCenter'
 Test-BindingSet UnityEngine.IMGUIModule @(

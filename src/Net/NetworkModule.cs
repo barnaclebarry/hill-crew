@@ -48,6 +48,7 @@ public sealed partial class NetworkModule : IModule
         subscriptions.Add(crew.On<Intent>(LocalIntent));
         subscriptions.Add(crew.On<LocalPose>(LocalWalk));
         BindActivities();
+        BindOutdoors();
     }
 
     private void EnsureStarted()
@@ -62,7 +63,8 @@ public sealed partial class NetworkModule : IModule
         hostId = leader;
         if (host) authority = new CrewAuthority(epoch, Publish)
             { ValidateExit=validateExit, ResolveRide=support, ResolveWater=water,
-              ResolveGrip=grip, CabinCapacity=capacity, BedSurface=bedSurface };
+              ResolveGrip=grip, CanBeginRoofGrip=canBeginRoofGrip, CabinCapacity=capacity, BedSurface=bedSurface,
+              ResolveImpact=resolveImpact, VerifyLanding=verifyLanding };
         started = true;
     }
 
@@ -124,7 +126,10 @@ public sealed partial class NetworkModule : IModule
     private void Publish(int? destination, object value)
     {
         if (!destination.HasValue || destination == me) Deliver(value);
-        if (!destination.HasValue) Broadcast(value,value is Pose pose ? pose.Player : null);
+        if (!destination.HasValue) Broadcast(value,value switch
+        {
+            Pose p=>p.Player, FallStart f=>f.Player, FallSample m=>m.Player, FallRecovery e=>e.Player, _=>(int?)null
+        });
         else if (destination != me) Send(destination.Value,value);
     }
 
@@ -161,6 +166,12 @@ public sealed partial class NetworkModule : IModule
             case RadioState s: crew.Emit(s); break;
             case BrakeState b: crew.Emit(b); break;
             case TrailState t: crew.Emit(t); break;
+            case FallStart f when f.Player!=me: crew.Emit(f); break;
+            case FallSample m when m.Player!=me: crew.Emit(m); break;
+            case FallRecovery e when e.Player!=me: crew.Emit(e); break;
+            case FallDeclined d: crew.Emit(d); break;
+            case WearState w: crew.Emit(w); break;
+            case SpraySeen s: crew.Emit(s); break;
         }
     }
 

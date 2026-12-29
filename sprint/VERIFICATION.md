@@ -1,3 +1,45 @@
+# Hill Crew 0.9.0 alpha verification
+
+**Partial qualification** on *over the hill* **26.12.22_4754739**, Steam build **27598189** on Windows x64. We used wire protocol **12**, MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). The verified player DLL has SHA-256 `5c5be8a65ad2d03ef58ecb9df8df9a4168167d546e19c3e73b3eb4b959f2051c`.
+
+The 18 baseline trips and 9 additional trips used the same mod binary. All 54 clients closed normally. We rechecked the original reports, including the exit codes, saves, installed mods, display settings and the local Steam Cloud cache. Signed-in play used two real game windows on the same PC, local loopback and disposable slot 5. The 27 accepted trips took 3,409 seconds in total. Failed and diagnostic runs are excluded. The baseline used revision `157e530e2745538081302525f733946e1cae340f`. Changes to observers, fixtures and documentation did not change the player DLL.
+
+## Results on this binary
+
+Both walkers passed 65 m and returned on foot. The climbing route gained 4.3 m on the 46.4° bank where the truck stalled. We used E and Q with both drivers. Each of the four vehicle-to-vehicle pulls moved the target at least 0.40 m toward the winch. The stock winch also pulled against a standing tree, a stump and both placed anchors. Each passenger made a single Q selection that the two stock radios confirmed. One earlier passenger selection reported index 10 in a ten-entry list. The test rejected it and retained the log. A fresh repeat passed. We have not established why the game returned that index.
+
+| Additional check | What we measured |
+|---|---|
+| Door grip with feet down | 32 loaded samples, including six moving samples. Average force 122.1 N, about 15.6% of body weight. The door moved 0.124 m during the hold. |
+| Parked roof-edge hang | 2.17 seconds at 784.8 N. At least 128.8 mm under the boots. The rider's camera showed both gloves at the lip. The authority measured a change of 844 N across the tires. |
+| Moving roof, each driver | 2.57 and 3.01 m of vehicle travel. The truck authority applied 784.8 N with one standing rider in both trials. |
+| Hard stop on the bank | At 5.1 m/s a full brake sent the exposed rider off after 23.1 m. Both games reported one ejection and restored walking. The parked truck stayed at rest for 3.73 seconds. Maximum joint-length error was 9.83 mm on the Guest and 17.76 mm on the Host. The rock left the driver a clear view for only 7 of 76 fall frames. The rider's camera hid the body when it was too close. The driver had no clear photo of the entire fall. |
+
+### Driving across a side slope
+
+We compared four passes across the same bank of about 8.6°. In the three loaded passes the rider stood on the roof. Each loaded pass was matched to the empty truck by position, speed and steering. The roll and wheel load columns show the changes from the empty truck at those positions.
+
+| Rider position | Matched positions | Added force | Roll torque | Change in roll | Change in right minus left wheel load |
+|---|---:|---:|---:|---:|---:|---:|
+| Standing in the center | 6 | 784.8 N | +314 N·m | +0.96° | −1,247 N |
+| Standing uphill | 6 | 784.8 N | −246 N·m | −0.50° | +580 N |
+| Standing downhill | 6 | 784.8 N | +710 N·m | +1.95° | −4,179 N |
+
+The uphill rider reduced roll by 1.46° compared with the rider standing in the center. Moving to the other side reversed the torque. All wheels stayed loaded at the matched positions. We did not measure recovery from wheel lift in these passes.
+
+## Incomplete checks and exclusions
+
+* **Falls.** The bank brake was the only verified ejection. The straight Host run retained its rider, and the Guest approach stayed below the speed gate. A tree limits the Guest lane. Do not extend that forward input. Early runs also exposed a late pedal observation and the wrong local brake field in the private probe. The revised probe needs a new run. Collisions, bumps, rollovers, crouched recovery, deep landings, hanging while moving and simultaneous hanging riders lack live qualification.
+* **Weather.** We matched 57 and 50 pairs of material observations on the moving roofs. There were zero material changes. The Guest-driven run recorded nine paired wheel emissions, which cannot establish transfer to a person. No live pass on this DLL for rain, mud, sand, snow, melting, spray deposits, washing, wet-swim exposure or four-player weather. Earlier spray and rain attempts and a swim before the last binary change do not count. The 0.7 swim results below are for that release.
+* **Carryovers from 0.7 and 0.8.** Passenger progress reached 3/11 in a previous build. The full route, session finish and independent saved rewards are open. A previous four-window test used two separate cabins. A single four-seat truck, rear doors, a real pickup bed and blocked exits on stock terrain remain unverified. Blocked exits and extra seats have lab coverage. The late-brake exit race has replay coverage. There was no Photo shutter check or listening test. The two early disposable thumbnail writes, their restoration and a hung exit are described below.
+* **Stability and scope.** Excluded trials include an unresponsive private client during shutdown and a multi-client crash. We cannot establish that all such failures are resolved. We did not test internet latency, independent Steam identities and saves, invites, late joining or precise music sync. The test PC compared the local Cloud cache only. No results here apply to later equipment or recovery-line builds.
+
+We measured 23,284 frames across both full controls trips. Across the four client recordings, averages were 59.1–59.7 fps and the 95th percentile frame time was 19–22 ms. The longest individual frame took 193 ms. Each player sent 56–249 bytes per second of Hill Crew payload on average. These timings include the game, recording and the mod. The payload excludes transport overhead.
+
+## Rechecking the evidence
+
+Use the [field guide](../docs/LIVE-REGRESSION.md) and the original private records. `tools/Test-FieldReceipts.ps1` checks the closed baseline, feature groups and individual run IDs. `tools/Read-BankLoad.ps1` recomputes the four matched slope passes. The two grip cases, both loaded-roof trips, four slope runs and one bank stop are the nine supplements. The bank stop is counted only once.
+
 # Hill Crew 0.8.0 alpha verification
 
 We tested **Over the Hill 26.12.22_4754739** on Steam build `27598189` for Windows x64. The games used protocol **11**, MelonLoader 0.7.3 and JoofOTHFramework 1.2.0 (Windows build 2). The tested `pluginSHA256` is `a248bd913e2a2a9df379acc325903d4a05c009714e84980d4c17670c0b0ae30c`.

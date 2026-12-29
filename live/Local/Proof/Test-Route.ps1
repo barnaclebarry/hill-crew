@@ -724,9 +724,17 @@ try {
     }
     & "$PSScriptRoot/Test-SwimWitness.ps1"
     & "$PSScriptRoot/../../../tests/Foot/Test-TerrainVisuals.ps1"
+    & "$PSScriptRoot/Test-TerrainPictures.ps1"
+    & "$PSScriptRoot/Test-SprayTrial.ps1"
+    & "$PSScriptRoot/Test-WeatherCase.ps1"
     Test-StockFixtures $dir
     . "$PSScriptRoot/RoofTrial.ps1"
     Test-CrewTerrainFixtures
+    $count+=Test-RiderLoadFixtures
+    $count+=Test-BankLoadFixtures
+    & "$PSScriptRoot/Test-FleetHang.ps1"
+    . "$PSScriptRoot/ImpactTrial.ps1"
+    $count+=Test-ImpactTrialReplay
     . "$PSScriptRoot/GripTrial.ps1"
     Test-GripTrialFixtures
     & {

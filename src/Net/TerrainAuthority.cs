@@ -125,7 +125,8 @@ internal sealed partial class CrewAuthority
         speed=default;
         var pin=pose.Grip;
         if(pin==default) return !pose.Hanging;
-        if(pin.Part is GripPart.None or >GripPart.RoofRack || pin.Truck.Generation==0 ||
+        if(pin.Part is GripPart.None or >GripPart.RoofEdge || pin.Truck.Generation==0 ||
+            pin.Part==GripPart.RoofEdge && (!pose.Hanging || pose.Water!=WaterMotion.Dry) ||
             !trucks.TryGetValue(pin.Truck,out var truck) || !Near(pin.LocalPoint,default,6) ||
             !Unit(pin.LocalNormal) || pose.Water==WaterMotion.Swimming || pose.Carrying ||
             carries.ContainsKey(member.Player) || pose.BedSeated ||
@@ -133,6 +134,9 @@ internal sealed partial class CrewAuthority
             pose.Hanging && (pose.Support!=default || pose.Crouched) || ResolveGrip==null ||
             !ResolveGrip(pin,out var point,out var normal,out var velocity) || !Finite(point) ||
             !Unit(normal) || !Near(velocity,default,100) || !Near(point,truck.Position,6)) return false;
+        // Getting a hand over a stock roof needs a clear, reachable takeoff.
+        // Recheck the lip every frame, but once moving, the ground can fall away.
+        if(pin.Part==GripPart.RoofEdge && prior.Grip!=pin && CanBeginRoofGrip?.Invoke(pin)!=true) return false;
         speed=World(velocity);
         // A rider may already be travelling at road speed on this truck.
         // Measure acquisition relative to the last accepted footing.
@@ -145,14 +149,25 @@ internal sealed partial class CrewAuthority
         // The owner's surface can be ahead of the latest client sample.
         // Compensate only along measured velocity, never sideways or with
         // an arbitrary distance allowance in every direction.
-        float height=pose.Hanging ? 1.77f : pose.Crouched ? .83f : 1.22f;
+        bool edge=pin.Part==GripPart.RoofEdge;
+        var reach=RoofHang.At(pin.Part,normal.Y);
+        float height=pose.Hanging ? reach.Drop : pose.Crouched ? .83f : 1.22f;
+        var outboard=World(normal)*.34f;
+        if(edge)
+        {
+            if(!reach.ClearsPanel(normal.Y)) return false;
+            outboard=Vector3.Normalize(new Vector3(normal.X,0,normal.Z))*reach.Outward;
+        }
         if(speed.LengthSquared()>.01f)
         {
-            float seconds=Vector3.Dot(offset-Vector3.UnitY*height+World(normal)*.34f,speed)/speed.LengthSquared();
+            float seconds=Vector3.Dot(offset-Vector3.UnitY*height+outboard,speed)/speed.LengthSquared();
             offset-=speed*Math.Clamp(seconds,-.1f,.32f);
         }
         float y=offset.Y;
         offset.Y=0;
+        // A tilted roof gives more space only on its own uphill side.
+        // Use the observed direction as well as the measured height.
+        if(edge) return MathF.Abs(y-height)<=.11f && (offset+outboard).LengthSquared()<=.14f*.14f;
         float radius=offset.Length();
         if(pose.Hanging) return y is >=1.66f and <=1.88f && radius is >=.21f and <=.48f;
         return radius is >=.18f and <=.74f && (pose.Crouched ? y is >=.38f and <=1.28f : y is >=.76f and <=1.69f);

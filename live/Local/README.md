@@ -77,6 +77,7 @@ The automated routes send short-lived Unity input events inside each game. Ordin
 ## Data boundaries and recovery
 
 - Both games initialize the installed Steam account normally. They use stock game libraries, the real level, game vehicles, physics and Fusion Host/Client replication. [FieldLink](Link/) adapts the [OTH-LAN](https://github.com/Sergaris/over-the-hill-lan-coop) transport for a private session over `127.0.0.1`. See the [MIT notice](OTH-LAN-LICENSE.txt). The two player numbers belong to this game session. No second Steam identity, public lobby or port forwarding is involved.
+- Supervised copies use separate SDK event folders under the private field directory (`Events-Host`, `Events-Guest` and so on). On the tested Windows build, the [Unity SDK normally selects a directory from the application name](https://github.com/GameAnalytics/GA-SDK-UNITY/blob/master/Runtime/Scripts/Wrapper/GA_CppWrapper.cs). The copies share that name. The local probe chooses a folder per role and [disables event submission](https://docs.gameanalytics.com/event-tracking-and-integrations/sdks-and-collection-api/game-engine-sdks/unity/configuration/) if the game starts the SDK. It leaves the consent choice to the game. This is separate from save protection. The player installer does not include the local probe.
 - The launcher checks the build, makes a private backup, selects Player5 in memory and suppresses game save writes in both copies. Progress is disposable. A copied game still has access to shared Windows and Steam state. Keep the original game closed, allow cleanup to finish and retain the backups.
 - Find the matching private snapshot under `%LOCALAPPDATA%\HillCrew\Lab\native\<id>`. Profiles, mods and Steam Cloud data remain ordinary files under `backup`. Only the many small files below `saves/Unity/` go into `Unity-files.zip` next to `before.json`. The launcher reopens the archive and compares every path and SHA256 digest before it checks the source inventory again. Keep all three together.
 - Private copies, launchers and run summaries are under `%LOCALAPPDATA%\HillCrew\Field\27598189`. Look in the newest `runs\<id>` for `ready.json`, `after.json` and `verdict.json`. A missing verdict means the run did not complete. If a window hangs, close it normally. If any profile changes, keep the backup and review the difference before retrying. The launcher does not overwrite a Steam Cloud save.
@@ -85,3 +86,13 @@ The automated routes send short-lived Unity input events inside each game. Ordin
 - The release installer is for regular play. It excludes the local launcher and test DLL from the player package. No game files, local profiles, generated game references or raw run logs belong in a public release.
 
 Only a measured loaded pull or placement earns credit for that behavior. Steam matchmaking, two separate PCs and long-distance streaming require further playtests. Follow the [field checklist](../../sprint/PLAYTEST.md) for those checks.
+
+### Recover display settings after a close timeout
+
+**Every timed-out trip is excluded from test results.** For a supervised Controls pair or fleet, let the launcher finish and close any remaining game windows normally. Keep Steam, the backup and test folders as they are. Once all clients have exited, before starting another trip, use the exact 32-character run ID from the coordinator's private error. Run this once from the matching source checkout within 30 minutes of the timeout.
+
+```powershell
+pwsh -NoProfile -File ./live/Local/Recover-FieldTrip.ps1 -Run 'replace-with-the-private-run-id'
+```
+
+The helper requires the newest run and backup, a recorded timeout, matching client identities and the original display and inventory snapshots. It refuses busy, staged, older or completed runs. It marks the trip invalid, retries the normal display restore and checks the save and mod inventory. It never stops a process, restores a save or mod, or supplies missing exit codes or a verdict. If recovery is refused or verification fails, keep the private backup for review. Leave the timeout and exclusion files in place. Run a fresh trip to collect evidence.
