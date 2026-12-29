@@ -39,6 +39,27 @@ function Measure-ImpactApproach($Start,$Rolling,$Stopped) {
 function Test-ImpactApproach {
     if (!('HillCrew.Local.ImpactPulse' -as [type])) { Add-Type -LiteralPath "$PSScriptRoot/ImpactPulse.cs" }
     $count=0
+    # The stocked downhill start pitched through 10.414 degrees while
+    # tracking straight within 23 mm. A 0.98344 raw dot cut a valid drive.
+    $elevation=[math]::Sin(-10.414*[math]::PI/180)
+    foreach ($case in 'downhill','uphill','off-axis','roll','steep','invalid','backward') {
+        $along=.98344; $pitch=$elevation; $up=.974
+        switch ($case) {
+            'uphill' {$pitch=-$pitch}
+            'off-axis' {$along=.98*[math]::Sqrt(1-$pitch*$pitch)}
+            'roll' {$up=.88}
+            'steep' {$pitch=-.49; $along=[math]::Sqrt(1-$pitch*$pitch); $up=$along}
+            'invalid' {$pitch=[float]::NaN}
+            'backward' {$along=-$along}
+        }
+        $cos=[HillCrew.Local.ImpactPulse]::Heading($along,$pitch,$up)
+        $pulse=[HillCrew.Local.ImpactPulse]::new()
+        $allowed=$pulse.Allow(1000,$true,$false,$true,0,0,$cos,0,0,0)
+        if ($case -cin 'downhill','uphill') {
+            if (!$allowed -or [math]::Abs($cos-.99991) -gt .00002) {throw "Lost straight $case approach."}
+        } elseif ($allowed -or !$pulse.Cut) {throw "Invalid heading survived $case."}
+        $count++
+    }
     # 0.8 s to engage, then the low-gear acceleration recorded on the cabin
     # straight. Continue beyond the original pulse as a software case only.
     foreach ($case in 'normal','missing','long','stale','distance','speed','angle','slip','reverse',

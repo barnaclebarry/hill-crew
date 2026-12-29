@@ -8,6 +8,17 @@ namespace HillCrew.Local;
 public sealed class ImpactPulse
 {
     public const int DriveLimitMs=2250;
+    public const float MinimumUp=.89f;
+
+    // The start vector and strip distances are horizontal. Normalise
+    // the live heading in the same plane, while limiting chassis tilt
+    // independently to the actual surveyed strip's normal envelope.
+    public static float Heading(float along,float elevation,float upright)
+    {
+        if (!(upright is >=MinimumUp and <=1.001f && elevation*elevation+upright*upright<=1.002f))
+            return 0;
+        return along/MathF.Sqrt(1-elevation*elevation);
+    }
     public bool Started { get; private set; }
     public bool Coasting { get; private set; }
     public bool Braking { get; private set; }

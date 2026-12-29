@@ -95,6 +95,7 @@ public sealed partial class FieldMod : MelonMod
             // pair exercises the same fixed walker keys without patching Active.
             exercise = controls || mode is "Rescue" or "Exercise" or "RescueGround";
             supervised = File.Exists(Path.Combine(run, "watch"));
+            if (supervised) FieldEventStore.Install(HarmonyInstance, root, name, Note);
             rollTarget = host && supervised && controls && File.Exists(Path.Combine(run,"roll-target"));
             if (mode == "Verify" && supervised) ViewTrial.WatchCursor(HarmonyInstance);
             if (controls && !supervised) throw new InvalidOperationException("Controls requires a supervised run.");

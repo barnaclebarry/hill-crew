@@ -175,7 +175,14 @@ public sealed partial class WalkerModule
         actor.LastPose=crew.Current.NowMs;
         actor.WalkFeet=end.Feet;
         actor.BedBoots=null;
-        actor.Displayed=default;
+        // Recovery can drain from the network after this frame's walking
+        // pass. Keep the get-up pose bound to the right person at once.
+        // Only the next posed frame can establish a new load-bearing deck.
+        actor.Displayed=new Pose(end.Player,end.Feet,end.Yaw,0,actor.Hook.HasValue)
+        {
+            Crouched=end.Crouched,
+            Water=end.Swimming ? WaterMotion.Swimming : WaterMotion.Dry,SurfaceY=end.SurfaceY
+        };
         if (flight.Local)
         {
             Trigger=null;
@@ -188,11 +195,7 @@ public sealed partial class WalkerModule
         else
         {
             actor.Crouched=end.Crouched;
-            actor.Remote.Start(new Pose(end.Player,end.Feet,end.Yaw,0,actor.Hook.HasValue)
-            {
-                Crouched=end.Crouched,Support=end.Support,
-                Water=end.Swimming ? WaterMotion.Swimming : WaterMotion.Dry,SurfaceY=end.SurfaceY
-            });
+            actor.Remote.Start(actor.Displayed with {Support=end.Support});
         }
         try { flight.Solver.Recover(end); }
         catch (Exception e) { Report(e); }

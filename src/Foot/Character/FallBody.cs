@@ -25,7 +25,7 @@ internal sealed class FallBody
     private readonly record struct Particle(Vector3 P,Vector3 Velocity);
     private struct Wall
     {
-        internal Vector3 Normal, Point, Speed;
+        internal Vector3 Normal, Point, Speed, Edge;
         internal bool Hit => Normal != default;
     }
 
@@ -176,13 +176,20 @@ internal sealed class FallBody
         // and produce a spurious landing on a steep bank.
         var remainder = target-safe;
         var slide = remainder-Vector3.Dot(remainder,n)*n;
+        var edgeNormal = Vector3.Zero;
         if (slide.LengthSquared() > 1e-6f)
         {
             if (!world.Sweep(allowed,Game(slide),Radius[i],out var edge,out var side,out _) ||
                 !FootMath.Valid(edge)) return false;
-            safe = side == default ? safe+slide : V(edge)-origin;
+            if (side != default)
+            {
+                if (V(side).LengthSquared() is not (> .9f and < 1.1f)) return false;
+                edgeNormal = Vector3.Normalize(V(side));
+                safe = V(edge)-origin;
+            }
+            else safe += slide;
         }
-        contact[i] = new Wall { Point = safe, Normal = n, Speed = V(velocity) };
+        contact[i] = new Wall { Point = safe, Normal = n, Speed = V(velocity), Edge = edgeNormal };
         return true;
     }
 
@@ -202,7 +209,11 @@ internal sealed class FallBody
         supported = false;
         // Joint correction can move a free point through a nearby obstacle.
         // Check the actual displaced segment, never just its ballistic end.
-        for (int pass = 0; pass < 2; ++pass)
+        // A limb pinched at a seam can still shorten after a second
+        // collision. Keep the ordinary two-pass budget unless a link
+        // remains distorted. Recheck every adjustment against the world.
+        const int lastPass = 7;
+        for (int pass = 0; pass <= lastPass; ++pass)
         {
             bool blocked = false;
             for (int i = 0; i < state.Length; ++i)
@@ -210,12 +221,19 @@ internal sealed class FallBody
                 var original = state[i].P+(state[i].Velocity+gravity*dt)*dt;
                 var tested = contact[i].Hit ? contact[i].Point : original;
                 var before = at[i];
-                if (Vector3.DistanceSquared(before,tested) <= 1e-6f) continue;
+                if (Vector3.DistanceSquared(before,tested) <= 1e-6f)
+                {
+                    // Reuse the swept point, not a fresh unswept offset.
+                    // Tiny corrections can accumulate along a wall.
+                    at[i] = tested;
+                    continue;
+                }
                 if (!Sweep(world,i,before,out at[i])) return false;
                 blocked |= Vector3.DistanceSquared(before,at[i]) > 4e-6f;
             }
-            if (!blocked || pass != 0) break;
-            for (int k = 0; k < 8; ++k) Project(false);
+            if (pass == lastPass || (pass != 0 || !blocked) && !Distorted()) break;
+            int iterations = pass == 0 ? 8 : 16;
+            for (int k = 0; k < iterations; ++k) Project(false);
         }
         var mean = Vector3.Zero;
         for (int i = 0; i < state.Length; ++i)
@@ -243,6 +261,23 @@ internal sealed class FallBody
         return true;
     }
 
+    private static float Upper(bool leg) => leg ? .424f : .302f;
+    private static float Lower(bool leg) => leg ? .401f : .288f;
+
+    private bool Distorted()
+    {
+        // Two 2 mm contact skins per joint, still below the ordinary
+        // 12 mm landing budget. Never reapply the hinge bias here.
+        const float slack = .008f;
+        for (int arm = Left; arm <= Right; arm += 6)
+            if (Outside(arm,false) || Outside(arm+3,true)) return true;
+        return false;
+
+        bool Outside(int i,bool leg) =>
+            MathF.Abs(Vector3.Distance(at[i],at[i+1])-Upper(leg)) > slack ||
+            MathF.Abs(Vector3.Distance(at[i+1],at[i+2])-Lower(leg)) > slack;
+    }
+
     private void Span(int a,int b,float min,float max)
     {
         var d = at[b]-at[a];
@@ -259,8 +294,8 @@ internal sealed class FallBody
         int joint = start+1, end = start+2;
         // Prevent hyperextension and a complete fold at either hinge.
         Span(start,end,leg ? .211f : .150f,leg ? .824f : .589f);
-        Span(start,joint,leg ? .424f : .302f,leg ? .424f : .302f);
-        Span(joint,end,leg ? .401f : .288f,leg ? .401f : .288f);
+        Span(start,joint,Upper(leg),Upper(leg));
+        Span(joint,end,Lower(leg),Lower(leg));
         if (!bias) return;
         var axis = Unit(at[end]-at[start],-Vector3.UnitY);
         pole -= axis*Vector3.Dot(pole,axis);
@@ -348,6 +383,11 @@ internal sealed class FallBody
             if (!w.Hit) continue;
             float depth = Vector3.Dot(w.Point-at[i],w.Normal);
             if (depth > 0) at[i] += w.Normal*depth;
+            // Preserve the second plane actually hit by the slide.
+            // Otherwise the next iteration can push a bent knee back
+            // through the bank while keeping it above the ground.
+            float second = Vector3.Dot(w.Point-at[i],w.Edge);
+            if (second > 0) at[i] += w.Edge*second;
         }
     }
 }

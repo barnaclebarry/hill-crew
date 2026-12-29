@@ -436,6 +436,7 @@ function Invoke-CrewTerrainTrial([string]$Dir,[ValidateSet('Host','Guest')]$Driv
                 $stage='exterior before swimming'
                 $heading=$initial[$walker].view.worldYaw
                 $initial=Show-ExposureWear $Dir $walker $Driver Before $heading
+                Assert-WetSwimStart $initial $walker $Driver
             }
             if ($FarBank) {
                 $stage='opposite bank survey'

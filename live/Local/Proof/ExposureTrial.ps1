@@ -1,5 +1,19 @@
 #Requires -Version 7.2
 . "$PSScriptRoot/SprayEvidence.ps1"
+# A wetting pass needs room to measure a rise on both clients. Do not
+# dry the actor or alter the weather to meet this precondition.
+function Assert-WetSwimStart($Pair,[string]$Walker,[string]$Driver) {
+    foreach ($coat in $Pair[$Walker].exposure.layers.Coat,$Pair[$Driver].partnerExposure.layers.Coat) {
+        $amount=$coat.Wetness
+        if (($amount -isnot [int] -and $amount -isnot [long]) -or $amount -lt 0 -or $amount -gt 255) {
+            throw 'Missing initial coat reading.'
+        }
+        if ($amount -eq 255) {
+            throw 'UNRUN. The coat is already saturated. Repeat WetSwim in dry weather.'
+        }
+    }
+}
+
 # The measured output is the real bound 16x16 texture and render state.
 # Neither a palette nor a camera frustum is a human review of final pixels.
 # Hold the same third-person bearing on the dry aisle before and after
@@ -281,6 +295,31 @@ function Test-CrewExposureFixtures {
     Set-StrictMode -Version Latest
     $ErrorActionPreference='Stop'
     $checks=0
+    # The rain-soaked Guest in a full paired swim started and finished
+    # at 255/255. Catch this at camp without driving a redundant swim.
+    foreach ($role in 'Host','Guest') {
+        $other=if ($role -ceq 'Host') {'Guest'} else {'Host'}
+        $readings=@{}
+        $mine=@{Wetness=0}
+        $peer=@{Wetness=0}
+        $readings[$role]=@{exposure=@{layers=@{Coat=$mine}}}
+        $readings[$other]=@{partnerExposure=@{layers=@{Coat=$peer}}}
+        foreach ($v in 0,79,254,255,-1,256,$null,'0') {
+            $mine.Wetness=$v
+            $peer.Wetness=if ($null -eq $v) {0} else {$v}
+            $ok=$v -is [int] -and $v -in 0,79,254
+            $pass=$true
+            try {Assert-WetSwimStart $readings $role $other} catch {$pass=$false}
+            if ($ok -ne $pass) {throw 'Wrong saturated-coat decision.'}
+            $checks++
+        }
+        $mine.Wetness=21
+        $peer.Wetness=255
+        $rejected=$false
+        try {Assert-WetSwimStart $readings $role $other} catch {$rejected=$true}
+        if (!$rejected) {throw 'Ignored a saturated starting peer sample.'}
+        $checks++
+    }
     function Row($Mine,$Tick) {
         $wet=$Tick -ge 4
         $active=[int]$wet

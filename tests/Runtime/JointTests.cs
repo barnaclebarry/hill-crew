@@ -37,6 +37,69 @@ internal static class JointTests
         }
     }
 
+    private sealed class Bank : IFallWorld
+    {
+        internal Vector3 Wall;
+        internal float Gap;
+        internal int FloorHits,WallHits;
+        internal float MaxPenetration;
+        public Vec Gravity => new(0,-9.81f,0);
+        public bool Sweep(Vec point,Vec motion,float radius,out Vec allowed,out Vec normal,out Vec velocity)
+        {
+            var p=V(point);
+            var v=V(motion);
+            var t=1f;
+            Vector3 n=default;
+            void Clip(Vector3 axis,float offset)
+            {
+                float clearance=Vector3.Dot(p,axis)+offset-radius;
+                MaxPenetration=MathF.Max(MaxPenetration,-clearance);
+                float speed=-Vector3.Dot(v,axis);
+                if (speed<=0 || speed*t<clearance) return;
+                t=MathF.Max(0,clearance/speed);
+                n=axis;
+            }
+            Clip(Vector3.UnitY,0);
+            Clip(Wall,Gap);
+            if (n!=default)
+            {
+                if (n==Wall) WallHits++; else FloorHits++;
+                t=MathF.Max(0,t-.002f/v.Length());
+            }
+            allowed=Game(p+t*v);
+            normal=Game(n);
+            velocity=default;
+            return true;
+        }
+    }
+
+    // A reversing truck released the rider between its deck and a bank
+    // at roughly 5.1 m/s. Exercise a hip-first impact, a trapped elbow
+    // and a boot sliding into the ground/wall seam against two intersecting planes.
+    private static void Strike(Action<bool,string> check,float yaw,float pitch,float offset)
+    {
+        var world=new Bank { Wall=Vector3.Transform(Vector3.UnitZ,Turn(pitch,yaw,0)),Gap=offset };
+        var start=new FallStart(3,1,Truck,FallCause.Brake,new(0,1.95f,0),164,new(0,1.95f,0),
+            new(.22f,.67f,-5.08f),new(-.017f,.022f,-.055f));
+        var actor=new HumanRig(3);
+        var fall=new FallRig(_=>actor,world);
+        actor.Walk(new(3,start.Feet,start.Yaw,0,false),.02f);
+        check(fall.Begin(start),"bank reuses standing pose");
+        float peak=0;
+        int quiet=0,steps=0;
+        while (steps<200 && quiet<18)
+        {
+            if (!fall.Step(3,1,.02f) || !fall.TrySample(3,1,out var s) || s.Step!=++steps)
+                throw new InvalidOperationException("bank interrupted or advanced physics more than once");
+            peak=MathF.Max(peak,Error(actor));
+            bool rests=s.Supported && s.MaxSpeed<=1.4f && V(s.Velocity).Length()<=.75f;
+            quiet=rests ? quiet+1 : 0;
+        }
+        check(world.FloorHits>0 && world.WallHits>0 && quiet==18,$"bank {yaw} contacts settle");
+        check(peak<.012f,$"bank {yaw} segment error {1000*peak:F2} mm");
+        check(world.MaxPenetration<.001f,$"bank {yaw} corner penetration {1000*world.MaxPenetration:F2} mm");
+    }
+
     private static float Error(HumanRig rig)
     {
         float max = 0;
@@ -130,6 +193,9 @@ internal static class JointTests
         Case(Check,start,50,slope:18);
         Case(Check,start,50,slope:56);
         Case(Check,start with { Velocity=new(0,0,6) },50,deckSpeed:4);
+        Strike(Check,20,0,3.1f);
+        Strike(Check,30,-6,1.9f);
+        Strike(Check,-10,0,2.7f);
         return passed;
     }
 

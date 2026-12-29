@@ -391,10 +391,16 @@ internal static class ViewTrial
 
     internal static void Tick(string request, bool allowed)
     {
-        WatchPicker(request, allowed);
-        HandsTrial.Capture(request, allowed ? Session : null);
-        if (allowed) CharacterTrial.Capture(request, Session);
-        if (allowed && current == null) WatchRings(request);
+        // Unity services one screenshot request per frame here. The
+        // parked rain comparison already takes the required exterior
+        // views. A generic Third shot once displaced the first damp coat.
+        if (!WeatherPair.Rain)
+        {
+            WatchPicker(request, allowed);
+            HandsTrial.Capture(request, allowed ? Session : null);
+            if (allowed) CharacterTrial.Capture(request, Session);
+            if (allowed && current == null) WatchRings(request);
+        }
         if (current != null) { current.Update(allowed); return; }
         if (!File.Exists(request)) return;
         var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(request);

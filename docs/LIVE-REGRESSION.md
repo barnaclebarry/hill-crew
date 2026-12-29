@@ -199,6 +199,8 @@ Run `./live/Local/Start.ps1 -Controls -WeatherCase Auto` as a separate trip. Bot
 * **Rain** keeps both trucks parked. Compare the separate rises for each person in `weather.rain.actors`, then inspect the damp and wet views. Confirm the coat changes while visible from the other game.
 * **Spray** puts a crouching observer beside a measured wheel path in dry weather. Check that a stock plume reaches a visible body area, the material changes there, and the other client renders the same update. A pass beside the truck, a particle count or a ray blocked by bodywork is inconclusive.
 
+A coat at 255/255 before entering the water leaves no room to test an increase. The wetting trial stops at camp for that case. Keep the weather and character unchanged. Use the rain comparison when it is raining, then repeat `WetSwim` under a clear sky.
+
 Read the actual paired material state and inspect the private renders. Wet swimming can show water coverage and washing. To claim an observed spray or snowfall, also require that specific event and the receiving character’s response.
 
 ## Handoff to the next worker

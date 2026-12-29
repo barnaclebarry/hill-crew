@@ -50,7 +50,7 @@ internal static class ImpactApproach
                 var at=start+forward*(2.4f+i*.5f)+right*side;
                 if (!Physics.Raycast(at+Vector3.up*2,Vector3.down,out var hit,4,mask,QueryTriggerInteraction.Ignore) ||
                     hit.collider==null || hit.rigidbody!=null || hit.collider.gameObject.layer==water ||
-                    hit.normal.y<.89f) return n;
+                    hit.normal.y<ImpactPulse.MinimumUp) return n;
                 if (i>0)
                 {
                     var step=hit.point-prior;
@@ -102,9 +102,11 @@ internal static class ImpactApproach
             var input=driver.CachedFusionPlayer.lastConfirmedInput;
             bool fresh=valid && strip==100 && now-observed is >=0 and <=225 &&
                 (supported || stopping && pilot.Braking) && Mathf.Abs(input.Steering)<.05f;
+            var rotation=body.rotation;
+            var f=rotation*Vector3.forward;
             return pilot.Allow(now,press,stopping,fresh,Vector3.Dot(delta,forward),
                 Vector3.Dot(delta,Vector3.Cross(Vector3.up,forward)),
-                Vector3.Dot(body.rotation*Vector3.forward,forward),body.linearVelocity.magnitude,
+                ImpactPulse.Heading(Vector3.Dot(f,forward),f.y,(rotation*Vector3.up).y),body.linearVelocity.magnitude,
                 Vector3.Dot(body.linearVelocity,forward),input.Brake);
         }
         catch (Exception) { return false; }

@@ -237,6 +237,14 @@ internal static partial class RagdollTests
                             peer.Falling(player) is FallSample displayed && displayed.Step>terminal.Step &&
                             FootMath.DistanceSquared(displayed.Pelvis,terminal.Pelvis)<.000001f,
                             "use corrected pelvis, preserving the independent predicted step and terminal");
+                        if (recover is FallRecovery ended)
+                        {
+                            Check(Live.Get(peer,"actors") is System.Collections.IDictionary actors &&
+                                Live.Get(actors[player],"Displayed") is Pose shown && shown.Player==player &&
+                                shown.Position==ended.Feet && shown.Yaw==ended.Yaw && shown.Crouched==ended.Crouched &&
+                                shown.Support==default && shown.Grip==default && !peer.Bearing(player,out _),
+                                "a same-frame recovery keeps the rider visible without claiming a new load");
+                        }
                     }
                     if (lens.Impact?.Position!=null)
                     {
