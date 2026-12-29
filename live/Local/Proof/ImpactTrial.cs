@@ -53,11 +53,17 @@ internal static class ImpactTrial
         air.Clear();
     }
 
+    private readonly record struct AfterLens;
+
     internal static void Watch(ICrew bus,ICollection<IDisposable> records)
     {
         watched=bus;
         Reset();
-        records.Add(bus.On<RenderView>(_=>RagdollFrames.Render()));
+        // UnityView moves the camera in RenderView and queues ImpactLens. CrewBus
+        // drains nested events after all listeners, so sample behind that lens
+        // decision. Reading inside RenderView captured the previous eye mask.
+        records.Add(bus.On<RenderView>(_=>bus.Emit(new AfterLens())));
+        records.Add(bus.On<AfterLens>(_=>RagdollFrames.Render()));
         records.Add(bus.On<Reset>(_=>Reset()));
         records.Add(bus.On<MemberLeft>(_=>Reset()));
         records.Add(bus.On<Intent>(e=>{ if (e.Kind==ActionKind.ReturnHome) returns++; }));
@@ -206,8 +212,9 @@ internal static class ImpactTrial
             trigger,air=air.ToArray(),id=launch.Id,startMs,endMs,cause=launch.Cause.ToString(),
             approach=local ? null : ImpactApproach.Read(car,truck.HasInputAuthority && truck.HasStateAuthority,
                 loaded && launches==0 && pose.Support.Truck==carrier),
-            bank=local ? null : BankStopTrial.Read(car.cachedRigidbody,
-                truck.HasInputAuthority && truck.HasStateAuthority && loaded && launches==0 && pose.Support.Truck==carrier),
+            bank=local ? null : BankStopTrial.Read(car,
+                truck.HasInputAuthority && truck.HasStateAuthority && loaded && launches==0 && pose.Support.Truck==carrier,
+                launches==1 && !loaded && launch.Cause is FallCause.Impact or FallCause.Brake),
             sampled=local ? new {highPedal,brakedChange,brakedDecel,peakChange,hardFrames} : null,
             contact=P(launch.Contact),speedAtRelease=P(launch.Velocity),spin=P(launch.AngularVelocity),
             lastStep=last.Step,pelvis=P(last.Pelvis),supported=last.Supported,maxSpeed=last.MaxSpeed,

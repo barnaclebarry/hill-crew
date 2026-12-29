@@ -171,7 +171,7 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
             'walk-back','walk-left','walk-right','step-forward','step-back','step-left','step-right',
             'clip','plant','reel','payout','stop','detach','choose-anchor','confirm-anchor','cancel-tools','probe-ground','aim-rear','aim-own',
             'use','menu','winch-menu','tools','view','crouch','map','light','push','brake','unpark','grip','bed','sprint','stride','jump','vault','next','drop','pay',
-            'radio-wheel','ignition-wheel','wheel-screens','choose-repair','repair-use','roof-align','roof-vault','grip-space','grip-nudge','spray-align','spray-park')][string]$Action) {
+            'radio-wheel','ignition-wheel','wheel-screens','choose-repair','repair-use','roof-align','roof-vault','grip-space','grip-nudge','spray-align','spray-park','bank-park')][string]$Action) {
     $mode=[IO.File]::ReadAllText("$Dir/mode.txt").Trim()
     if ($Action -cin 'roof-align','roof-vault' -and ($mode -cne 'Controls' -or ![IO.File]::Exists("$Dir/terrain") -or
         [IO.File]::ReadAllText("$Dir/terrain") -cne 'Roof' -or ![IO.File]::Exists("$Dir/watch") -or
@@ -208,6 +208,9 @@ function Send-FieldAction([string]$Dir,[ValidateSet('Host','Guest')][string]$Rol
         throw 'No such control in this exercise.'
     }
     $snapshot=if ($tools -or $Action -ceq 'use') { Get-FieldPair $Dir $Role } else { Get-FieldPair $Dir }
+    if ($Action -ceq 'bank-park' -and ($mode -cne 'Controls' -or $Role -cne 'Host' -or
+        ![IO.File]::Exists("$Dir/impact-before.json") -or [IO.File]::ReadAllText("$Dir/bank-stop") -cne 'south' -or
+        !(Test-BankParkRequest $snapshot))) {throw 'A released rider and neutral bank driver are required.'}
     if ($Action -ceq 'spray-park' -and ($mode -cne 'Controls' -or $Role -cne 'Host' -or
         ![IO.File]::Exists("$Dir/spray-before.json") -or [IO.File]::ReadAllText("$Dir/spray") -cne 'Host' -or
         !(Test-SprayParkRequest $snapshot))) {throw 'No coasting spray driver to park.'}

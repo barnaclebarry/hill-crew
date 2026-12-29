@@ -8,6 +8,8 @@ namespace HillCrew.Local;
 // scenery nor that Unity finished writing the PNG at the end of the frame.
 public sealed class TerrainPictures
 {
+    public readonly record struct Flight(int Frame,int Player,uint Id,uint Step,bool Falling,bool Supported,float Rise);
+
     public sealed class Frame
     {
         public bool Local, Eye, Framed, Tracking, Supported, Falling, Released, Recovered, Moving, Treading;
@@ -15,6 +17,23 @@ public sealed class TerrainPictures
         public float Rise, Immersion, FloatWeight;
         public string Water,Bank;
         public int BootDeposit, CoatWet;
+
+        public bool Match(Flight pose,int frame,int player,uint id,int launches,int ends)
+        {
+            if (pose.Frame!=frame || pose.Player!=player || pose.Rise is not (>=0 and <=1) ||
+                launches is <0 or >1 || ends<0 || ends>launches || (launches==0)!=(id==0)) return false;
+            if (launches>ends)
+            {
+                if (!pose.Falling || pose.Id!=id || pose.Step<3 || pose.Rise!=0) return false;
+            }
+            else if (pose.Falling || pose.Id!=0 || pose.Step!=0) return false;
+            Released=launches==1;
+            Recovered=ends==1;
+            Rise=pose.Rise;
+            Falling=pose.Falling;
+            Supported=pose.Supported;
+            return true;
+        }
     }
 
     private readonly string request,terrain;

@@ -170,6 +170,10 @@ function Invoke-CrewImpactTrial([string]$Dir,[string]$Walker,[string]$Driver) {
     if ($bank) {
         if ($Driver -cne 'Host' -or $Walker -cne 'Guest') {throw 'Host south course only.'}
         $pulses=Invoke-BankStop $Dir $start
+        # Stock reverse is already up. Hold the driver on the slope only
+        # after BOTH clients have observed the unassisted physical release.
+        $null=Wait-FieldFact $Dir 'bank launch and neutral driver' {param($s) Test-BankParkRequest $s} 2
+        Send-FieldAction $Dir Host bank-park
     } else {
         if ($Driver -ceq 'Host' -and (!$start.Host.impact.approach.ready -or
             $start.Host.impact.approach.strip -ne 100)) { throw 'No clear loaded brake approach.' }
@@ -194,6 +198,7 @@ function Invoke-CrewImpactTrial([string]$Dir,[string]$Walker,[string]$Driver) {
         Send-FieldAction $Dir $Driver reverse
     }
     $end=Wait-FieldFact $Dir 'braking, one release and a supported landing on both clients' { param($s)
+        (!$bank -or (Test-BankHeld $s.Host.impact.bank.hold)) -and
         $s[$Walker].impact.ends -eq 1 -and $s[$Driver].impact.ends -eq 1 -and
             !$s[$Walker].impact.active -and !$s[$Driver].impact.active -and
             $s[$Walker].atMs -ge $s[$Walker].impact.endMs+650 -and

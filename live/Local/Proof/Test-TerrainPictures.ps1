@@ -75,14 +75,22 @@ try {
     Check ($probe.Observe($f,100,$save) -ceq 'Deck') 'deck'
     $f.BootDeposit=120
     Check ($probe.Observe($f,302,$save) -ceq 'Deposit') 'actual change'
-    $f.Released=$f.Falling=$true
+    $flight=[HillCrew.Local.TerrainPictures+Flight]::new(50,2,1,3,$true,$false,0)
+    Check (!$f.Match($flight,51,2,1,1,0)) 'previous render cannot time a new shot'
+    Check (!$f.Match($flight,50,3,1,1,0)) 'wrong rider'
+    Check (!$f.Match($flight,50,2,2,1,0)) 'wrong flight'
+    Check (!$f.Match($flight,50,2,1,1,1)) 'stale pose after recovery'
+    Check ($f.Match($flight,50,2,1,1,0)) 'same frame physical flight'
     $f.Framed=$false
     Check (!$probe.Observe($f,500,$save)) 'off screen'
     $f.Framed=$true
     Check ($probe.Observe($f,502,$save) -ceq 'Flight') 'body release'
-    $f.Supported=$true
+    $contact=[HillCrew.Local.TerrainPictures+Flight]::new(55,2,1,9,$true,$true,0)
+    Check ($f.Match($contact,55,2,1,1,0)) 'same flight, supported'
     Check ($probe.Observe($f,850,$save) -ceq 'Contact') 'body support'
-    $f.Falling=$false;$f.Recovered=$true;$f.Rise=.52
+    $rising=[HillCrew.Local.TerrainPictures+Flight]::new(80,2,0,0,$false,$false,.52)
+    Check (!$f.Match($rising,80,2,1,1,0)) 'a standing frame cannot fill a missing fall'
+    Check ($f.Match($rising,80,2,1,1,1)) 'same recovery'
     Check ($probe.Observe($f,1160,$save) -ceq 'Rising') 'half rise'
     $f.Rise=0
     Check ($probe.Observe($f,1490,$save) -ceq 'Recovered') 'stance'

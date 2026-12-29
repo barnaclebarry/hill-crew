@@ -23,6 +23,29 @@ foreach ($change in 'Driver','Terrain','Exposure','Impact','RiderLoad','Release'
     catch { $checks++; continue }
     throw "Invalid pilot settings passed $change."
 }
+# The parked transmission took 0.90 s to move. The original 1.55 s
+# cutoff let go at 0.82 m, before the rear contact reached the observer.
+# Finish the slow start without carrying throttle past that contact.
+foreach ($exit in 'observer','speed','time','stale','distance') {
+    $slow=[HillCrew.Local.SprayPulse]::new()
+    if (!$slow.Allow(1000,$true,$true,0,0,0,1,0,0,0,0)) {throw 'No parked slow start.'}
+    foreach ($t in 100,300,500,700,900) {
+        if (!$slow.Allow((1000+$t),$false,$true,0,0,1,1,0,.015,.2,.2)) {throw 'Missing drive engagement.'}
+    }
+    foreach ($r in @(@(1086,.125,.72),@(1287,.334,1.25),@(1470,.621,1.73),@(1572,.815,1.97))) {
+        if (!$slow.Allow((1000+$r[0]),$false,$true,0,0,1,1,0,$r[1],$r[2],$r[2])) {throw 'Early neutral on slow approach.'}
+    }
+    $args3=@(2660,$false,$true,0,0,1,1,0,1.26,2.18,2.18)
+    switch ($exit) {
+        speed {$args3[8]=.94;$args3[9]=$args3[10]=2.91}
+        time {$args3[0]=2700;$args3[8]=1.05}
+        stale {$args3[0]=2799}
+        distance {$args3[8]=1.56}
+    }
+    if ($slow.Allow.Invoke($args3) -or $slow.Cut -ne ($exit -ceq 'stale') -or
+        $slow.Released -eq $slow.Cut) {throw "Lost clean cutoff or abort at $exit."}
+    $checks++
+}
 foreach ($change in 'ok','steer','reverse','stale','brake','double','sidestep','lost','speed') {
     $pulse=[HillCrew.Local.SprayPulse]::new()
     if (!$pulse.Allow(1200,$true,$true,0,0,0,1,0,0,0,0)) {throw 'Fresh stationary approach blocked.'}

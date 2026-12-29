@@ -108,17 +108,9 @@ internal sealed partial class FieldProof
             {
                 if (Live.Get(s.joints,"frame") is not int measured || measured!=frame ||
                     Live.Get(s.joints,"player") is not int id || id!=rider ||
-                    Live.Get(s.joints,"rise") is not float rise) return null;
-                f.Released=Live.Get(s.impact,"launches") is 1;
-                f.Recovered=Live.Get(s.impact,"ends") is 1;
-                f.Rise=rise;
-                if (Live.Get(s.joints,"pose") is FallSample pose && pose.Player==rider && pose.Id!=0 &&
-                    pose.Step>=3 && Live.Get(s.impact,"id") is uint flight && flight==pose.Id &&
-                    Live.Get(s.joints,"falling") is true)
-                {
-                    f.Falling=true;
-                    f.Supported=pose.Supported;
-                }
+                    Live.Get(s.joints,"photo") is not TerrainPictures.Flight pose ||
+                    Live.Get(s.impact,"id") is not uint flight || Live.Get(s.impact,"launches") is not int launches ||
+                    Live.Get(s.impact,"ends") is not int ends || !f.Match(pose,frame,rider,flight,launches,ends)) return null;
             }
             var stage=TerrainPhotos.Observe(f,Environment.TickCount64,file=>ScreenCapture.CaptureScreenshot(file));
             return stage==null ? null : new {stage, frame, rider, local, eye, ink,

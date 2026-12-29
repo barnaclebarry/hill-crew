@@ -44,7 +44,11 @@ public sealed class SprayPulse
         }
         else if (now-last>225 || now-since>=1800) return Stop();
         last=now;
-        if (now-since<1550 && distance<1.55f && speed<2.9f) return true;
+        // Some stock shifts use most of the initial stroke at rest.
+        // For a slow start, continue to the observer's longitudinal
+        // station (1.25 m) for at most 150 ms inside the time guard.
+        bool approaching=now-since<1550 || now-since<1700 && distance<1.25f;
+        if (approaching && distance<1.55f && speed<2.9f) return true;
         Released=true;
         return false;
     }

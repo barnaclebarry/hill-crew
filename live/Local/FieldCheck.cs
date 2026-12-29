@@ -136,6 +136,7 @@ internal sealed class FieldCheck : IDisposable
                         !GripHangSurvey.Permit(command,action=="grip-nudge")) { Finish("changed high grip"); return; }
                     if (action=="roof-align" && !RoofTrial.CanAlign) { Finish("changed stance"); return; }
                     if (modifier != null && !modifier.Down) { Finish("modifier not ready"); return; }
+                    if (action=="bank-park" && !BankStopTrial.Parking(now,true)) { Finish("cancelled bank park");return; }
                     if (action=="spray-park" && !SprayTrial.Parking(now,true)) { Finish("cancelled spray park");return; }
                     if (bank && !BankAllowed(true)) { Finish("bank stop blocked"); return; }
                     if (approach && !ImpactApproach.Allowed(now,true,action=="reverse")) { Finish("brake route blocked"); return; }
@@ -176,7 +177,7 @@ internal sealed class FieldCheck : IDisposable
                         until=now+80;
                     }
                     else if (!key.Down) Finish("missed");
-                    else if (modifier == null && !motorKey && !bank && !approach && !spray && !creep && action is not ("grip-space" or "grip-nudge" or "spray-park") &&
+                    else if (modifier == null && !motorKey && !bank && !approach && !spray && !creep && action is not ("grip-space" or "grip-nudge" or "spray-park" or "bank-park") &&
                         !(action=="grip" && GripHangSurvey.Enabled)) Finish("released");
                     else { key.Release(); releasing = true; until = now + 80; }
                 }
@@ -292,6 +293,8 @@ internal sealed class FieldCheck : IDisposable
                 "light" when controls => "lKey",
                 "push" when controls => "hKey",
                 "brake" when controls => "gKey",
+                "bank-park" when controls && exercise && BankStopTrial.Parking(now,false) =>
+                    StockExercise.Binding(GameInput.PlayerInputActions.m_Driving_ParkingBrake),
                 "spray-park" when controls && exercise && SprayTrial.Parking(now,false) =>
                     StockExercise.Binding(GameInput.PlayerInputActions.m_Driving_ParkingBrake),
                 "unpark" when controls && GameInput.IsReady && StockExercise.Top<StateGame>() != null &&

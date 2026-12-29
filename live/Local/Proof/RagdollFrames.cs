@@ -61,7 +61,17 @@ internal static class RagdollFrames
             bool local=player==session.Host.Bus.Current.Me;
             var view=local ? Live.Get(Live.Get(session.Host.Module<SeatModule>(),"runtime"),"walk") : null;
             var (drawn,shadow)=Masks(skins);
-            return new {player,local,frame=requested,drawn,shadow,render=prior,
+            // ScreenCapture is requested in this Update. The render receipt
+            // above belongs to an earlier frame and cannot time the shutter.
+            TerrainPictures.Flight? photo=null;
+            if (walker.TryGetHuman(player,out var rig) && Live.Get(rig,"RecoveryWeight") is float rise &&
+                Live.Get(rig,"Falling") is bool falling)
+            {
+                var pose=walker.Falling(player);
+                if (!pose.HasValue || pose.Value.Player==player)
+                    photo=new(requested,player,pose?.Id??0,pose?.Step??0,falling,pose?.Supported??false,rise);
+            }
+            return new {player,local,frame=requested,drawn,shadow,render=prior,photo,
                 preferredEye=local ? Live.Get(view,"FirstPerson") : false,
                 pullback=local ? Live.Get(view,"fallBlend") : 0f,
                 eye=Live.Get(model,"EyeView") as bool?,covered=Live.Get(model,"BodyHidden") as bool?,

@@ -14,6 +14,45 @@ namespace HillCrew.Local
         public float Offset { get; private set; }
         private long last,started;
         private float previous;
+        private long candidate,observed,settled;
+        public bool ParkRequested { get; private set; }
+        public bool KeySeen { get; private set; }
+        public bool Latched { get; private set; }
+        public bool Failed { get; private set; }
+        public long HeldMs => settled==0 ? 0 : observed-settled;
+
+        // A mobile stop on the slope can roll out of the surveyed strip before
+        // the rider finishes getting up. Only park AFTER a physical release.
+        private bool Inside(float south,float offset,float speed) =>
+            Cut && Pulses is >=1 and <=4 && Peak is >=3 and <=6.5f &&
+            south is >=22.6f and <=24.65f && Math.Abs(offset)<=.70f && speed is >=0 and <=2;
+
+        public bool Park(long now,bool press,bool free,float south,float offset,float speed)
+        {
+            if (!free || ParkRequested || candidate==0 || now<candidate || now-candidate>225 ||
+                now-started>12000 || !Inside(south,offset,speed)) return false;
+            if (press) ParkRequested=true;
+            return true;
+        }
+
+        public void Observe(long now,bool released,bool neutral,bool key,bool latch,float lever,
+            float south,float offset,float speed)
+        {
+            bool safe=released && neutral && Inside(south,offset,speed) && lever is >=0 and <=1;
+            if (!ParkRequested)
+            {
+                candidate=safe && !key && !latch && lever<.05f ? now : 0;
+                observed=now;
+                return;
+            }
+            if (!safe || now<observed || now-observed>225 || (Latched && !latch) ||
+                (key && settled>0) || (latch && !KeySeen && !key)) Failed=true;
+            observed=now;
+            if (key) KeySeen=true;
+            if (KeySeen && latch && lever>=.5f) Latched=true;
+            if (Failed || !Latched || key || !latch || lever<.5f || speed>.12f) settled=0;
+            else if (settled==0) settled=now;
+        }
 
         public static float Rise(float s)
         {
