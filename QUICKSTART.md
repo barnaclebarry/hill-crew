@@ -37,7 +37,7 @@ The [two-window developer setup](https://github.com/barnaclebarry/hill-crew/tree
 | **M** | Open or close navigation. In the passenger seat the small map leaves the road visible. |
 | **WASD**, **Left Shift**, **Space** | Walk with **WASD**, hold **Left Shift** to sprint or tap **Space** to jump. On a continuous steep bank, keep walking to scramble up. |
 | **W + Space** | Face a low ledge, hold forward and tap jump. You need room overhead and a clear landing. Press **S** during the lift to back down. Carrying a hook reduces your reach. |
-| **B** | Switch between first person and follow on foot. Left-drag to orbit, right-drag to turn and scroll to zoom in follow view. In either seat, toggle hood and exterior. In hood view, move the mouse toward your door (left for the driver, right for the passenger), then look down. Tall grass can hide the ground. |
+| **B** | Switch between first person and follow on foot. Left-drag to orbit, right-drag to turn and scroll to zoom in follow view. In a seat, toggle hood and exterior. In hood view, turn toward your door, then look down. Use the left side for the driver or rear left seat and the right side for the others. Tall grass can hide the ground. |
 | **Ctrl+Home** | Return to your original truck. Walking away alone won't recall you. Release movement keys before driving. |
 | **F9** | Toggle details, current controls, version and input count. |
 
@@ -59,7 +59,11 @@ Board before a challenge starts. Stay in the same passenger seat with the same d
 
 ### Keeping your balance
 
-On a side slope, move uphill across the deck or hold **Z** on an uphill grip. Your weight acts through the suspension. A sudden stop, crash or rollover can throw you from the outside of a truck. Your camera stays level while you tumble. When the ground supports you, you can get up or crouch under cover. **Ctrl+Home** remains available if you want to return.
+On a side slope, move uphill across the deck to shift your weight. To hang from the uphill side, ask the driver to stop. Stand still on dry ground with empty hands, face the truck and look up at the roof edge. If the prompt is missing, take a small step toward or away from the truck and stop again.
+
+Wait for **Hold Z** and **roof edge**, then hold **Z** through the hop. The prompt changes to **Release Z** when you have a grip. Keep holding to hang. Let go to drop or to try again after a missed grab.
+
+A sudden stop, crash or rollover can throw you from the outside of a truck. Your camera stays level while you tumble. Once you settle, you get up automatically if there’s room, or recover in a crouch under low cover. A deep-water landing can put you straight into a swim. If there’s no room to recover, **Ctrl+Home** returns you to your truck.
 
 Watch mud and snow collect on your gear. A swim washes off submerged surfaces. Hands and clothing above the waterline can stay dirty.
 
