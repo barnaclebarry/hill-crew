@@ -86,3 +86,66 @@ internal sealed class SongWindow
         return now-settledAt>=300;
     }
 }
+
+// Private observer only. The shuffle cursor can be between entries. Never
+// assume its value is a valid catalogue index or use it to resolve a choice.
+internal readonly record struct TrialShuffle(int count,int cursor,int? item)
+{
+    internal static TrialShuffle Inspect(int count,int cursor,Func<int,int> read) =>
+        new(count,cursor,cursor>=0 && cursor<count && count<=4096 ? read(cursor) : null);
+}
+
+internal sealed class SongTrace
+{
+    internal readonly record struct Reading(long ms,TrialStation? deck,string state,TrialShuffle? shuffle);
+    public Reading initial {get;}
+    public Reading? firstBad {get;private set;}
+    public Reading? lastBad {get;private set;}
+    public Reading? last {get;private set;}
+    public int reads {get;private set;}
+    public int changing {get;private set;}
+    public int invalid {get;private set;}
+    private readonly long start;
+    private readonly Func<TrialShuffle?> inspect;
+
+    internal SongTrace(TrialStation before,long now,Func<TrialShuffle?> inspect)
+    {
+        this.inspect=inspect;
+        start=now;
+        initial=new Reading(0,before,"initial",Shuffle());
+    }
+
+    private TrialShuffle? Shuffle()
+    {
+        try { return inspect(); }
+        catch (Exception) { return null; } // Missing metadata cannot abort or confirm a selection.
+    }
+
+    // Evaluate the unchanged guard first, then observe the same read, even
+    // when rejected. No second call to the native selection or deck getter.
+    internal bool Read(SongWindow window,TrialStation? value,bool moving,long now)
+    {
+        bool settled=false;
+        try { return settled=window.Read(value,moving,now); }
+        finally { Observe(value,moving,now,settled); }
+    }
+
+    // Keep only the edges of a failure, even during a long four-player run.
+    private void Observe(TrialStation? value,bool moving,long now,bool latched)
+    {
+        reads++;
+        if (moving) { changing++; return; }
+        var before=initial.deck.Value;
+        string state=value is not TrialStation s ? "no-catalogue" :
+            s.album!=before.album || s.count!=before.count ? "different-catalogue" :
+            s.index==s.count && s.track-s.index==before.track-before.index ? "at-count" :
+            s.index<0 || s.index>=s.count || s.track is <0 or >4095 ? "out-of-range" :
+            s.track-s.index!=before.track-before.index ? "split" : "aligned";
+        bool bad=state!="aligned";
+        last=new Reading(now-start,value,state,bad || latched ? Shuffle() : null);
+        if (!bad) return;
+        invalid++;
+        firstBad??=last;
+        lastBad=last;
+    }
+}

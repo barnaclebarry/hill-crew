@@ -44,6 +44,7 @@ internal static partial class ExposureTests
         }
         Climate(Check);
         GravelDust(Check);
+        SideStation(Check);
         Delivery(Check);
         CleanEcho(Check);
         Projection(Check);
@@ -172,6 +173,41 @@ internal static partial class ExposureTests
         actor.Walk(Idle with {Water=WaterMotion.Swimming,SurfaceY=1.35f},.1f);
         Tick(15);
         check(actor.Coating.Coat.Sand==0 && actor.Coating.Coat.Wetness>0,"immersion washes off gravel dust");
+    }
+
+    private static void SideStation(Action<bool,string> check)
+    {
+        // Synthetic, glove-relative examples inspired by the slow tyre
+        // trials. A plume near the person need not reach a garment, and
+        // a grazing contact need not change its packed colour.
+        var actor=new HumanRig(2);
+        var stance=Idle with { Crouched=true,Yaw=-60 };
+        for(int i=0;i<25;i++) actor.Walk(stance,.02f);
+        var palm=actor.LeftPalm.World;
+        var field=new Field();
+        var wear=new Weathering();
+        // 0.719 m to the glove along the plume, 0.626 m of reach.
+        var shortJet=new WheelSpray(Partner,3,GroundKind.Gravel,
+            Game(V(palm)-new Vector3(.47f,.54f,-.07f)),new(.4f,.48f,-.04f),.15f);
+        check(!wear.Spray(actor,shortJet,field,out var miss) && miss==SprayContact.Miss &&
+            wear.Value==default,"short outward gravel plume falls below the crouched glove");
+
+        var outward=shortJet with { Origin=Game(V(palm)-new Vector3(.34f,.44f,-.01f)),
+            Velocity=new(.42f,.63f,.07f) };
+        field.Wall=true;
+        check(!wear.Spray(actor,outward,field,out var blocked) && blocked.Covered &&
+            blocked.Point==palm && wear.Value==default,"covered glove takes no dust");
+
+        field.Wall=false;
+        // These two independent doses straddle the half-step rounding
+        // boundary at approximately 0.45 and 0.58 of one 8-bit unit.
+        var slower=outward with { Velocity=Game(.9f*V(outward.Velocity)) };
+        check(wear.Spray(actor,slower,field,out var graze) && graze.Point==palm &&
+            graze.Before==graze.After && wear.Value==default,"no colour change from a grazing contact");
+        wear.Restore(default); // Do not accumulate the previous fractional dose.
+        check(wear.Spray(actor,outward,field,out var visible) && visible.Point==palm &&
+            !visible.Covered && wear.Value==new Wear(default,new(0,1,0,0),default,default),
+            "unobstructed low-speed spray changes only the glove by one dust step");
     }
 
     private static void Delivery(Action<bool,string> check)
