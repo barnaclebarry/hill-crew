@@ -458,6 +458,68 @@ function Test-BankLoadFixtures {
         foreach ($k in $files.Keys) { [IO.File]::WriteAllText("$folder/$k",$files[$k]) }
         if ((Get-BankLoadReceipt $folder $pin '').plugin -cne $hash) { throw 'Lost valid close.' }
         $tests++
+        # Reuse the physical input fixtures for a complete four-session
+        # replay. The reader must never rely on the printed roll means.
+        $replay=Join-Path $PSScriptRoot '../../../tools/Read-BankLoad.ps1'
+        $argsBank=@{Root=$folder;Revision=$pin;Plugin=$hash}
+        $made=[Collections.Generic.List[string]]::new()
+        $folders=[Collections.Generic.List[string]]::new()
+        try {
+            foreach ($case in 'Empty','Center','Uphill','Downhill') {
+                $track=New-BankTrack $case
+                $key=$track.Host[0].run
+                $path=Join-Path $folder $key
+                [void][IO.Directory]::CreateDirectory($path)
+                $folders.Add($path)
+                $argsBank[$case]=$key
+                $verdict=$v.Clone()
+                $verdict.runId=$key
+                $verdict.gameBuild='fixture'
+                $verdict.terrain=@{status='PASS';truck=22;home=21;trial='Roof';driver='Host';walker='Guest'
+                    bankStop=@{strip=18;peakMps=1.1;frames=9;stopMps=0};movement=$cases[$case].result}
+                $set=$files.Clone()
+                $set['verdict.json']=$verdict|ConvertTo-Json -Depth 10 -Compress
+                $set['terrain-result.json']=$verdict.terrain|ConvertTo-Json -Depth 10 -Compress
+                $set['revision.txt']=$pin; $set['mode.txt']='Controls'
+                $set.terrain='Roof'; $set.load='observe'; $set['bank-load']=$case
+                foreach ($role in 'Host','Guest') {
+                    $set["$role.motion.ndjson"]=($track[$role]|ForEach-Object {$_|ConvertTo-Json -Depth 12 -Compress}) -join "`n"
+                }
+                foreach ($name in $set.Keys) {
+                    $target=Join-Path $path $name
+                    $made.Add($target)
+                    [IO.File]::WriteAllText($target,$set[$name])
+                }
+            }
+            $report=& $replay @argsBank
+            if ($report.status -cne 'REPLAY' -or $report.passes -ne 4 -or $report.game -cne 'fixture' -or
+                $report.centerToUphillDeg -ge 0 -or $report.deltas.Downhill.deltaRollDeg -le 0 -or
+                ($report|ConvertTo-Json -Depth 10 -Compress) -match '[a-f0-9]{32}') {throw 'Bad bank replay projection.'}
+            $tests++
+            foreach ($change in @(
+                {$bad.Uphill=$bad.Center},
+                {$bad.Uphill,$bad.Downhill=$bad.Downhill,$bad.Uphill},
+                {$bad.Plugin='9'*64},
+                {$bad.Revision='7'*40}
+            )) {
+                $bad=$argsBank.Clone()
+                & $change
+                Reject $change {& $replay @bad}
+                $tests++
+            }
+            $centerVerdict="$folder/$($argsBank.Center)/verdict.json"
+            $original=[IO.File]::ReadAllText($centerVerdict)
+            [IO.File]::WriteAllText($centerVerdict,$original.Replace('"fixture"','"next-build"'))
+            Reject 'different game version' {& $replay @argsBank}
+            $tests++
+            [IO.File]::WriteAllText($centerVerdict,$original)
+            [IO.File]::WriteAllText("$folder/$($argsBank.Center)/Host.motion.ndjson",'{}')
+            Reject 'edited body stream' {& $replay @argsBank}
+            $tests++
+        } finally {
+            foreach ($name in $made) {[IO.File]::Delete($name)}
+            foreach ($path in $folders) {[IO.Directory]::Delete($path)}
+        }
         $clean.disposableChanges=1
         $v.exitCodes.Guest=1
         $bad=@{'close-timeout.json'='{}';'invalid-close.txt'='timeout';'exits.json'='{"Host":0,"Guest":"0"}'

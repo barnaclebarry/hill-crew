@@ -30,8 +30,18 @@ public sealed class ImpactPulse
     public long Held { get; private set; }
     public float Approach { get; private set; }
     public float Pedal { get; private set; }
-    private long start,last,brake;
+    private long start,last,brake,neutral;
     private float position;
+
+    // FieldCheck has already held W up for 80 ms and read back the actual
+    // key. Keep the original deadline from throttle release, not from here.
+    public void ThrottleUp(long now)
+    {
+        if (!Cut && Coasting && neutral==0 && now-last is >=80 and <=900)
+            neutral=now;
+    }
+    public bool AwaitingBrake(long now) => !Cut && Coasting && neutral>0 &&
+        now>=neutral && now-last<=900;
 
     public bool Allow(long now,bool press,bool stopping,bool fresh,float metres,float lateral,
         float heading,float speed,float forward,float pedal)
@@ -48,6 +58,7 @@ public sealed class ImpactPulse
             start=now;
         }
         else if (!Started || (!press && now-last>225)) return Stop();
+        if (press && stopping && !AwaitingBrake(now)) return Stop();
         last=now;
         position=metres;
         Peak=Math.Max(Peak,speed);

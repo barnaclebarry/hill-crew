@@ -435,7 +435,7 @@ Test-TrailRole Guest Host
 if (!('HillCrew.Local.TrailRoadTests' -as [type])) {
     Add-Type -Path "$PSScriptRoot/TrailRoad.cs","$PSScriptRoot/TrailLegs.cs","$PSScriptRoot/TrailRoadTests.cs",
         "$PSScriptRoot/TrailAtlas.cs","$PSScriptRoot/TrailAtlasTests.cs",
-        "$PSScriptRoot/TrailCrawl.cs","$PSScriptRoot/TrailForecast.cs","$PSScriptRoot/TrailCrawlTests.cs"
+        "$PSScriptRoot/TrailCrawl.cs","$PSScriptRoot/TrailForecast.cs","$PSScriptRoot/TrailSurfaces.cs","$PSScriptRoot/TrailCrawlTests.cs"
 }
 $script:passed+=[HillCrew.Local.TrailRoadTests]::Check()
 $script:passed+=[HillCrew.Local.TrailAtlasTests]::Check()

@@ -19,6 +19,8 @@ internal static class ImpactApproach
     private static long observed;
     private static bool supported,valid;
     internal static bool Selected => pilot!=null;
+    internal static void ThrottleUp(long now) => pilot?.ThrottleUp(now);
+    internal static bool AwaitingBrake(long now) => pilot?.AwaitingBrake(now)==true;
 
     internal static void Configure(string request,bool controls)
     {

@@ -39,6 +39,36 @@ function Measure-ImpactApproach($Start,$Rolling,$Stopped) {
 function Test-ImpactApproach {
     if (!('HillCrew.Local.ImpactPulse' -as [type])) { Add-Type -LiteralPath "$PSScriptRoot/ImpactPulse.cs" }
     $count=0
+    # Observed stock coast. The first motion row was 0.128 m beyond the
+    # W release. After 300 ms it still had >3 m/s, but the old 400+100 ms
+    # scheduling and key delay on top of neutral confirmation was too slow.
+    foreach ($case in 'timely','old-delay','early','missing','expired','lost-rider') {
+        $pulse=[HillCrew.Local.ImpactPulse]::new()
+        for ($t=0;$t -le 2187;$t+=100) {
+            $s=[math]::Max(0.,($t-567)/1620.)
+            if (!$pulse.Allow((1000+$t),($t -eq 0),$false,$true,(2.57857*$s*$s),0,1,
+                (3.21612*$s),(3.1826*$s),0)) {throw 'Throttle simulation cut.'}
+        }
+        if ($pulse.Allow(3187,$false,$false,$true,2.57857,0,1,3.21612,3.1826,0) -or
+            !$pulse.Coasting -or $pulse.Cut -or $pulse.AwaitingBrake(3287)) {
+            throw 'Brake available without throttle release.'
+        }
+        if ($case -ceq 'early') { $pulse.ThrottleUp(3266) }
+        elseif ($case -cne 'missing') { $pulse.ThrottleUp(3287) }
+        $now=3527
+        $metres=3.7243; $speed=3.19753; $forward=3.1948
+        if ($case -ceq 'old-delay') {
+            $now=3777; $metres=4.5481; $speed=2.81358; $forward=2.7926
+        } elseif ($case -ceq 'expired') { $now=4088 }
+        if ($pulse.AwaitingBrake($now) -ne ($case -cin 'timely','old-delay','lost-rider')) {
+            throw "Incorrect confirmed neutral window $case."
+        }
+        $ok=$pulse.Allow($now,$true,$true,($case -cne 'lost-rider'),$metres,0,1,$speed,$forward,0)
+        if ($ok -ne ($case -ceq 'timely') -or $pulse.Cut -eq $ok -or $pulse.AwaitingBrake($now)) {
+            throw "Invalid guarded brake edge $case."
+        }
+        $count++
+    }
     # The stocked downhill start pitched through 10.414 degrees while
     # tracking straight within 23 mm. A 0.98344 raw dot cut a valid drive.
     $elevation=[math]::Sin(-10.414*[math]::PI/180)
@@ -88,6 +118,7 @@ function Test-ImpactApproach {
         if ($case -cin 'normal','slow','delay','pedal','change','late','repress') {
             if ($pulse.Cut -or !$pulse.Coasting -or $pulse.Release -lt 3.6 -or
                 $pulse.Held -ne 2000) {throw 'Incorrect measured throttle release.'}
+            $pulse.ThrottleUp($time+80)
             $time+=200
             $z+=.72
             $speed=3.4

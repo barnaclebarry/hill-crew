@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Text.Json;
 
 namespace HillCrew.Local;
 
@@ -128,7 +130,91 @@ public static class TrailCrawlTests
         Test(budget.Complete && queries<=2400 && queries>=2300);
         budget.Sample((i,u,s)=>throw new InvalidOperationException("Repeated passive survey."));
         CheckStrips(Test);
+        CheckSurfaces(Test);
         return count;
+    }
+
+    private static void CheckSurfaces(Action<bool> test)
+    {
+        var log=new TrailSurfaces();
+        var hit=new TrailSurfaces.Contact(3,"Gravel",new(0,1,0),.94f,2200,4.3f);
+        var drop=new TrailSurfaces.Drop(3,"Gravel","Terrain",hit.Site,new(0,1,.25f),
+            new(0,0,5),hit.Rim,.3f,.05f,8);
+        test(!log.Mark(default,hit) && log.Begin(1000) && !log.Begin(1249));
+        test(!log.Mark(default,hit with {Load=0}) && !log.Mark(default,hit with {Rim=.64f}));
+        test(!log.Mark(default,hit with {Site=new(0,0,9)}) && !log.Mark(default,hit with {Up=float.NaN}));
+        test(log.Mark(default,hit) && !log.Mark(default,hit));
+        log.Sent(3);
+        test(!log.Observe(drop)); // retained before the trail, not an event
+        test(log.Begin(1250) && !log.Mark(default,hit with {Site=new(5.9f,1,0)}));
+        test(log.Mark(default,hit with {Site=new(1,1,0),Label="DeepSnow"}));
+        test(log.Mark(default,hit with {Slot=0,Label="untrusted-scene-label"}));
+        log.Sent(4);
+        test(!log.Observe(drop) && !log.Observe(drop with {Age=.26f}));
+        test(!log.Observe(drop with {Source="untrusted-emitter"}));
+        test(!log.Observe(drop with {Origin=new(0,1,2)}));
+        test(log.Observe(drop with {Seed=9}) && !log.Observe(drop with {Seed=9}));
+        string run=Guid.NewGuid().ToString("N"),dir=Path.Combine(Path.GetTempPath(),run);
+        Directory.CreateDirectory(dir);
+        string file=Path.Combine(dir,"Guest.surfaces.json");
+        try
+        {
+            void Write(string key,string text)=>File.WriteAllText(Path.Combine(dir,key),text);
+            Write("mode.txt","Controls");Write("live","");Write("watch","");
+            Write("trailcrawl","Host");Write("trailfinish","Guest");Write("traildrive","Guest");
+            log.Save(dir,run,"Guest",7,9,1,true);
+            Write("trailcrawl","Guest");
+            log.Save(dir,run,"Guest",7,9,1,false);
+            test(!File.Exists(file));
+            Write("stop","");
+            log.Save(dir,run,"Guest",7,9,1,true);
+            test(!File.Exists(file));
+            File.Delete(Path.Combine(dir,"stop"));
+            log.Save(dir,run,"Guest",7,9,1,true);
+            string json=File.ReadAllText(file);
+            using var receipt=JsonDocument.Parse(json);
+            var data=receipt.RootElement;
+            test(data.GetProperty("contacts").GetArrayLength()==3 && data.GetProperty("drops").GetArrayLength()==1);
+            test(json.Contains("DeepSnow") && json.Contains("Unknown") && !json.Contains("untrusted"));
+            bool blocked=false;
+            try {log.Save(dir,run,"Guest",7,9,1,true);} catch(IOException) {blocked=true;}
+            test(blocked && File.ReadAllText(file)==json);
+        }
+        finally
+        {
+            foreach(string name in new[]{"mode.txt","live","watch","stop","trailcrawl","trailfinish","traildrive","Guest.surfaces.json"})
+                File.Delete(Path.Combine(dir,name));
+            Directory.Delete(dir);
+        }
+        var full=new TrailSurfaces();
+        var kinds=new[]{"Mud","Dirt","Snow","Sand","ShallowWater"};
+        for(int n=0;n<TrailSurfaces.MaxContacts+1;n++)
+        {
+            var p=new TrailSurfaces.Point(7*n,0,0);
+            full.Begin(1000+250*n);
+            full.Sent(n);
+            string kind=n>=100 && n<140 ? kinds[(n-100)/8] : "Gravel";
+            bool saved=n is >0 and <=88 or >=100 and <140;
+            if(full.Mark(p,hit with {Site=p})!=(n<TrailSurfaces.MaxContacts) ||
+                full.Observe(drop with {Seed=(uint)n,Kind=kind})!=saved)
+                throw new InvalidOperationException("Unexpected survey size.");
+        }
+        test(full.Full && !full.Begin(900000));
+        var entire=new TrailSurfaces();
+        for(int n=0;n<=1200;n++)
+        {
+            var p=new TrailSurfaces.Point(n,0,0);
+            entire.Begin(1000+250*n);
+            for(int i=0;i<4;i++)
+            {
+                if(!entire.Mark(p,hit with {Slot=i,Site=p,Label=n==1200 ? "Mud" : "Grass"}) && n==1200)
+                    throw new InvalidOperationException("Missing last-leg wheel material.");
+            }
+        }
+        test(!entire.Full);
+        var idle=new TrailSurfaces();
+        for(int n=0;n<TrailSurfaces.MaxPolls;n++) idle.Begin(1000+250*n);
+        test(idle.Full && !idle.Begin(900000));
     }
 
     private static void CheckStrips(Action<bool> check)

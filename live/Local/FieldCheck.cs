@@ -184,7 +184,7 @@ internal sealed class FieldCheck : IDisposable
                 return;
             }
             if (now < next) return;
-            next = now + 150;
+            next = now + (ImpactApproach.AwaitingBrake(now) ? 20 : 150);
             if (!File.Exists(command)) return;
             DateTime stamp;
             string request;
@@ -388,7 +388,9 @@ internal sealed class FieldCheck : IDisposable
                 modifier = new UnityKey(keyboard, chord);
                 modifier.Press();
             }
-            until = now + 100;
+            // Stock S is a single key. Require a later update and fresh
+            // speed/strip guards, without spending the 100 ms chord delay.
+            until = now + (action=="reverse" && modifier==null && ImpactApproach.AwaitingBrake(now) ? 20 : 100);
             log("check start " + action);
             if (!exercise) log("focus binding " + action + " " + (chord ?? "plain") + " " + field);
         }
@@ -405,6 +407,7 @@ internal sealed class FieldCheck : IDisposable
 
     private void Finish(string reason)
     {
+        bool up=action=="drive" && releasing && reason=="released" && ImpactApproach.Selected;
         try { diagonal?.Release(); }
         finally
         {
@@ -417,7 +420,9 @@ internal sealed class FieldCheck : IDisposable
         confirmingRear = false;
         log("check " + action + " " + reason);
         action = null;
-        next = Environment.TickCount64 + 400;
+        var now=Environment.TickCount64;
+        if (up) ImpactApproach.ThrottleUp(now);
+        next = now + (up && ImpactApproach.AwaitingBrake(now) ? 20 : 400);
     }
 
     public void Dispose()

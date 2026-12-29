@@ -175,11 +175,10 @@ For the four-way weight comparison start from a clean, fixed revision. Each laun
 ./live/Local/Start.ps1 -Controls -Driver Host -Terrain Roof -RiderLoad -BankLoad Empty
 ```
 
-Save the four different closed run directories in the corresponding variables. Recompute the tracks from both players.
+Keep the four closed run IDs, the full revision and the SHA-256 of the player DLL. Use them to replay both clients’ wheel and body readings without starting the game. The result reports the roll difference in degrees from the center to the uphill position. It cannot issue a new live receipt.
 
 ```powershell
-. ./live/Local/Proof/RoofTrial.ps1
-Compare-CrewBankLoad -Empty $emptyDir -Center $centerDir -Uphill $uphillDir -Downhill $downhillDir
+./tools/Read-BankLoad.ps1 -Empty $empty -Center $center -Uphill $uphill -Downhill $downhill -Revision $sha -Plugin $dll
 ```
 
 Compare roll and left-to-right wheel loads at matched stations. The bank already loads one side of the empty truck. Compare the change with the same truck under a centered rider. A force applied in the correct direction alone cannot establish the suspension response. Standing and hanging require separate evidence.
