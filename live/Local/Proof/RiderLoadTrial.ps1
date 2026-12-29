@@ -1,6 +1,12 @@
 #Requires -Version 7.2
 # Dot-source after RoofTrial.ps1. The marked roof route takes two still
 # windows, while all wheels are down, before any driving input. No actuation.
+function Test-RiderWindowStart($First,$Second) {
+    if ($First.owner -isnot [bool] -or $Second.owner -isnot [bool] -or $First.owner -eq $Second.owner) {return $false}
+    $speed=if ($First.owner) {$First.speed} else {$Second.speed}
+    return (Test-TerrainNumber $speed) -and $speed -ge 0 -and $speed -le .10
+}
+
 function Read-RiderLoadWindow($Dir,$Walker,$Driver,[bool]$Loaded) {
     if (![IO.File]::Exists("$Dir/load") -or ![IO.File]::Exists("$Dir/watch") -or
         ![IO.File]::Exists("$Dir/live") -or [IO.File]::Exists("$Dir/stop") -or
@@ -11,6 +17,7 @@ function Read-RiderLoadWindow($Dir,$Walker,$Driver,[bool]$Loaded) {
         $w=$s[$Walker]; $d=$s[$Driver]
         if (!(Test-FieldParked $s) -or $w.mode -cne 'Walking' -or $d.mode -cne 'Driving' -or
             !$w.riderLoad -or !$d.riderLoad -or $w.atMs -lt $after -or $d.atMs -lt $after -or
+            !(Test-RiderWindowStart $w.riderLoad $d.riderLoad) -or
             $w.riderLoad.riders.Count -ne 1 -or $d.riderLoad.riders.Count -ne 1 -or
             $w.riderLoad.riders[0].attached -ne $Loaded -or $d.riderLoad.riders[0].attached -ne $Loaded -or
             ($Loaded -and (!(Test-TerrainContact $w.roof) -or !(Test-TerrainContact $d.roof)))) {
@@ -413,6 +420,24 @@ function Add-RiderRepeatFixture($Track,[int]$Index) {
 function Test-RiderLoadFixtures {
     $ErrorActionPreference='Stop'
     $checks=0
+    # A real unloaded coast passed the general parked check one sample
+    # early. The 0.102 m/s owner sample must not start the 900 ms window.
+    foreach ($driverOwns in $true,$false) {
+        foreach ($speed in .119,.102,.100,.019,.010,.002,0) {
+            $owner=@{owner=$true;speed=$speed}
+            $other=@{owner=$false;speed=.010}
+            $a,$b=if ($driverOwns) {$owner,$other} else {$other,$owner}
+            if ((Test-RiderWindowStart $a $b) -ne ($speed -le .10)) {
+                throw "Wrong parked window start at $speed."
+            }
+            $checks++
+        }
+    }
+    if ((Test-RiderWindowStart $owner $owner) -or (Test-RiderWindowStart $other $other) -or
+        (Test-RiderWindowStart @{owner=$true;speed=[double]::NaN} $other)) {
+        throw 'Invalid stationary rider owner.'
+    }
+    $checks+=3
     function New-Window($Kind,[int]$Offset=0) {
         $hanging=$Kind -in 'Uphill','Downhill','Two'
         $attached=$Kind -notin 'Empty','Released'
