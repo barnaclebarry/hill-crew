@@ -93,6 +93,26 @@ internal static class RagdollFrames
         return (drawn,shadow);
     }
 
+    // isVisible and the frustum alone accepted a rider completely
+    // hidden behind the bank. Recheck the actual camera independently
+    // on the shutter request and again on the final rendered frame.
+    internal static bool InSight(Camera camera,Vec head,Vec hip)
+    {
+        const int mask=~(1<<2);
+        var eye=camera.transform.position;
+        var top=RoofTrial.V(head);
+        var basePoint=RoofTrial.V(hip);
+        bool Clear(Vector3 p)
+        {
+            var uv=camera.WorldToViewportPoint(p);
+            return uv.z>camera.nearClipPlane && uv.z<camera.farClipPlane &&
+                uv.x is >=0 and <=1 && uv.y is >=0 and <=1 &&
+                !Physics.Linecast(eye,p,mask,QueryTriggerInteraction.Ignore);
+        }
+        return !Physics.CheckSphere(eye,.025f,mask,QueryTriggerInteraction.Ignore) &&
+            Clear(top) && Clear(basePoint) && Clear(Vector3.Lerp(basePoint,top,.5f));
+    }
+
     private static object Read(GameSession session,int player)
     {
         try
@@ -141,15 +161,16 @@ internal static class RagdollFrames
             }
             var uv=camera.WorldToViewportPoint(RoofTrial.V(positions[0]));
             var body=(SkinnedMeshRenderer)skins[1];
-            bool framed=(drawn&2)!=0 && (camera.cullingMask & (1<<body.gameObject.layer))!=0 &&
+            bool projected=(drawn&2)!=0 && (camera.cullingMask & (1<<body.gameObject.layer))!=0 &&
                 body.isVisible && uv.z>camera.nearClipPlane && uv.z<camera.farClipPlane &&
                 uv.x is >=0 and <=1 && uv.y is >=0 and <=1;
+            bool framed=projected && InSight(camera,positions[2],positions[0]);
             return new
             {
                 player, local, frame=Time.frameCount, ms=frame.NowMs,
                 pose, falling,
                 rise, grip=Live.Get(rig,"GripWeight"), deck=Live.Get(rig,"OnDeck"),
-                framed, driftMm=skinFit.DriftMm,
+                projected, framed, driftMm=skinFit.DriftMm,
                 landing=!falling && pose==null && rise==0 ? ImpactTrial.Landing(walker,skinFit) : null,
                 preferredEye=local ? Live.Get(view,"FirstPerson") : false,
                 pullback=local ? Live.Get(view,"fallBlend") : 0f,

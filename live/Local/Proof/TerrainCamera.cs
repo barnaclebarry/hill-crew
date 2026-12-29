@@ -111,10 +111,19 @@ internal sealed partial class FieldProof
                     Live.Get(s.joints,"photo") is not TerrainPictures.Flight pose ||
                     Live.Get(s.impact,"id") is not uint flight || Live.Get(s.impact,"launches") is not int launches ||
                     Live.Get(s.impact,"ends") is not int ends || !f.Match(pose,frame,rider,flight,launches,ends)) return null;
+                if (f.Released)
+                {
+                    if (!tracking || !f.Framed || f.Eye || Live.Get(rig,"head") is not Vec head ||
+                        Live.Get(rig,"hip") is not Vec hip || Live.Get(s.impact,"contact") is not FieldSurvey.Point contact)
+                        return null;
+                    f.HipAboveRelease=hip.Y-contact.y;
+                    f.Sight=RagdollFrames.InSight(camera,head,hip);
+                }
             }
             var stage=TerrainPhotos.Observe(f,Environment.TickCount64,file=>ScreenCapture.CaptureScreenshot(file));
             return stage==null ? null : new {stage, frame, rider, local, eye, ink,
-                bootDeposit=f.BootDeposit, coatWet=f.CoatWet, requested=true};
+                bootDeposit=f.BootDeposit, coatWet=f.CoatWet, sight=f.Sight, hipAboveRelease=f.HipAboveRelease,
+                requested=true};
         }
         catch (Exception) { return null; }
     }

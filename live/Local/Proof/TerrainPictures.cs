@@ -15,6 +15,7 @@ public sealed class TerrainPictures
         public bool Local, Eye, Framed, Tracking, Supported, Falling, Released, Recovered, Moving, Treading;
         public bool Spray, Driving, Stopped, Sight, Rain;
         public float Rise, Immersion, FloatWeight;
+        public float? HipAboveRelease;
         public string Water,Bank;
         public int BootDeposit, CoatWet;
 
@@ -88,8 +89,16 @@ public sealed class TerrainPictures
         if (initial<0) initial=f.BootDeposit;
         if (impact && f.Released)
         {
-            if (!f.Framed || f.Eye) return null;
-            if (f.Falling && !f.Recovered) return f.Supported ? "Contact" : "Flight";
+            if (!f.Framed || !f.Sight || f.Eye) return null;
+            if (f.Falling && !f.Recovered)
+            {
+                // Support can flicker on and off while both boots are
+                // still crossing the cab. Wait for the hips to descend
+                // halfway to the old deck for Flight, past it for Contact.
+                if (f.HipAboveRelease is not float h || !float.IsFinite(h)) return null;
+                if (f.Supported) return h<=0 ? "Contact" : null;
+                return h<=.50f ? "Flight" : null;
+            }
             if (f.Recovered && !f.Falling && f.Rise is >.15f and <.85f) return "Rising";
             if (f.Recovered && !f.Falling && f.Rise==0) return "Recovered";
             return null;

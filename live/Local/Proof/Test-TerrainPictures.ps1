@@ -84,13 +84,30 @@ try {
     $f.Framed=$false
     Check (!$probe.Observe($f,500,$save)) 'off screen'
     $f.Framed=$true
+    $f.HipAboveRelease=.49
+    Check (!$probe.Observe($f,501,$save)) 'projected falling rider hidden by a rock'
+    $f.Sight=$true
+    $f.HipAboveRelease=.88
+    Check (!$probe.Observe($f,501,$save)) 'still upright above the roof'
+    $f.HipAboveRelease=[float]::NaN
+    Check (!$probe.Observe($f,501,$save)) 'unknown release height'
+    $f.HipAboveRelease=.49
     Check ($probe.Observe($f,502,$save) -ceq 'Flight') 'body release'
     $contact=[HillCrew.Local.TerrainPictures+Flight]::new(55,2,1,9,$true,$true,0)
     Check ($f.Match($contact,55,2,1,1,0)) 'same flight, supported'
-    Check ($probe.Observe($f,850,$save) -ceq 'Contact') 'body support'
+    $f.HipAboveRelease=.70
+    Check (!$probe.Observe($f,830,$save)) 'early roof support'
+    $f.HipAboveRelease=-1.17
+    $f.Sight=$false
+    Check (!$probe.Observe($f,840,$save)) 'contact hidden behind the truck'
+    $f.Sight=$true
+    Check ($probe.Observe($f,850,$save) -ceq 'Contact') 'body support below the old deck'
     $rising=[HillCrew.Local.TerrainPictures+Flight]::new(80,2,0,0,$false,$false,.52)
     Check (!$f.Match($rising,80,2,1,1,0)) 'a standing frame cannot fill a missing fall'
     Check ($f.Match($rising,80,2,1,1,1)) 'same recovery'
+    $f.Sight=$false
+    Check (!$probe.Observe($f,1150,$save)) 'projected recovery behind the bank'
+    $f.Sight=$true
     Check ($probe.Observe($f,1160,$save) -ceq 'Rising') 'half rise'
     $f.Rise=0
     Check ($probe.Observe($f,1490,$save) -ceq 'Recovered') 'stance'
