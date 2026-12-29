@@ -2,6 +2,8 @@
 
 **Both PCs need the same build.** This guide covers wire protocol **12** and the default keyboard and mouse controls for *over the hill* on Windows x64. The development target is Steam build `27598189`. Use a disposable save and back up your saves. A copied game folder can still share your Steam profile and cloud saves.
 
+**This alpha has partial live coverage.** We verified a parked hang, one standing rider on the move, and a brake-induced fall and recovery on a bank. Multiple riders hanging together, other fall types, weather, four seats in one cabin, pickup beds and passenger finishes need further live checks. See [the full test record](https://github.com/barnaclebarry/hill-crew/blob/master/sprint/VERIFICATION.md).
+
 ## Install or update on Windows x64
 
 1. Close the game. On each PC, [download a fresh Install-HillCrew.cmd](https://github.com/barnaclebarry/hill-crew/releases/latest/download/Install-HillCrew.cmd). No GitHub login is required. Windows may ask about the unsigned file. You can [review the installer](https://github.com/barnaclebarry/hill-crew/tree/master/installer).
@@ -65,7 +67,7 @@ Wait for **Hold Z** and **roof edge**, then hold **Z** through the hop. The prom
 
 A sudden stop, crash or rollover can throw you from the outside of a truck. Your camera stays level while you tumble. Once you settle, you get up automatically if there’s room, or recover in a crouch under low cover. A deep-water landing can put you straight into a swim. If there’s no room to recover, **Ctrl+Home** returns you to your truck.
 
-Watch mud and snow collect on your gear. A swim washes off submerged surfaces. Hands and clothing above the waterline can stay dirty.
+Weather effects are experimental. We have yet to verify visible accumulation, spray transfer, melting or washing in this build.
 
 ## Winch by hand
 

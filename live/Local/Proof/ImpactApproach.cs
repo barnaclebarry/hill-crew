@@ -85,9 +85,19 @@ internal static class ImpactApproach
         observed=Environment.TickCount64;
         supported=loaded;
         valid=authority && driver!=null && Live.Same(driver,car) && strip==100 && !body.isKinematic;
-        return new {ready=valid && loaded && origin && !pilot.Started && !pilot.Cut,strip,
+        var controls=authority ? Controls(car) : null;
+        return new {ready=valid && loaded && origin && !pilot.Started && !pilot.Cut && controls?.Neutral==true,strip,
             pilot.Started,pilot.Coasting,pilot.Braking,pilot.Stopped,pilot.Cut,pilot.Peak,
-            pilot.Release,pilot.Distance,pilot.Held,pilot.Approach,pilot.Pedal};
+            pilot.Release,pilot.Distance,pilot.Held,pilot.Approach,pilot.Power,pilot.Pedal,controls};
+    }
+
+    private static ImpactDriveInput? Controls(VehicleBase car)
+    {
+        if (!GameInput.IsReady || !GameInput.IsMapActive(GameInput.Map.Driving)) return null;
+        var actions=GameInput.PlayerInputActions;
+        var frame=car.CachedFusionPlayer.CurrentFrameInput;
+        return new(actions.m_Driving_Throttle.IsPressed(),actions.m_Driving_Brake.IsPressed(),
+            frame.Throttle,frame.Brake,frame.Steering);
     }
 
     internal static bool Allowed(long now,bool press,bool stopping)
@@ -98,18 +108,22 @@ internal static class ImpactApproach
             var body=driver?.cachedRigidbody;
             if (!Selected || !Armed() || obj==null || !obj.IsValid || !obj.HasStateAuthority ||
                 !obj.HasInputAuthority || body==null || body.isKinematic ||
-                StockExercise.Top<StateGame>()==null || !GameInput.IsMapActive(GameInput.Map.Driving)) return false;
+                StockExercise.Top<StateGame>()==null || Controls(driver) is not ImpactDriveInput controls) return false;
             if (press && !stopping) strip=Survey(start,forward);
             var delta=body.position-start;
             var input=driver.CachedFusionPlayer.lastConfirmedInput;
             bool fresh=valid && strip==100 && now-observed is >=0 and <=225 &&
-                (supported || stopping && pilot.Braking) && Mathf.Abs(input.Steering)<.05f;
+                (supported || stopping && pilot.Braking) && Mathf.Abs(input.Steering)<.05f &&
+                (stopping || input.Brake is >=0 and <=.05f);
             var rotation=body.rotation;
             var f=rotation*Vector3.forward;
-            return pilot.Allow(now,press,stopping,fresh,Vector3.Dot(delta,forward),
+            // The owning Host can report lastConfirmedInput.Brake == 0
+            // throughout a real stop. Keep the independent confirmed input
+            // on the non-owning rider as the physical release witness.
+            return pilot.Driver(now,press,stopping,fresh,Vector3.Dot(delta,forward),
                 Vector3.Dot(delta,Vector3.Cross(Vector3.up,forward)),
                 ImpactPulse.Heading(Vector3.Dot(f,forward),f.y,(rotation*Vector3.up).y),body.linearVelocity.magnitude,
-                Vector3.Dot(body.linearVelocity,forward),input.Brake);
+                Vector3.Dot(body.linearVelocity,forward),controls);
         }
         catch (Exception) { return false; }
     }

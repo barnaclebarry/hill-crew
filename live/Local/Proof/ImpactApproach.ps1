@@ -12,8 +12,15 @@ function Measure-ImpactApproach($Start,$Rolling,$Stopped) {
         }
         if ($m.Cut -or $m.Braking -or !(Test-ImpactInteger $m.strip) -or $m.strip -ne 100 -or
             !(Test-ImpactInteger $m.Held)) { throw 'Interrupted or unsurveyed approach.' }
-        foreach ($value in $m.Peak,$m.Release,$m.Distance,$m.Approach,$m.Pedal) {
+        $keys=$m.controls
+        foreach ($value in $m.Peak,$m.Release,$m.Distance,$m.Approach,$m.Pedal,$m.Power,
+            $keys.Power,$keys.Pedal,$keys.Steering) {
             if (!(Test-ImpactNumber $value)) {throw 'Invalid measured brake approach.'}
+        }
+        if ($keys.Neutral -isnot [bool] -or !$keys.Neutral -or $keys.Gas -isnot [bool] -or $keys.Gas -or
+            $keys.Brake -isnot [bool] -or $keys.Brake -or [math]::Abs($keys.Steering) -ge .05 -or
+            $keys.Power -lt 0 -or $keys.Power -gt .05 -or $keys.Pedal -lt 0 -or $keys.Pedal -gt .05) {
+            throw 'Driver controls not neutral before or after a guarded key press.'
         }
     }
     foreach ($role in 'Guest','Host') {
@@ -25,7 +32,13 @@ function Measure-ImpactApproach($Start,$Rolling,$Stopped) {
             throw 'Changed rider or truck during the brake approach.'
         }
     }
+    $rider=$Stopped.Guest.impact
+    if ($rider.local -isnot [bool] -or !$rider.local -or $rider.trigger.cause -cne 'Brake' -or
+        !(Test-ImpactNumber $rider.trigger.brake) -or $rider.trigger.brake -lt .45 -or $rider.trigger.brake -gt 1) {
+        throw 'No independent rider brake at the physical release.'
+    }
     if (!$a.ready -or $a.Started -or $a.Coasting -or $a.Stopped -or $a.Held -or $a.Peak -or
+        $a.Power -or $a.Pedal -or $b.Power -le .05 -or $b.Power -gt 1 -or $b.Power -ne $c.Power -or
         $b.ready -or !$b.Started -or !$b.Coasting -or $b.Stopped -or $b.Approach -or $b.Pedal -or
         $b.Held -lt 1 -or $b.Held -gt 2250 -or $b.Distance -le 0 -or $b.Distance -gt 3 -or
         $b.Release -lt 3 -or $b.Release -gt $b.Peak+.01 -or $c.ready -or !$c.Started -or $c.Coasting -or
@@ -33,7 +46,7 @@ function Measure-ImpactApproach($Start,$Rolling,$Stopped) {
         $c.Peak -lt $b.Peak -or $c.Peak -gt 4.25 -or $c.Approach -lt 3 -or $c.Approach -gt $c.Peak+.01 -or
         $c.Pedal -lt .45 -or $c.Pedal -gt 1) { throw 'Missing measured throttle, release or brake.' }
     [ordered]@{strip=$c.strip;heldMs=$c.Held;releaseM=$c.Distance;releaseMps=$c.Release
-        approachMps=$c.Approach;peakMps=$c.Peak;pedal=$c.Pedal}
+        approachMps=$c.Approach;peakMps=$c.Peak;throttle=$c.Power;pedal=$c.Pedal;remotePedal=$rider.trigger.brake}
 }
 
 function Test-ImpactApproach {
@@ -140,24 +153,75 @@ function Test-ImpactApproach {
         } elseif (!$pulse.Cut -or $pulse.Stopped) { throw "Accepted unsafe approach $case." }
         $count++
     }
+    # Host's lastConfirmedInput was flat at zero even when the other
+    # client saw a full pedal. Replay the measured W, neutral and S order,
+    # including a frame of latency. No pass on either source by itself.
+    foreach ($case in 'applied','old-gas','no-W','no-throttle','late-W','late-throttle','no-S',
+        'no-pedal','split','steer','combined','nonfinite') {
+        $pulse=[HillCrew.Local.ImpactPulse]::new()
+        $none=[HillCrew.Local.ImpactDriveInput]::new($false,$false,0,0,0)
+        $init=if ($case -ceq 'old-gas') {[HillCrew.Local.ImpactDriveInput]::new($false,$false,1,0,0)}else{$none}
+        $held=$pulse.Driver(1000,$true,$false,$true,0,0,1,0,0,$init)
+        for ($i=1;$held -and $i -le 22;$i++) {
+            $t=[math]::Max(0.,($i-6)/16.)
+            $drive=[HillCrew.Local.ImpactDriveInput]::new(($case -cne 'no-W'),[bool]($case -ceq 'combined'),
+                [int]($i -gt 1 -and $case -cne 'no-throttle'),0,0)
+            $held=$pulse.Driver((1000+100*$i),$false,$false,$true,(2.55*$t*$t),0,1,(3.2*$t),(3.17*$t),$drive)
+        }
+        if ($pulse.Coasting) {
+            $pulse.ThrottleUp(3280)
+            $neutral=[HillCrew.Local.ImpactDriveInput]::new(($case -ceq 'late-W'),$false,
+                [int]($case -ceq 'late-throttle'),0,0)
+            $held=$pulse.Driver(3400,$true,$true,$true,3.19,0,1,3.28,3.26,$neutral)
+            $metres=3.19
+            for ($i=1;$held -and $i -le 6;$i++) {
+                $v=3.27-.49*$i
+                $metres+=$v*.1
+                $pedal=if ($case -ceq 'nonfinite') {[float]::NaN} else {[int]($case -cne 'no-pedal' -and $i -gt 1)}
+                $brake=[HillCrew.Local.ImpactDriveInput]::new($false,
+                    ($case -cne 'no-S' -and ($case -cne 'split' -or $i -eq 1)),$false,$pedal,
+                    (.06*[int]($case -ceq 'steer')))
+                $held=$pulse.Driver((3400+100*$i),$false,$true,$true,$metres,0,1,$v,$v,$brake)
+            }
+        }
+        if ($pulse.Stopped -ne ($case -ceq 'applied') -or $pulse.Cut -eq $pulse.Stopped -or
+            ($pulse.Stopped -and ($pulse.Power -ne 1 -or $pulse.Pedal -ne 1))) {
+            throw "Unverified native control correlation $case."
+        }
+        $count++
+    }
     $sequence=@(foreach ($i in 0..2) {
         $a=@{ready=$i -eq 0;strip=100;Started=$i -gt 0;Coasting=$i -eq 1;Braking=$false;Stopped=$i -eq 2
             Cut=$false;Peak=3.72*[int]($i -gt 0);Release=3.67*[int]($i -gt 0);Distance=2.24*[int]($i -gt 0)
-            Held=2000*[int]($i -gt 0);Approach=3.4*[int]($i -eq 2);Pedal=.90*[int]($i -eq 2)}
+            controls=@{Gas=$false;Brake=$false;Power=0;Pedal=0;Steering=0;Neutral=$true}
+            Held=2000*[int]($i -gt 0);Power=[int]($i -gt 0);Approach=3.4*[int]($i -eq 2);Pedal=.90*[int]($i -eq 2)}
         $p=@{}
         foreach ($role in 'Host','Guest') {
             $p[$role]=@{run='b'*32;me=1+[int]($role -eq 'Host');pid=20+[int]($role -eq 'Host')
                 atMs=1000+2500*$i;tick=60+130*$i;crew=$true;both=$true;paused=$false
-                impact=@{approach=$a;deck=$true;launches=[int]($i -eq 2);truck=52;generation=6}}
+                impact=@{approach=$a;deck=$true;launches=[int]($i -eq 2);truck=52;generation=6
+                    local=$role -ceq 'Guest';trigger=@{cause='Brake';brake=1}}}
         }
         $p
     })
     $ok=Measure-ImpactApproach $sequence[0] $sequence[1] $sequence[2]
-    if ($ok.approachMps -ne 3.4 -or $ok.releaseM -ne 2.24) {throw 'Lost measured approach.'}
+    if ($ok.approachMps -ne 3.4 -or $ok.releaseM -ne 2.24 -or $ok.throttle -ne 1 -or
+        $ok.pedal -ne .9 -or $ok.remotePedal -ne 1) {throw 'Lost measured approach.'}
     $json=$sequence|ConvertTo-Json -Depth 10 -Compress
     $count++
     foreach ($edit in @(
         {$bad[0].Host.impact.approach.strip=99}
+        {$bad[0].Host.impact.approach.controls.Gas=$true}
+        {$bad[1].Host.impact.approach.controls.Power=1}
+        {$bad[1].Host.impact.approach.controls.Neutral=$false}
+        {$bad[1].Host.impact.approach.Power=0}
+        {$bad[2].Host.impact.approach.controls.Pedal=1}
+        {$bad[2].Host.impact.approach.controls.Steering=.2}
+        {$bad[2].Host.impact.approach.Power=.5}
+        {$bad[2].Guest.impact.local=$false}
+        {$bad[2].Guest.impact.trigger.cause='Impact'}
+        {$bad[2].Guest.impact.trigger.brake=.44}
+        {$bad[2].Guest.impact.trigger.brake=$null}
         {$bad[1].Host.impact.approach.Held=2300}
         {$bad[1].Host.impact.approach.Coasting=$false}
         {$bad[1].Host.impact.approach.Release=2.9}

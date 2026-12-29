@@ -14,7 +14,7 @@ Walk a winch line between trucks, pick your own anchor and ride shotgun in *over
 2. Each player downloads a fresh installer and double-clicks it. Choose `over the hill.exe` if asked. The [script](installer/Install-HillCrew.ps1) verifies downloads and keeps compatible settings and mods, including Wheel Tuning. No GitHub login is required. [Using a separate game copy?](QUICKSTART.md#install-or-update-on-windows-x64)
 3. Match the ten-character build IDs printed by the installers. Launch through Steam and invite your friend to a private session. Press **F9** in each truck. Look for **Host**, **Guest** and rising input counts.
 
-This guide covers **0.9.0** (wire protocol **12**). The installer follows the latest published release. If versions differ, use the guide bundled with your build.
+**0.9.0 alpha** has [partial live coverage](sprint/VERIFICATION.md). Both players need wire protocol **12**. The installer follows the latest published release. If versions differ, use the guide bundled with your build.
 
 ## Your first rescue in a minute
 
@@ -63,9 +63,9 @@ Everyone in your group needs the same build. The target is Steam build `27598189
 - **Hold H for a push.** Put down the hook, walk up to the bodywork and face the direction you want the truck to move. Hold when you see **Push vehicle**. The push acts where your hands meet the truck.
 - **Spend your own repair kit.** Face a damaged truck, hold **Q**, choose **Tools** and select a repair kit. Check the target before pressing **E** to use it. **X** cancels.
 - **Light the trail with L.** Aim the beam on foot or from the passenger seat. In the cab, press **M** to follow the map while your friend drives or choose music with **Q** for everyone on board.
-- **Lean uphill.** On a side slope, park and look up at a reachable roof edge. Hold **Z** to hop up and hang. Your weight shifts the suspension. A second rider can hang from another spot, and each can let go independently.
-- **Expect a rough landing.** A hard stop can throw you off the roof. [Watch your footing](QUICKSTART.md#keeping-your-balance) while you get back up. A swim will wash the dirt off submerged gear.
-- **Navigate a challenge together.** Board before the start and watch the checkpoints from the passenger seat. Stay aboard through the finish to count the ride in Hill Crew. Check **F9** between trails for your session total. The game handles saved rewards.
+- **Lean uphill.** On a side slope, park and look up at a reachable roof edge. Hold **Z** to hop up and hang. Your weight shifts the suspension. Hanging with multiple riders is experimental.
+- **Expect a rough landing.** A hard stop can throw you off the roof. [Watch your footing](QUICKSTART.md#keeping-your-balance) while you get back up. Weather and wash-off are experimental.
+- **Navigate a challenge together.** Board before the start and watch the checkpoints from the passenger seat. Check **F9** for the session counter. We saw checkpoint progress through 3/11. A finish and saved passenger rewards remain unverified.
 
 ## Try both players on one PC
 

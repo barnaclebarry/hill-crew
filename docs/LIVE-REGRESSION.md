@@ -167,7 +167,7 @@ For vehicle-dependent cases, use `./live/Local/Start.ps1` with the flags below i
 
 ## 0.9.0 · Separate rider force, injury and exposure
 
-Keep the roof load, bank comparison, ejection and wet swim as separate checks. Run `./tools/Test-FieldCases.ps1 -Case LoadedRoof,WetSwim,Impact -Run`. Reverse the roles on the same plugin. Use `-Case BankStop -Driver Host -Run` for the marked sudden stop. A rider simply jumping clear proves no impact.
+Keep the roof load, bank comparison, ejection and wet swim as separate checks. For the loaded roof and wet swim use `./tools/Test-FieldCases.ps1 -Case LoadedRoof,WetSwim -Run`. Reverse the roles on the same plugin. Keep straight Impact separate with `-Case Impact -Driver Host`. The Guest's straight approach is blocked by a tree and lacks a verified braking lane. Leave that case pending until there is a surveyed approach. Use `-Case BankStop -Driver Host -Run` for the marked sudden stop. A rider simply jumping clear proves no impact.
 
 For the four-way weight comparison start from a clean, fixed revision. Each launch needs the signed-in desktop exclusively. Run this command once with each of **Empty**, **Center**, **Uphill** and **Downhill**.
 

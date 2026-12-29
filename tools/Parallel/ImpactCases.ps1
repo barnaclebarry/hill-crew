@@ -54,8 +54,24 @@ function Add-CrewImpactCase($Row,$Terrain,$Driver,$Walker) {
     if ($impact.authority -cne $a.authority -or $impact.id -le 0 -or $impact.id -ne $m.fall -or
         $impact.cause -cne $m.cause -or $impact.steps -lt 1 -or $m.samples -ne $a.samples -or
         $m.travelM -ne $a.travelM -or $impact.cause -cnotin 'Brake','Impact') {throw 'Unverified fall or release.'}
+    # A bank stop can legitimately have a Brake trigger. Do not credit
+    # the same flight as an independent straight-road brake in replay.
+    $fields=if ($impact -is [Collections.IDictionary]) { $impact.Keys } else { $impact.PSObject.Properties.Name }
+    $straightHost=$case -ceq 'Impact' -and $Driver -ceq 'Host'
+    if (($fields -contains 'bank') -ne ($case -ceq 'BankStop') -or
+        ($fields -contains 'approach') -ne $straightHost) { throw 'Wrong course for the observed release.' }
     if ($case -ceq 'BankStop') {
-        if ($impact.bank.pulses -lt 1 -or $impact.bank.pulses -gt 4 -or
+        foreach ($value in $impact.bank.peakMps,$impact.bank.deltaMps,$impact.bank.faceM,
+            $impact.bank.launchM,$impact.bank.stopM) {
+            if (!(Test-CrewMeasure $value)) { throw 'Invalid bank geometry or speed.' }
+        }
+        if ($impact.bank.pulses -isnot [int] -and $impact.bank.pulses -isnot [long] -or
+            $impact.bank.heldMs -isnot [int] -and $impact.bank.heldMs -isnot [long] -or
+            $impact.bank.pulses -lt 1 -or $impact.bank.pulses -gt 4 -or $impact.bank.heldMs -lt 500 -or
+            $impact.bank.faceM -lt 23.6 -or $impact.bank.faceM -gt 27.1 -or
+            $impact.bank.launchM -lt 21.75 -or $impact.bank.launchM -gt 24.15 -or
+            $impact.bank.stopM -lt 22.6 -or $impact.bank.stopM -gt 24.65 -or
+            !(Test-CrewMeasure $impact.bank.deceleration -Signed) -or
             $impact.bank.peakMps -lt 3 -or $impact.bank.peakMps -gt 6.5 -or
             $impact.bank.nativeHard -isnot [bool] -or
             ($impact.cause -ceq 'Impact' -and (!$impact.bank.nativeHard -or $impact.bank.deltaMps -lt 1.8)) -or
@@ -64,7 +80,31 @@ function Add-CrewImpactCase($Row,$Terrain,$Driver,$Walker) {
         }
         $Row.deltaMps=$impact.bank.deltaMps
     } elseif ($impact.cause -cne 'Brake') {throw 'Expected a measured brake fall.'}
+    if ($straightHost) {
+        $p=$impact.approach
+        foreach ($value in $p.strip,$p.heldMs,$p.releaseM,$p.releaseMps,$p.peakMps,$p.approachMps,
+            $p.throttle,$p.pedal,$p.remotePedal) {
+            if (!(Test-CrewMeasure $value)) { throw 'Invalid straight brake observation.' }
+        }
+        if ($p.strip -ne 100 -or $p.heldMs -lt 1 -or $p.heldMs -gt 2250 -or
+            $p.releaseM -le 0 -or $p.releaseM -gt 3 -or $p.peakMps -gt 4.25 -or
+            $p.releaseMps -lt 3 -or $p.releaseMps -gt $p.peakMps+.01 -or
+            $p.approachMps -lt 3 -or $p.approachMps -gt $p.peakMps+.01 -or
+            $p.throttle -le .05 -or $p.throttle -gt 1 -or $p.pedal -lt .45 -or $p.pedal -gt 1 -or
+            $p.remotePedal -lt .45 -or $p.remotePedal -gt 1) { throw 'Unconfirmed driver or rider brake.' }
+        $Row.approachMps=$p.approachMps
+        $Row.pedal=$p.pedal
+        $Row.remotePedal=$p.remotePedal
+    }
     foreach ($role in $Driver,$Walker) {
+        $peer=$impact.peers.$role
+        foreach ($value in $peer.flightMs,$peer.updates,$peer.frames) {
+            if ($value -isnot [int] -and $value -isnot [long]) { throw 'Missing fall history.' }
+        }
+        if ($peer.flightMs -le 0 -or $peer.updates -lt 2 -or $peer.frames -lt 2 -or $peer.frames -gt 8 -or
+            ($role -ceq $Walker -and !$impact.swimming -and $peer.flightMs -lt 350)) {
+            throw 'Incomplete paired fall history.'
+        }
         $j=$Terrain.joints.$role
         if ($j.id -ne $impact.id -or $j.frames -lt 2 -or !(Test-CrewMeasure $j.worstLinkMm) -or $j.worstLinkMm -gt 35 -or
             !(Test-CrewMeasure $j.worstDriftMm) -or $j.worstDriftMm -gt 3 -or

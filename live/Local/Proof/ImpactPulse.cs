@@ -2,6 +2,14 @@ using System;
 
 namespace HillCrew.Local;
 
+// Sample the local driving action AND the input applied by its owner in
+// this frame. A replicated input alone is not evidence of local control.
+public readonly record struct ImpactDriveInput(bool Gas,bool Brake,float Power,float Pedal,float Steering)
+{
+    public bool Valid=>Power is >=0 and <=1 && Pedal is >=0 and <=1 && MathF.Abs(Steering)<.05f;
+    public bool Neutral=>Valid && !Gas && !Brake && Power<=.05f && Pedal<=.05f;
+}
+
 // One measured throttle stroke and a single brake press. No velocity write.
 // The first observed W took ~0.8 s to engage the stock cabin drivetrain.
 // A 1550 ms pulse peaked at 2.86 m/s, below the minimum brake approach.
@@ -29,6 +37,7 @@ public sealed class ImpactPulse
     public float Distance { get; private set; }
     public long Held { get; private set; }
     public float Approach { get; private set; }
+    public float Power { get; private set; }
     public float Pedal { get; private set; }
     private long start,last,brake,neutral;
     private float position;
@@ -42,6 +51,19 @@ public sealed class ImpactPulse
     }
     public bool AwaitingBrake(long now) => !Cut && Coasting && neutral>0 &&
         now>=neutral && now-last<=900;
+
+    // press is evaluated immediately BEFORE queuing a key. Allow the
+    // usual action-to-input delay but only credit simultaneous evidence.
+    public bool Driver(long now,bool press,bool stopping,bool fresh,float metres,float lateral,
+        float heading,float speed,float forward,ImpactDriveInput input)
+    {
+        fresh &= input.Valid && (!press || input.Neutral) &&
+            (stopping ? Power>.05f && !input.Gas && input.Power<=.05f
+                      : !input.Brake && input.Pedal<=.05f);
+        if (fresh && !press && !stopping && input.Gas) Power=Math.Max(Power,input.Power);
+        float brake=!press && stopping && input.Brake ? input.Pedal : 0;
+        return Allow(now,press,stopping,fresh,metres,lateral,heading,speed,forward,brake);
+    }
 
     public bool Allow(long now,bool press,bool stopping,bool fresh,float metres,float lateral,
         float heading,float speed,float forward,float pedal)

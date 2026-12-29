@@ -183,6 +183,7 @@ function Invoke-CrewImpactTrial([string]$Dir,[string]$Walker,[string]$Driver) {
                 $a=$s.Host.impact.approach
                 if ($a.Cut) {throw 'Brake approach cut by vehicle or lane readback.'}
                 $a.Started -and $a.Coasting -and !$s.Host.navigation.throttlePressed -and
+                    $a.controls.Neutral -eq $true -and $a.Power -gt .05 -and
                     $s.Host.atMs -gt $start.Host.atMs -and $s.Guest.atMs -gt $start.Guest.atMs
             } 1
         } else { Get-FieldPair $Dir }

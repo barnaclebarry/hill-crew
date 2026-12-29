@@ -117,14 +117,46 @@ foreach ($driver in 'Host','Guest') {
                 }
                 if ($case -cin 'BankStop','Impact') {
                     $c.movement=@{status='PASS';samples=12;travelM=1.3;cause='Brake';fall=23}
-                    $c.impact=@{authority=$driver;cause='Brake';id=23;steps=66;swimming=$false}
+                    $c.impact=@{authority=$driver;cause='Brake';id=23;steps=66;swimming=$false;speedMps=3.72
+                        peers=@{$driver=@{flightMs=1320;updates=12;frames=8};$other=@{flightMs=1315;updates=12;frames=8}}}
                     $joint=@{id=23;worstLinkMm=12;worstDriftMm=.2;restored=$true;settled=5;rising=9;swimming=$false;nearestSoleM=.002;worstRiderRoll=.1}
                     $c.joints=@{$driver=$joint+@{frames=8;framed=0};$other=$joint+@{frames=6;framed=4}}
+                    $bankEvidence=@{nativeHard=$false;pulses=3;peakMps=4.8;deltaMps=2.1;deceleration=15;
+                        faceM=25.1;launchM=23.1;stopM=23.7;heldMs=892}
+                    $driveEvidence=@{strip=100;heldMs=2188;releaseM=2.55;releaseMps=3.17;peakMps=3.29
+                        approachMps=3.26;throttle=1;pedal=.90;remotePedal=1}
                     if ($case -ceq 'BankStop') {
-                        $c.impact.bank=@{nativeHard=$false;pulses=3;peakMps=4.8;deltaMps=2.1;deceleration=15}
+                        $c.impact.bank=$bankEvidence
                         { $b.terrain.movement.cause=$b.terrain.impact.cause='Impact' }
                         { $b.terrain.impact.bank.pulses=0 }
+                        { $b.terrain.impact.bank.heldMs=499 }
+                        { $b.terrain.impact.bank.launchM=21 }
+                        { $b.terrain.impact.bank.stopM=25 }
+                        { $b.terrain.impact.bank.faceM=23 }
+                        { $b.terrain.impact | Add-Member -NotePropertyName approach -NotePropertyValue $driveEvidence }
+                    } elseif ($driver -ceq 'Host') {
+                        $c.impact.approach=$driveEvidence
+                        { $b.terrain.impact.approach.strip=99 }
+                        { $b.terrain.impact.approach.heldMs=2251 }
+                        { $b.terrain.impact.approach.releaseM=3.01 }
+                        { $b.terrain.impact.approach.releaseMps=2.9 }
+                        { $b.terrain.impact.approach.approachMps=2.9 }
+                        { $b.terrain.impact.approach.peakMps=4.26 }
+                        { $b.terrain.impact.approach.throttle=.05 }
+                        { $b.terrain.impact.approach.pedal=.44 }
+                        { $b.terrain.impact.approach.remotePedal=.44 }
+                        { $b.terrain.impact.approach.remotePedal='1' }
+                        { $b.terrain.impact.PSObject.Properties.Remove('approach') }
+                    } else {
+                        { $b.terrain.impact | Add-Member -NotePropertyName approach -NotePropertyValue $driveEvidence }
                     }
+                    if ($case -ceq 'Impact') {
+                        { $b.terrain.impact | Add-Member -NotePropertyName bank -NotePropertyValue $bankEvidence }
+                    }
+                    { $b.terrain.impact.peers.$driver.frames=1 }
+                    { $b.terrain.impact.peers.$other.flightMs=349 }
+                    { $b.terrain.impact.peers.$other.updates=1 }
+                    { $b.terrain.impact.peers.$driver.updates='12' }
                     { $b.terrain.joints.Guest.frames=0 }
                     { $b.terrain.joints.Host.id=44 }
                     { $b.terrain.joints.Host.worstLinkMm=36 }
@@ -371,6 +403,13 @@ foreach ($driver in 'Host','Guest') {
         if ($case -ceq 'BrakeDrive' -and ($result.gObservedMs -ne 650 -or $result.driverDisplayMs -ne 700 -or
             $result.passengerDisplayMs -ne 700)) { throw 'Missing brake observations.' }
         $checks++
+        if ($driver -ceq 'Host' -and $case -cin 'Impact','BankStop') {
+            $opposite=if ($case -ceq 'Impact') {'BankStop'} else {'Impact'}
+            foreach ($asHash in $false,$true) {
+                $closed=$json|ConvertFrom-Json -AsHashtable:$asHash
+                Reject-FieldCase {Get-CrewFieldProof $opposite $driver $closed $revision $hash}
+            }
+        }
         Reject-FieldCase { Get-CrewFieldProof $case $other ($json|ConvertFrom-Json) $revision $hash }
         foreach ($edit in (@($extra)+@(
             { $b.runId='../outside' },{ $b.runId=1 },{ $b.exitCodes.Host=1 },{ $b.exitCodes.Guest='0' },{ $b.exitCodes=$null },
