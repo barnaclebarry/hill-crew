@@ -111,6 +111,7 @@ namespace HillCrew.Foot
             subscriptions.Add(bus.On<RemotePose>(Receive));
             subscriptions.Add(bus.On<FallStart>(BeginRemote));
             subscriptions.Add(bus.On<FallSample>(CorrectRemote));
+            subscriptions.Add(bus.On<RedrawFall>(RedrawRemote));
             subscriptions.Add(bus.On<FallRecovery>(EndRemote));
             subscriptions.Add(bus.On<FallDeclined>(DeclineFall));
             // HookModule drops the local line at cancel time. A round trip for
@@ -641,7 +642,7 @@ namespace HillCrew.Foot
             catch (Exception e) { Report(e); }
         }
 
-        private void Show(Actor actor)
+        private void Show(Actor actor,bool publishHand=true)
         {
             if (crew.Current.NowMs<actor.RetryVisual) return;
             try
@@ -651,7 +652,7 @@ namespace HillCrew.Foot
                 if (port is UnityFootPort unity)
                     unity.SetEyeView(actor.State.Player,(bodyOwner==actor.State.Player || actor.Fall?.Local==true)
                         && view?.FirstPerson==true);
-                crew.Emit(new Hand(actor.State.Player,actor.Rig.Hand));
+                if (publishHand) crew.Emit(new Hand(actor.State.Player,actor.Rig.Hand));
             }
             catch (Exception error)
             {

@@ -139,6 +139,7 @@ internal static partial class RagdollTests
             // braking and a waterline above the bed as the rider lands.
             foreach (bool wet in new[]{false,true})
             foreach (var player in new[]{1,2})
+            foreach (bool queued in !wet && player==1 ? new[]{false,true} : new[]{false})
             {
                 bool deep=wet && player==2;
                 Il2Cpp.WaterBodyRegistry.Surface=null;
@@ -181,13 +182,37 @@ internal static partial class RagdollTests
                 rider.On<SupportReleased>(_=>drops++);
                 rider.On<Intent>(_=>recalls++);
                 rider.On<FallStart>(value=>{launches++;launch=value;driverBus.Emit(value);});
-                rider.On<FallSample>(value=>{corrections++;terminal=value;driverBus.Emit(value);});
-                rider.On<FallRecovery>(value=>{ends++;landing=value;driverBus.Emit(value);});
+                // NetworkModule receives corrections during Frame. CrewBus drains them after
+                // the predicted skeleton is already drawn. Deliver a delayed packet through
+                // that same path, including a stale duplicate and a terminal recovery.
+                FallSample? next=null;
+                FallRecovery? recover=null;
+                int delay=0,redos=0,hands=0;
+                driverBus.On<Hand>(h=>{ if(h.Player==player) hands++; });
+                rider.On<FallSample>(value=>{
+                    corrections++; terminal=value;
+                    if(queued) { next=value; delay=1; }
+                    else driverBus.Emit(value);
+                });
+                rider.On<FallRecovery>(value=>{
+                    ends++; landing=value;
+                    if(queued) { recover=value; delay=0; }
+                    else driverBus.Emit(value);
+                });
+                driverBus.On<Frame>(_=>{
+                    if(next is not FallSample pending || delay-- > 0) return;
+                    driverBus.Emit(pending);
+                    driverBus.Emit(pending with {Pelvis=default});
+                    if(recover is FallRecovery done) driverBus.Emit(done);
+                    next=null;
+                    redos++;
+                });
                 void Frame()
                 {
                     view.Read(new(true,false,false),default);
                     local.SetView(0,view.Heading.FirstPerson,false);
                     rider.Advance(rider.Current with {NowMs=rider.Current.NowMs+20});
+                    int before=redos,prior=hands;
                     driverBus.Advance(driverBus.Current with {NowMs=driverBus.Current.NowMs+20});
                     var lens=view.Place(target,.02f,(_,_,distance)=>distance,pose.Crouched,fallen:local.Fallen);
                     if (lens.Impact is ImpactLens impact) local.SetImpactLens(impact.Position);
@@ -196,6 +221,23 @@ internal static partial class RagdollTests
                     var bodies=GameObject.All.Where(o=>!o.Dead && o.Name=="HillCrew.Human."+player).ToArray();
                     var skins=bodies[0].transform.Children.Select(o=>
                         (SkinnedMeshRenderer)o.GetComponent(typeof(SkinnedMeshRenderer))).ToArray();
+                    if(before!=redos)
+                    {
+                        var other=peer.ImpactRig(player);
+                        var bones=((SkinnedMeshRenderer)bodies[1].transform.Children[0]
+                            .GetComponent(typeof(SkinnedMeshRenderer))).bones;
+                        float error=0;
+                        for(int i=0;i<bones.Length;i++)
+                        {
+                            var p=bones[i].position;
+                            error=MathF.Max(error,V.Distance(new V(p.x,p.y,p.z),other.Joints[i].P));
+                        }
+                        Check(error<.003f && hands==prior+1,$"delayed pose upload drift {error:F4}, hands {hands-prior}");
+                        Check(recover.HasValue ? peer.Falling(player)==null :
+                            peer.Falling(player) is FallSample displayed && displayed.Step>terminal.Step &&
+                            FootMath.DistanceSquared(displayed.Pelvis,terminal.Pelvis)<.000001f,
+                            "use corrected pelvis, preserving the independent predicted step and terminal");
+                    }
                     if (lens.Impact?.Position!=null)
                     {
                         Check(bodies.Length==2 && skins.Length==4 && bodies[1].transform.Children.Count==4,
@@ -279,6 +321,7 @@ internal static partial class RagdollTests
                     loads.FixedLoad(i*.02);
                     Frame();
                 }
+                if(queued) Check(redos>10 && recover.HasValue,"delayed updates exercised through recovery");
                 Check(body.Loads==2 && off==1,"one release across flight and landing");
                 if (deep)
                 {
@@ -306,7 +349,7 @@ internal static partial class RagdollTests
                 Check(local.ImpactRig(player).RecoveryWeight==0 && peer.ImpactRig(player).RecoveryWeight==0 &&
                     local.ImpactRig(player).Crouched==landing.Crouched && peer.ImpactRig(player).Crouched==landing.Crouched &&
                     launches==1 && drops==1 && ends==1,"control and display resume on both peers");
-                string mode=wet ? "braking into wading" : "impact";
+                string mode=wet ? "braking into wading" : queued ? "impact, queued peer" : "impact";
                 Console.WriteLine($"Projected {mode} P{player}, {landing.Step} fixed steps, {corrections} updates, " +
                     $"{landing.Feet.Z:F2} m ahead, crouched={landing.Crouched}.");
             }

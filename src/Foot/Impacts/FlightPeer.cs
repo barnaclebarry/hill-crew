@@ -33,6 +33,23 @@ public sealed partial class WalkerModule
         catch (Exception e) { Report(e); }
     }
 
+    // Corrections pumped during Frame are dispatched after Tick has already
+    // drawn the peer. Coalesce that batch and publish the final bones before
+    // the camera pass, without another simulation step or hand event.
+    private readonly record struct RedrawFall(Actor Actor,Flight Flight,uint AuthorityStep);
+
+    private void RedrawRemote(RedrawFall request)
+    {
+        var flight=request.Flight;
+        if (flight.Authority.Step!=request.AuthorityStep) return;
+        if (!actors.TryGetValue(flight.Start.Player,out var actor) || actor!=request.Actor ||
+            !actor.Visible || actor.LastFall!=flight.Start.Id) return;
+        // A terminal correction and recovery can arrive in the same batch.
+        // Recovery starts on those corrected bones, a cancellation does not.
+        if (actor.Fall!=flight && (actor.Fall!=null || actor.Rig.RecoveryWeight<=0)) return;
+        Show(actor,publishHand:false);
+    }
+
     private void CorrectRemote(FallSample sample)
     {
         if (!actors.TryGetValue(sample.Player,out var actor) || actor.Fall is not { Local:false } flight ||
@@ -50,6 +67,12 @@ public sealed partial class WalkerModule
             flight.Authority=sample;
             actor.LastPose=crew.Current.NowMs;
             actor.WalkFeet=sample.Pelvis;
+            // The local prediction clock can be ahead of the authority.
+            // Only replace the pose belonging to the same predicted step.
+            if (flight.Sample.Step>0 && flight.Solver.TrySample(sample.Player,sample.Id,out var actual) &&
+                actual.Player==sample.Player && actual.Id==sample.Id && actual.Step==flight.Sample.Step &&
+                MotionValid(actual)) flight.Sample=actual;
+            if (actor.Visible) crew.Emit(new RedrawFall(actor,flight,sample.Step));
         }
         catch (Exception e) { Report(e); }
     }
