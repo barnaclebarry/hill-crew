@@ -42,6 +42,7 @@ internal sealed class TrailCourse
     private readonly TrailCrawl crawl;
     private TrailForecast forecast;
     private bool previewed;
+    private TrailStripSurvey strips;
     private float lateralMps,bankY,steerCorrection;
     private string stoppedProbe;
     private bool start,second,checkpoint,descent;
@@ -246,6 +247,25 @@ internal sealed class TrailCourse
             return forecast.Summary();
         }
         catch(Exception) {previewed=true;return new {complete=false};}
+    }
+
+    // No writes to the guidance map, route, wheel traces, or time budget.
+    internal byte[] SurveySides(out int leg)
+    {
+        leg=0;
+        if(crawl==null || legs.Leg!=0 || atlas is not {Reached:true} || remaining<=110) return null;
+        strips??=new(Id,points.Length-1);
+        leg=strips.Leg;
+        if(leg==0) return null;
+        var a=points[leg-1];var b=points[leg];
+        var axis=Flat(b-a);
+        float span=axis.magnitude;
+        var side=new Vector3(axis.z,0,-axis.x)/span;
+        return strips.Sample(Time.frameCount,Time.unscaledDeltaTime,remaining,speed,span,(u,x)=>
+        {
+            var tile=Ground(a+(b-a)*u+side*x,a.y,b.y,out var kind);
+            return new(kind,tile.Y-a.y,tile.Up);
+        });
     }
 
     private TrailRoad.Tile RelativeProbe(float along,float across)

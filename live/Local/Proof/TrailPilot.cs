@@ -21,7 +21,7 @@ internal static class TrailPilot
     private static object keyboard;
     private static string permit,driver,reason="";
     private static int held,edges;
-    private static bool stopping,released,full,crawl;
+    private static bool stopping,released,full,crawl,skipStrips;
     private static long start;
     private static Truck truck,riderHome;
     internal static object Sample()=>course==null && !stopping ? null :
@@ -148,6 +148,21 @@ internal static class TrailPilot
                 if ((held&~mask&(1<<i))!=0) {keys[i].Release();held^=1<<i;edges++;return;}
             for(int i=0;i<keys.Length;i++)
                 if ((mask&~held&(1<<i))!=0) {keys[i].Press();held^=1<<i;edges++;return;}
+            // Only after satisfying every input edge. Missing terrain,
+            // storage or a failed optional observation never affects play.
+            if(crawl && !skipStrips)
+            {
+                try
+                {
+                    if(course.SurveySides(out int leg) is byte[] rows)
+                    {
+                        using var stream=new FileStream(Path.Combine(dir,$"{driver}.strip-{leg}.bin"),
+                            FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                        stream.Write(rows);
+                    }
+                }
+                catch(Exception) {skipStrips=true;}
+            }
         }
         catch(Exception e) {Fail(e.GetBaseException().GetType().Name);}
     }

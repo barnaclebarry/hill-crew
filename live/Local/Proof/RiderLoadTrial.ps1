@@ -545,6 +545,19 @@ function Test-RiderLoadFixtures {
             throw 'Repeated proxy tick earned motion credit or hid an owner receipt.'
         }
         $checks++
+        # In a real 23-pair roof ride the very last rider tick repeated
+        # just before release. Earlier fresh motion cannot certify that end.
+        $tail=$sample|ConvertFrom-Json -AsHashtable
+        foreach ($role in 'Walker','Driver') {
+            $tail.tracks[$role]=@(Add-RiderRepeatFixture $tail.tracks[$role] 7)
+        }
+        try {
+            $null=Measure-LoadedMotion $tail.tracks Walker Driver $tail.before
+            throw 'Repeated last tick accepted as a fresh roof endpoint.'
+        } catch {
+            if ($_.Exception.Message -cne 'Missing fresh moving overlap.') { throw }
+        }
+        $checks++
         $replay=$test|ConvertTo-Json -Depth 18 -Compress
         foreach ($edit in @(
             { $owner[3].tick-- }, { $owner[3].riderLoad.added-- }, { $owner[3].riderLoad.riders[0].result.moment+=4 },

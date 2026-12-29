@@ -127,6 +127,63 @@ public static class TrailCrawlTests
         }
         Test(budget.Complete && queries<=2400 && queries>=2300);
         budget.Sample((i,u,s)=>throw new InvalidOperationException("Repeated passive survey."));
+        CheckStrips(Test);
         return count;
+    }
+
+    private static void CheckStrips(Action<bool> check)
+    {
+        var scan=new TrailStripSurvey(84,2);
+        int reads=0;
+        TrailStripSurvey.Surface Read(float u,float side)
+        {
+            int i=reads++%325;
+            if(u!=i/65*.25f || side!=(i%65-32)*TrailRoad.Spacing)
+                throw new InvalidOperationException("Off-strip reading.");
+            return i switch
+            {
+                0 => new(TrailForecast.Surface.Water,-5,1),
+                1 => new(TrailForecast.Surface.Blocked,5,1),
+                2 => new(TrailForecast.Surface.Clear,float.NaN,1),
+                3 => new(TrailForecast.Surface.Clear,3,.804f),
+                4 => new(TrailForecast.Surface.Steep,2,.7f),
+                _ => new(TrailForecast.Surface.Clear,u,1)
+            };
+        }
+        check(scan.Sample(1,.051f,200,1,12,Read)==null);
+        check(scan.Sample(2,.03f,110,1,12,Read)==null);
+        check(scan.Sample(3,.03f,200,.49f,12,Read)==null && reads==0);
+        int frame=4;
+        for(int leg=2;leg>0;leg--)
+        {
+            check(scan.Leg==leg);
+            for(int i=0;i<54;i++)
+            {
+                if(scan.Sample(frame,.02f,200,1,12,Read)!=null ||
+                    scan.Sample(frame++,.02f,200,1,12,Read)!=null)
+                    throw new InvalidOperationException("Partial strip emitted.");
+            }
+            check(reads==325*(3-leg)-1);
+            var data=scan.Sample(frame++,.02f,200,1,12,Read);
+            check(data.Length==24+9*325 && reads==325*(3-leg));
+            using var file=new System.IO.BinaryReader(new System.IO.MemoryStream(data));
+            check(file.ReadInt32()==0x31584348 && file.ReadUInt32()==84 && file.ReadInt32()==leg &&
+                file.ReadSingle()==12 && file.ReadSingle()==1.7f && file.ReadInt32()==5);
+            foreach(byte k in new byte[]{4,5,1,1})
+                check(file.ReadByte()==k && file.ReadSingle()==0 && file.ReadSingle()==0);
+            check(file.ReadByte()==3 && file.ReadSingle()==2 && file.ReadSingle()==.7f);
+            file.BaseStream.Position=file.BaseStream.Length-9;
+            check(file.ReadByte()==0 && file.ReadSingle()==1 && file.ReadSingle()==1);
+        }
+        check(scan.Leg==0 && scan.Sample(frame,.02f,200,1,12,Read)==null && reads==650);
+        var longCourse=new TrailStripSurvey(85,47);
+        reads=0;
+        for(int i=0;i<3000;i++)
+        {
+            int before=reads;
+            longCourse.Sample(i,.02f,350,1,150,(u,x)=>{reads++;return new(TrailForecast.Surface.Missing,0,0);});
+            if(reads-before>6) throw new InvalidOperationException("Side survey exceeded its frame budget.");
+        }
+        check(longCourse.Leg==0 && reads==5*44*65);
     }
 }
